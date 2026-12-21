@@ -93,10 +93,8 @@ impl SessionContexts {
         } else if let Some(actual_key) = cache_path_key(Path::new(&actual_path)) {
             self.cache_paths
                 .iter()
-                .filter_map(|(session_id, path)| {
-                    (cache_path_key(path).as_deref() == Some(actual_key.as_str()))
-                        .then(|| session_id.clone())
-                })
+                .filter(|(_, path)| cache_path_key(path).as_deref() == Some(actual_key.as_str()))
+                .map(|(session_id, _)| session_id.clone())
                 .collect::<Vec<_>>()
         } else {
             Vec::new()

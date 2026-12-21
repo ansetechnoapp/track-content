@@ -39,7 +39,7 @@ fn fail(error: LeaseError) -> String {
 }
 
 fn emit(lease: &ResourceLease, action: &str) {
-    crate::ui_bridge::cli_notify::notify_event(
+    crate::events::cli_notify::notify_event(
         "workspace.leases.changed",
         json!({
             "projectId": lease.project_id,
@@ -273,13 +273,13 @@ fn rollback(checkpoint_id: &str, args: &[String]) -> Result<(), String> {
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    crate::ui_bridge::cli_notify::notify_composition_changed(
+    crate::events::cli_notify::notify_composition_changed(
         &project_id,
         &composition_id,
         result["newRevision"].as_u64().unwrap_or_default(),
         false,
     );
-    crate::ui_bridge::cli_notify::notify_event(
+    crate::events::cli_notify::notify_event(
         "workspace.leases.changed",
         json!({ "projectId": project_id, "action": "rollback" }),
     );

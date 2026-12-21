@@ -10,8 +10,8 @@ use super::store::{
 use super::{
     EDGE_BATCH_PACING_MS, EDGE_MAX_CONCURRENCY, GenerationPurpose, MAX_VOICES_PER_BATCH,
     VoiceError, VoiceErrorKind, VoiceGenerationPlan, VoiceMode, VoicePlanRequest, VoiceProvider,
-    VoiceResult, clean_script_for_tts, compute_generation_fingerprint, dedup_non_empty,
-    estimate_generation_plan, split_for_generation, validate_gemini_model,
+    VoiceMasteringProfile, VoiceResult, clean_script_for_tts, compute_generation_fingerprint,
+    dedup_non_empty, estimate_generation_plan, split_for_generation, validate_gemini_model,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -121,6 +121,8 @@ pub struct VoiceBatchGenerateRequest {
     #[serde(default)]
     pub normalize_lufs: Option<bool>,
     #[serde(default)]
+    pub mastering_profile: Option<VoiceMasteringProfile>,
+    #[serde(default)]
     pub skip_duplicates: Option<bool>,
     #[serde(default)]
     pub user_authorization: Option<String>,
@@ -173,6 +175,7 @@ fn batch_options(
         normalize_lufs: req
             .normalize_lufs
             .unwrap_or(purpose == GenerationPurpose::FullNarration),
+        mastering_profile: req.mastering_profile.unwrap_or_default(),
     }
 }
 
@@ -212,6 +215,7 @@ pub(crate) fn prepare_batch_generation_with_store(
         purpose: req.purpose,
         text: req.text.clone(),
         voice_ids: voice_ids.clone(),
+        style: req.style.clone(),
         clean_markdown: req.clean_markdown,
         chunk_target_chars: req.chunk_target_chars,
         pacing_ms: req.pacing_ms,
@@ -250,6 +254,7 @@ pub(crate) fn prepare_batch_generation_with_store(
             req.edge_rate_percent,
             options.trim_silences_ms,
             options.normalize_lufs,
+            options.mastering_profile,
         );
         if req.skip_duplicates == Some(true) {
             let existing = store.find_completed_by_fingerprint(&fingerprint)?;
@@ -384,6 +389,7 @@ pub fn prepare_resume_batch(batch_id: &str) -> VoiceResult<PreparedBatch> {
         purpose: Some(purpose_from_str(&batch.purpose)),
         text: String::new(),
         voice_ids: vec![String::new()],
+        style: None,
         clean_markdown: Some(false),
         chunk_target_chars: None,
         pacing_ms: Some(batch.pacing_ms),

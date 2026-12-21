@@ -19,16 +19,16 @@ mod comparison;
 
 pub use comparison::ComparisonExampleTarget;
 
-pub(crate) struct ExtraFrameAttachment {
-    pub(crate) filename: String,
-    pub(crate) label: String,
-    pub(crate) source_path: PathBuf,
-    pub(crate) expected_sha256: String,
-    pub(crate) timestamp_us: i64,
-    pub(crate) metadata: Value,
+pub struct ExtraFrameAttachment {
+    pub filename: String,
+    pub label: String,
+    pub source_path: PathBuf,
+    pub expected_sha256: String,
+    pub timestamp_us: i64,
+    pub metadata: Value,
 }
 
-pub(crate) enum FrameAttachment {
+pub enum FrameAttachment {
     RenderFile {
         source_path: PathBuf,
         expected_sha256: String,
@@ -47,13 +47,13 @@ pub(crate) enum FrameAttachment {
     },
 }
 
-pub(crate) struct ContextSharePayload {
-    pub(crate) manifest: Value,
-    pub(crate) summary_markdown: String,
-    pub(crate) target_label: String,
-    pub(crate) clipboard_task_prompt: Option<String>,
-    pub(crate) frame: Option<FrameAttachment>,
-    pub(crate) extra_frames: Vec<ExtraFrameAttachment>,
+pub struct ContextSharePayload {
+    pub manifest: Value,
+    pub summary_markdown: String,
+    pub target_label: String,
+    pub clipboard_task_prompt: Option<String>,
+    pub frame: Option<FrameAttachment>,
+    pub extra_frames: Vec<ExtraFrameAttachment>,
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +69,7 @@ struct ShareBundle {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ComparisonShareReceipt {
+pub struct ComparisonShareReceipt {
     pub folder: PathBuf,
     pub manifest_path: PathBuf,
     pub summary_path: PathBuf,
@@ -78,7 +78,7 @@ pub(crate) struct ComparisonShareReceipt {
     pub extra_frame_paths: Vec<(String, PathBuf)>,
 }
 
-pub(crate) fn share_comparison_bundle_sync(
+pub fn share_comparison_bundle_sync(
     project_title: &str,
     composition: &Composition,
     playhead_us: i64,
@@ -109,7 +109,7 @@ pub(crate) fn share_comparison_bundle_sync(
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ReviewInstantShareReceipt {
+pub struct ReviewInstantShareReceipt {
     pub folder: PathBuf,
     pub manifest_path: PathBuf,
     pub summary_path: PathBuf,
@@ -118,7 +118,7 @@ pub(crate) struct ReviewInstantShareReceipt {
 }
 
 /// Partage synchrone d'un instant de revue vidéo pour UI v2.
-pub(crate) fn share_review_instant_sync(
+pub fn share_review_instant_sync(
     project_title: &str,
     project_id: &str,
     render_id: &str,
@@ -145,7 +145,7 @@ pub(crate) fn share_review_instant_sync(
 }
 
 /// Partage synchrone d'une sélection de passages/clips pour UI v2.
-pub(crate) fn share_composition_selection_sync(
+pub fn share_composition_selection_sync(
     project_title: &str,
     composition: &Composition,
     targets: Vec<TimelineShareTarget>,
@@ -327,7 +327,7 @@ fn review_instant_payload(
     Ok(payload)
 }
 
-pub(crate) fn target_value(
+pub fn target_value(
     composition: &Composition,
     target: &TimelineShareTarget,
     index: usize,
@@ -655,7 +655,7 @@ fn selection_summary(
     lines.join("\n")
 }
 
-pub(crate) fn deduplicate_paths(paths: Vec<String>) -> Vec<String> {
+pub fn deduplicate_paths(paths: Vec<String>) -> Vec<String> {
     let mut result = Vec::new();
     for path in paths {
         if !result.contains(&path) {
@@ -665,7 +665,7 @@ pub(crate) fn deduplicate_paths(paths: Vec<String>) -> Vec<String> {
     result
 }
 
-pub(crate) fn absolute_path(path: &str) -> String {
+pub fn absolute_path(path: &str) -> String {
     let path = PathBuf::from(path);
     if path.is_absolute() {
         path.to_string_lossy().into_owned()
@@ -1051,7 +1051,7 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-pub(crate) fn format_timestamp_us(timestamp_us: i64) -> String {
+pub fn format_timestamp_us(timestamp_us: i64) -> String {
     let millis = timestamp_us.max(0) / 1_000;
     let total_seconds = millis / 1_000;
     let hours = total_seconds / 3_600;

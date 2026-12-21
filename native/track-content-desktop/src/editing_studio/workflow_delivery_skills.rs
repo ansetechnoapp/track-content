@@ -154,6 +154,6 @@ mod tests {
             + crate::editing_studio::audio_skills_catalog().len()
             + crate::editing_studio::visual_research_skills_catalog().len()
             + workflow_skills.len();
-        assert_eq!(total, 37);
+        assert_eq!(total, 38);
     }
 }

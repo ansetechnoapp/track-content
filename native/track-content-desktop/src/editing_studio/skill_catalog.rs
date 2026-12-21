@@ -22,20 +22,20 @@ pub struct GlobalSkillHint {
     pub entry_command: String,
 }
 
-pub(crate) const SKILL_CATALOGS_SETTING_KEY: &str = "editing_studio_skill_catalogs_v1";
-pub(crate) const TEXT_MOTION_SKILLS_DELETED_KEY: &str = "editing_studio_text_motion_skills_deleted";
-pub(crate) const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
+pub const SKILL_CATALOGS_SETTING_KEY: &str = "editing_studio_skill_catalogs_v1";
+pub const TEXT_MOTION_SKILLS_DELETED_KEY: &str = "editing_studio_text_motion_skills_deleted";
+pub const VIDEO_MONTAGE_SKILLS_DELETED_KEY: &str =
     "editing_studio_video_montage_skills_deleted";
-pub(crate) const AUDIO_SKILLS_DELETED_KEY: &str = "editing_studio_audio_skills_deleted";
-pub(crate) const VISUAL_RESEARCH_SKILLS_DELETED_KEY: &str =
+pub const AUDIO_SKILLS_DELETED_KEY: &str = "editing_studio_audio_skills_deleted";
+pub const VISUAL_RESEARCH_SKILLS_DELETED_KEY: &str =
     "editing_studio_visual_research_skills_deleted";
-pub(crate) const WORKFLOW_DELIVERY_SKILLS_DELETED_KEY: &str =
+pub const WORKFLOW_DELIVERY_SKILLS_DELETED_KEY: &str =
     "editing_studio_workflow_delivery_skills_deleted";
 const RETIRED_SKILL_IDS: &[&str] = &["voicebooking_voiceover"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum SkillSection {
+pub enum SkillSection {
     TextMotion,
     VideoMontage,
     Audio,
@@ -43,7 +43,7 @@ pub(crate) enum SkillSection {
     WorkflowDelivery,
 }
 
-pub(crate) fn all_skill_sections() -> [(SkillSection, &'static str); 5] {
+pub fn all_skill_sections() -> [(SkillSection, &'static str); 5] {
     [
         (SkillSection::TextMotion, "text_motion"),
         (SkillSection::VideoMontage, "video_montage"),
@@ -54,7 +54,7 @@ pub(crate) fn all_skill_sections() -> [(SkillSection, &'static str); 5] {
 }
 
 impl SkillSection {
-    pub(crate) fn soft_deleted_setting_key(self) -> &'static str {
+    pub fn soft_deleted_setting_key(self) -> &'static str {
         match self {
             Self::TextMotion => TEXT_MOTION_SKILLS_DELETED_KEY,
             Self::VideoMontage => VIDEO_MONTAGE_SKILLS_DELETED_KEY,
@@ -64,7 +64,7 @@ impl SkillSection {
         }
     }
 
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::TextMotion => "Texte & motion design",
             Self::VideoMontage => "Montage vidéo",
@@ -93,17 +93,17 @@ impl SkillSection {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct SkillCatalogData {
+pub struct SkillCatalogData {
     #[serde(default)]
-    pub(crate) custom: BTreeMap<String, MotionSkillItem>,
+    pub custom: BTreeMap<String, MotionSkillItem>,
     #[serde(default)]
-    pub(crate) overrides: BTreeMap<String, MotionSkillItem>,
+    pub overrides: BTreeMap<String, MotionSkillItem>,
     #[serde(default)]
-    pub(crate) permanently_deleted: BTreeSet<String>,
+    pub permanently_deleted: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(crate) struct SkillCatalogsState {
+pub struct SkillCatalogsState {
     #[serde(default)]
     text_motion: SkillCatalogData,
     #[serde(default)]
@@ -140,7 +140,7 @@ impl SkillCatalogsState {
         removed
     }
 
-    pub(crate) fn section(&self, section: SkillSection) -> &SkillCatalogData {
+    pub fn section(&self, section: SkillSection) -> &SkillCatalogData {
         match section {
             SkillSection::TextMotion => &self.text_motion,
             SkillSection::VideoMontage => &self.video_montage,
@@ -150,7 +150,7 @@ impl SkillCatalogsState {
         }
     }
 
-    pub(crate) fn section_mut(&mut self, section: SkillSection) -> &mut SkillCatalogData {
+    pub fn section_mut(&mut self, section: SkillSection) -> &mut SkillCatalogData {
         match section {
             SkillSection::TextMotion => &mut self.text_motion,
             SkillSection::VideoMontage => &mut self.video_montage,
@@ -160,7 +160,7 @@ impl SkillCatalogsState {
         }
     }
 
-    pub(crate) fn merge(
+    pub fn merge(
         &self,
         section: SkillSection,
         base: Vec<MotionSkillItem>,
@@ -207,7 +207,7 @@ impl SkillCatalogsState {
         merged
     }
 
-    pub(crate) fn upsert(
+    pub fn upsert(
         &mut self,
         section: SkillSection,
         base: &[MotionSkillItem],
@@ -230,7 +230,7 @@ impl SkillCatalogsState {
         }
     }
 
-    pub(crate) fn permanently_delete(
+    pub fn permanently_delete(
         &mut self,
         section: SkillSection,
         base: &[MotionSkillItem],
@@ -251,7 +251,7 @@ impl SkillCatalogsState {
     }
 }
 
-pub(crate) fn load_skill_catalogs() -> Result<SkillCatalogsState, String> {
+pub fn load_skill_catalogs() -> Result<SkillCatalogsState, String> {
     let mut database = crate::storage::Database::open()?;
     match database.setting_value(SKILL_CATALOGS_SETTING_KEY)? {
         Some(value) => {
@@ -271,13 +271,13 @@ pub(crate) fn load_skill_catalogs() -> Result<SkillCatalogsState, String> {
     }
 }
 
-pub(crate) fn save_skill_catalogs(state: &SkillCatalogsState) -> Result<(), String> {
+pub fn save_skill_catalogs(state: &SkillCatalogsState) -> Result<(), String> {
     let value = serde_json::to_value(state)
         .map_err(|error| format!("Impossible de sérialiser le catalogue des skills : {error}"))?;
     crate::storage::Database::open()?.set_setting_value(SKILL_CATALOGS_SETTING_KEY, &value)
 }
 
-pub(crate) fn find_global_skill_hint(skill_id: &str) -> Option<GlobalSkillHint> {
+pub fn find_global_skill_hint(skill_id: &str) -> Option<GlobalSkillHint> {
     let needle = skill_id.trim();
     if needle.is_empty() {
         return None;

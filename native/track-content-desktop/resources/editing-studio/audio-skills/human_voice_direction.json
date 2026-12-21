@@ -1,0 +1,11 @@
+{
+  "id": "human_voice_direction",
+  "name_fr": "Direction de voix humaine",
+  "category_fr": "Voix & Narration",
+  "summary_fr": "Préparer une narration orale, choisir Gemini 3.8 ou Edge TTS, valider une audition courte et maîtriser la prise sans dérive.",
+  "intent_fr": "Obtenir une voix naturelle, intelligible et cohérente en préservant les faits, le texte et le contrôle humain.",
+  "use_when_fr": "Avant une audition, une narration longue, une retouche de segment ou le choix d'un profil de mastering dans Voice Studio.",
+  "not_when_fr": "Ne pas utiliser pour générer une voix clonée, contourner une validation humaine ou déclencher un service vocal payant.",
+  "entry_command": "editing-studio skills show audio human_voice_direction",
+  "prompt_template_fr": "Écris pour l'oreille à environ 150 mots/minute, choisis Gemini 3.8 ou Edge TTS selon le besoin, garde le style Gemini vide sauf bénéfice clair, vérifie oralAudit, auditionne un Hook de 20 secondes puis demande une validation humaine avant full_narration. Choisis documentary_warm, podcast_close, clean_broadcast ou raw; corrige un segment précis plutôt que de régénérer toute la prise."
+}

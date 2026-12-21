@@ -8,7 +8,7 @@ use super::{
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SkillInput {
+pub struct SkillInput {
     pub name_fr: String,
     pub category_fr: String,
     pub summary_fr: String,
@@ -21,13 +21,13 @@ pub(crate) struct SkillInput {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct SkillSectionSnapshot {
+pub struct SkillSectionSnapshot {
     pub merged_skills: Vec<MotionSkillItem>,
     pub soft_deleted_ids: BTreeSet<String>,
     pub permanently_deleted_ids: BTreeSet<String>,
 }
 
-pub(crate) fn base_skills_for_section(section: SkillSection) -> Vec<MotionSkillItem> {
+pub fn base_skills_for_section(section: SkillSection) -> Vec<MotionSkillItem> {
     match section {
         SkillSection::TextMotion => motion_skills_catalog(),
         SkillSection::VideoMontage => video_montage_skills_catalog(),
@@ -37,7 +37,7 @@ pub(crate) fn base_skills_for_section(section: SkillSection) -> Vec<MotionSkillI
     }
 }
 
-pub(crate) fn parse_section(value: &str) -> Result<SkillSection, String> {
+pub fn parse_section(value: &str) -> Result<SkillSection, String> {
     match value {
         "text_motion" => Ok(SkillSection::TextMotion),
         "video_montage" => Ok(SkillSection::VideoMontage),
@@ -50,7 +50,7 @@ pub(crate) fn parse_section(value: &str) -> Result<SkillSection, String> {
     }
 }
 
-pub(crate) fn load_soft_deleted(section: SkillSection) -> Result<BTreeSet<String>, String> {
+pub fn load_soft_deleted(section: SkillSection) -> Result<BTreeSet<String>, String> {
     let database = crate::storage::Database::open()?;
     match database.setting_value(section.soft_deleted_setting_key())? {
         Some(value) => serde_json::from_value(value)
@@ -59,7 +59,7 @@ pub(crate) fn load_soft_deleted(section: SkillSection) -> Result<BTreeSet<String
     }
 }
 
-pub(crate) fn save_soft_deleted(
+pub fn save_soft_deleted(
     section: SkillSection,
     deleted: &BTreeSet<String>,
 ) -> Result<(), String> {
@@ -68,7 +68,7 @@ pub(crate) fn save_soft_deleted(
     crate::storage::Database::open()?.set_setting_value(section.soft_deleted_setting_key(), &value)
 }
 
-pub(crate) fn list_skills_section(section: SkillSection) -> Result<SkillSectionSnapshot, String> {
+pub fn list_skills_section(section: SkillSection) -> Result<SkillSectionSnapshot, String> {
     let catalogs = load_skill_catalogs()?;
     let base = base_skills_for_section(section);
     Ok(SkillSectionSnapshot {
@@ -78,7 +78,7 @@ pub(crate) fn list_skills_section(section: SkillSection) -> Result<SkillSectionS
     })
 }
 
-pub(crate) fn validate_skill_input(input: &SkillInput) -> Result<(), String> {
+pub fn validate_skill_input(input: &SkillInput) -> Result<(), String> {
     for (field, value) in [
         ("name_fr", &input.name_fr),
         ("category_fr", &input.category_fr),
@@ -108,7 +108,7 @@ pub(crate) fn validate_skill_input(input: &SkillInput) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn motion_skill_from_input(id: String, input: &SkillInput) -> MotionSkillItem {
+pub fn motion_skill_from_input(id: String, input: &SkillInput) -> MotionSkillItem {
     MotionSkillItem {
         name_fr: input.name_fr.trim().to_owned(),
         category_fr: input.category_fr.trim().to_owned(),
@@ -126,7 +126,7 @@ pub(crate) fn motion_skill_from_input(id: String, input: &SkillInput) -> MotionS
     }
 }
 
-pub(crate) fn new_skill_id(
+pub fn new_skill_id(
     name: &str,
     catalogs: &SkillCatalogsState,
     base: &[MotionSkillItem],
@@ -192,7 +192,7 @@ fn create_skill_in(
     Ok(skill)
 }
 
-pub(crate) fn create_skill(
+pub fn create_skill(
     section: SkillSection,
     input: &SkillInput,
 ) -> Result<MotionSkillItem, String> {
@@ -228,7 +228,7 @@ fn update_skill_in(
     Ok(skill)
 }
 
-pub(crate) fn update_skill(
+pub fn update_skill(
     section: SkillSection,
     id: &str,
     input: &SkillInput,
@@ -257,7 +257,7 @@ fn apply_soft_deleted_in(
     Ok(())
 }
 
-pub(crate) fn soft_delete_skill(
+pub fn soft_delete_skill(
     section: SkillSection,
     id: &str,
     deleted: bool,
@@ -273,7 +273,7 @@ fn restore_all_skills_in(set: &mut BTreeSet<String>) {
     set.clear();
 }
 
-pub(crate) fn restore_all_skills(section: SkillSection) -> Result<(), String> {
+pub fn restore_all_skills(section: SkillSection) -> Result<(), String> {
     let mut set = load_soft_deleted(section)?;
     restore_all_skills_in(&mut set);
     save_soft_deleted(section, &set)
@@ -292,7 +292,7 @@ fn hard_delete_skill_in(
     Ok(())
 }
 
-pub(crate) fn hard_delete_skill(section: SkillSection, id: &str) -> Result<(), String> {
+pub fn hard_delete_skill(section: SkillSection, id: &str) -> Result<(), String> {
     let mut catalogs = load_skill_catalogs()?;
     hard_delete_skill_in(&mut catalogs, section, id)?;
     save_skill_catalogs(&catalogs)?;
@@ -305,7 +305,7 @@ pub(crate) fn hard_delete_skill(section: SkillSection, id: &str) -> Result<(), S
 
 /// Contexte ciblé par une carte de skill, partagé entre l'UI Studio et le CLI.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum SkillTargetContext {
+pub enum SkillTargetContext {
     Clip {
         clip_id: String,
         name: String,
@@ -322,7 +322,7 @@ pub(crate) enum SkillTargetContext {
 }
 
 /// Resolves one selected clip of any kind into the shared prompt target.
-pub(crate) fn clip_skill_target_context(
+pub fn clip_skill_target_context(
     composition: &Composition,
     clip_id: &str,
 ) -> Option<SkillTargetContext> {
@@ -391,7 +391,7 @@ pub(crate) fn clip_skill_target_context(
 }
 
 /// Sélectionne le constructeur de prompt de la section demandée.
-pub(crate) fn build_skill_copy_prompt(
+pub fn build_skill_copy_prompt(
     section: SkillSection,
     skill: &MotionSkillItem,
     target: &SkillTargetContext,
@@ -418,7 +418,7 @@ pub(crate) fn build_skill_copy_prompt(
     }
 }
 
-pub(crate) fn text_motion_skill_copy_prompt(
+pub fn text_motion_skill_copy_prompt(
     skill: &MotionSkillItem,
     _target: &SkillTargetContext,
     project_id: &str,
@@ -460,7 +460,7 @@ pub(crate) fn text_motion_skill_copy_prompt(
     prompt
 }
 
-pub(crate) fn workflow_delivery_skill_copy_prompt(
+pub fn workflow_delivery_skill_copy_prompt(
     skill: &MotionSkillItem,
     _target: &SkillTargetContext,
     project_id: &str,
@@ -501,7 +501,7 @@ pub(crate) fn workflow_delivery_skill_copy_prompt(
     prompt
 }
 
-pub(crate) fn video_montage_skill_copy_prompt(
+pub fn video_montage_skill_copy_prompt(
     skill: &MotionSkillItem,
     target: &SkillTargetContext,
     project_id: &str,
@@ -631,7 +631,7 @@ pub(crate) fn video_montage_skill_copy_prompt(
 }
 
 
-pub(crate) fn audio_skill_copy_prompt(
+pub fn audio_skill_copy_prompt(
     skill: &MotionSkillItem,
     target: &SkillTargetContext,
     project_id: &str,
@@ -760,7 +760,7 @@ pub(crate) fn audio_skill_copy_prompt(
 }
 
 
-pub(crate) fn visual_research_skill_copy_prompt(
+pub fn visual_research_skill_copy_prompt(
     skill: &MotionSkillItem,
     _target: &SkillTargetContext,
     project_id: &str,
@@ -803,7 +803,7 @@ pub(crate) fn visual_research_skill_copy_prompt(
 }
 
 
-pub(crate) fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionSkillItem) {
+pub fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionSkillItem) {
     if !skill.is_user_managed {
         return;
     }

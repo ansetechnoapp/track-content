@@ -44,7 +44,7 @@ pub fn discover_canonical_project_root() -> Result<PathBuf, String> {
     }
 
     let starts = [
-        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
+        Some(crate::workspace_root()),
         std::env::current_dir().ok(),
     ];
     for start in starts.into_iter().flatten() {
@@ -58,8 +58,7 @@ pub fn discover_canonical_project_root() -> Result<PathBuf, String> {
     Err("Le registre canonique project/ est introuvable. Définis TRACK_CONTENT_PROJECT_ROOT vers le dossier project/ du dépôt.".to_owned())
 }
 
-#[cfg(test)]
-pub(crate) mod test_env {
+pub mod test_env {
     use std::ffi::OsString;
     use std::path::Path;
     use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -73,7 +72,7 @@ pub(crate) mod test_env {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(crate) struct ProjectRootEnvGuard {
+    pub struct ProjectRootEnvGuard {
         _lock: MutexGuard<'static, ()>,
         previous_project_root: Option<OsString>,
         previous_media_root: Option<OsString>,
@@ -81,7 +80,7 @@ pub(crate) mod test_env {
     }
 
     impl ProjectRootEnvGuard {
-        pub(crate) fn set(project_root: &Path) -> Self {
+        pub fn set(project_root: &Path) -> Self {
             let lock = lock_env();
             let previous_project_root = std::env::var_os("TRACK_CONTENT_PROJECT_ROOT");
             // SAFETY: serialized across test threads by ENV_LOCK.
@@ -96,7 +95,7 @@ pub(crate) mod test_env {
             }
         }
 
-        pub(crate) fn set_with_media_root(
+        pub fn set_with_media_root(
             project_root: &Path,
             media_root: Option<&Path>,
         ) -> Self {

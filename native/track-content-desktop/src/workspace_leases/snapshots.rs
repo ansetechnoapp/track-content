@@ -384,7 +384,6 @@ pub fn rollback_checkpoint(
 }
 
 /// Test-only: restauration sur un `StudioStore` temporaire injecté.
-#[cfg(test)]
 pub fn rollback_checkpoint_with_store(
     db_path: Option<&Path>,
     account_id: &str,

@@ -20,7 +20,7 @@ mod clip_clipboard;
 mod motion_template_clip;
 mod quiz_clip;
 mod recap_clip;
-mod track_clipboard;
+pub mod track_clipboard;
 #[cfg(test)]
 use clip_clipboard::{ClipClipboardPayload, CopiedClipAttributes, SceneSplitWorkerMessage};
 pub use recap_clip::{PreparedRecapClip, RECAP_TRACK_NAME, import_recap_media};

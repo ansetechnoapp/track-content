@@ -2,7 +2,6 @@
 use super::embed::{self, Component};
 use crate::host_window::{HostRect, HostWakeup};
 use wry::raw_window_handle::HasWindowHandle;
-use std::collections::VecDeque;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::path::PathBuf;
 use std::sync::{
@@ -74,7 +73,6 @@ pub(crate) struct CefLocalSurface {
     start_receiver: Option<Receiver<Result<Component, String>>>,
     start_cancel: Option<Arc<AtomicBool>>,
     exit_receiver: Option<Receiver<String>>,
-    events: VecDeque<embed::protocol::Event>,
     error: Option<String>,
     restart_blocked: bool,
     closing: bool,
@@ -105,7 +103,7 @@ impl CefLocalSurface {
     ) -> Result<(), String> {
         // Never send the optional field to an older helper that rejects unknown config keys.
         // Verifying libcef.dll can take tens of seconds on slower disks; keep
-        // that first SHA-256 pass off the UI thread so egui and agent heartbeats
+        // that first SHA-256 pass off the UI thread so the shell and agent heartbeats
         // remain responsive while the renderer waits for a verified runtime.
         if offscreen_renderer_enabled {
             let Some(runtime) = embed::verified_runtime_identity() else {
@@ -346,9 +344,7 @@ impl CefLocalSurface {
                 self.error = Some(error.clone());
                 return Err(error);
             }
-            for event in component.take_surface_events() {
-                embed::queue_surface_event(&mut self.events, event);
-            }
+            let _ = component.take_surface_events();
         }
 
         if let Some(exit_detail) = self.poll_exit() {
@@ -404,87 +400,11 @@ impl CefLocalSurface {
         !self.closing && (self.component.is_some() || self.start_receiver.is_some())
     }
 
-    pub fn window_identity(&self) -> Option<(usize, u32)> {
-        if self.closing {
-            return None;
-        }
-        let component = self.component.as_ref()?;
-        let window = component.window?;
-        Some((window, component.pid))
-    }
-
-    pub fn url(&self) -> Option<&str> {
-        let component = self.component.as_ref()?;
-        let active = component.active_page_id()?;
-        component
-            .pages()
-            .iter()
-            .find(|page| page.id == active)
-            .map(|page| page.url.as_str())
-    }
-
+    #[cfg(test)]
     pub fn failure(&self) -> Option<&str> {
         self.restart_blocked
             .then_some(self.error.as_deref())
             .flatten()
-    }
-
-    pub fn can_go_back(&self) -> bool {
-        self.component
-            .as_ref()
-            .and_then(|component| {
-                component
-                    .active_page_id()
-                    .and_then(|id| component.navigation_state(id))
-            })
-            .is_some_and(|(_, can_go_back, _)| can_go_back)
-    }
-
-    pub fn can_go_forward(&self) -> bool {
-        self.component
-            .as_ref()
-            .and_then(|component| {
-                component
-                    .active_page_id()
-                    .and_then(|id| component.navigation_state(id))
-            })
-            .is_some_and(|(_, _, can_go_forward)| can_go_forward)
-    }
-
-    pub fn take_events(&mut self) -> Vec<embed::protocol::Event> {
-        std::mem::take(&mut self.events).into_iter().collect()
-    }
-
-    pub fn reload(&mut self) -> Result<(), String> {
-        let (Some(component), Some(page_id)) = (
-            self.component.as_ref(),
-            self.component.as_ref().and_then(Component::active_page_id),
-        ) else {
-            return Err("La page CEF locale n’est pas encore prête.".into());
-        };
-        component.send(embed::protocol::Command::Reload { page_id })
-    }
-
-    pub fn back(&mut self) -> Result<(), String> {
-        self.navigate_history(true)
-    }
-
-    pub fn forward(&mut self) -> Result<(), String> {
-        self.navigate_history(false)
-    }
-
-    fn navigate_history(&mut self, back: bool) -> Result<(), String> {
-        let Some(component) = self.component.as_ref() else {
-            return Err("La page CEF locale n’est pas encore prête.".into());
-        };
-        let Some(page_id) = component.active_page_id() else {
-            return Err("La page CEF locale n’est pas encore prête.".into());
-        };
-        component.send(if back {
-            embed::protocol::Command::Back { page_id }
-        } else {
-            embed::protocol::Command::Forward { page_id }
-        })
     }
 
     pub fn set_offscreen_renderer_authorization(

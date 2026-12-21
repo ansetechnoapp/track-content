@@ -5,6 +5,7 @@
   import { voiceStudio } from '../../../lib/voiceStudio.svelte';
   import type {
     VoiceGenerationPlan,
+    VoiceMasteringProfile,
     VoiceSessionSummary,
   } from '../../../lib/voiceStudioTypes';
   import VoiceLabModal from './VoiceLabModal.svelte';
@@ -29,7 +30,8 @@
   let mode = $state<'solo' | 'duo'>('solo');
   let voiceIds = $state<string[]>(['fr-FR-RemyMultilingualNeural']);
   let secondaryVoiceId = $state('fr-FR-VivienneMultilingualNeural');
-  let stylePrompt = $state('Documentary calm');
+  let stylePrompt = $state('');
+  let masteringProfile = $state<VoiceMasteringProfile>('documentary_warm');
   let edgeProfile = $state<'standard' | 'narratif' | 'dynamique'>('narratif');
   let edgeRatePercent = $state(-4);
   let trimSilences = $state(true);
@@ -62,7 +64,14 @@
   let effectiveVoiceIds = $derived(voiceIds.length > 0 ? voiceIds : [fallbackVoiceId]);
   let voiceCount = $derived(Math.max(1, effectiveVoiceIds.length));
 
-  const EXPRESSIVE_TAGS = ['<short pause>', '<long pause>', '<breath>', '<sigh>', '<laugh>', '/IPA/'];
+  const EXPRESSIVE_TAGS = [
+    '<short pause>',
+    '<long pause>',
+    '<breath>',
+    '<sigh>',
+    '<chuckle>',
+    '<gasp>',
+  ];
 
   let localEstimate = $derived.by(() => {
     const seconds = charCount === 0 ? 0 : Math.max(1, Math.round(charCount / 15.5));
@@ -81,6 +90,11 @@
     voiceStudio.initListeners();
     void voiceStudio.refreshStatus();
     void voiceStudio.loadCatalog(false);
+    const selected = audio.selectedClip;
+    if (selected?.voiceover_generation?.status === 'candidate') {
+      purpose = 'segment';
+      text = selected.voiceover_generation.source_text ?? selected.narration_text ?? '';
+    }
   });
 
   $effect(() => {
@@ -88,17 +102,19 @@
       serverPlan = null;
       return;
     }
+    const planRequest = {
+      provider,
+      model: provider === 'gemini' ? geminiModel : undefined,
+      mode,
+      purpose,
+      text,
+      voiceIds: effectiveVoiceIds,
+      style: provider === 'gemini' ? stylePrompt || undefined : undefined,
+      cleanMarkdown: true,
+    };
     const timer = setTimeout(() => {
       void voiceStudio
-        .planGeneration({
-          provider,
-          model: provider === 'gemini' ? geminiModel : undefined,
-          mode,
-          purpose,
-          text,
-          voiceIds: effectiveVoiceIds,
-          cleanMarkdown: true,
-        })
+        .planGeneration(planRequest)
         .then((plan) => {
           serverPlan = plan;
         })
@@ -186,6 +202,7 @@
         trimSilencesMs: trimSilences ? 400 : 0,
         normalizeLufs,
         skipDuplicates,
+        masteringProfile,
         userAuthorization: 'demande-explicite',
       });
     } catch (error) {
@@ -197,30 +214,35 @@
 </script>
 
 <div class="vg-root">
-  <div class="vg-engines">
-    <button
-      type="button"
-      class="vg-engine-btn"
-      class:active={provider === 'edge_tts'}
-      onclick={() => switchProvider('edge_tts')}
-    >
-      <span class="vg-dot" class:ok={voiceStudio.status.edgeAvailable}></span>
-      Edge TTS · Gratuit illimité
-    </button>
-    <button
-      type="button"
-      class="vg-engine-btn"
-      class:active={provider === 'gemini'}
-      onclick={() => switchProvider('gemini')}
-    >
-      <span class="vg-dot" class:ok={voiceStudio.status.geminiKeyConfigured}></span>
-      Google Gemini 3.8 · Gratuit AI Studio
-    </button>
-    <span class="vg-quota-badge">{voiceStudio.status.dailyGeminiRequests} req aujourd'hui · 0 €</span>
-    <button type="button" class="vg-lab-btn" onclick={() => (voiceStudio.labOpen = true)}>
-      Studio Voix (2 000+ & Créer)
-    </button>
-  </div>
+  <div class="vg-scroll">
+    <div class="vg-engines">
+      <div class="vg-engine-grid">
+        <button
+          type="button"
+          class="vg-engine-btn"
+          class:active={provider === 'edge_tts'}
+          onclick={() => switchProvider('edge_tts')}
+        >
+          <span class="vg-dot" class:ok={voiceStudio.status.edgeAvailable}></span>
+          Edge TTS · Gratuit illimité
+        </button>
+        <button
+          type="button"
+          class="vg-engine-btn"
+          class:active={provider === 'gemini'}
+          onclick={() => switchProvider('gemini')}
+        >
+          <span class="vg-dot" class:ok={voiceStudio.status.geminiKeyConfigured}></span>
+          Google Gemini 3.8 · Gratuit AI Studio
+        </button>
+      </div>
+      <div class="vg-engine-meta">
+        <span class="vg-quota-badge">{voiceStudio.status.dailyGeminiRequests} req · 0 €</span>
+        <button type="button" class="vg-lab-btn" onclick={() => (voiceStudio.labOpen = true)}>
+          Studio Voix (2 000+ & Créer)
+        </button>
+      </div>
+    </div>
 
   {#if provider === 'gemini' && !voiceStudio.status.geminiKeyConfigured}
     <div class="vg-banner">
@@ -230,15 +252,24 @@
   {/if}
 
   <div class="vg-steps">
-    <button type="button" class:active={purpose === 'audition'} onclick={() => (purpose = 'audition')}>
-      1 · Tester la voix
-    </button>
-    <button type="button" class:active={purpose === 'full_narration'} onclick={() => (purpose = 'full_narration')}>
-      2 · Narration complète
-    </button>
-    <button type="button" class:active={purpose === 'segment'} onclick={() => (purpose = 'segment')}>
-      3 · Timeline / Segment
-    </button>
+    <button
+      type="button"
+      title="Écouter un extrait court avant de lancer une narration complète"
+      class:active={purpose === 'audition'}
+      onclick={() => (purpose = 'audition')}
+    >1 · Audition</button>
+    <button
+      type="button"
+      title="Générer une narration complète avec découpage automatique"
+      class:active={purpose === 'full_narration'}
+      onclick={() => (purpose = 'full_narration')}
+    >2 · Complet</button>
+    <button
+      type="button"
+      title="Retoucher la voix d’un segment sélectionné"
+      class:active={purpose === 'segment'}
+      onclick={() => (purpose = 'segment')}
+    >3 · Segment</button>
   </div>
 
   <div class="vg-controls">
@@ -271,6 +302,15 @@
       </label>
     {/if}
     <label class="vg-field">
+      <span>Mastering Studio</span>
+      <select bind:value={masteringProfile}>
+        <option value="documentary_warm">Documentaire Chaud</option>
+        <option value="podcast_close">Podcast Proche</option>
+        <option value="clean_broadcast">Neutre</option>
+        <option value="raw">Brut</option>
+      </select>
+    </label>
+    <label class="vg-field">
       <span>Mode</span>
       <select bind:value={mode}>
         <option value="solo">Solo</option>
@@ -298,7 +338,11 @@
   {#if provider === 'gemini'}
     <label class="vg-field vg-field-wide">
       <span>Consigne de jeu (optionnelle)</span>
-      <input type="text" bind:value={stylePrompt} placeholder="Ex. Calm, measured documentary narrator" />
+      <input
+        type="text"
+        bind:value={stylePrompt}
+        placeholder="Vide = naturel pur (recommandé) · ou 3–6 mots en anglais"
+      />
     </label>
     <div class="vg-chips">
       {#each voiceStudio.stylePresets as preset}
@@ -358,6 +402,16 @@
         Plan confirmé : {serverPlan.chunksPerVoice} bloc(s)/voix · {serverPlan.totalRequests} req ·
         ~{serverPlan.estimatedWaitSec} s d'attente
       </span>
+      {#if serverPlan.oralAudit}
+        <span class="vg-audit-score">Oralité {serverPlan.oralAudit.score}/100</span>
+        {#if serverPlan.oralAudit.warnings.length > 0}
+          <ul class="vg-audit-warnings">
+            {#each serverPlan.oralAudit.warnings as warning}
+              <li>{warning}</li>
+            {/each}
+          </ul>
+        {/if}
+      {/if}
     {/if}
     <label class="vg-inline">
       <input
@@ -390,15 +444,6 @@
     <label title="Une prise identique déjà terminée est réutilisée sans nouvel appel API">
       <input type="checkbox" bind:checked={skipDuplicates} /> Ignorer doublons identiques (0 req)
     </label>
-    <button type="button" class="vg-primary" onclick={runBatch} disabled={submitting || charCount === 0}>
-      {#if submitting}
-        Envoi en file…
-      {:else if provider === 'gemini'}
-        {`Générer ${voiceCount} voix (${serverPlan?.totalRequests ?? Math.max(1, Math.ceil(charCount / 1800)) * voiceCount} req · 0 €)`}
-      {:else}
-        {`Générer ${voiceCount} voix (Edge · gratuit)`}
-      {/if}
-    </button>
   </div>
 
   {#if submitError}<p class="vg-err">{submitError}</p>{/if}
@@ -409,6 +454,24 @@
     defaultStartUs={selectedVoiceClip?.start_us ?? 0}
     onReuseParams={reuseParams}
   />
+  </div>
+
+  <div class="vg-footer">
+    <div class="vg-footer-counts">
+      <span>{charCount} car.</span>
+      <span>{voiceCount} voix</span>
+      <span>{serverPlan?.totalRequests ?? (charCount > 0 ? Math.max(1, Math.ceil(charCount / 1800)) * voiceCount : 0)} req</span>
+    </div>
+    <button type="button" class="vg-primary" onclick={runBatch} disabled={submitting || charCount === 0}>
+      {#if submitting}
+        Envoi en file…
+      {:else if provider === 'gemini'}
+        {`Générer ${voiceCount} voix (${serverPlan?.totalRequests ?? Math.max(1, Math.ceil(charCount / 1800)) * voiceCount} req · 0 €)`}
+      {:else}
+        {`Générer ${voiceCount} voix (Edge · gratuit)`}
+      {/if}
+    </button>
+  </div>
 
   <VoiceLabModal
     bind:open={voiceStudio.labOpen}
@@ -423,11 +486,77 @@
   .vg-root {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    height: 100%;
+    min-height: 0;
+    gap: 0;
     color: var(--text-primary);
   }
-  .vg-engines,
-  .vg-steps,
+  .vg-scroll {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px;
+  }
+  .vg-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    border-top: 1px solid var(--separator);
+    background: var(--bg-panel);
+  }
+  .vg-footer-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+  }
+  .vg-engine-grid,
+  .vg-engine-meta {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .vg-engines {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .vg-engine-btn {
+    justify-content: center;
+    min-width: 0;
+    padding: 6px 5px;
+    text-align: center;
+  }
+  .vg-engine-meta {
+    align-items: center;
+  }
+  .vg-engine-meta .vg-quota-badge {
+    margin: 0;
+  }
+  .vg-engine-meta .vg-lab-btn {
+    justify-content: center;
+  }
+  .vg-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .vg-steps button {
+    justify-content: center;
+    min-width: 0;
+    padding: 6px 4px;
+  }
   .vg-controls,
   .vg-chips,
   .vg-options,
@@ -443,8 +572,7 @@
   .vg-steps button,
   .vg-chip,
   .vg-lab-btn,
-  .vg-secondary,
-  .vg-options button {
+  .vg-secondary {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -475,6 +603,18 @@
     font-size: 0.78rem;
     color: var(--text-muted);
     margin-left: auto;
+  }
+  .vg-audit-score {
+    color: var(--accent);
+    font-size: 0.76rem;
+    font-weight: 700;
+  }
+  .vg-audit-warnings {
+    flex-basis: 100%;
+    margin: 0;
+    padding-left: 18px;
+    color: var(--warning);
+    font-size: 0.74rem;
   }
   .vg-banner,
   .vg-warn {
@@ -526,12 +666,15 @@
   }
   .vg-primary {
     background: var(--accent);
-    color: var(--bg-surface);
+    color: var(--accent-fg);
     border: none;
     border-radius: var(--radius-sm);
     padding: 7px 14px;
     cursor: pointer;
     margin-left: auto;
+    min-width: 0;
+    max-width: 66%;
+    text-align: center;
   }
   .vg-primary:disabled {
     opacity: 0.55;

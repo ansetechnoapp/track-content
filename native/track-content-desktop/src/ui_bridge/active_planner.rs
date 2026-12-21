@@ -169,7 +169,7 @@ fn handle(
                 .promote_project_skill_to_niche(&project, &skill_ref, Some(&payload))
                 .map_err(rpc_error)?;
             emit_active_planner(store, events)?;
-            if let Ok(summary) = store.forge.summary_json(None) {
+            if let Ok(summary) = store.forge_store().summary_json(None) {
                 events.push(PushEvent::new("niche_forge.updated", summary));
             }
             if let Ok(workspace) = crate::workspace_hub::bootstrap_summary_json() {
@@ -211,7 +211,7 @@ fn handle(
                 .promote_step_to_template(&project, &step, Some(&payload))
                 .map_err(rpc_error)?;
             emit_active_planner(store, events)?;
-            if let Ok(summary) = store.forge.summary_json(None) {
+            if let Ok(summary) = store.forge_store().summary_json(None) {
                 events.push(PushEvent::new("niche_forge.updated", summary));
             }
             to_json(report)
@@ -429,7 +429,7 @@ fn emit_channel_plan(events: &mut Vec<PushEvent>) {
 
 fn emit_autopilot(store: &ActivePlannerStore, events: &mut Vec<PushEvent>) -> Result<(), RpcError> {
     let summary = store
-        .autopilot
+        .autopilot_store()
         .status(None)
         .map_err(|error| (error.code, error.message))?;
     events.push(PushEvent::new(

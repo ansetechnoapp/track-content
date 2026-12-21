@@ -3287,6 +3287,68 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
+name = "tc-agent-cli"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "jsonschema",
+ "keyring",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syn 2.0.119",
+ "tc-core",
+ "tc-studio",
+ "time",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tc-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jsonschema",
+ "keyring",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tc-studio"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cpal",
+ "image",
+ "jsonschema",
+ "keyring",
+ "libc",
+ "reqwest",
+ "resvg",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tc-core",
+ "time",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "tendril"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3592,6 +3654,9 @@ dependencies = [
  "sha2",
  "syn 2.0.119",
  "tao",
+ "tc-agent-cli",
+ "tc-core",
+ "tc-studio",
  "time",
  "tungstenite",
  "url",

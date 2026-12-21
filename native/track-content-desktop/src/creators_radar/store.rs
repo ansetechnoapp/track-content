@@ -37,7 +37,7 @@ pub(crate) const VIDEO_COLUMNS: &str = "video_id,account_id,channel_id,creator_i
      source_kind,status,watched,user_notes,sponsors_json,synced_at_ms,created_at_ms,updated_at_ms";
 
 #[derive(Clone, Debug)]
-pub(crate) struct RadarContext {
+pub struct RadarContext {
     pub account_id: String,
     pub channel_id: String,
     pub channel_name: String,

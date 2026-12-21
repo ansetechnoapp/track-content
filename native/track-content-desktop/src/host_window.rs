@@ -1,7 +1,6 @@
 //! Primitives neutres de géométrie, réveil de boucle d'événements et handle fenêtre natif (`tao` + `wry`).
 
-use std::sync::Arc;
-use std::time::Duration;
+pub(crate) use tc_core::host_wakeup::HostWakeup;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct HostRect {
@@ -56,45 +55,12 @@ pub(crate) enum HostUserEvent {
     Wakeup,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct HostWakeup {
-    notify: Option<Arc<dyn Fn() + Send + Sync>>,
-}
-
-impl HostWakeup {
-    pub(crate) fn noop() -> Self {
-        Self { notify: None }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn from_callback(cb: impl Fn() + Send + Sync + 'static) -> Self {
-        Self {
-            notify: Some(Arc::new(cb)),
-        }
-    }
-
-    pub(crate) fn from_proxy(proxy: tao::event_loop::EventLoopProxy<HostUserEvent>) -> Self {
-        Self {
-            notify: Some(Arc::new(move || {
-                let _ = proxy.send_event(HostUserEvent::Wakeup);
-            })),
-        }
-    }
-
-    pub(crate) fn request_repaint(&self) {
-        if let Some(notify) = &self.notify {
-            notify();
-        }
-    }
-
-    pub(crate) fn request_repaint_after(&self, delay: Duration) {
-        if delay <= Duration::from_millis(50) {
-            self.request_repaint();
-        }
-        // Les ticks adaptatifs sont de 16 ms en activité, 32 ms pour les acquittements,
-        // 250 ms en veille et 500 ms en arrière-plan. Les délais <= 50 ms réveillent
-        // immédiatement `tao`; les délais >= 100 ms sont couverts par le tick sans timer.
-    }
+pub(crate) fn wakeup_from_proxy(
+    proxy: tao::event_loop::EventLoopProxy<HostUserEvent>,
+) -> HostWakeup {
+    HostWakeup::from_callback(move || {
+        let _ = proxy.send_event(HostUserEvent::Wakeup);
+    })
 }
 
 #[cfg(windows)]

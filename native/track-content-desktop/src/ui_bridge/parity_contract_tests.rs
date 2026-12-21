@@ -55,7 +55,6 @@ mod tests {
             "'motion'",
             "'agent_scripts'",
             "'browser'",
-            "'hyperframes_studio'",
             "'editing_studio'",
             "'planner_canvas'",
             "'governance'",
@@ -73,6 +72,9 @@ mod tests {
     fn modularized_ui_bridge_and_ui_v2_submodules_remain_present() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let expected_paths = [
+            "src/ui_v2/webview_memory_guard.rs",
+            "src/capability_lab/tech_watch.rs",
+            "resources/ui-v2/src/components/screens/home/HomeTechWatchTab.svelte",
             "src/editing_studio/visual_formats.rs",
             "src/agent_cli/editing_studio/visual_formats.rs",
             "src/agent_registry/catalog_cli_visual_formats.rs",
@@ -169,6 +171,7 @@ mod tests {
             "src/ui_bridge/studio_stage_compose.rs",
             "src/ui_bridge/studio_proxies.rs",
             "src/ui_v2/cef_idle_reaper.rs",
+            "src/sites/tab_suspender.rs",
             "src/editing_studio/proxies.rs",
             "schemas/media-proxies-request.v1.schema.json",
             "resources/ui-v2/src/lib/studio/studioSilence.ts",
@@ -441,6 +444,21 @@ mod tests {
             "resources/ui-v2/src/components/skills/SkillsHubDetailPanel.svelte",
             "resources/ui-v2/src/components/skills/SkillsCascadeSimulator.svelte",
             "resources/ui-v2/src/styles/skills-hub.css",
+            "resources/ui-v2/src/lib/videoReviewActions.ts",
+            "resources/ui-v2/src/styles/timeline-canvas-profiles.css",
+            "resources/ui-v2/src/components/studio/timeline/TimelineCanvasSurface.svelte",
+            "resources/ui-v2/src/components/studio/timeline/timelineCanvasTypes.ts",
+            "resources/ui-v2/src/components/studio/timeline/timelineCanvasTheme.ts",
+            "resources/ui-v2/src/components/studio/timeline/timelineCanvasRenderer.ts",
+            "resources/ui-v2/src/components/studio/timeline/timelineHitTest.ts",
+            "resources/ui-v2/src/components/studio/timeline/timelineCanvasWheel.ts",
+            "resources/ui-v2/src/components/studio/timeline/montageTimelineAdapter.ts",
+            "resources/ui-v2/src/components/studio/timeline/studioTimelineStripLogic.ts",
+            "resources/ui-v2/src/components/studio/audio/audioTimelineAdapter.ts",
+            "resources/ui-v2/src/components/studio/audio/audioWaveformFast.ts",
+            "resources/ui-v2/src/components/studio/text/textAudioTimelineAdapter.ts",
+            "resources/ui-v2/src/components/studio/visuals/visualsTimelineAdapter.ts",
+            "resources/ui-v2/src/components/studio/visuals/VisualsTimelineHeaders.svelte",
         ];
         for rel in expected_paths {
             assert!(
@@ -448,5 +466,59 @@ mod tests {
                 "Expected modularized source file missing: {rel}"
             );
         }
+    }
+
+    #[test]
+    fn perf3_canvas_timelines_and_video_review_budgets() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+
+        let size_budgets = [
+            ("resources/ui-v2/src/lib/videoReviewStore.svelte.ts", 28_672u64),
+            ("resources/ui-v2/src/components/studio/StudioTimelineStrip.svelte", 24_576u64),
+            ("resources/ui-v2/src/components/studio/timeline/TimelineTracksArea.svelte", 12_288u64),
+            ("resources/ui-v2/src/components/studio/audio/AudioTimeline.svelte", 14_336u64),
+            ("resources/ui-v2/src/components/studio/visuals/VisualsTimeline.svelte", 14_336u64),
+            ("resources/ui-v2/src/components/studio/text/TextAudioTimeline.svelte", 12_288u64),
+        ];
+        for (rel, max_bytes) in size_budgets {
+            let meta = fs::metadata(manifest_dir.join(rel))
+                .unwrap_or_else(|_| panic!("missing {rel}"));
+            assert!(
+                meta.len() < max_bytes,
+                "PERF-3 modularity budget exceeded for {rel}: {} B >= {max_bytes} B",
+                meta.len()
+            );
+        }
+
+        let canvas_timelines = [
+            "resources/ui-v2/src/components/studio/timeline/TimelineTracksArea.svelte",
+            "resources/ui-v2/src/components/studio/audio/AudioTimeline.svelte",
+            "resources/ui-v2/src/components/studio/visuals/VisualsTimeline.svelte",
+            "resources/ui-v2/src/components/studio/text/TextAudioTimeline.svelte",
+        ];
+        for rel in canvas_timelines {
+            let content = fs::read_to_string(manifest_dir.join(rel))
+                .unwrap_or_else(|_| panic!("unreadable {rel}"));
+            assert!(
+                content.contains("<TimelineCanvasSurface"),
+                "{rel} must render clips through unified <TimelineCanvasSurface>"
+            );
+            assert!(
+                !content.contains("{#each visibleClips")
+                    && !content.contains("{#each rowClips")
+                    && !content.contains("{#each trackClips")
+                    && !content.contains("{#each rowItems"),
+                "{rel} must not render per-clip DOM loops"
+            );
+        }
+
+        let css = fs::read_to_string(
+            manifest_dir.join("resources/ui-v2/src/styles/timeline-canvas-profiles.css"),
+        )
+        .expect("timeline-canvas-profiles.css should be readable");
+        assert!(
+            !css.contains('#') && !css.contains("rgba("),
+            "timeline-canvas-profiles.css must use tokens.css variables exclusively"
+        );
     }
 }

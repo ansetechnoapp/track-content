@@ -93,7 +93,6 @@
     'production',
     'motion',
     'browser',
-    'hyperframes_studio',
     'settings',
   ];
 

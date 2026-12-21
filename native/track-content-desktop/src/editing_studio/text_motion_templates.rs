@@ -51,7 +51,7 @@ const SKILL_AUTO_CAPTIONS_MD: &str =
     include_str!("../../resources/editing-studio/skills/auto_captions_transcript_edit.md");
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct MotionSkillItem {
+pub struct MotionSkillItem {
     pub id: String,
     pub name_fr: String,
     pub category_fr: String,
@@ -85,7 +85,7 @@ struct RawSkillJson {
     prompt_template_fr: String,
 }
 
-pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
+pub fn motion_skills_catalog() -> Vec<MotionSkillItem> {
     let embedded = [
         (
             SKILL_KINETIC_WORD_JSON,
@@ -187,7 +187,7 @@ pub(crate) fn motion_skills_catalog() -> Vec<MotionSkillItem> {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct TextMotionTemplateCatalog {
+pub struct TextMotionTemplateCatalog {
     pub schema_version: u32,
     pub catalogue_id: String,
     pub title_fr: String,
@@ -196,7 +196,7 @@ pub(crate) struct TextMotionTemplateCatalog {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct TextMotionTemplateDefinition {
+pub struct TextMotionTemplateDefinition {
     pub id: String,
     pub version: u32,
     pub name_fr: String,
@@ -341,7 +341,7 @@ fn parsed_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
 }
 
 #[allow(dead_code)]
-pub(crate) fn text_motion_template_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
+pub fn text_motion_template_catalog() -> Result<&'static TextMotionTemplateCatalog, String> {
     parsed_catalog()
 }
 
@@ -354,7 +354,7 @@ pub fn text_motion_template_guide_markdown() -> &'static str {
     GUIDE_MARKDOWN
 }
 
-pub(crate) fn apply_motion_template(
+pub fn apply_motion_template(
     composition: &mut Composition,
     template_id: &str,
     parameters: &Value,

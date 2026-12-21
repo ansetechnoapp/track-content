@@ -76,8 +76,8 @@
     void studio.loadSkillsSection(section);
     if (!gridEl) return;
     const updateCols = (width: number) => {
-      if (width >= 430) colCount = 3;
-      else if (width >= 255) colCount = 2;
+      if (width >= 560) colCount = 3;
+      else if (width >= 330) colCount = 2;
       else colCount = 1;
     };
     updateCols(gridEl.clientWidth);

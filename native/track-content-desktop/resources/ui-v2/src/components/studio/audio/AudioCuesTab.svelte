@@ -1,5 +1,6 @@
 <script lang="ts">
   import { studio } from '../../../lib/studio.svelte';
+  import { app } from '../../../lib/state.svelte';
   import { audio, formatSeconds } from '../../../lib/audio.svelte';
 
   let selectedPassageId = $state<string | null>(null);
@@ -48,6 +49,10 @@
     <div class="cues-empty muted">
       Aucun passage : le script synchronisé n’a pas encore découpé ce montage.
     </div>
+    <button
+      class="btn xs"
+      onclick={() => app.openStudioView('text_audio_workshop')}
+    >Ouvrir l’atelier Texte →</button>
   {/if}
 
   {#if selectedPassage}
@@ -92,15 +97,15 @@
     cursor: pointer;
   }
   .cue-card:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-surface-hover);
   }
   .cue-card.selected {
-    border-color: var(--accent, #00c1cd);
-    background: color-mix(in srgb, var(--accent, #00c1cd) 10%, transparent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .cue-time {
     font-size: 10px;
-    color: var(--text-muted, #8b949e);
+    color: var(--text-muted);
   }
   .cue-text {
     min-width: 0;
@@ -118,7 +123,7 @@
     gap: 5px;
     margin-top: 6px;
     padding-top: 6px;
-    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border-top: 1px solid var(--border-subtle);
     font-size: 10.5px;
   }
 </style>

@@ -18,12 +18,18 @@
     ],
     "google_gemini_tts_3_8": [
       "Consigne de style en anglais pour le ton et le rythme soutenus",
-      "<sigh>",
-      "<laugh>",
-      "<cough>",
-      "<breath>",
       "<short pause>",
       "<long pause>",
+      "<breath>",
+      "<heavy breath>",
+      "<exhales>",
+      "<sigh>",
+      "<laugh>",
+      "<chuckle>",
+      "<cough>",
+      "<gasp>",
+      "<pant>",
+      "<throat-clearing>",
       "Balises anglaises même dans un texte français"
     ],
     "azure_speech_only_if_selected": [
@@ -34,7 +40,9 @@
       "<mstts:express-as>"
     ]
   },
-  "prompt_template_fr": "Applique le skill « Balises Audio Expressives » en identifiant d'abord le moteur et le modèle réellement visés. Pour le parcours Microsoft Edge TTS de Track Content, garde le texte sans balise ni SSML; guide le rythme par la ponctuation, les phrases et les paragraphes, et réécris à l'oral les noms, dates ou chiffres mal prononcés. Pour Gemini TTS 3.8, place le ton et le rythme général dans une consigne de style en anglais séparée; utilise uniquement des balises ponctuelles en chevrons anglais, par exemple <sigh>, <laugh>, <breath>, <short pause> et <long pause>. N'utilise pas les crochets des anciens modèles Gemini ni le SSML dans ces deux parcours. Pour tout autre moteur, consulte sa documentation avant de choisir un format. Préserve les faits, les noms propres, le texte parlé et la durée du passage; fais écouter un extrait si le rendu n'a pas été vérifié.",
+  "gemini_official_inline_tags": ["<short pause>", "<long pause>", "<breath>", "<heavy breath>", "<exhales>", "<sigh>", "<laugh>", "<chuckle>", "<cough>", "<gasp>", "<pant>", "<throat-clearing>"],
+  "oralizer": "oralizer.rs nettoie automatiquement Markdown et didascalies legacy, garde uniquement les 12 balises Gemini autorisées, et retire les balises incompatibles avant Gemini ou Edge TTS.",
+  "prompt_template_fr": "Applique le skill « Balises Audio Expressives » en identifiant d'abord le moteur et le modèle visés. Pour Edge TTS, garde le texte sans balise ni SSML; guide le rythme par la ponctuation et les paragraphes. Pour Gemini TTS 3.8, laisse le style vide par défaut ou utilise une consigne courte séparée; n'utilise que les 12 balises Gemini officielles listées ici. oralizer.rs nettoie les didascalies entre crochets, filtre les balises inconnues et protège les deux moteurs contre les syntaxes incompatibles. N'ajoute pas de transcription phonétique entre barres obliques. Préserve les faits, noms et texte parlé; fais écouter l'audition avant la narration complète.",
   "not_when_fr": "Ne pas utiliser pour le mixage audio ou la normalisation LUFS (utiliser audio_normalization_lufs ou audio_ducking_auto).",
   "entry_command": "editing-studio text-audio"
 }

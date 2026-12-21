@@ -1,7 +1,7 @@
 //! Render limits, preview dimensions, range validation, and safe path helpers.
 
 use super::PreviewSpec;
-use crate::agent_runtime::contract::{
+use tc_core::agent_runtime_contract::{
     STUDIO_PREVIEW_AUTO_DURATION_US, STUDIO_PREVIEW_AUTO_THRESHOLD_US, STUDIO_PREVIEW_MAX_RANGE_US,
     STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
 };

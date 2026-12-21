@@ -335,7 +335,7 @@ fn push_diagnostic_line(tail: &Mutex<VecDeque<String>>, line: String) {
     tail.push_back(line);
 }
 
-pub(crate) fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
+pub fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     if let Some(bundle_root) = executable
         .parent()
         .and_then(|directory| read_development_bundle_root(directory).ok().flatten())

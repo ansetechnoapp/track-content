@@ -74,6 +74,8 @@
 
 <style>
   .aa-tabbar {
+    flex: 0 0 auto;
+    align-items: center;
     flex-wrap: wrap;
     row-gap: 4px;
   }
@@ -85,6 +87,6 @@
   .aa-library-hint {
     padding: 6px 10px;
     font-size: 11px;
-    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border-top: 1px solid var(--border-subtle);
   }
 </style>

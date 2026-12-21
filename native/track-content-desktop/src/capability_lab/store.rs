@@ -142,7 +142,24 @@ impl CapabilityLabStore {
                     updated_at_ms INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_capability_gaps_channel
-                    ON capability_software_gaps(channel_id, status, severity, updated_at_ms DESC);",
+                    ON capability_software_gaps(channel_id, status, severity, updated_at_ms DESC);
+                CREATE TABLE IF NOT EXISTS capability_tech_watch (
+                    watch_id TEXT PRIMARY KEY,
+                    source_repo TEXT NOT NULL,
+                    release_tag TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    published_at TEXT NOT NULL DEFAULT '',
+                    release_url TEXT NOT NULL DEFAULT '',
+                    summary TEXT NOT NULL DEFAULT '',
+                    highlights_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'new',
+                    promoted_gap_id TEXT,
+                    created_at_ms INTEGER NOT NULL,
+                    updated_at_ms INTEGER NOT NULL,
+                    UNIQUE(source_repo, release_tag)
+                );
+                CREATE INDEX IF NOT EXISTS idx_capability_tech_watch_status
+                    ON capability_tech_watch(status, updated_at_ms DESC);",
             )
             .map_err(database_error)
     }
@@ -280,6 +297,7 @@ impl CapabilityLabStore {
             critical_gap_count: count(
                 "SELECT COUNT(*) FROM capability_software_gaps WHERE account_id=?1 AND channel_id=?2 AND status='open' AND severity='critical'",
             )?,
+            new_tech_watch_count: self.count_new_tech_watch()?,
             recent_benchmarks: self.list_benchmarks(Some(&context.channel_id), None, None, 8)?,
         })
     }

@@ -52,6 +52,15 @@ struct State {
     unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst,
     page_order: Vec<i32>,
     page_sessions: HashMap<i32, String>,
+    browser_page_ids: HashMap<i32, i32>,
+    page_browsers: HashMap<i32, i32>,
+    page_metadata: HashMap<i32, (String, String)>,
+    discarded_pages: HashMap<i32, DiscardedPage>,
+    discarding_pages: HashSet<i32>,
+    pending_replacements: HashMap<i32, PendingPageReplacement>,
+    pending_activation_pages: HashSet<i32>,
+    detached_pages: HashSet<i32>,
+    closing_pages: HashSet<i32>,
     first_load_completed: HashSet<i32>,
     page_created_at: HashMap<i32, Instant>,
     contexts: crate::session_contexts::SessionContexts,
@@ -74,6 +83,20 @@ struct PendingOffscreenRendererReset {
     lease_id: String,
     owner_run_id: String,
 }
+
+#[derive(Clone, Debug)]
+struct DiscardedPage {
+    session_id: String,
+    url: String,
+    title: String,
+}
+
+#[derive(Clone, Debug)]
+struct PendingPageReplacement {
+    session_id: String,
+    url: String,
+    detached: bool,
+}
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +110,7 @@ enum BeginRestoreOutcome {
 enum BrowserAdmission {
     RestoreSlot(usize),
     NewPage,
+    PageReplacement(i32),
     IgnoreUnrequested,
     Reject,
 }
@@ -259,6 +283,15 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst::default(),
             page_order: Vec::new(),
             page_sessions: HashMap::new(),
+            browser_page_ids: HashMap::new(),
+            page_browsers: HashMap::new(),
+            page_metadata: HashMap::new(),
+            discarded_pages: HashMap::new(),
+            discarding_pages: HashSet::new(),
+            pending_replacements: HashMap::new(),
+            pending_activation_pages: HashSet::new(),
+            detached_pages: HashSet::new(),
+            closing_pages: HashSet::new(),
             first_load_completed: HashSet::new(),
             page_created_at: HashMap::new(),
             contexts: crate::session_contexts::SessionContexts::default(),
@@ -296,7 +329,8 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         config.parent_window as _,
         config.parent_process_id,
     )?;
-    let mut app = BrowserApp::new(config.controlled);
+    let max_active_renderers = config.max_active_renderers.unwrap_or(6).clamp(2, 16);
+    let mut app = BrowserApp::new(config.controlled, max_active_renderers);
     if initialize(
         Some(&main_args),
         Some(&settings),
@@ -425,7 +459,7 @@ fn download_allowed(url: &str, policy: &SurfacePolicy) -> bool {
 fn download_rejection_filename(url: &str) -> String {
     url::Url::parse(url)
         .ok()
-        .and_then(|parsed| parsed.path_segments()?.last().map(str::to_owned))
+        .and_then(|parsed| parsed.path_segments()?.next_back().map(str::to_owned))
         .filter(|filename| !filename.is_empty())
         .map(|filename| filename.chars().take(160).collect())
         .unwrap_or_else(|| "export".to_owned())
@@ -568,6 +602,7 @@ fn emit(event: Event) {
     });
 }
 pub(crate) fn page_target(page_id: i32, target_id: String) {
+    let page_id = logical_page_id(page_id);
     if page(page_id).is_some() {
         emit(Event::PageTarget { page_id, target_id });
     }
@@ -577,16 +612,236 @@ fn active() -> Option<Browser> {
     let id = STATE.with(|s| s.borrow().as_ref()?.active_page_id)?;
     page(id)
 }
-fn page(identifier: i32) -> Option<Browser> {
+fn logical_page_id(browser_id: i32) -> i32 {
+    STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .and_then(|state| state.browser_page_ids.get(&browser_id).copied())
+            .unwrap_or(browser_id)
+    })
+}
+
+fn page(page_id: i32) -> Option<Browser> {
     STATE.with(|s| {
-        s.borrow()
-            .as_ref()?
+        let state = s.borrow();
+        let state = state.as_ref()?;
+        let browser_id = state.page_browsers.get(&page_id).copied().unwrap_or(page_id);
+        state
             .browsers
             .iter()
-            .find(|browser| browser.identifier() == identifier)
+            .find(|browser| browser.identifier() == browser_id)
             .cloned()
     })
 }
+
+fn discard_page(page_id: i32) {
+    let protected = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| {
+                state.active_page_id == Some(page_id) || state.detached_pages.contains(&page_id)
+            })
+    });
+    if protected {
+        return;
+    }
+    let Some(browser) = page(page_id) else {
+        return;
+    };
+    let Some(session_id) = page_session_id(page_id) else {
+        return;
+    };
+    let frame_url = browser
+        .main_frame()
+        .map(|frame| CefString::from(&frame.url()).to_string())
+        .unwrap_or_default();
+    let discarded = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let state = state.as_mut()?;
+        let (title, cached_url) = state
+            .page_metadata
+            .get(&page_id)
+            .cloned()
+            .unwrap_or_default();
+        let discarded = DiscardedPage {
+            session_id,
+            url: if frame_url.is_empty() || frame_url == "about:blank" {
+                cached_url
+            } else {
+                frame_url
+            },
+            title,
+        };
+        if discarded.url.is_empty() || !valid_url(&discarded.url) {
+            return None;
+        }
+        state.discarding_pages.insert(page_id);
+        state.discarded_pages.insert(page_id, discarded.clone());
+        Some(discarded)
+    });
+    if discarded.is_none() {
+        return;
+    }
+    if let Some(host) = browser.host() {
+        host.close_browser(0);
+    } else {
+        STATE.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.discarding_pages.remove(&page_id);
+                state.discarded_pages.remove(&page_id);
+            }
+        });
+    }
+}
+
+fn close_discarded_page(page_id: i32) -> bool {
+    let outcome = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let state = state.as_mut()?;
+        let discarded = state.discarded_pages.get(&page_id)?.clone();
+        let index = state.page_order.iter().position(|id| *id == page_id)?;
+        if state.page_order.len() == 1 {
+            state.active_page_id = Some(page_id);
+            return Some((Some(discarded), None));
+        }
+        state.page_order.remove(index);
+        state.page_sessions.remove(&page_id);
+        state.page_metadata.remove(&page_id);
+        state.discarded_pages.remove(&page_id);
+        state.detached_pages.remove(&page_id);
+        if state.active_page_id == Some(page_id) {
+            state.active_page_id = if index > 0 {
+                state.page_order.get(index - 1).copied()
+            } else {
+                state.page_order.first().copied()
+            };
+        }
+        let next = state.active_page_id.and_then(|id| {
+            let browser_id = state.page_browsers.get(&id).copied()?;
+            state.browsers.iter().find(|browser| browser.identifier() == browser_id).cloned()
+        });
+        Some((None, Some((discarded.session_id, next))))
+    });
+    let Some((keep_as_home, removed)) = outcome else {
+        return false;
+    };
+    if let Some(discarded) = keep_as_home {
+        let session_id = discarded.session_id.clone();
+        STATE.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.discarded_pages.remove(&page_id);
+            }
+        });
+        if !create_browser_for_page(DEFAULT_HOME_URL, &session_id, page_id, false) {
+            emit(Event::Error {
+                message: "Impossible de conserver une page d’accueil active.".into(),
+            });
+        }
+        return true;
+    }
+    let Some((session_id, next)) = removed else {
+        return true;
+    };
+    emit(Event::PageClosed { page_id, session_id });
+    if let Some(next) = next {
+        let next_page_id = logical_page_id(next.identifier());
+        if let Some(session_id) = page_session_id(next_page_id) {
+            emit(Event::Activated {
+                page_id: next_page_id,
+                session_id,
+            });
+        }
+        emit_page_metadata(&next, None);
+    }
+    true
+}
+
+fn set_page_detached(page_id: i32, detached: bool) {
+    let already_set = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| state.detached_pages.contains(&page_id) == detached)
+    });
+    if already_set {
+        return;
+    }
+    let (session_id, url) = if let Some(browser) = page(page_id) {
+        let Some(session_id) = page_session_id(page_id) else {
+            return;
+        };
+        let url = browser
+            .main_frame()
+            .map(|frame| CefString::from(&frame.url()).to_string())
+            .unwrap_or_default();
+        let url = STATE.with(|state| {
+            state
+                .borrow()
+                .as_ref()
+                .and_then(|state| state.page_metadata.get(&page_id))
+                .map(|metadata| {
+                    if url.is_empty() || url == "about:blank" {
+                        metadata.1.clone()
+                    } else {
+                        url.clone()
+                    }
+                })
+                .unwrap_or(url)
+        });
+        (session_id, url)
+    } else if let Some(discarded) = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .and_then(|state| state.discarded_pages.get(&page_id).cloned())
+    }) {
+        (discarded.session_id, discarded.url)
+    } else {
+        return;
+    };
+    if !valid_url(&url) {
+        return;
+    }
+    if let Some(browser) = page(page_id) {
+        STATE.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.pending_replacements.insert(
+                    page_id,
+                    PendingPageReplacement {
+                        session_id,
+                        url,
+                        detached,
+                    },
+                );
+                if detached && state.active_page_id == Some(page_id) {
+                    let index = state.page_order.iter().position(|id| *id == page_id);
+                    let neighbor = index.and_then(|index| {
+                        state
+                            .page_order
+                            .get(..index)
+                            .and_then(|previous| previous.last())
+                            .or_else(|| state.page_order.get(index + 1))
+                            .copied()
+                            .filter(|candidate| state.page_browsers.contains_key(candidate))
+                    });
+                    if let Some(neighbor) = neighbor {
+                        state.active_page_id = Some(neighbor);
+                    }
+                }
+            }
+        });
+        if let Some(host) = browser.host() {
+            host.close_browser(0);
+        }
+    } else if !create_browser_for_page(&url, &session_id, page_id, detached) {
+        emit(Event::Error {
+            message: "Impossible de recréer la page dans la fenêtre CEF demandée.".into(),
+        });
+    }
+}
+
 fn active_id() -> Option<i32> {
     STATE.with(|s| s.borrow().as_ref()?.active_page_id)
 }
@@ -652,9 +907,14 @@ fn request_context_session_id(context: &mut RequestContext) -> Option<String> {
 
 fn page_session_id(page_id: i32) -> Option<String> {
     STATE.with(|state| {
+        let state = state.borrow();
+        let state = state.as_ref()?;
+        let page_id = state
+            .browser_page_ids
+            .get(&page_id)
+            .copied()
+            .unwrap_or(page_id);
         state
-            .borrow()
-            .as_ref()?
             .page_sessions
             .get(&page_id)
             .cloned()
@@ -691,11 +951,38 @@ fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> 
     create_browser_with_focus(url, session_id, restore_index, false)
 }
 
+fn create_browser_for_page(
+    url: &str,
+    session_id: &str,
+    page_id: i32,
+    detached: bool,
+) -> bool {
+    create_browser_internal(url, session_id, None, false, Some(page_id), detached)
+}
+
 fn create_browser_with_focus(
     url: &str,
     session_id: &str,
     restore_index: Option<usize>,
     focus_address: bool,
+) -> bool {
+    create_browser_internal(
+        url,
+        session_id,
+        restore_index,
+        focus_address,
+        None,
+        false,
+    )
+}
+
+fn create_browser_internal(
+    url: &str,
+    session_id: &str,
+    restore_index: Option<usize>,
+    focus_address: bool,
+    page_id: Option<i32>,
+    detached: bool,
 ) -> bool {
     let Some(config) = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone())) else {
         return false;
@@ -725,7 +1012,9 @@ fn create_browser_with_focus(
         runtime_style: RuntimeStyle::CHROME,
         ..Default::default()
     };
-    let window = if crate::native_chrome::enabled() {
+    let window = if detached {
+        crate::native_chrome::detached_window_info(config.bounds)
+    } else if crate::native_chrome::enabled() {
         crate::native_chrome::window_info(config.bounds)
     } else {
         window.set_as_child(
@@ -733,7 +1022,14 @@ fn create_browser_with_focus(
             &rect(config.bounds),
         )
     };
-    let mut client = BrowserClient::new(true, true, restore_index, focus_address);
+    let mut client = BrowserClient::new(
+        true,
+        true,
+        restore_index,
+        focus_address,
+        page_id,
+        detached,
+    );
     let created = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let Some(state) = state.as_mut() else {
@@ -872,7 +1168,7 @@ fn is_meaningful_page_ready_title(title: &str, url: &str) -> bool {
 }
 
 fn mark_page_ready(browser: &Browser, invalidate_metrics: bool) {
-    let page_id = browser.identifier();
+    let page_id = logical_page_id(browser.identifier());
     let newly_ready = STATE.with(|state| {
         state.borrow_mut().as_mut().is_some_and(|state| {
             state.page_sessions.contains_key(&page_id)
@@ -944,6 +1240,7 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
     let mut updated = HashSet::new();
     let mut active_phase = None;
     for browser in browsers() {
+        let page_id = logical_page_id(browser.identifier());
         if STATE.with(|state| {
             state
                 .borrow()
@@ -951,6 +1248,29 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
                 .is_some_and(|state| state.config.controlled && !state.closing)
         }) {
             crate::page_targets::ensure(&browser);
+        }
+        let is_detached = STATE.with(|state| {
+            state
+                .borrow()
+                .as_ref()
+                .is_some_and(|state| state.detached_pages.contains(&page_id))
+        });
+        if is_detached {
+            let phase = if visible {
+                PresentationPhase::Visible
+            } else {
+                PresentationPhase::Hidden
+            };
+            if let Some(host) = browser.host() {
+                crate::native_window_guard::set_detached_phase(
+                    host.window_handle().0 as windows_sys::Win32::Foundation::HWND,
+                    phase,
+                );
+            }
+            if Some(page_id) == selected {
+                active_phase = Some(phase);
+            }
+            continue;
         }
         let window = browser.host().map(|host| host.window_handle().0);
         let has_valid_window = window.is_some_and(|handle| !handle.is_null());
@@ -960,7 +1280,7 @@ fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
         let is_active = if crate::native_chrome::enabled() && has_valid_window {
             window == selected_window
         } else {
-            Some(browser.identifier()) == selected
+            Some(page_id) == selected
         };
         let requested_phase = presentation_phase_for_page(visible, is_active, first_load_completed);
         match update_view(browser.clone(), bounds, requested_phase) {
@@ -1217,18 +1537,70 @@ fn emit_page_metadata(browser: &Browser, title: Option<String>) {
     let Some(frame) = browser.main_frame() else {
         return;
     };
-    let Some(session_id) = page_session_id(browser.identifier()) else {
+    let browser_id = browser.identifier();
+    let page_id = logical_page_id(browser_id);
+    let Some(session_id) = page_session_id(page_id) else {
         return;
     };
+    let url = CefString::from(&frame.url()).to_string();
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            let metadata = state
+                .page_metadata
+                .entry(page_id)
+                .or_insert_with(|| (String::new(), String::new()));
+            if let Some(title) = title.as_ref().filter(|title| !title.is_empty()) {
+                metadata.0 = title.clone();
+            }
+            metadata.1 = url.clone();
+        }
+    });
     emit(Event::Page {
-        page_id: browser.identifier(),
+        page_id,
         session_id,
         title: title.unwrap_or_default(),
-        url: CefString::from(&frame.url()).to_string(),
+        url,
     });
 }
 
 fn activate_page(identifier: i32) {
+    let (discarded, discarding) = STATE.with(|state| {
+        let state = state.borrow();
+        let Some(state) = state.as_ref() else {
+            return (None, false);
+        };
+        (
+            state.discarded_pages.get(&identifier).cloned(),
+            state.discarding_pages.contains(&identifier),
+        )
+    });
+    if discarding {
+        STATE.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.active_page_id = Some(identifier);
+                state.pending_activation_pages.insert(identifier);
+            }
+        });
+        return;
+    }
+    if let Some(discarded) = discarded {
+        STATE.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.active_page_id = Some(identifier);
+            }
+        });
+        if !create_browser_for_page(
+            &discarded.url,
+            &discarded.session_id,
+            identifier,
+            false,
+        ) {
+            emit(Event::Error {
+                message: "Impossible de réveiller l’onglet Chromium mis en veille.".into(),
+            });
+        }
+        return;
+    }
     let (bounds, visible, exists) = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let Some(state) = state.as_mut() else {
@@ -1246,10 +1618,11 @@ fn activate_page(identifier: i32) {
                 false,
             );
         };
-        let exists = state
-            .browsers
-            .iter()
-            .any(|browser| browser.identifier() == identifier);
+        let exists = state.page_browsers.contains_key(&identifier)
+            || state
+                .browsers
+                .iter()
+                .any(|browser| browser.identifier() == identifier);
         if exists {
             state.active_page_id = Some(identifier);
         }
@@ -1269,7 +1642,15 @@ fn activate_page(identifier: i32) {
                 session_id,
             });
         }
-        let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier, false)));
+        let detached = STATE.with(|state| {
+            state
+                .borrow()
+                .as_ref()
+                .is_some_and(|state| state.detached_pages.contains(&identifier))
+        });
+        if !detached {
+            let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier, false)));
+        }
     }
 }
 
@@ -1277,7 +1658,15 @@ wrap_task! {
     struct WindowReady { identifier: i32, focus_address: bool }
     impl Task {
         fn execute(&self) {
-            let browser = browsers().into_iter().find(|b| b.identifier() == self.identifier);
+            if STATE.with(|state| {
+                state
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|state| state.detached_pages.contains(&self.identifier))
+            }) {
+                return;
+            }
+            let browser = page(self.identifier);
             let Some(browser) = browser else { return; };
             let Some(host) = browser.host() else { return; };
             let window = host.window_handle().0;
@@ -1288,7 +1677,9 @@ wrap_task! {
                 return;
             }
             if browser.is_popup()!=0 {crate::native_metrics::register_popup(window as _);}
-            let is_active = active().is_some_and(|active| active.identifier() == self.identifier);
+            let is_active = active().is_some_and(|active| {
+                logical_page_id(active.identifier()) == self.identifier
+            });
             let (bounds, visible, closing, revision, failed_revision) = STATE.with(|s| {
                 let s = s.borrow(); let s = s.as_ref().expect("CEF initialized state");
                 (s.config.bounds, s.visible, s.closing, s.presentation_revision, s.presentation_failed_revision)
@@ -1486,7 +1877,13 @@ wrap_task! {
                     }
                 }
                 Command::ActivatePage { page_id } => activate_page(*page_id),
+                Command::DiscardPage { page_id } => discard_page(*page_id),
+                Command::DetachPage { page_id } => set_page_detached(*page_id, true),
+                Command::ReattachPage { page_id } => set_page_detached(*page_id, false),
                 Command::ClosePage { page_id } => {
+                    if page(*page_id).is_none() && close_discarded_page(*page_id) {
+                        return;
+                    }
                     let (target, neighbor, bounds, visible, last) = STATE.with(|state| {
                         let mut state = state.borrow_mut();
                         let Some(state) = state.as_mut() else { return (None, None, Bounds { x: 0, y: 0, width: 1, height: 1, occlusion: None, local_tools_menu_open: false, trigger_rect: None }, false, false); };
@@ -1501,7 +1898,8 @@ wrap_task! {
                         if was_active && let Some(neighbor) = neighbor {
                             state.active_page_id = Some(neighbor);
                         }
-                        let target = state.browsers.iter().find(|browser| browser.identifier() == *page_id).cloned();
+                        let browser_id = state.page_browsers.get(page_id).copied().unwrap_or(*page_id);
+                        let target = state.browsers.iter().find(|browser| browser.identifier() == browser_id).cloned();
                         (target, was_active.then_some(neighbor).flatten(), state.config.bounds, state.visible, last)
                     });
                     let Some(target) = target else { return; };
@@ -1509,8 +1907,8 @@ wrap_task! {
                         if let Some(frame) = target.main_frame() {
                             frame.load_url(Some(&CefString::from(DEFAULT_HOME_URL)));
                         }
-                        if let Some(session_id) = page_session_id(target.identifier()) {
-                            emit(Event::Activated { page_id: target.identifier(), session_id });
+                        if let Some(session_id) = page_session_id(*page_id) {
+                            emit(Event::Activated { page_id: *page_id, session_id });
                         }
                         return;
                     }
@@ -1520,6 +1918,11 @@ wrap_task! {
                             emit(Event::Activated { page_id: neighbor, session_id });
                         }
                     }
+                    STATE.with(|state| {
+                        if let Some(state) = state.borrow_mut().as_mut() {
+                            state.closing_pages.insert(*page_id);
+                        }
+                    });
                     if let Some(host) = target.host() { host.close_browser(0); }
                 }
                 Command::Navigate { page_id, url } => {
@@ -1684,6 +2087,56 @@ wrap_task! {
 }
 
 wrap_task! {
+    struct DetachedWindowReady { page_id: i32, session_id: String }
+    impl Task {
+        fn execute(&self) {
+            let Some(browser) = page(self.page_id) else { return; };
+            let Some(host) = browser.host() else { return; };
+            let window = host.window_handle().0 as windows_sys::Win32::Foundation::HWND;
+            if window.is_null() {
+                let _ = post_delayed_task(
+                    ThreadId::UI,
+                    Some(&mut DetachedWindowReady::new(
+                        self.page_id,
+                        self.session_id.clone(),
+                    )),
+                    16,
+                );
+                return;
+            }
+            let owner = STATE.with(|state| {
+                state.borrow().as_ref().map(|state| {
+                    (
+                        state.config.parent_window as windows_sys::Win32::Foundation::HWND,
+                        state.config.parent_process_id,
+                    )
+                })
+            });
+            let Some((owner, owner_pid)) = owner else { return; };
+            if let Err(message) = crate::native_window_guard::bind_detached(
+                window,
+                owner,
+                owner_pid,
+                PresentationPhase::Visible,
+            ) {
+                emit(Event::Error { message });
+                host.close_browser(1);
+                return;
+            }
+            if active_id() == Some(self.page_id) {
+                host.set_focus(1);
+            }
+            emit_page_metadata(&browser, None);
+            emit(Event::PageDetached {
+                page_id: self.page_id,
+                session_id: self.session_id.clone(),
+                detached: true,
+            });
+        }
+    }
+}
+
+wrap_task! {
     struct ParentWatch;
     impl Task {
         fn execute(&self) {
@@ -1731,11 +2184,15 @@ wrap_task! {
 }
 
 wrap_app! {
-    struct BrowserApp { controlled: bool }
+    struct BrowserApp { controlled: bool, max_active_renderers: usize }
     impl App {
         fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
             if process_type.is_none_or(|t| t.to_string().is_empty()) && let Some(line) = command_line {
                 crate::native_chrome::configure_startup(line);
+                line.append_switch_with_value(
+                    Some(&CefString::from("renderer-process-limit")),
+                    Some(&CefString::from(self.max_active_renderers.to_string().as_str())),
+                );
                 if self.controlled {
                     line.append_switch_with_value(Some(&CefString::from("remote-debugging-port")), Some(&CefString::from("0")));
                     line.append_switch_with_value(Some(&CefString::from("remote-debugging-address")), Some(&CefString::from("127.0.0.1")));
@@ -1753,7 +2210,7 @@ wrap_browser_process_handler! {
             // CEF may create Chrome browsers outside our explicit create call,
             // even for a toolbar-less local page. Always receive their lifetime
             // callbacks so unrequested pages can be closed and never escape.
-            Some(BrowserClient::new(false, false, None, false))
+            Some(BrowserClient::new(false, false, None, false, None, false))
         }
         fn on_context_initialized(&self) {
             let config = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()));
@@ -1806,9 +2263,9 @@ wrap_browser_process_handler! {
 }
 
 wrap_client! {
-    struct BrowserClient { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool }
+    struct BrowserClient { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool, page_id: Option<i32>, detached: bool }
     impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.select_new, self.explicit_creation, self.restore_index, self.focus_address)) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.select_new, self.explicit_creation, self.restore_index, self.focus_address, self.page_id, self.detached)) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(PageLoading::new()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocus::new()) }
@@ -2180,7 +2637,7 @@ wrap_load_handler! {
         ) {
             if let Some(browser) = browser {
                 emit(Event::NavigationState {
-                    page_id: browser.identifier(),
+                    page_id: logical_page_id(browser.identifier()),
                     is_loading: is_loading != 0,
                     can_go_back: can_go_back != 0,
                     can_go_forward: can_go_forward != 0,
@@ -2276,7 +2733,7 @@ wrap_download_handler! {
                 .unwrap_or_default();
             let (page_id, page_url) = browser
                 .and_then(|browser| {
-                    let page_id = browser.identifier();
+                    let page_id = logical_page_id(browser.identifier());
                     browser.main_frame().map(|frame| {
                         (page_id, CefString::from(&frame.url()).to_string())
                     })
@@ -2323,8 +2780,10 @@ wrap_focus_handler! {
     struct PageFocus;
     impl FocusHandler {
         fn on_got_focus(&self, browser: Option<&mut Browser>) {
-            if let Some(browser) = browser && active_id() != Some(browser.identifier()) {
-                activate_page(browser.identifier());
+            if let Some(browser) = browser
+                && active_id() != Some(logical_page_id(browser.identifier()))
+            {
+                activate_page(logical_page_id(browser.identifier()));
             }
         }
     }
@@ -2343,23 +2802,18 @@ wrap_display_handler! {
                 }
             }
         }
-        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _url: Option<&CefString>) {
             if frame.is_some_and(|f| f.is_main() != 0)
-                && let (Some(browser), Some(url)) = (browser, url) {
-                if let Some(session_id) = page_session_id(browser.identifier()) {
-                    emit(Event::Page {
-                        page_id: browser.identifier(),
-                        session_id,
-                        title: String::new(),
-                        url: url.to_string(),
-                    });
-                }
+                && let Some(browser) = browser {
+                emit_page_metadata(browser, None);
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
             let Some(title) = title.map(ToString::to_string) else { return; };
             let Some(browser) = browser else { return; };
-            if active().is_some_and(|current| current.identifier() == browser.identifier())
+            if active().is_some_and(|current| {
+                logical_page_id(current.identifier()) == logical_page_id(browser.identifier())
+            })
                 && let Some(frame) = browser.main_frame()
                 && matches!(CefString::from(&frame.url()).to_string().as_str(), "chrome://bookmarks/" | "chrome://bookmarks")
                 && let Some(receipt) = title.strip_prefix("__TRACK_CONTENT_BOOKMARK_RESULT__:")
@@ -2519,7 +2973,7 @@ globalThis.__trackContentBookmarkQueue=(globalThis.__trackContentBookmarkQueue||
 }
 
 wrap_life_span_handler! {
-    struct Lifetime { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool }
+    struct Lifetime { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool, page_id: Option<i32>, detached: bool }
     impl LifeSpanHandler {
         fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
             target_url: Option<&CefString>, _target_frame_name: Option<&CefString>, _target_disposition: WindowOpenDisposition,
@@ -2544,7 +2998,7 @@ wrap_life_span_handler! {
             }
             if let Some(client) = client {
                 // A popup is a new top-level page, not the restore slot of its opener.
-                *client = Some(BrowserClient::new(true, true, None, false));
+                *client = Some(BrowserClient::new(true, true, None, false, None, false));
             }
             // Preserve real popup/opener semantics, but create its page inside the same viewport.
             if let (Some(info), Some(config)) = (window_info, STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()))) {
@@ -2572,21 +3026,30 @@ wrap_life_span_handler! {
                 return;
             }
             let identifier = browser.identifier();
-            let admission = STATE.with(|state| {
-                let state = state.borrow();
-                let Some(state) = state.as_ref() else { return BrowserAdmission::Reject; };
-                let slot_available = self.restore_index.is_some_and(|index| {
-                    state.restore_slots.as_ref()
-                        .and_then(|slots| slots.get(index))
-                        .is_some_and(Option::is_none)
-                });
-                classify_browser_creation(
-                    self.explicit_creation,
-                    self.restore_index,
-                    state.restore_target,
-                    slot_available,
-                )
-            });
+            let page_id = self.page_id.unwrap_or(identifier);
+            let admission = if let Some(page_id) = self.page_id {
+                BrowserAdmission::PageReplacement(page_id)
+            } else {
+                STATE.with(|state| {
+                    let state = state.borrow();
+                    let Some(state) = state.as_ref() else {
+                        return BrowserAdmission::Reject;
+                    };
+                    let slot_available = self.restore_index.is_some_and(|index| {
+                        state
+                            .restore_slots
+                            .as_ref()
+                            .and_then(|slots| slots.get(index))
+                            .is_some_and(Option::is_none)
+                    });
+                    classify_browser_creation(
+                        self.explicit_creation,
+                        self.restore_index,
+                        state.restore_target,
+                        slot_available,
+                    )
+                })
+            };
             if admission == BrowserAdmission::IgnoreUnrequested {
                 // The shell owns tab restoration. Do not expose Chromium's
                 // independent profile restore as an extra browser tab.
@@ -2633,8 +3096,15 @@ wrap_life_span_handler! {
                         }
                     }
                     (BrowserAdmission::NewPage, None) => {
-                        s.page_order.push(identifier);
-                        if self.select_new || s.active_page_id.is_none() { s.active_page_id = Some(identifier); }
+                        s.page_order.push(page_id);
+                        if self.select_new || s.active_page_id.is_none() { s.active_page_id = Some(page_id); }
+                    }
+                    (BrowserAdmission::PageReplacement(replacement_id), _)
+                        if replacement_id == page_id
+                            && s.page_order.contains(&replacement_id)
+                            && s.page_sessions.get(&replacement_id) == Some(&session_id) =>
+                    {
+                        s.discarded_pages.remove(&replacement_id);
                     }
                     (BrowserAdmission::IgnoreUnrequested, _) => {
                         accepted = false;
@@ -2644,8 +3114,18 @@ wrap_life_span_handler! {
                 }
                 if accepted {
                     s.browsers.push(browser.clone());
-                    s.page_sessions.insert(identifier, session_id.clone());
-                    s.page_created_at.insert(identifier, Instant::now());
+                    s.browser_page_ids.insert(identifier, page_id);
+                    s.page_browsers.insert(page_id, identifier);
+                    s.page_sessions.insert(page_id, session_id.clone());
+                    s.page_created_at.insert(page_id, Instant::now());
+                    s.page_metadata
+                        .entry(page_id)
+                        .or_insert_with(|| (String::new(), String::new()));
+                    if self.detached {
+                        s.detached_pages.insert(page_id);
+                    } else {
+                        s.detached_pages.remove(&page_id);
+                    }
                 }
                 let restore_order = if restore_complete {
                     s.page_order.iter().filter_map(|id| s.page_sessions.get(id).map(|session_id| (*id, session_id.clone()))).collect()
@@ -2659,11 +3139,33 @@ wrap_life_span_handler! {
                 if let Some(host) = browser.host() { host.close_browser(1); }
                 return;
             }
-            let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(identifier, self.focus_address)));
+            if self.detached {
+                let _ = post_task(
+                    ThreadId::UI,
+                    Some(&mut DetachedWindowReady::new(page_id, session_id.clone())),
+                );
+            } else {
+                let _ = post_task(
+                    ThreadId::UI,
+                    Some(&mut WindowReady::new(page_id, self.focus_address)),
+                );
+                if self.page_id.is_some() {
+                    emit(Event::PageDetached {
+                        page_id,
+                        session_id: session_id.clone(),
+                        detached: false,
+                    });
+                }
+            }
             if let Some(selected) = selected {
-                if selected != identifier || restore_complete {
+                if selected != page_id || restore_complete {
                     show_active(bounds, visible);
-                    let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(selected, false)));
+                    if !self.detached {
+                        let _ = post_task(
+                            ThreadId::UI,
+                            Some(&mut WindowReady::new(selected, false)),
+                        );
+                    }
                 }
                 if let Some(session_id) = page_session_id(selected) {
                     emit(Event::Activated { page_id: selected, session_id });
@@ -2681,6 +3183,7 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return; };
             let identifier = browser.identifier();
+            let page_id = logical_page_id(identifier);
             crate::page_targets::remove(identifier);
             let runtime_closed = STATE.with(|state| {
                 let mut state = state.borrow_mut();
@@ -2689,44 +3192,160 @@ wrap_life_span_handler! {
                 if !parent_alive(&state.config) { state.closing = true; }
                 state.closing && state.live_browsers.is_empty()
             });
-            let Some(closed_session) = page_session_id(identifier) else {
+            let Some(closed_session) = page_session_id(page_id) else {
                 // A rejected/unknown browser must not perturb the accepted page set.
                 if runtime_closed { emit(Event::Closed); quit_message_loop(); }
                 return;
             };
-            let (next, bounds, visible, closing) = STATE.with(|s| {
+            let frame_url = browser
+                .main_frame()
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            let (
+                next,
+                bounds,
+                visible,
+                closing,
+                discarded,
+                replacement,
+                activate_after_discard,
+            ) = STATE.with(|s| {
                 let mut s = s.borrow_mut(); let s = s.as_mut().expect("CEF initialized state");
-                let old_index = s.page_order.iter().position(|id| *id == identifier).unwrap_or(0);
                 if !parent_alive(&s.config) {s.closing=true;}
                 s.browsers.retain(|b| b.identifier() != identifier);
-                s.page_order.retain(|id| *id != identifier);
-                if s.active_page_id == Some(identifier) {
-                    s.active_page_id = if old_index > 0 {
-                        s.page_order.get(old_index - 1).copied()
+                s.browser_page_ids.remove(&identifier);
+                s.page_browsers.remove(&page_id);
+                s.first_load_completed.remove(&page_id);
+                s.page_created_at.remove(&page_id);
+                let was_discarded = s.discarding_pages.remove(&page_id);
+                let activate_after_discard = s.pending_activation_pages.remove(&page_id);
+                let explicit_close = s.closing_pages.remove(&page_id);
+                let pending_replacement = s.pending_replacements.remove(&page_id);
+                let mut replacement = if explicit_close {
+                    None
+                } else {
+                    pending_replacement
+                };
+                let was_detached = s.detached_pages.remove(&page_id);
+                if (was_discarded || was_detached || replacement.is_some())
+                    && s.last_created_active == Some(page_id)
+                {
+                    s.last_created_active = None;
+                }
+                if replacement.is_none() && was_detached && !explicit_close && !s.closing {
+                    let (_, cached_url) = s
+                        .page_metadata
+                        .get(&page_id)
+                        .cloned()
+                        .unwrap_or_default();
+                    let url = if frame_url.is_empty() || frame_url == "about:blank" {
+                        cached_url
                     } else {
-                        s.page_order.first().copied()
+                        frame_url.clone()
                     };
+                    if valid_url(&url) {
+                        replacement = Some(PendingPageReplacement {
+                            session_id: closed_session.clone(),
+                            url,
+                            detached: false,
+                        });
+                    }
                 }
-                let next = s.active_page_id.and_then(|id| s.browsers.iter().find(|b| b.identifier() == id).cloned());
-                (next, s.config.bounds, s.visible, s.closing)
-            });
-            STATE.with(|state| {
-                if let Some(state) = state.borrow_mut().as_mut() {
-                    state.page_sessions.remove(&identifier);
-                    state.first_load_completed.remove(&identifier);
-                    state.page_created_at.remove(&identifier);
+                let discard_completed =
+                    was_discarded && !explicit_close && replacement.is_none();
+                let preserve_slot = discard_completed || replacement.is_some();
+                if was_discarded
+                    && let Some(discarded) = s.discarded_pages.get_mut(&page_id)
+                    && !frame_url.is_empty()
+                    && frame_url != "about:blank"
+                {
+                    discarded.url = frame_url.clone();
                 }
+                if !preserve_slot {
+                    let old_index = s.page_order.iter().position(|id| *id == page_id).unwrap_or(0);
+                    s.page_order.retain(|id| *id != page_id);
+                    s.page_sessions.remove(&page_id);
+                    s.page_metadata.remove(&page_id);
+                    s.discarded_pages.remove(&page_id);
+                    if s.active_page_id == Some(page_id) {
+                        s.active_page_id = if old_index > 0 {
+                            s.page_order.get(old_index - 1).copied()
+                        } else {
+                            s.page_order.first().copied()
+                        };
+                    }
+                }
+                let next = s.active_page_id.and_then(|id| {
+                    let browser_id = s.page_browsers.get(&id).copied()?;
+                    s.browsers.iter().find(|b| b.identifier() == browser_id).cloned()
+                });
+                (
+                    next,
+                    s.config.bounds,
+                    s.visible,
+                    s.closing,
+                    discard_completed.then(|| s.discarded_pages.get(&page_id).cloned()).flatten(),
+                    replacement,
+                    activate_after_discard,
+                )
             });
-            emit(Event::PageClosed { page_id: identifier, session_id: closed_session.clone() });
+            let has_replacement = replacement.is_some();
+            if let Some(discarded) = discarded {
+                let recreate = activate_after_discard.then(|| {
+                    (
+                        discarded.session_id.clone(),
+                        discarded.url.clone(),
+                    )
+                });
+                emit(Event::PageDiscarded {
+                    page_id,
+                    session_id: discarded.session_id,
+                    url: discarded.url,
+                    title: discarded.title,
+                });
+                if let Some((session_id, url)) = recreate
+                    && !closing
+                    && !create_browser_for_page(&url, &session_id, page_id, false)
+                {
+                    emit(Event::Error {
+                        message: "Impossible de réveiller l’onglet Chromium mis en veille.".into(),
+                    });
+                }
+            } else if let Some(replacement) = replacement {
+                if !closing
+                    && !create_browser_for_page(
+                        &replacement.url,
+                        &replacement.session_id,
+                        page_id,
+                        replacement.detached,
+                    )
+                {
+                    emit(Event::Error {
+                        message: "Impossible de recréer l’onglet Chromium après son remplacement.".into(),
+                    });
+                }
+            } else {
+                emit(Event::PageClosed { page_id, session_id: closed_session.clone() });
+            }
             if closing {
                 if runtime_closed {emit(Event::Closed);quit_message_loop();}
             } else if let Some(next) = next {
                 show_active(bounds, visible);
-                let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(next.identifier(), false)));
-                if let Some(session_id) = page_session_id(next.identifier()) {
-                    emit(Event::Activated { page_id: next.identifier(), session_id });
+                let next_page_id = logical_page_id(next.identifier());
+                if !STATE.with(|state| {
+                    state
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|state| state.detached_pages.contains(&next_page_id))
+                }) {
+                    let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(next_page_id, false)));
+                }
+                if let Some(session_id) = page_session_id(next_page_id) {
+                    emit(Event::Activated { page_id: next_page_id, session_id });
                 }
                 emit_page_metadata(&next, None);
+            } else if has_replacement {
+                // The replacement browser keeps the same logical tab slot.
             } else if !create_browser(DEFAULT_HOME_URL, &closed_session, None) {
                 emit(Event::Error { message: "Impossible de conserver une page d’accueil active.".into() });
                 close_runtime(true);

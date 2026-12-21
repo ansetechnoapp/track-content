@@ -599,7 +599,7 @@ pub enum TimelineEdit {
 /// clip moves in time.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum SequenceEdit {
+pub enum SequenceEdit {
     Create {
         sequence_id: String,
         name: String,
@@ -841,7 +841,7 @@ fn adjust_sequencer_suffix(
 }
 
 impl Composition {
-    pub(crate) fn ripple_would_disrupt_audio_treatment(&self, ranges: &[(i64, i64)]) -> bool {
+    pub fn ripple_would_disrupt_audio_treatment(&self, ranges: &[(i64, i64)]) -> bool {
         let affected_audio_clip_ids = self
             .audio_clips
             .iter()
@@ -887,7 +887,7 @@ impl Composition {
 
     /// Applies a sequence edit and its contiguous time mapping as one transaction.
     /// Each clip keeps its track; unsequenced overlays retain their current times.
-    pub(crate) fn apply_sequence_edit(&mut self, edit: &SequenceEdit) -> Result<(), String> {
+    pub fn apply_sequence_edit(&mut self, edit: &SequenceEdit) -> Result<(), String> {
         let mut candidate = self.clone();
         match edit {
             SequenceEdit::Create { sequence_id, name } => {

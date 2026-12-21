@@ -1,25 +1,22 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { initAgentControlHandler } from './lib/agentControlHandler';
-  import Titlebar from './components/Titlebar.svelte';
   import Tabstrip from './components/Tabstrip.svelte';
   import ActivityBar from './components/ActivityBar.svelte';
-  import Sidebar from './components/Sidebar.svelte';
-  import WorkPanel from './components/WorkPanel.svelte';
-  import PopoverHost from './components/PopoverHost.svelte';
-  import JobsTrayPopover from './components/modals/JobsTrayPopover.svelte';
   import AsyncView from './components/AsyncView.svelte';
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
   import { skillsHub } from './lib/skillsHub.svelte';
-  import { browser } from './lib/browser.svelte';
   import { workspaceHub } from './lib/workspaceHub.svelte';
   import { workspaceLeases } from './lib/workspaceLeases.svelte';
   import { creatorsRadar } from './lib/creatorsRadar.svelte';
-  import { production } from './lib/production.svelte';
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
   import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
 
+  const loadTitlebar = () => import('./components/Titlebar.svelte');
+  const loadSidebar = () => import('./components/Sidebar.svelte');
+  const loadWorkPanel = () => import('./components/WorkPanel.svelte');
+  const loadPopoverHost = () => import('./components/PopoverHost.svelte');
+  const loadJobsTrayPopover = () => import('./components/modals/JobsTrayPopover.svelte');
   const loadStudioMontage = () => import('./components/studio/StudioMontageView.svelte');
   const loadStudioMotion = () => import('./components/studio/motion-workspace/StudioMotionWorkspace.svelte');
   const loadStudioComparison = () => import('./components/studio/StudioComparisonView.svelte');
@@ -36,7 +33,6 @@
   const loadProductionScreen = () => import('./components/production/ProductionScreen.svelte');
   const loadWorkspaceScreens = () => import('./components/screens/WorkspaceScreens.svelte');
   const loadNavigatorWorkspace = () => import('./components/browser/NavigatorWorkspace.svelte');
-  const loadHyperframesStudio = () => import('./components/hyperframes/HyperframesStudioWorkspace.svelte');
   const loadProjectCreateModal = () => import('./components/modals/ProjectCreateModal.svelte');
   const loadCommandPaletteModal = () => import('./components/modals/CommandPaletteModal.svelte');
   const loadWorkspaceHubModal = () => import('./components/modals/WorkspaceHubModal.svelte');
@@ -55,6 +51,7 @@
     }
 
     try {
+      const { production } = await import('./lib/production.svelte');
       if (!production.recipes.length) await production.bootstrap();
       const defaultIndex = channel.dna.defaultRecipeId
         ? production.recipes.findIndex((recipe) => recipe.id === channel.dna.defaultRecipeId)
@@ -76,6 +73,28 @@
       app.notify('success', 'Référence chargée dans le brief de la nouvelle production.');
     } catch (error) {
       app.notify('error', error instanceof Error ? error.message : 'Impossible de préparer la production.');
+    }
+  }
+
+  async function closeBrowserTransientState(): Promise<boolean> {
+    try {
+      const { browser } = await import('./lib/browser.svelte');
+      if (browser.mediaGalleryModal) {
+        browser.mediaGalleryModal = null;
+        return true;
+      }
+      if (browser.dockOverlayOpen) {
+        await browser.call('browser.dock_overlay.set', { open: false });
+        return true;
+      }
+      if (browser.sessionMenuOpen || browser.openPageMenuId !== null) {
+        browser.closeTransientMenus();
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('Fermeture de l’état transitoire du navigateur impossible.', error);
+      return false;
     }
   }
 
@@ -111,10 +130,17 @@
     void loadStudioMontage().catch((error: unknown) => console.error('Préchargement du montage impossible.', error));
     app.init();
     studio.init();
-    const unlistenAgentControl = initAgentControlHandler();
+    let unlistenAgentControl = () => {};
+    let disposed = false;
+    void import('./lib/agentControlHandler')
+      .then(({ initAgentControlHandler }) => {
+        if (disposed) return;
+        unlistenAgentControl = initAgentControlHandler();
+      })
+      .catch((error: unknown) => console.error('Initialisation du contrôle agent impossible.', error));
     const onCreatorsRadarProduce = () => void startProductionFromRadar();
 
-    const onKeydown = (event: KeyboardEvent) => {
+    const onKeydown = async (event: KeyboardEvent) => {
       if (
         (event.ctrlKey || event.metaKey) &&
         (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '_' || event.key === '0')
@@ -172,12 +198,8 @@
           app.closeCommandPalette();
         } else if (workspaceHub.modalOpen) {
           workspaceHub.closeModal();
-        } else if (browser.mediaGalleryModal) {
-          browser.mediaGalleryModal = null;
-        } else if (browser.dockOverlayOpen) {
-          browser.call('browser.dock_overlay.set', { open: false });
-        } else if (browser.sessionMenuOpen || browser.openPageMenuId !== null) {
-          browser.closeTransientMenus();
+        } else if (await closeBrowserTransientState()) {
+          return;
         } else if (workspaceLeases.jobsTrayOpen) {
           workspaceLeases.closeJobsTray();
         } else if (app.popover) {
@@ -208,6 +230,7 @@
     window.addEventListener('wheel', onWindowWheel, { passive: false });
     window.addEventListener('creators-radar-produce', onCreatorsRadarProduce);
     return () => {
+      disposed = true;
       unlistenAgentControl();
       disposeUiStateSync();
       window.removeEventListener('keydown', onKeydown);
@@ -217,14 +240,14 @@
   });
 </script>
 
-<Titlebar />
+<AsyncView loader={loadTitlebar} />
 <Tabstrip />
 
 <div class="shell-body" class:has-activity-rail={app.activityBarPosition === 'side'}>
   {#if app.activityBarPosition === 'side'}
     <ActivityBar placement="side" />
   {/if}
-  <Sidebar />
+  <AsyncView loader={loadSidebar} />
 
   <div class="workspace-area" class:dock-bottom={app.effectiveDock === 'bottom'}>
     <main
@@ -266,21 +289,21 @@
         <AsyncView loader={loadProductionScreen} />
       {:else if app.screen === 'browser'}
         <AsyncView loader={loadNavigatorWorkspace} props={{ mode: 'screen' }} />
-      {:else if app.screen === 'hyperframes_studio'}
-        <AsyncView loader={loadHyperframesStudio} />
       {:else}
         <AsyncView loader={loadWorkspaceScreens} />
       {/if}
     </main>
 
     {#if !app.isBrowser}
-      <WorkPanel />
+      <AsyncView loader={loadWorkPanel} />
     {/if}
   </div>
 </div>
 
-<PopoverHost />
-<JobsTrayPopover />
+<AsyncView loader={loadPopoverHost} compact />
+{#if workspaceLeases.jobsTrayOpen}
+  <AsyncView loader={loadJobsTrayPopover} compact />
+{/if}
 {#if app.createModalOpen}
   <AsyncView loader={loadProjectCreateModal} compact />
 {/if}

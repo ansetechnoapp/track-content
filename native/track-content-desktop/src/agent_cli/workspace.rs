@@ -181,5 +181,5 @@ fn notify_workspace(store: &WorkspaceHubStore) -> Result<(), String> {
 }
 
 fn notify_event(summary: &Value) {
-    crate::ui_bridge::cli_notify::notify_event("workspace.changed", summary.clone());
+    crate::events::cli_notify::notify_event("workspace.changed", summary.clone());
 }

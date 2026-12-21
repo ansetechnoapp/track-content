@@ -635,7 +635,7 @@ mod tests {
     }
 
     fn fable_hub() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates-hub")
+        crate::workspace_root().join("../../templates-hub")
     }
 
     fn fable_sources() -> Vec<TemplateManifest> {

@@ -607,7 +607,7 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     write_guard.finish(&saved);
     let op_count = request.operations.len() + request.sequence_operations.len();
     let summary = format!("{op_count} opération(s) timeline");
-    crate::ui_bridge::cli_notify::notify_composition_changed_with_focus(
+    crate::events::cli_notify::notify_composition_changed_with_focus(
         &request.project_id,
         &request.composition_id,
         saved.revision,

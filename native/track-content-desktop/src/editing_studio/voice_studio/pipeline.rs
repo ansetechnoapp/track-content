@@ -11,6 +11,7 @@ use super::{
     VoiceError, VoiceErrorKind, VoiceMode, VoiceProvider, VoiceResult, active_account_id,
     clean_script_for_tts, edge_runner,
     gemini_client::{self, GeminiSynthesisPart, GeminiSynthesisRequest},
+    VoiceMasteringProfile,
     keyring_store,
     store::{
         VoiceSessionChunk, VoiceSessionRecord, VoiceStudioStore, now_ms, voice_studio_media_root,
@@ -46,6 +47,8 @@ pub struct VoiceGenerateRequest {
     pub pacing_ms: Option<u64>,
     pub trim_silences_ms: Option<u64>,
     pub normalize_lufs: Option<bool>,
+    #[serde(default)]
+    pub mastering_profile: Option<VoiceMasteringProfile>,
     pub broadcast_master: Option<bool>,
     pub user_authorization: Option<String>,
     pub target_start_us: Option<i64>,
@@ -78,6 +81,8 @@ pub struct VoiceSessionOptions {
     pub pacing_ms: u64,
     pub trim_silences_ms: u64,
     pub normalize_lufs: bool,
+    #[serde(default)]
+    pub mastering_profile: VoiceMasteringProfile,
 }
 
 /// Requête d'insertion groupée de plusieurs prises sur la timeline.
@@ -120,6 +125,7 @@ impl Default for VoiceSessionOptions {
             pacing_ms: DEFAULT_PACING_MS,
             trim_silences_ms: 400,
             normalize_lufs: true,
+            mastering_profile: VoiceMasteringProfile::default(),
         }
     }
 }
@@ -171,24 +177,29 @@ pub fn concat_wavs_with_gap(
     if wavs.is_empty() {
         return Err(VoiceError::invalid("Aucun fichier WAV à concaténer."));
     }
-    if wavs.len() == 1 {
+    std::fs::create_dir_all(work_dir).map_err(|e| {
+        VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+    })?;
+    let mut processed_wavs = Vec::with_capacity(wavs.len());
+    for (idx, wav) in wavs.iter().enumerate() {
+        let processed = work_dir.join(format!("fade_{idx:04}.wav"));
         let output = system_command("ffmpeg")
             .args([
                 "-y",
                 "-i",
-                &wavs[0].to_string_lossy(),
+                &wav.to_string_lossy(),
+                "-af",
+                "afade=t=in:st=0:d=0.015,areverse,afade=t=in:st=0:d=0.015,areverse",
                 "-ac",
                 "1",
                 "-ar",
                 "48000",
                 "-c:a",
                 "pcm_s16le",
-                &out_wav.to_string_lossy(),
+                &processed.to_string_lossy(),
             ])
             .output()
-            .map_err(|e| {
-                VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError)
-            })?;
+            .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
         if !output.status.success() {
             return Err(VoiceError::new(
                 "ffmpeg_failed",
@@ -196,40 +207,48 @@ pub fn concat_wavs_with_gap(
                 VoiceErrorKind::FfmpegError,
             ));
         }
+        processed_wavs.push(processed);
+    }
+    if processed_wavs.len() == 1 {
+        std::fs::copy(&processed_wavs[0], out_wav).map_err(|e| {
+            VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
+        })?;
         return Ok(());
     }
 
     let silence_wav = work_dir.join("silence_gap.wav");
     let gap_sec = format!("{:.3}", (gap_ms as f64) / 1_000.0);
-    let sil_out = system_command("ffmpeg")
-        .args([
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=mono",
-            "-t",
-            &gap_sec,
-            "-c:a",
-            "pcm_s16le",
-            &silence_wav.to_string_lossy(),
-        ])
-        .output()
-        .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
-    if !sil_out.status.success() {
-        return Err(VoiceError::new(
-            "ffmpeg_failed",
-            String::from_utf8_lossy(&sil_out.stderr).to_string(),
-            VoiceErrorKind::FfmpegError,
-        ));
+    if gap_ms > 0 {
+        let sil_out = system_command("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=mono",
+                "-t",
+                &gap_sec,
+                "-c:a",
+                "pcm_s16le",
+                &silence_wav.to_string_lossy(),
+            ])
+            .output()
+            .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+        if !sil_out.status.success() {
+            return Err(VoiceError::new(
+                "ffmpeg_failed",
+                String::from_utf8_lossy(&sil_out.stderr).to_string(),
+                VoiceErrorKind::FfmpegError,
+            ));
+        }
     }
 
     let concat_list = work_dir.join("concat_list.txt");
     let mut list_content = String::new();
-    for (idx, wav) in wavs.iter().enumerate() {
+    for (idx, wav) in processed_wavs.iter().enumerate() {
         let escaped = wav.to_string_lossy().replace('\'', "'\\''");
         list_content.push_str(&format!("file '{escaped}'\n"));
-        if idx + 1 < wavs.len() && gap_ms > 0 {
+        if idx + 1 < processed_wavs.len() && gap_ms > 0 {
             let sil_escaped = silence_wav.to_string_lossy().replace('\'', "'\\''");
             list_content.push_str(&format!("file '{sil_escaped}'\n"));
         }
@@ -290,45 +309,65 @@ fn parse_loudnorm_output_metrics(stderr: &str) -> Option<(f64, f64)> {
     Some((output_i, output_tp))
 }
 
+fn without_stop_silence(filters: &[String]) -> Vec<String> {
+    filters
+        .iter()
+        .map(|filter| {
+            filter
+                .split_once(":stop_silence=")
+                .map_or_else(|| filter.clone(), |(prefix, _)| prefix.to_owned())
+        })
+        .collect()
+}
+
 fn post_process_broadcast(
     raw_wav: &Path,
     final_wav: &Path,
     trim_silences_ms: u64,
     normalize_lufs: bool,
+    mastering_profile: VoiceMasteringProfile,
 ) -> VoiceResult<(Option<f64>, Option<f64>, Option<f64>)> {
-    let mut base_filters = Vec::new();
-    if trim_silences_ms > 0 {
-        let min_sil = format!("{:.3}", (trim_silences_ms as f64) / 1_000.0);
-        base_filters.push(format!(
-            "silenceremove=stop_periods=-1:stop_duration={min_sil}:stop_threshold=-42dB"
-        ));
-    }
-
-    if !normalize_lufs && base_filters.is_empty() {
+    let normalize = normalize_lufs && mastering_profile != VoiceMasteringProfile::Raw;
+    let base_filters =
+        build_mastering_filter_chain(mastering_profile, trim_silences_ms, normalize_lufs);
+    if !normalize && base_filters.is_empty() {
         std::fs::copy(raw_wav, final_wav).map_err(|e| {
             VoiceError::new("io_error", e.to_string(), VoiceErrorKind::StoreError)
         })?;
         return Ok((probe_wav_duration_sec(final_wav), None, None));
     }
 
-    if !normalize_lufs {
-        let output = system_command("ffmpeg")
-            .args([
-                "-y",
-                "-i",
-                &raw_wav.to_string_lossy(),
-                "-af",
-                &base_filters.join(","),
-                "-ac",
-                "1",
-                "-ar",
-                "48000",
-                "-c:a",
-                "pcm_s16le",
-                &final_wav.to_string_lossy(),
-            ])
-            .output()
+    if !normalize {
+        let run_filters = |filters: &[String]| {
+            system_command("ffmpeg")
+                .args([
+                    "-y",
+                    "-i",
+                    &raw_wav.to_string_lossy(),
+                    "-af",
+                    &filters.join(","),
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "48000",
+                    "-c:a",
+                    "pcm_s16le",
+                    &final_wav.to_string_lossy(),
+                ])
+                .output()
+        };
+        let output = run_filters(&base_filters)
             .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+        let output = if !output.status.success()
+            && String::from_utf8_lossy(&output.stderr).contains("stop_silence")
+        {
+            let fallback_filters = without_stop_silence(&base_filters);
+            run_filters(&fallback_filters).map_err(|e| {
+                VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError)
+            })?
+        } else {
+            output
+        };
         if !output.status.success() {
             return Err(VoiceError::new(
                 "ffmpeg_failed",
@@ -339,16 +378,47 @@ fn post_process_broadcast(
         return Ok((probe_wav_duration_sec(final_wav), None, None));
     }
 
-    base_filters.push("highpass=f=75".to_owned());
-    base_filters.push("acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180".to_owned());
-    let pass1_filter = format!(
-        "{},loudnorm=I=-14.0:TP=-1.5:LRA=11:print_format=json",
-        base_filters.join(",")
-    );
-    let pass1 = system_command("ffmpeg")
-        .args(["-y", "-i", &raw_wav.to_string_lossy(), "-af", &pass1_filter, "-f", "null", "-"])
-        .output()
+    let mut active_filters = base_filters.clone();
+    let pass1_filter = |filters: &[String]| {
+        format!(
+            "{},loudnorm=I=-14.0:TP=-1.5:LRA=11:print_format=json",
+            filters.join(",")
+        )
+    };
+    let run_pass1 = |filter: &str| {
+        system_command("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                &raw_wav.to_string_lossy(),
+                "-af",
+                filter,
+                "-f",
+                "null",
+                "-",
+            ])
+            .output()
+    };
+    let first_filter = pass1_filter(&active_filters);
+    let pass1 = run_pass1(&first_filter)
         .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+    let pass1 = if !pass1.status.success()
+        && String::from_utf8_lossy(&pass1.stderr).contains("stop_silence")
+    {
+        active_filters = without_stop_silence(&base_filters);
+        let fallback_filter = pass1_filter(&active_filters);
+        run_pass1(&fallback_filter)
+            .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?
+    } else {
+        pass1
+    };
+    if !pass1.status.success() {
+        return Err(VoiceError::new(
+            "ffmpeg_failed",
+            String::from_utf8_lossy(&pass1.stderr).to_string(),
+            VoiceErrorKind::FfmpegError,
+        ));
+    }
     let pass1_stderr = String::from_utf8_lossy(&pass1.stderr);
     let measured = parse_loudnorm_metrics(&pass1_stderr);
 
@@ -359,25 +429,51 @@ fn post_process_broadcast(
     } else {
         "loudnorm=I=-14.0:TP=-1.5:LRA=11:print_format=json".to_owned()
     };
-    base_filters.push(loudnorm_pass2);
-
-    let pass2 = system_command("ffmpeg")
-        .args([
-            "-y",
-            "-i",
-            &raw_wav.to_string_lossy(),
-            "-af",
-            &base_filters.join(","),
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
-            "-c:a",
-            "pcm_s16le",
-            &final_wav.to_string_lossy(),
-        ])
-        .output()
+    let room_tone = "anoisesrc=c=pink:r=48000:a=0.0012,bandpass=f=600:width_type=h:w=900";
+    let pass2_filter = |filters: &[String]| {
+        format!(
+            "[0:a]{}[voice];[1:a]anull[tone];[voice][tone]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,{}[out]",
+            filters.join(","),
+            loudnorm_pass2
+        )
+    };
+    let run_pass2 = |filter: &str| -> std::io::Result<std::process::Output> {
+        system_command("ffmpeg")
+            .args([
+                "-y",
+                "-i",
+                &raw_wav.to_string_lossy(),
+                "-f",
+                "lavfi",
+                "-i",
+                room_tone,
+                "-filter_complex",
+                filter,
+                "-map",
+                "[out]",
+                "-ac",
+                "1",
+                "-ar",
+                "48000",
+                "-c:a",
+                "pcm_s16le",
+                &final_wav.to_string_lossy(),
+            ])
+            .output()
+    };
+    let second_filter = pass2_filter(&active_filters);
+    let pass2 = run_pass2(&second_filter)
         .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?;
+    let pass2 = if !pass2.status.success()
+        && String::from_utf8_lossy(&pass2.stderr).contains("stop_silence")
+    {
+        active_filters = without_stop_silence(&active_filters);
+        let fallback_filter = pass2_filter(&active_filters);
+        run_pass2(&fallback_filter)
+            .map_err(|e| VoiceError::new("ffmpeg_failed", e.to_string(), VoiceErrorKind::FfmpegError))?
+    } else {
+        pass2
+    };
     if !pass2.status.success() {
         return Err(VoiceError::new(
             "ffmpeg_failed",
@@ -394,6 +490,48 @@ fn post_process_broadcast(
         None => (None, None),
     };
     Ok((duration_sec, measured_lufs, true_peak_db))
+}
+
+pub fn build_mastering_filter_chain(
+    profile: VoiceMasteringProfile,
+    trim_silences_ms: u64,
+    normalize_lufs: bool,
+) -> Vec<String> {
+    let mut filters = Vec::new();
+    if trim_silences_ms > 0 {
+        let min_sil = format!("{:.3}", (trim_silences_ms as f64) / 1_000.0);
+        let keep_sec = (trim_silences_ms.min(260) as f64) / 1_000.0;
+        filters.push(format!(
+            "silenceremove=start_periods=1:start_duration=0.08:start_threshold=-45dB:stop_periods=-1:stop_duration={min_sil}:stop_threshold=-42dB:stop_silence={keep_sec:.3}"
+        ));
+    }
+    if profile == VoiceMasteringProfile::Raw || !normalize_lufs {
+        return filters;
+    }
+    let profile_filters: &[&str] = match profile {
+        VoiceMasteringProfile::DocumentaryWarm => &[
+            "highpass=f=75",
+            "equalizer=f=3000:t=q:w=1.6:g=-1.6",
+            "equalizer=f=6800:t=q:w=2.0:g=-2.2",
+            "equalizer=f=155:t=q:w=1.2:g=1.8",
+            "acompressor=threshold=-18dB:ratio=2.2:attack=15:release=180:makeup=1",
+        ],
+        VoiceMasteringProfile::PodcastClose => &[
+            "highpass=f=80",
+            "equalizer=f=320:t=q:w=1.4:g=-1.2",
+            "equalizer=f=2200:t=q:w=1.5:g=1.0",
+            "equalizer=f=6800:t=q:w=2.0:g=-2.0",
+            "equalizer=f=145:t=q:w=1.2:g=2.2",
+            "acompressor=threshold=-17dB:ratio=2.8:attack=12:release=150:makeup=1.5",
+        ],
+        VoiceMasteringProfile::CleanBroadcast => &[
+            "highpass=f=75",
+            "acompressor=threshold=-18dB:ratio=2.0:attack=15:release=180",
+        ],
+        VoiceMasteringProfile::Raw => &[],
+    };
+    filters.extend(profile_filters.iter().map(|filter| (*filter).to_owned()));
+    filters
 }
 
 pub fn probe_wav_duration_sec(wav_path: &Path) -> Option<f64> {
@@ -477,6 +615,7 @@ pub fn prepare_generation_session(req: &VoiceGenerateRequest) -> VoiceResult<Voi
         normalize_lufs: req
             .normalize_lufs
             .unwrap_or(req.broadcast_master.unwrap_or(purpose == GenerationPurpose::FullNarration)),
+        mastering_profile: req.mastering_profile.unwrap_or_default(),
     };
 
     let fingerprint = super::compute_generation_fingerprint(
@@ -491,6 +630,7 @@ pub fn prepare_generation_session(req: &VoiceGenerateRequest) -> VoiceResult<Voi
         req.edge_rate_percent,
         options.trim_silences_ms,
         options.normalize_lufs,
+        options.mastering_profile,
     );
 
     let now = now_ms();
@@ -693,6 +833,7 @@ where
                     parts: vec![GeminiSynthesisPart {
                         text: chunks[idx].text.clone(),
                         style: chunks[idx].style.clone(),
+                        speaker: None,
                     }],
                 };
 
@@ -776,7 +917,7 @@ where
         .filter_map(|c| c.wav_path.as_ref().map(PathBuf::from))
         .collect();
     let raw_concat = work_dir.join("raw_concat.wav");
-    concat_wavs_with_gap(&chunk_paths, 320, &work_dir, &raw_concat)?;
+    concat_wavs_with_gap(&chunk_paths, 280, &work_dir, &raw_concat)?;
 
     let final_wav = work_dir.join("final_voice.wav");
     let (duration_sec, measured_lufs, true_peak_db) = post_process_broadcast(
@@ -784,6 +925,7 @@ where
         &final_wav,
         options.trim_silences_ms,
         options.normalize_lufs,
+        options.mastering_profile,
     )?;
 
     session.status = "completed".to_owned();
@@ -1212,6 +1354,7 @@ pub fn preview_voice_sample(
                 parts: vec![GeminiSynthesisPart {
                     text: PREVIEW_SENTENCE.to_owned(),
                     style: None,
+                    speaker: None,
                 }],
             };
             let wav_bytes = gemini_client::synthesize_audio(&api_key, &request)?;
@@ -1235,7 +1378,13 @@ pub fn preview_voice_sample(
         return Err(err);
     }
 
-    let post_result = post_process_broadcast(&raw_wav, &target, 200, true);
+    let post_result = post_process_broadcast(
+        &raw_wav,
+        &target,
+        200,
+        true,
+        VoiceMasteringProfile::default(),
+    );
     let _ = std::fs::remove_dir_all(&call_work);
     let (duration_sec, _, _) = post_result?;
     Ok(VoiceSamplePreviewResult {

@@ -167,23 +167,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $chromeSource 'chrome-headless-shell
 }
 Copy-Item -Path (Join-Path $chromeSource '*') -Destination (Join-Path $staging 'hyperframes/chrome') -Recurse -Force
 
-$hyperframesStage = Join-Path $buildCache "hyperframes-project-$buildId"
-New-Item -ItemType Directory -Path $hyperframesStage -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'hyperframes-runtime/package.json') -Destination (Join-Path $hyperframesStage 'package.json')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'hyperframes-runtime/pnpm-lock.yaml') -Destination (Join-Path $hyperframesStage 'pnpm-lock.yaml')
-Push-Location $hyperframesStage
-try {
-    & $pnpm.Source install --prod --frozen-lockfile --node-linker=hoisted --ignore-scripts --reporter=append-only
-    if ($LASTEXITCODE -ne 0) { throw 'Installation HyperFrames verrouillee en erreur; les scripts de paquet sont desactives.' }
-} finally { Pop-Location }
-$hyperframesPackage = Join-Path $hyperframesStage 'node_modules/hyperframes/package.json'
-if (-not (Test-Path -LiteralPath $hyperframesPackage -PathType Leaf)) { throw 'HyperFrames absent apres resolution des dependances.' }
-$hyperframesInfo = Get-Content -LiteralPath $hyperframesPackage -Raw | ConvertFrom-Json
-if ($hyperframesInfo.version -ne $hyperframesVersion) { throw "HyperFrames attendu $hyperframesVersion; trouve $($hyperframesInfo.version)." }
-Copy-Item -LiteralPath (Join-Path $hyperframesStage 'node_modules') -Destination (Join-Path $staging 'hyperframes/node_modules') -Recurse -Force
-$offlineFontPatcher = Join-Path $PSScriptRoot 'hyperframes-runtime/patch-offline-fonts.mjs'
-& $node.Source $offlineFontPatcher (Join-Path $staging 'hyperframes/node_modules/hyperframes')
-if ($LASTEXITCODE -ne 0) { throw 'Correctif des polices distantes HyperFrames echoue; le runtime ne serait pas hors ligne.' }
+# Legacy external hyperframes-runtime staging removed in PERF-4 (absorbed natively via resources/motion-runtimes/native-scene-bridge.js).
 
 $python = Join-Path $staging 'python/python.exe'
 $priorErrorActionPreference = $ErrorActionPreference

@@ -81,6 +81,7 @@
   --track-text: #a78bfa;
   --track-audio: #66d98a;
   --track-template: #f0ca5c;
+  --preview-vignette: rgba(0, 0, 0, 0.82);
 }
 
 [data-theme="light"] {
@@ -136,6 +137,7 @@
   --track-text: #6d28d9;
   --track-audio: #157337;
   --track-template: #b45309;
+  --preview-vignette: rgba(0, 0, 0, 0.82);
 }
 
 [data-density="compact"] {

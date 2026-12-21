@@ -34,7 +34,7 @@ type FingerprintHashCache = HashMap<PathBuf, (u64, i64, String)>;
 static FINGERPRINT_HASH_CACHE: OnceLock<Mutex<FingerprintHashCache>> = OnceLock::new();
 
 #[derive(Clone, Debug)]
-pub(crate) struct ProjectArtifactRoots {
+pub struct ProjectArtifactRoots {
     pub project_id: String,
     pub folder_id: String,
     pub repository_root: PathBuf,
@@ -47,7 +47,7 @@ pub(crate) struct ProjectArtifactRoots {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RenderLockState {
+pub struct RenderLockState {
     pub verified: bool,
     pub lock_files: Vec<PathBuf>,
     pub warnings: Vec<String>,
@@ -93,7 +93,7 @@ impl ProjectIdentityTokens {
 }
 
 impl ProjectArtifactRoots {
-    pub(crate) fn for_project_id(project_id: &str) -> Result<Self, String> {
+    pub fn for_project_id(project_id: &str) -> Result<Self, String> {
         let project_root = crate::project_root::discover_canonical_project_root()?;
         let (resolved_project_id, folder_id, media_paths) =
             match ProjectMediaPaths::for_project_id(project_id) {
@@ -235,7 +235,7 @@ pub fn scan_project_code_artifacts(
     )
 }
 
-pub(crate) fn project_title_from_info(roots: &ProjectArtifactRoots) -> String {
+pub fn project_title_from_info(roots: &ProjectArtifactRoots) -> String {
     let path = roots.project_directory.join("Info.md");
     match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
@@ -264,7 +264,7 @@ pub(crate) fn project_title_from_info(roots: &ProjectArtifactRoots) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn scan_project_code_artifacts_at(
+pub fn scan_project_code_artifacts_at(
     roots: &ProjectArtifactRoots,
     project_title: &str,
     compositions: &[Composition],
@@ -1200,7 +1200,7 @@ fn storage_metrics(artifacts: &[ScannedProjectArtifact]) -> ProjectStorageMetric
     metrics
 }
 
-pub(crate) fn directory_contains_source_recipe(path: &Path) -> Result<bool, String> {
+pub fn directory_contains_source_recipe(path: &Path) -> Result<bool, String> {
     let mut pending = vec![(path.to_path_buf(), 0usize)];
     while let Some((directory, depth)) = pending.pop() {
         if depth > MAX_TREE_DEPTH {
@@ -1250,7 +1250,7 @@ pub(crate) fn directory_contains_source_recipe(path: &Path) -> Result<bool, Stri
 }
 
 /// Computes a fresh fingerprint directly from disk (uncached, fail-closed for purge checks).
-pub(crate) fn file_fingerprint(
+pub fn file_fingerprint(
     path: &Path,
     is_directory: bool,
 ) -> Result<(u64, i64, Option<String>), String> {
@@ -1474,7 +1474,7 @@ fn connect_code_outputs(artifacts: &mut [ScannedProjectArtifact]) {
     }
 }
 
-pub(crate) fn discover_render_locks(
+pub fn discover_render_locks(
     roots: &ProjectArtifactRoots,
 ) -> Result<RenderLockState, String> {
     let primary_root =

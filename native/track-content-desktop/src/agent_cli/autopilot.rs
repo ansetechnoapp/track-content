@@ -99,7 +99,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 if let Ok(summary) = planner.status(None)
                     && let Ok(val) = serde_json::to_value(summary)
                 {
-                    crate::ui_bridge::cli_notify::notify_event("active_planner.updated", val);
+                    crate::events::cli_notify::notify_event("active_planner.updated", val);
                 }
             }
             notify_updated(&store)?;
@@ -189,7 +189,7 @@ fn notify_updated(store: &AutopilotStore) -> Result<(), String> {
     let summary = store.status(None).map_err(display_error)?;
     let summary = serde_json::to_value(summary)
         .map_err(|error| format!("Résumé autopilote invalide : {error}"))?;
-    crate::ui_bridge::cli_notify::notify_event("autopilot.updated", summary);
+    crate::events::cli_notify::notify_event("autopilot.updated", summary);
     Ok(())
 }
 

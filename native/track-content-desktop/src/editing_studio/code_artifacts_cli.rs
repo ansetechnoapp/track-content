@@ -7,7 +7,7 @@ use super::{
     delete_artifact_direct, project_title_from_info, scan_project_code_artifacts,
 };
 
-pub(crate) fn run(args: &[String]) -> Result<(), String> {
+pub fn run(args: &[String]) -> Result<(), String> {
     if args.is_empty()
         || args
             .first()

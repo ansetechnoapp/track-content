@@ -60,7 +60,7 @@ fn build_catalog_entries(
                     .map(|binding| binding.channel_id.clone())
             });
         let channel_id = project_channel_id
-            .or_else(|| radar.active_context(None).ok().map(|ctx| ctx.channel_id));
+            .or_else(|| radar.active_context_pub(None).ok().map(|ctx| ctx.channel_id));
         if let Some(channel_id) = channel_id
             && let Ok(pack) = crate::creators_radar::select_niche_reference_pack(
                 &radar,
@@ -70,39 +70,39 @@ fn build_catalog_entries(
                 240,
             )
         {
-        for (idx, video) in pack.videos.iter().enumerate() {
-            let id = format!("yt:{}", video.youtube_video_id);
-            let recommended_rank = if idx < 3 {
-                top3_reference_ids.push(id.clone());
-                Some((idx + 1) as u32)
-            } else {
-                None
-            };
-            all_candidates.push(json!({
-                "id": id,
-                "origin": "niche_youtube_references",
-                "sourceType": "youtube",
-                "label": format!("{} — {}", video.creator_title, video.title),
-                "path": video.video_url,
-                "youtubeVideoId": video.youtube_video_id,
-                "embedUrl": video.embed_url,
-                "thumbnailUrl": video.thumbnail_url,
-                "creatorTitle": video.creator_title,
-                "referenceTier": video.reference_tier,
-                "outlierRatio": video.outlier_ratio,
-                "publishedAtMs": video.published_at_ms,
-                "recommendedRank": recommended_rank,
-                "durationUs": if video.duration_sec > 0 {
-                    i64::from(video.duration_sec) * 1_000_000
+            for (idx, video) in pack.videos.iter().enumerate() {
+                let id = format!("yt:{}", video.youtube_video_id);
+                let recommended_rank = if idx < 3 {
+                    top3_reference_ids.push(id.clone());
+                    Some((idx + 1) as u32)
                 } else {
-                    600_000_000
-                },
-                "width": 1920,
-                "height": 1080,
-                "fpsNum": 30,
-                "fpsDen": 1,
-            }));
-        }
+                    None
+                };
+                all_candidates.push(json!({
+                    "id": id,
+                    "origin": "niche_youtube_references",
+                    "sourceType": "youtube",
+                    "label": format!("{} — {}", video.creator_title, video.title),
+                    "path": video.video_url,
+                    "youtubeVideoId": video.youtube_video_id,
+                    "embedUrl": video.embed_url,
+                    "thumbnailUrl": video.thumbnail_url,
+                    "creatorTitle": video.creator_title,
+                    "referenceTier": video.reference_tier,
+                    "outlierRatio": video.outlier_ratio,
+                    "publishedAtMs": video.published_at_ms,
+                    "recommendedRank": recommended_rank,
+                    "durationUs": if video.duration_sec > 0 {
+                        i64::from(video.duration_sec) * 1_000_000
+                    } else {
+                        600_000_000
+                    },
+                    "width": 1920,
+                    "height": 1080,
+                    "fpsNum": 30,
+                    "fpsDen": 1,
+                }));
+            }
         }
     }
 
@@ -283,7 +283,7 @@ mod tests {
     fn validates_example_slot_bounds() {
         let error = parse_share_example(&json!({
             "slotNumber": 5,
-            "path": "C:\\\\video.mp4",
+            "path": "C:\\video.mp4",
             "sha256": "abc",
         }))
         .unwrap_err();
@@ -295,7 +295,7 @@ mod tests {
         let candidate = ReferenceMediaCandidate {
             id: "reference:abc".into(),
             label: "Exemple".into(),
-            path: Path::new("C:\\\\video.mp4").to_path_buf(),
+            path: Path::new("C:\\video.mp4").to_path_buf(),
             sha256: "abc".into(),
             duration_us: 1_000_000,
             width: 1920,

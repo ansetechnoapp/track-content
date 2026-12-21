@@ -102,6 +102,7 @@ impl CefIdleReaper {
             .unwrap_or(CefSurfaceLifecycle::Stopped)
     }
 
+    #[cfg(test)]
     pub fn evaluate_surface(
         &mut self,
         surface: &'static str,
@@ -109,6 +110,18 @@ impl CefIdleReaper {
         running: bool,
         visible: bool,
         busy: bool,
+    ) -> bool {
+        self.evaluate_surface_with_timeout(surface, now, running, visible, busy, None)
+    }
+
+    pub fn evaluate_surface_with_timeout(
+        &mut self,
+        surface: &'static str,
+        now: Instant,
+        running: bool,
+        visible: bool,
+        busy: bool,
+        timeout_override: Option<Duration>,
     ) -> bool {
         let entry = self.surfaces.entry(surface).or_default();
         let prev_lifecycle = entry.lifecycle;
@@ -133,7 +146,7 @@ impl CefIdleReaper {
             return false;
         }
 
-        let Some(timeout) = self.timeout else {
+        let Some(timeout) = timeout_override.or(self.timeout) else {
             entry.hidden_since = None;
             entry.lifecycle = CefSurfaceLifecycle::Active;
             if entry.lifecycle != prev_lifecycle {
@@ -231,9 +244,9 @@ mod tests {
         let mut reaper = CefIdleReaper::new(None);
         let t0 = Instant::now();
 
-        assert!(!reaper.evaluate_surface("hyperframes_studio", t0, true, false, false));
+        assert!(!reaper.evaluate_surface("canvas_renderer", t0, true, false, false));
         assert!(!reaper.evaluate_surface(
-            "hyperframes_studio",
+            "canvas_renderer",
             t0 + Duration::from_secs(3600),
             true,
             false,
@@ -241,7 +254,7 @@ mod tests {
         ));
         assert_eq!(reaper.reaped_count(), 0);
         assert_eq!(
-            reaper.lifecycle("hyperframes_studio"),
+            reaper.lifecycle("canvas_renderer"),
             CefSurfaceLifecycle::Active
         );
     }
@@ -251,31 +264,62 @@ mod tests {
         let mut reaper = CefIdleReaper::new(Some(Duration::from_secs(15)));
         let t0 = Instant::now();
 
-        assert!(!reaper.evaluate_surface("hyperframes_studio", t0, true, false, false));
+        assert!(!reaper.evaluate_surface("canvas_renderer", t0, true, false, false));
         assert!(reaper.evaluate_surface(
-            "hyperframes_studio",
+            "canvas_renderer",
             t0 + Duration::from_secs(15),
             true,
             false,
             false
         ));
         assert_eq!(
-            reaper.lifecycle("hyperframes_studio"),
+            reaper.lifecycle("canvas_renderer"),
             CefSurfaceLifecycle::Sleeping
         );
         assert_eq!(reaper.reaped_count(), 1);
 
         // Remains Sleeping while not running.
         assert!(!reaper.evaluate_surface(
-            "hyperframes_studio",
+            "canvas_renderer",
             t0 + Duration::from_secs(20),
             false,
             false,
             false
         ));
         assert_eq!(
-            reaper.lifecycle("hyperframes_studio"),
+            reaper.lifecycle("canvas_renderer"),
             CefSurfaceLifecycle::Sleeping
         );
+    }
+
+    #[test]
+    fn controlled_idle_timeout_override_reaps_after_fifteen_seconds() {
+        let mut reaper = CefIdleReaper::new(Some(Duration::from_secs(180)));
+        let now = Instant::now();
+        let timeout = Some(Duration::from_secs(15));
+        assert!(!reaper.evaluate_surface_with_timeout(
+            "sites",
+            now,
+            true,
+            false,
+            false,
+            timeout,
+        ));
+        assert!(!reaper.evaluate_surface_with_timeout(
+            "sites",
+            now + Duration::from_secs(14),
+            true,
+            false,
+            false,
+            timeout,
+        ));
+        assert!(reaper.evaluate_surface_with_timeout(
+            "sites",
+            now + Duration::from_secs(15),
+            true,
+            false,
+            false,
+            timeout,
+        ));
     }
 }

@@ -145,7 +145,7 @@ pub fn replace_asset(request_path: &str) -> Result<(), String> {
         write_guard.finish(&saved);
     }
     let summary = format!("Média remplacé : {}", report.name);
-    crate::ui_bridge::cli_notify::notify_composition_changed_with_focus(
+    crate::events::cli_notify::notify_composition_changed_with_focus(
         &report.project_id,
         &report.composition_id,
         report.revision,
@@ -282,7 +282,7 @@ pub fn sync_assets(args: &[String]) -> Result<(), String> {
     }
     if !dry_run && report.updated_count > 0 {
         let summary = format!("{} média(s) synchronisé(s)", report.updated_count);
-        crate::ui_bridge::cli_notify::notify_composition_changed_with_focus(
+        crate::events::cli_notify::notify_composition_changed_with_focus(
             &report.project_id,
             &report.composition_id,
             report.revision,
@@ -441,7 +441,7 @@ pub fn remove_asset(request_path: &str) -> Result<(), String> {
     let mut composition = find_composition(&store, &request.project_id, &request.composition_id)?;
     require_composition_revision(&composition, request.expected_revision)?;
     let (removed_clips, cleared_sequencer_slots) =
-        composition.remove_asset_cascade(&request.asset_id, request.remove_referencing_clips)?;
+        composition.remove_asset_cascade_pub(&request.asset_id, request.remove_referencing_clips)?;
     let saved = store.save_composition(&composition)?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
@@ -599,7 +599,7 @@ fn imported_asset_path(
         .unwrap_or_default()
         .to_ascii_lowercase();
     store
-        .desktop_root
+        .desktop_root_path()
         .join("editing-studio")
         .join(project_id)
         .join("compositions")

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::stage_worlds::{find_stage_world_preset, parse_hex_color};
-use crate::agent_runtime::contract::validate_id;
+use tc_core::agent_runtime_contract::validate_id;
 
 pub const THUMBNAIL_SCHEMA_VERSION: &str = "frame-review-thumbnail-export.v1";
 const MAX_BASE64_DECODED_BYTES: usize = 16 * 1024 * 1024;

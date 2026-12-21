@@ -7,12 +7,12 @@ const MIN_SCENE_GAP_US: i64 = 500_000;
 const MAX_FFMPEG_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SceneChangeAnalysis {
-    pub(crate) source_times_us: Vec<i64>,
-    pub(crate) duration_ms: u128,
+pub struct SceneChangeAnalysis {
+    pub source_times_us: Vec<i64>,
+    pub duration_ms: u128,
 }
 
-pub(crate) fn detect_scene_change_times_in_range(
+pub fn detect_scene_change_times_in_range(
     path: &Path,
     source_start_us: i64,
     source_duration_us: i64,

@@ -1,5 +1,61 @@
 [workspace]
 resolver = "3"
+members = [
+    ".",
+    "crates/tc-core",
+    "crates/tc-studio",
+    "crates/tc-agent-cli",
+]
+
+[workspace.dependencies]
+tao = "=0.34.8"
+resvg = { version = "=0.45.1", default-features = false }
+image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
+rfd = { version = "=0.17.2", default-features = false }
+rusqlite = { version = "=0.40.2", features = ["backup", "bundled"] }
+reqwest = { version = "=0.12.24", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"] }
+sha2 = "=0.10.9"
+keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
+url = "=2.5.8"
+uuid = { version = "=1.26.1", features = ["v4"] }
+wry = { version = "=0.57.0", default-features = false, features = ["os-webview"] }
+portable-pty = "=0.9.0"
+vt100 = "=0.16.2"
+cpal = "=0.18.2"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+base64 = "=0.22.1"
+zip = { version = "=9.0.0", default-features = false, features = ["deflate"] }
+libc = "=0.2.189"
+jsonschema = { version = "=0.58.6", default-features = false }
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+tc-core = { path = "crates/tc-core" }
+tc-studio = { path = "crates/tc-studio" }
+tc-agent-cli = { path = "crates/tc-agent-cli" }
+
+[workspace.lints.clippy]
+field_reassign_with_default = "allow"
+type_complexity = "allow"
+manual_clamp = "allow"
+if_same_then_else = "allow"
+while_let_loop = "allow"
+drop_non_drop = "allow"
+assertions_on_constants = "allow"
+cloned_ref_to_slice_refs = "allow"
+wrong_self_convention = "allow"
+nonminimal_bool = "allow"
+only_used_in_recursion = "allow"
+question_mark = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+unnecessary_unwrap = "allow"
+redundant_locals = "allow"
+format_in_format_args = "allow"
+enum_variant_names = "allow"
+too_many_arguments = "allow"
 
 [package]
 name = "track-content-desktop"
@@ -21,36 +77,39 @@ path = "src/agent_update.rs"
 test = false
 
 [dependencies]
-tao = "=0.34.8"
-resvg = { version = "=0.45.1", default-features = false }
-image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
-rfd = { version = "=0.17.2", default-features = false }
-rusqlite = { version = "=0.40.2", features = ["backup", "bundled"] }
-reqwest = { version = "=0.12.24", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"] }
-sha2 = "=0.10.9"
-keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
-url = "=2.5.8"
-uuid = { version = "1", features = ["v4"] }
-wry = { version = "=0.57.0", default-features = false, features = ["os-webview"] }
-portable-pty = "=0.9.0"
-vt100 = "=0.16.2"
+tao = { workspace = true }
+resvg = { workspace = true }
+image = { workspace = true }
+rfd = { workspace = true }
+rusqlite = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+time = { workspace = true }
+sha2 = { workspace = true }
+keyring = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+wry = { workspace = true }
+portable-pty = { workspace = true }
+vt100 = { workspace = true }
+tc-core = { workspace = true }
+tc-studio = { workspace = true }
+tc-agent-cli = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-cpal = "=0.18.2"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
-base64 = "=0.22.1"
-zip = { version = "=9.0.0", default-features = false, features = ["deflate"] }
+cpal = { workspace = true }
+windows-sys = { workspace = true }
+tungstenite = { workspace = true }
+base64 = { workspace = true }
+zip = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.189"
+libc = { workspace = true }
 
 [dev-dependencies]
-jsonschema = { version = "=0.58.6", default-features = false }
-syn = { version = "=2.0.119", features = ["full", "visit"] }
+jsonschema = { workspace = true }
+syn = { workspace = true }
 
 [profile.dev]
 # Keep file/line info in backtraces while cutting PDB size and MSVC link I/O.
@@ -70,23 +129,5 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-[lints.clippy]
-field_reassign_with_default = "allow"
-type_complexity = "allow"
-manual_clamp = "allow"
-if_same_then_else = "allow"
-while_let_loop = "allow"
-drop_non_drop = "allow"
-assertions_on_constants = "allow"
-cloned_ref_to_slice_refs = "allow"
-wrong_self_convention = "allow"
-nonminimal_bool = "allow"
-only_used_in_recursion = "allow"
-question_mark = "allow"
-needless_range_loop = "allow"
-neg_cmp_op_on_partial_ord = "allow"
-unnecessary_unwrap = "allow"
-redundant_locals = "allow"
-format_in_format_args = "allow"
-enum_variant_names = "allow"
-too_many_arguments = "allow"
+[lints]
+workspace = true

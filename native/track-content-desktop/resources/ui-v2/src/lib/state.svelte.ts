@@ -57,7 +57,6 @@ import type {
   SystemDiagnostics,
   ToastKind,
 } from './types';
-import { browser } from './browser.svelte';
 
 const RIGHT_ALIGNED_POPOVERS: PopoverKind[] = [
   'studio-views',
@@ -383,7 +382,9 @@ export class AppState {
   init(): void {
     if (this.started) return;
     this.started = true;
-    browser.init();
+    void import('./browser.svelte')
+      .then(({ browser }) => browser.init())
+      .catch((error: unknown) => console.error('Initialisation du navigateur impossible.', error));
     bridge.onStatus((status) => {
       this.connection = status;
     });
@@ -496,7 +497,7 @@ export class AppState {
       return;
     }
     if (screen === 'browser' && this.screen !== 'browser') this.browserReturnScreen = this.screen;
-    if (screen !== 'browser' && screen !== 'editing_studio' && screen !== 'hyperframes_studio') {
+    if (screen !== 'browser' && screen !== 'editing_studio') {
       this.lastNativeScreen = screen;
     }
     this.screen = screen;

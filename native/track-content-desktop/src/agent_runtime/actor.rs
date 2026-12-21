@@ -111,14 +111,14 @@ impl RuntimeActor {
         state: Value,
         blocked: bool,
         pending_completion: Option<(Request, Result<Value, String>)>,
-    ) -> Result<(), ()> {
+    ) -> Result<(), &'static str> {
         self.commands
             .try_send(RuntimeActorCommand::Poll {
                 state,
                 blocked,
                 pending_completion,
             })
-            .map_err(|_| ())
+            .map_err(|_| "actor_poll_channel_unavailable")
     }
 
     pub fn decide(&self, decision: UiDecision) -> Result<(), UiDecision> {
@@ -378,20 +378,33 @@ impl ActorState {
         if !pending.event_recorded {
             if let Some((kind, payload)) = &pending.event
                 && let Err(error) = self.session.store.event(&self.session.id, kind, payload) {
-                    let request_id = pending.request.request_id.clone();
-                    let _ = self.send(RuntimeActorReply::CompletionRetrying {
-                        generation: self.generation,
-                        request_id,
-                        error,
-                    });
-                    return false;
-                }
+                let request_id = pending.request.request_id.clone();
+                let _ = self.send(RuntimeActorReply::CompletionRetrying {
+                    generation: self.generation,
+                    request_id,
+                    error,
+                });
+                return false;
+            }
             pending.event_recorded = true;
         }
+        let action_name = serde_json::to_value(&pending.request.command)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get("action")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "unknown".to_owned());
+        let command_id = format!("live.{action_name}");
+        let domain = crate::agent_registry::find_by_id(&command_id)
+            .map(|descriptor| crate::agent_registry::enum_label(&descriptor.domain))
+            .unwrap_or_else(|| "window".to_owned());
         if let Err(error) = self
             .session
             .store
-            .complete(&pending.request, pending.outcome.clone())
+            .complete(&pending.request, pending.outcome.clone(), &domain)
         {
             let request_id = pending.request.request_id.clone();
             let _ = self.send(RuntimeActorReply::CompletionRetrying {

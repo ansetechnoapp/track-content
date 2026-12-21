@@ -140,6 +140,42 @@ pub(super) fn dispatch(
             }
             Ok(json!({"ok": true}))
         }
+        "browser.page.discard" => {
+            if let Some(page_id) = params
+                .get("pageId")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                let _ = context
+                    .browser_tx
+                    .send(BrowserUiCommand::PageDiscard(page_id));
+            }
+            Ok(json!({"ok": true}))
+        }
+        "browser.page.detach" => {
+            if let Some(page_id) = params
+                .get("pageId")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                let _ = context
+                    .browser_tx
+                    .send(BrowserUiCommand::PageDetach(page_id));
+            }
+            Ok(json!({"ok": true}))
+        }
+        "browser.page.reattach" => {
+            if let Some(page_id) = params
+                .get("pageId")
+                .and_then(Value::as_i64)
+                .and_then(|value| i32::try_from(value).ok())
+            {
+                let _ = context
+                    .browser_tx
+                    .send(BrowserUiCommand::PageReattach(page_id));
+            }
+            Ok(json!({"ok": true}))
+        }
         "browser.page.open_in_session" => {
             let url = params
                 .get("url")

@@ -150,7 +150,7 @@ fn handle(
             }
             context.notify_host_wakeup();
             emit_channel_plan(store, events)?;
-            if let Ok(summary) = store.planner.status(Some(&report.project_id)) {
+            if let Ok(summary) = store.planner_store().status(Some(&report.project_id)) {
                 events.push(PushEvent::new(
                     "active_planner.updated",
                     serde_json::to_value(summary).map_err(|error| {
@@ -161,7 +161,7 @@ fn handle(
                     })?,
                 ));
             }
-            if let Ok(autopilot) = store.planner.autopilot.status(None) {
+            if let Ok(autopilot) = store.planner_store().autopilot_store().status(None) {
                 events.push(PushEvent::new(
                     "autopilot.updated",
                     serde_json::to_value(autopilot).map_err(|error| {

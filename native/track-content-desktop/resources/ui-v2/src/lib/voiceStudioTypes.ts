@@ -54,6 +54,21 @@ export interface StylePreset {
   prompt: string;
 }
 
+export type VoiceMasteringProfile =
+  | 'documentary_warm'
+  | 'podcast_close'
+  | 'clean_broadcast'
+  | 'raw';
+
+export interface VoiceOralAudit {
+  score: number;
+  longSentenceCount: number;
+  inlineTagCount: number;
+  strippedIncompatibleTags: number;
+  styleDriftRisk: boolean;
+  warnings: string[];
+}
+
 export interface VoiceSessionSummary {
   sessionId: string;
   projectId: string;
@@ -115,6 +130,27 @@ export interface VoiceGenerationPlan {
   estimatedWaitSec: number;
   auditionTextTooLong: boolean;
   warnings: string[];
+  oralAudit?: VoiceOralAudit;
+}
+
+export interface VoiceBatchGenerationParams extends Record<string, unknown> {
+  projectId: string;
+  compositionId?: string;
+  provider: 'edge_tts' | 'gemini';
+  model?: string;
+  mode: 'solo' | 'duo';
+  purpose: 'audition' | 'full_narration' | 'segment';
+  voiceIds: string[];
+  secondaryVoiceId?: string;
+  text: string;
+  style?: string;
+  edgeProfile?: 'standard' | 'narratif' | 'dynamique';
+  edgeRatePercent?: number;
+  trimSilencesMs: number;
+  normalizeLufs: boolean;
+  skipDuplicates: boolean;
+  userAuthorization: string;
+  masteringProfile: VoiceMasteringProfile;
 }
 
 export interface VoiceRetentionPolicy {

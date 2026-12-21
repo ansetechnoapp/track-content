@@ -119,7 +119,7 @@
     {/if}
   {:else}
     <div class="muted pause-empty">
-      Sélectionne un clip audio puis lance l’analyse (`studio.silence.analyze`).
+      Sélectionne un clip audio sur la timeline pour détecter et raccourcir les silences longs.
     </div>
   {/if}
 </div>
@@ -153,12 +153,12 @@
     font-size: 10.5px;
   }
   .pause-status .busy {
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
   }
   .pause-error,
   .pause-warn {
     font-size: 10px;
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
     line-height: 1.4;
   }
   .pause-ranges {

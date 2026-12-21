@@ -196,7 +196,7 @@
 <header class="stage-head" class:is-motion-compact={motionWorkspaceMode && !expandedMode} bind:this={headerEl}>
   <div class="stage-head-group">
     {#if !motionWorkspaceMode || expandedMode}
-      <span class="stage-title" title={comp?.name}>{previewTitle}</span>
+      <span class="stage-title" title={previewTitle}>{previewTitle}</span>
     {/if}
     {#if comp && showResolutionBadge}
       <span class="badge accent mono" style="font-size:10.5px;">{comp.width} × {comp.height}</span>

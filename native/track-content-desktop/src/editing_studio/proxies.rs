@@ -11,8 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::editing_studio::StudioStore;
 use crate::editing_studio::composition::{CompositionAsset, CompositionAssetKind};
 use crate::project_root::discover_canonical_project_root;
-use crate::ui_bridge::ws::EventHub;
-use crate::ui_bridge::protocol::PushEvent;
+use crate::events::{EventHub, PushEvent};
 
 const SMALL_PROXY_THRESHOLD_BYTES: u64 = 8 * 1024 * 1024;
 const SMALL_PROXY_MAX_HEIGHT: u32 = 540;

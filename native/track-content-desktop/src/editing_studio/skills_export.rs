@@ -9,7 +9,7 @@ use super::text_motion_templates::MotionSkillItem;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SkillsSyncReport {
+pub struct SkillsSyncReport {
     pub out_dir: String,
     pub dry_run: bool,
     pub total_exported: usize,
@@ -19,7 +19,7 @@ pub(crate) struct SkillsSyncReport {
     pub skill_dirs: Vec<String>,
 }
 
-pub(crate) fn sync_agent_standard_skills(
+pub fn sync_agent_standard_skills(
     dry_run: bool,
     section_filter: Option<SkillSection>,
     out_dir: Option<&Path>,
@@ -46,7 +46,7 @@ fn default_skills_out_dir() -> Result<PathBuf, String> {
     Ok(root.join(".agents").join("skills"))
 }
 
-pub(crate) fn sync_agent_standard_from_catalogs(
+pub fn sync_agent_standard_from_catalogs(
     catalogs: &SkillCatalogsState,
     soft_deleted: &BTreeMap<SkillSection, BTreeSet<String>>,
     dry_run: bool,
@@ -264,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_reports_all_37_skills_without_writing_files() {
+    fn dry_run_reports_all_38_skills_without_writing_files() {
         let out_dir = temp_test_dir("dry_run");
         let catalogs = SkillCatalogsState::default();
         let soft_deleted = BTreeMap::new();
@@ -279,8 +279,8 @@ mod tests {
         .unwrap();
 
         assert!(report.dry_run);
-        assert_eq!(report.total_exported, 37);
-        assert_eq!(report.written, 37);
+        assert_eq!(report.total_exported, 38);
+        assert_eq!(report.written, 38);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
@@ -299,8 +299,8 @@ mod tests {
             &out_dir,
         )
         .unwrap();
-        assert_eq!(first.total_exported, 37);
-        assert_eq!(first.written, 37);
+        assert_eq!(first.total_exported, 38);
+        assert_eq!(first.written, 38);
         assert_eq!(first.unchanged, 0);
 
         let sample_md = std::fs::read_to_string(
@@ -322,9 +322,9 @@ mod tests {
             &out_dir,
         )
         .unwrap();
-        assert_eq!(second.total_exported, 37);
+        assert_eq!(second.total_exported, 38);
         assert_eq!(second.written, 0);
-        assert_eq!(second.unchanged, 37);
+        assert_eq!(second.unchanged, 38);
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }

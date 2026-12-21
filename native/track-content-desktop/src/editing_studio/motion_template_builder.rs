@@ -16,18 +16,18 @@ use super::{
     template_manifest::TemplateKeyframeInterpolation,
 };
 
-pub(crate) const MOTION_CATEGORY: &str = "motion";
-pub(crate) const MOTION_MINIMUM_SECONDS: u32 = 5;
-pub(crate) const MOTION_MAXIMUM_SECONDS: u32 = 30;
+pub const MOTION_CATEGORY: &str = "motion";
+pub const MOTION_MINIMUM_SECONDS: u32 = 5;
+pub const MOTION_MAXIMUM_SECONDS: u32 = 30;
 /// `G_Fond` garde la première des cinq pistes sémantiques d'un gabarit motion.
-pub(crate) const MOTION_MAXIMUM_COMPONENT_TRACKS: usize = 4;
-pub(crate) const BACKDROP_TRACK_NAME: &str = "G_Fond";
-pub(crate) const BACKDROP_ROLE: &str = "fond";
-pub(crate) const BACKDROP_DEFAULT_COLOR: &str = "#101216";
-pub(crate) const BACKDROP_PROCEDURAL_PATTERN: &str = "paper_grain_backdrop";
+pub const MOTION_MAXIMUM_COMPONENT_TRACKS: usize = 4;
+pub const BACKDROP_TRACK_NAME: &str = "G_Fond";
+pub const BACKDROP_ROLE: &str = "fond";
+pub const BACKDROP_DEFAULT_COLOR: &str = "#101216";
+pub const BACKDROP_PROCEDURAL_PATTERN: &str = "paper_grain_backdrop";
 
 /// Normalizes an identifier to the lowercase ASCII slug used by manifests.
-pub(crate) fn motion_slug(value: &str) -> String {
+pub fn motion_slug(value: &str) -> String {
     let mut slug = String::new();
     let mut pending_separator = false;
     for ch in value.trim().to_lowercase().chars() {
@@ -131,7 +131,7 @@ fn export_clip_keyframes(
 }
 
 /// Builds the reusable gabarit of a selection of text and graphic layers. Media, quiz or unknown IDs are refused.
-pub(crate) fn build_motion_template_manifest(
+pub fn build_motion_template_manifest(
     composition: &Composition,
     selected: &HashSet<String>,
     template_id: &str,

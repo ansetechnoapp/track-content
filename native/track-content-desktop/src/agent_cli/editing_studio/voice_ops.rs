@@ -285,6 +285,7 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
                     purpose: req.purpose,
                     text: req.text.clone(),
                     voice_ids: req.voice_ids.clone(),
+                    style: req.style.clone(),
                     clean_markdown: req.clean_markdown,
                     chunk_target_chars: req.chunk_target_chars,
                     pacing_ms: req.pacing_ms,

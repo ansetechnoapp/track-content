@@ -138,8 +138,56 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             }
             _ => Err("Usage : benchmark gaps list|create|update|export".to_owned()),
         },
+        [section, action, rest @ ..] if section == "tech-watch" => match action.as_str() {
+            "list" => {
+                let parsed = parse(rest, &["--status"])?;
+                require_positionals(&parsed, 0)?;
+                let items = store
+                    .list_tech_watch(parsed.values.get("--status").map(String::as_str))
+                    .map_err(display_error)?;
+                print(&json!({ "items": items }))
+            }
+            "check" => {
+                let parsed = parse(rest, &["--repo"])?;
+                require_positionals(&parsed, 0)?;
+                let report = store
+                    .check_tech_watch(parsed.values.get("--repo").map(String::as_str))
+                    .map_err(display_error)?;
+                if report.new_count > 0 {
+                    notify_updated(&store)?;
+                }
+                print(&report)
+            }
+            "status" => {
+                let parsed = parse(rest, &[])?;
+                require_positionals(&parsed, 2)?;
+                let request = read_request(&parsed.positional[1])?;
+                let status = request
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Champ requis : status.".to_owned())?;
+                let item = store
+                    .update_tech_watch_status(&parsed.positional[0], status)
+                    .map_err(display_error)?;
+                notify_updated(&store)?;
+                print(&item)
+            }
+            "promote" => {
+                let parsed = parse(rest, &["--channel-id"])?;
+                require_positionals(&parsed, 1)?;
+                let (item, gap) = store
+                    .promote_tech_watch_to_gap(
+                        parsed.values.get("--channel-id").map(String::as_str),
+                        &parsed.positional[0],
+                    )
+                    .map_err(display_error)?;
+                notify_updated(&store)?;
+                print(&json!({ "item": item, "gap": gap }))
+            }
+            _ => Err("Usage : benchmark tech-watch list|check|status|promote".to_owned()),
+        },
         _ => Err(
-            "Commande benchmark invalide. Consultez `benchmark summary`, `benchmark list` ou `benchmark gaps`."
+            "Commande benchmark invalide. Consultez `benchmark summary`, `benchmark list`, `benchmark gaps` ou `benchmark tech-watch`."
                 .to_owned(),
         ),
     }
@@ -200,7 +248,7 @@ fn notify_updated(store: &CapabilityLabStore) -> Result<(), String> {
     let summary = store.summary(None).map_err(display_error)?;
     let summary = serde_json::to_value(summary)
         .map_err(|error| format!("Résumé Capability Lab invalide : {error}"))?;
-    crate::ui_bridge::cli_notify::notify_event("capability_lab.updated", summary);
+    crate::events::cli_notify::notify_event("capability_lab.updated", summary);
     Ok(())
 }
 

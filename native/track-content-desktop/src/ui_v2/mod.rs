@@ -4,6 +4,7 @@ pub(crate) mod agent_live_studio;
 mod cef_compositor;
 pub mod screenshot;
 pub mod cef_idle_reaper;
+pub mod webview_memory_guard;
 mod host_cef_slot;
 pub(crate) mod native_audio_host;
 mod window_drag;
@@ -37,7 +38,6 @@ fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
     (mode == "screen" && active_screen == "browser")
         || (mode == "dock"
             && active_screen != "browser"
-            && active_screen != "hyperframes_studio"
             && active_screen != "planner_canvas")
 }
 
@@ -89,12 +89,11 @@ fn current_host_metrics(window: &Window) -> (HostRect, f32) {
 
 pub(crate) fn compute_host_repaint_ms(
     viewport_visible: bool,
-    hyperframes_visible: bool,
     audio_playing: bool,
     agent_fast_tick: bool,
     window_focused: bool,
 ) -> u64 {
-    if viewport_visible || hyperframes_visible || audio_playing {
+    if viewport_visible || audio_playing {
         16
     } else if agent_fast_tick {
         32
@@ -111,7 +110,7 @@ pub fn run(dev_url: Option<String>) -> Result<(), String> {
     let entry_url = bridge.entry_url(dev_url.as_deref());
 
     let event_loop = EventLoopBuilder::<HostUserEvent>::with_user_event().build();
-    let wakeup = HostWakeup::from_proxy(event_loop.create_proxy());
+    let wakeup = crate::host_window::wakeup_from_proxy(event_loop.create_proxy());
     bridge.attach_host_wakeup(wakeup.clone());
 
     let mut builder = WindowBuilder::new()
@@ -179,18 +178,15 @@ struct UiV2HostApp {
     bridge: UiBridgeServer,
     entry_url: String,
     sites_workspace: crate::sites::Workspace,
-    hyperframes_workspace: crate::hyperframes_studio::Workspace,
-    terminal_workspace: crate::terminal::Workspace,
     webview_host: crate::webview_host::EmbeddedWebViewHost,
     agent_live: agent_live::AgentLiveBridge,
-    hyperframes_state: crate::ui_bridge::hyperframes::SharedHyperframesHostState,
     last_active_project_id: String,
     last_active_screen: String,
     last_browser_presentation_phase: &'static str,
     last_browser_snapshot_at: Option<Instant>,
-    last_hyperframes_snapshot_at: Option<Instant>,
     window_focused: bool,
     cef_idle_reaper: cef_idle_reaper::CefIdleReaper,
+    webview_memory_guard: webview_memory_guard::WebViewMemoryGuard,
     #[cfg(windows)]
     web_context: Option<wry::WebContext>,
     #[cfg(windows)]
@@ -204,8 +200,6 @@ struct UiV2HostApp {
     #[cfg(windows)]
     cef_compositor: cef_compositor::CefWebViewCompositor,
     #[cfg(windows)]
-    hyperframes_slot: host_cef_slot::HostCefSlot,
-    #[cfg(windows)]
     sites_slot: host_cef_slot::HostCefSlot,
 }
 
@@ -217,23 +211,19 @@ impl UiV2HostApp {
         let web_context = crate::desktop_data::root()
             .ok()
             .map(|root| wry::WebContext::new(Some(root.join("ui-v2-webview"))));
-        let hyperframes_state = bridge.hyperframes_state();
         Self {
             bridge,
             entry_url,
             sites_workspace: crate::sites::Workspace::default(),
-            hyperframes_workspace: crate::hyperframes_studio::Workspace::default(),
-            terminal_workspace: crate::terminal::Workspace::default(),
             webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
             agent_live: agent_live::AgentLiveBridge::new(),
-            hyperframes_state,
             last_active_project_id: String::new(),
             last_active_screen: String::new(),
             last_browser_presentation_phase: "hidden",
             last_browser_snapshot_at: None,
-            last_hyperframes_snapshot_at: None,
             window_focused: true,
             cef_idle_reaper: cef_idle_reaper::CefIdleReaper::default(),
+            webview_memory_guard: webview_memory_guard::WebViewMemoryGuard::default(),
             #[cfg(windows)]
             web_context,
             #[cfg(windows)]
@@ -247,8 +237,6 @@ impl UiV2HostApp {
             #[cfg(windows)]
             cef_compositor: cef_compositor::CefWebViewCompositor::default(),
             #[cfg(windows)]
-            hyperframes_slot: host_cef_slot::HostCefSlot::default(),
-            #[cfg(windows)]
             sites_slot: host_cef_slot::HostCefSlot::default(),
         }
     }
@@ -259,9 +247,6 @@ impl UiV2HostApp {
 
     fn shutdown_surfaces(&mut self) {
         self.agent_live.shutdown();
-        self.hyperframes_workspace.stop_owned_previews();
-        self.webview_host
-            .close_cef(crate::webview_host::Surface::HyperframesStudio);
         self.webview_host
             .close_cef(crate::webview_host::Surface::Sites);
     }
@@ -390,10 +375,6 @@ impl UiV2HostApp {
         let active_screen = self.bridge.active_screen();
         let screen_changed = active_screen != self.last_active_screen;
         let project_changed = active_project_id != self.last_active_project_id;
-        #[cfg(windows)]
-        if screen_changed && active_screen != "hyperframes_studio" {
-            self.hyperframes_slot.hide_sync();
-        }
         if screen_changed {
             self.last_active_screen = active_screen.clone();
             #[cfg(windows)]
@@ -404,38 +385,7 @@ impl UiV2HostApp {
         }
         if project_changed {
             self.last_active_project_id = active_project_id.clone();
-            self.hyperframes_workspace
-                .set_active_project(&active_project_id, &mut self.webview_host);
         }
-
-        let had_hyperframes_commands = {
-            let mut state = self
-                .hyperframes_state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            self.hyperframes_workspace
-                .set_overlay_open(state.viewport.overlay_occluding);
-            let commands = std::mem::take(&mut state.pending_commands);
-            let had_commands = !commands.is_empty();
-            drop(state);
-            for command in commands {
-                match command {
-                    crate::ui_bridge::hyperframes::HyperframesCommand::Start(project_id) => {
-                        self.hyperframes_workspace.execute_start(&project_id);
-                    }
-                    crate::ui_bridge::hyperframes::HyperframesCommand::Reload => {
-                        self.hyperframes_workspace.execute_reload();
-                    }
-                    crate::ui_bridge::hyperframes::HyperframesCommand::Back => {
-                        self.hyperframes_workspace.execute_back();
-                    }
-                    crate::ui_bridge::hyperframes::HyperframesCommand::Forward => {
-                        self.hyperframes_workspace.execute_forward();
-                    }
-                }
-            }
-            had_commands
-        };
 
         #[cfg(windows)]
         self.webview_host.poll_all_cef(wakeup);
@@ -443,7 +393,6 @@ impl UiV2HostApp {
         self.agent_live.poll(
             &self.bridge,
             &mut self.sites_workspace,
-            &mut self.hyperframes_workspace,
             #[cfg(windows)]
             &mut self.webview_host,
             #[cfg(windows)]
@@ -510,74 +459,19 @@ impl UiV2HostApp {
         let sites_phase_changed = sites_phase != self.last_browser_presentation_phase;
         self.last_browser_presentation_phase = sites_phase;
 
-        let hyperframes_request = self
-            .hyperframes_state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .viewport
-            .clone();
-        let hyperframes_visible = active_screen == "hyperframes_studio"
-            && hyperframes_request.visible
-            && !hyperframes_request.overlay_occluding;
-        let hyperframes_rect = hyperframes_request.rect.as_ref().map(|rect| {
-            HostRect::from_min_size(
-                rect.x as f32,
-                rect.y as f32,
-                rect.width as f32,
-                rect.height as f32,
-            )
-        });
-        #[cfg(windows)]
-        let hf_slot_hwnd = {
-            let hwnd = self.hyperframes_slot.ensure_created(window);
-            self.hyperframes_slot.sync_host_client_size(window);
-            hwnd
-        };
-        #[cfg(windows)]
-        let hf_slot_handle = self.hyperframes_slot.window_handle();
-        #[cfg(windows)]
-        let hf_parent = host_cef_slot::handle_or_parent(&hf_slot_handle, window);
-        #[cfg(windows)]
-        self.hyperframes_workspace.sync_browser(
-            wakeup,
-            hf_parent,
-            pixels_per_point,
-            hyperframes_visible,
-            hyperframes_rect,
-            &mut self.terminal_workspace,
-            &mut self.webview_host,
-        );
-        #[cfg(not(windows))]
-        let _ = (&hyperframes_rect, hyperframes_visible);
-
-        let hf_running = self
-            .hyperframes_workspace
-            .has_active_resources(&self.webview_host);
-        let hf_busy = self.hyperframes_workspace.is_busy_for_idle_reaper();
-        if self.cef_idle_reaper.evaluate_surface(
-            "hyperframes_studio",
-            now,
-            hf_running,
-            hyperframes_visible,
-            hf_busy,
-        ) && self
-            .hyperframes_workspace
-            .sleep_idle_surface(&mut self.webview_host)
-        {
-            #[cfg(windows)]
-            self.hyperframes_slot.hide_sync();
-        }
         let sites_running = self.sites_workspace.is_cef_running()
             || self
                 .webview_host
                 .has_view(crate::webview_host::Surface::Sites);
         let sites_busy = self.sites_workspace.is_busy_for_idle_reaper();
-        if self.cef_idle_reaper.evaluate_surface(
+        let idle_timeout_override = self.sites_workspace.idle_timeout_override();
+        if self.cef_idle_reaper.evaluate_surface_with_timeout(
             "sites",
             now,
             sites_running,
             browser_surface_active,
             sites_busy,
+            idle_timeout_override,
         ) && self
             .sites_workspace
             .sleep_idle_browser(&mut self.webview_host)
@@ -614,22 +508,6 @@ impl UiV2HostApp {
             }
             self.last_browser_snapshot_at = Some(now);
         }
-        if should_refresh_host_snapshot(
-            self.last_hyperframes_snapshot_at,
-            screen_changed || project_changed || had_hyperframes_commands,
-            now,
-            HOST_SNAPSHOT_SYNC_INTERVAL,
-        ) {
-            let hyperframes_snapshot = self.hyperframes_workspace.snapshot();
-            let mut state = self
-                .hyperframes_state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if state.snapshot != hyperframes_snapshot {
-                state.snapshot = hyperframes_snapshot;
-            }
-            self.last_hyperframes_snapshot_at = Some(now);
-        }
 
         #[cfg(windows)]
         {
@@ -640,10 +518,6 @@ impl UiV2HostApp {
                 let _ = view.set_bounds(crate::webview_host::browser_bounds(host_rect));
                 self.last_rect = Some(host_rect);
             }
-            let hf_identity = self
-                .webview_host
-                .cef_window_identity(crate::webview_host::Surface::HyperframesStudio);
-            let hyperframes_cutout = host_rect_to_cutout(hyperframes_rect, pixels_per_point);
             let sites_cutout = host_rect_to_cutout(viewport_rect, pixels_per_point);
             let sites_mode = resolve_sites_slot_mode(
                 browser_surface_active,
@@ -652,45 +526,28 @@ impl UiV2HostApp {
                 host_cef_slot::parent_is_exposed(window),
                 sites_cutout.is_some(),
             );
-            let cef_target = if hyperframes_visible
-                && self.hyperframes_workspace.is_ready_for_viewport()
-                && hf_identity.is_some()
-                && host_cef_slot::parent_is_exposed(window)
-                && let (Some(slot_hwnd), Some(cutout)) = (hf_slot_hwnd, hyperframes_cutout)
-            {
-                self.sites_slot.hide_sync();
-                self.hyperframes_slot.show_clipped_sync(cutout);
-                CefCompositorTarget::HostSlot {
-                    slot_hwnd,
-                    cutout_in_parent: cutout,
-                }
-            } else {
-                self.hyperframes_slot.hide_sync();
-                match sites_mode {
-                    SitesSlotMode::VisibleClipped => {
-                        if let (Some(slot_hwnd), Some(cutout)) = (sites_slot_hwnd, sites_cutout) {
-                            self.sites_slot.show_clipped_sync(cutout);
-                            CefCompositorTarget::HostSlot {
-                                slot_hwnd,
-                                cutout_in_parent: cutout,
-                            }
-                        } else if sites_slot_hwnd.is_none() {
-                            CefCompositorTarget::SitesViewport {
-                                exclude_pid: hf_identity.map(|(_, pid)| pid),
-                            }
-                        } else {
-                            self.sites_slot.hide_sync();
-                            CefCompositorTarget::None
+            let cef_target = match sites_mode {
+                SitesSlotMode::VisibleClipped => {
+                    if let (Some(slot_hwnd), Some(cutout)) = (sites_slot_hwnd, sites_cutout) {
+                        self.sites_slot.show_clipped_sync(cutout);
+                        CefCompositorTarget::HostSlot {
+                            slot_hwnd,
+                            cutout_in_parent: cutout,
                         }
-                    }
-                    SitesSlotMode::MaskedBehindWebview => {
-                        self.sites_slot.mask_behind_webview_sync();
-                        CefCompositorTarget::None
-                    }
-                    SitesSlotMode::Hidden => {
+                    } else if sites_slot_hwnd.is_none() {
+                        CefCompositorTarget::SitesViewport { exclude_pid: None }
+                    } else {
                         self.sites_slot.hide_sync();
                         CefCompositorTarget::None
                     }
+                }
+                SitesSlotMode::MaskedBehindWebview => {
+                    self.sites_slot.mask_behind_webview_sync();
+                    CefCompositorTarget::None
+                }
+                SitesSlotMode::Hidden => {
+                    self.sites_slot.hide_sync();
+                    CefCompositorTarget::None
                 }
             };
             self.cef_compositor.sync(window, cef_target);
@@ -715,12 +572,26 @@ impl UiV2HostApp {
         }
 
         #[cfg(windows)]
-        let effectively_focused = self.window_focused && host_cef_slot::parent_is_exposed(window);
+        let parent_exposed = host_cef_slot::parent_is_exposed(window);
         #[cfg(not(windows))]
-        let effectively_focused = self.window_focused;
+        let parent_exposed = true;
+        let mem_busy = audio_playing || self.agent_live.needs_fast_tick() || browser_surface_active;
+        let mem_action = self.webview_memory_guard.evaluate(
+            now,
+            self.window_focused,
+            parent_exposed,
+            mem_busy,
+        );
+        #[cfg(windows)]
+        if let Some(view) = self.webview.as_ref() {
+            webview_memory_guard::apply_webview2_memory_action(view, mem_action);
+        }
+        #[cfg(not(windows))]
+        let _ = mem_action;
+
+        let effectively_focused = self.window_focused && parent_exposed;
         let repaint_ms = compute_host_repaint_ms(
             viewport_visible || (browser_surface_active && sites_phase == "preparing"),
-            hyperframes_visible,
             audio_playing,
             self.agent_live.needs_fast_tick(),
             effectively_focused,
@@ -771,7 +642,6 @@ mod tests {
     fn browser_viewport_mode_is_strictly_scoped_across_all_screens() {
         for (screen, allows_screen, allows_dock) in [
             ("browser", true, false),
-            ("hyperframes_studio", false, false),
             ("editing_studio", false, true),
             ("home", false, true),
             ("agent_scripts", false, true),
@@ -791,16 +661,15 @@ mod tests {
 
     #[test]
     fn host_repaint_interval_drops_to_idle_when_no_cef_or_audio_active() {
-        assert_eq!(compute_host_repaint_ms(false, false, false, false, true), 250);
-        assert_eq!(compute_host_repaint_ms(false, false, false, false, false), 500);
-        assert_eq!(compute_host_repaint_ms(false, false, false, true, true), 32);
+        assert_eq!(compute_host_repaint_ms(false, false, false, true), 250);
+        assert_eq!(compute_host_repaint_ms(false, false, false, false), 500);
+        assert_eq!(compute_host_repaint_ms(false, false, true, true), 32);
     }
 
     #[test]
     fn host_repaint_interval_stays_60hz_when_cef_or_audio_active() {
-        assert_eq!(compute_host_repaint_ms(true, false, false, false, false), 16);
-        assert_eq!(compute_host_repaint_ms(false, true, false, false, false), 16);
-        assert_eq!(compute_host_repaint_ms(false, false, true, false, false), 16);
+        assert_eq!(compute_host_repaint_ms(true, false, false, false), 16);
+        assert_eq!(compute_host_repaint_ms(false, true, false, false), 16);
     }
 
     #[test]
@@ -868,7 +737,6 @@ mod tests {
         assert!(dispatch("window.command", json!({"action": "start_drag"})).ok);
         assert!(dispatch("navigation.set_screen", json!({"screen": "settings"})).ok);
         assert!(dispatch("browser.rail.toggle", json!({})).ok);
-        assert!(dispatch("hyperframes.reload", json!({})).ok);
         assert!(
             dispatch(
                 "agent.live.ack",
@@ -876,10 +744,9 @@ mod tests {
             )
             .ok
         );
-        assert_eq!(count.load(Ordering::SeqCst), 5);
+        assert_eq!(count.load(Ordering::SeqCst), 4);
 
         assert!(dispatch("browser.state", json!({})).ok);
-        assert!(dispatch("hyperframes.state", json!({})).ok);
-        assert_eq!(count.load(Ordering::SeqCst), 5);
+        assert_eq!(count.load(Ordering::SeqCst), 4);
     }
 }

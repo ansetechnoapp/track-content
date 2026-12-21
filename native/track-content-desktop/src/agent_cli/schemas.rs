@@ -40,6 +40,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("agent-task-accepted.v1.schema.json"),
     schema!("agent-task-submission.v1.schema.json"),
     schema!("capcut-voice-sync-request.v1.schema.json"),
+    schema!("capability-tech-watch-status.v1.schema.json"),
     schema!("captures-extract-request.v1.schema.json"),
     schema!("comparison-inspect-request.v1.schema.json"),
     schema!("comparison-request.v1.schema.json"),
@@ -205,7 +206,7 @@ mod tests {
 
     #[test]
     fn every_schema_file_on_disk_is_indexed() {
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas");
+        let directory = crate::workspace_root().join("schemas");
         let mut on_disk = BTreeSet::new();
         for entry in std::fs::read_dir(&directory).expect("schemas directory is readable") {
             let entry = entry.expect("schema entry is readable");

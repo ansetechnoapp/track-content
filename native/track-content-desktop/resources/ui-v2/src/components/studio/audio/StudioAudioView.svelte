@@ -171,7 +171,7 @@
   {#if compact}
     <div class="studio-compact-bar">
       {#each [
-        { id: 'sources', label: 'Sources & Skills', tooltip: 'Sources, repères, skills et voix' },
+        { id: 'sources', label: 'Voix & Sources', tooltip: 'Sources, repères, skills et voix' },
         { id: 'preview', label: 'Aperçu', tooltip: 'Prévisualiser le montage' },
         { id: 'mixer', label: 'Mixage', tooltip: 'Console, mesures et attention' },
       ] as pane (pane.id)}

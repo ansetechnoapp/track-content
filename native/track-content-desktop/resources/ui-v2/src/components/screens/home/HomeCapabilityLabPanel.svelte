@@ -8,6 +8,7 @@
     type SoftwareGap,
   } from '../../../lib/capabilityLab.svelte';
   import { workspaceHub } from '../../../lib/workspaceHub.svelte';
+  import HomeTechWatchTab from './HomeTechWatchTab.svelte';
 
   const layers = ['rust', 'webgl', 'cli', 'ui', 'audio', 'assets', 'workflow'];
   const statuses: Array<{ value: SoftwareGap['status']; label: string }> = [
@@ -17,6 +18,7 @@
     { value: 'wont_fix', label: 'Non retenu' },
   ];
 
+  let activeTab = $state<'benchmarks' | 'tech_watch'>('benchmarks');
   let newGapOpen = $state(false);
   let title = $state('');
   let layer = $state('workflow');
@@ -104,6 +106,31 @@
     <p class="panel-notice" role="status">{capabilityLab.notice}</p>
   {/if}
 
+  <div class="lab-subtabs" role="tablist" aria-label="Sections Capability Lab">
+    <button
+      type="button"
+      class="lab-subtab"
+      class:active={activeTab === 'benchmarks'}
+      onclick={() => (activeTab = 'benchmarks')}
+    >
+      Benchmarks &amp; Manques
+    </button>
+    <button
+      type="button"
+      class="lab-subtab"
+      class:active={activeTab === 'tech_watch'}
+      onclick={() => (activeTab = 'tech_watch')}
+    >
+      Veille Tech
+      {#if (capabilityLab.summary?.newTechWatchCount ?? 0) > 0}
+        <span class="tw-badge">{capabilityLab.summary?.newTechWatchCount}</span>
+      {/if}
+    </button>
+  </div>
+
+  {#if activeTab === 'tech_watch'}
+    <HomeTechWatchTab />
+  {:else}
   <div class="lab-kpis">
     <article><span>Blueprints</span><strong>{capabilityLab.summary?.blueprintCount ?? 0}</strong></article>
     <article><span>Maîtrisés</span><strong>{capabilityLab.summary?.masteredCount ?? 0}</strong></article>
@@ -209,6 +236,7 @@
       {/if}
     </section>
   </div>
+  {/if}
 </section>
 
 <style>
@@ -219,6 +247,10 @@
   h2,h3,p { margin:0; }
   h2 { margin-top:3px; font-size:15px; }
   h3 { margin-bottom:8px; font-size:12px; }
+  .lab-subtabs { display:flex; align-items:center; gap:6px; border-bottom:1px solid var(--border-subtle); padding-bottom:8px; }
+  .lab-subtab { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border:1px solid var(--border-subtle); border-radius:var(--radius-sm); background:var(--bg-surface); color:var(--text-secondary); font-size:12px; cursor:pointer; }
+  .lab-subtab.active { border-color:var(--accent); color:var(--text-primary); font-weight:600; }
+  .tw-badge { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 5px; border-radius:var(--radius-pill); background:var(--accent); color:var(--bg-app); font-size:10px; font-weight:700; }
   .lab-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
   .lab-kpis article,.lab-list { min-width:0; padding:10px; border:1px solid var(--border-subtle); border-radius:var(--radius-sm); background:var(--bg-surface); }
   .lab-kpis article { display:flex; flex-direction:column; gap:4px; color:var(--text-secondary); font-size:11px; }

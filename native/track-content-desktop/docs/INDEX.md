@@ -8,6 +8,7 @@ Point d'entrée unique de la documentation technique dans `native/track-content-
 | Document | Rôle |
 | :--- | :--- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Cartographie complète des couches Rust (`src/services/` inclus), UI v2, CEF, Agent-First, Drive et Packaging. |
+| [core-architecture-evolution/MASTER-PLAN.md](core-architecture-evolution/MASTER-PLAN.md) | Plan directeur « Core Architecture & Performance » (Option A : retrait Studio/CEF HyperFrames, CEF sobre façon Sidekick/Zen, Veille Tech Capability Lab, Cargo Workspace, Timeline `<canvas>` unifiée, Compositeur WebGL 2 & fin de PixiJS — Lots PERF-1A → PERF-4B). |
 | [niche-planner-evolution/MASTER-PLAN.md](niche-planner-evolution/MASTER-PLAN.md) | Plan directeur Forge de Niche Multi-Créateurs, Niche Skill Packs & Planificateur Actif sur Toile Futuriste (Lots F1–F4). |
 | [channel-autopilot-evolution/MASTER-PLAN.md](channel-autopilot-evolution/MASTER-PLAN.md) | Plan directeur Multi-Chaînes (Niches), Hub Créateurs, Banc de Test Capacités (`Capability Lab`) & Production Autopilote (Lots N1–N4). |
 | [stage-director-evolution/MASTER-PLAN.md](stage-director-evolution/MASTER-PLAN.md) | Plan directeur Stage Director & Mode Plateau 2.5D Agent-First (Lots D1–D4). |

@@ -170,6 +170,54 @@ pub fn dispatch(
                     })
                 })
             }),
+        "capability_lab.tech_watch.list" => optional_string(params, &["status"]).and_then(|status| {
+            store
+                .list_tech_watch(status.as_deref())
+                .map_err(rpc_error)
+                .and_then(to_json)
+                .map(|items| json!({ "items": items }))
+        }),
+        "capability_lab.tech_watch.check" => optional_string(params, &["repo"]).and_then(|repo| {
+            store
+                .check_tech_watch(repo.as_deref())
+                .map_err(rpc_error)
+                .and_then(|report| {
+                    if report.new_count > 0 {
+                        emit_updated(&store, events)?;
+                    }
+                    to_json(report)
+                })
+        }),
+        "capability_lab.tech_watch.update_status" => {
+            required_string(params, &["watchId", "watch_id"]).and_then(|watch_id| {
+                required_string(params, &["status"]).and_then(|status| {
+                    store
+                        .update_tech_watch_status(&watch_id, &status)
+                        .map_err(rpc_error)
+                        .and_then(to_json)
+                        .and_then(|item| {
+                            emit_updated(&store, events)?;
+                            Ok(item)
+                        })
+                })
+            })
+        }
+        "capability_lab.tech_watch.promote" => {
+            optional_string(params, &["channelId", "channel_id"]).and_then(|channel| {
+                required_string(params, &["watchId", "watch_id"]).and_then(|watch_id| {
+                    store
+                        .promote_tech_watch_to_gap(channel.as_deref(), &watch_id)
+                        .map_err(rpc_error)
+                        .and_then(|(item, gap)| {
+                            emit_updated(&store, events)?;
+                            Ok(json!({
+                                "item": to_json(item)?,
+                                "gap": to_json(gap)?,
+                            }))
+                        })
+                })
+            })
+        }
         _ => Err((
             "unknown_method",
             format!("Méthode Capability Lab inconnue : {method}"),

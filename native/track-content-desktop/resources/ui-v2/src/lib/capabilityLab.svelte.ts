@@ -3,6 +3,31 @@ import { workspaceHub } from './workspaceHub.svelte';
 
 export type CapabilityVerdict = 'pending' | 'mastered' | 'fragile' | 'missing_gap';
 export type GapStatus = 'all' | 'open' | 'planned' | 'resolved';
+export type TechWatchStatus = 'new' | 'promoted' | 'archived' | 'ignored';
+export type TechWatchFilterStatus = TechWatchStatus | 'all';
+
+export interface TechWatchItem {
+  watchId: string;
+  sourceRepo: string;
+  releaseTag: string;
+  title: string;
+  publishedAt: string;
+  releaseUrl: string;
+  summary: string;
+  highlights: string[];
+  status: TechWatchStatus;
+  promotedGapId: string | null;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface TechWatchCheckReport {
+  checkedRepos: string[];
+  newCount: number;
+  skippedExistingCount: number;
+  errors: string[];
+  items: TechWatchItem[];
+}
 
 export interface CapabilityLabSummary {
   accountId: string;
@@ -16,6 +41,7 @@ export interface CapabilityLabSummary {
   missingGapCount: number;
   openGapCount: number;
   criticalGapCount: number;
+  newTechWatchCount?: number;
   recentBenchmarks: CapabilityBenchmark[];
 }
 
@@ -91,6 +117,9 @@ class CapabilityLabStore {
   blueprints = $state<CapabilityBlueprint[]>([]);
   benchmarks = $state<CapabilityBenchmark[]>([]);
   gaps = $state<SoftwareGap[]>([]);
+  techWatchItems = $state<TechWatchItem[]>([]);
+  filterTechWatchStatus = $state<TechWatchFilterStatus>('new');
+  checkingTechWatch = $state(false);
   filterGapStatus = $state<GapStatus>('all');
   filterGapLayer = $state('');
   loading = $state(false);
@@ -209,6 +238,54 @@ class CapabilityLabStore {
       layer: this.filterGapLayer || undefined,
     });
     return result.markdown;
+  }
+
+  async loadTechWatch(status?: TechWatchFilterStatus): Promise<void> {
+    const target = status ?? this.filterTechWatchStatus;
+    const result = await bridge.call<{ items: TechWatchItem[] }>('capability_lab.tech_watch.list', {
+      status: target,
+    });
+    this.techWatchItems = result.items ?? [];
+  }
+
+  async checkTechWatch(repo?: string): Promise<TechWatchCheckReport> {
+    this.checkingTechWatch = true;
+    this.error = '';
+    try {
+      const report = await bridge.call<TechWatchCheckReport>(
+        'capability_lab.tech_watch.check',
+        repo ? { repo } : {},
+      );
+      await Promise.all([this.loadTechWatch(), this.loadAll({ quiet: true })]);
+      return report;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      this.checkingTechWatch = false;
+    }
+  }
+
+  async updateTechWatchStatus(watchId: string, status: TechWatchStatus): Promise<TechWatchItem> {
+    const item = await bridge.call<TechWatchItem>('capability_lab.tech_watch.update_status', {
+      watchId,
+      status,
+    });
+    await Promise.all([this.loadTechWatch(), this.loadAll({ quiet: true })]);
+    return item;
+  }
+
+  async promoteTechWatch(watchId: string): Promise<{ item: TechWatchItem; gap: SoftwareGap; integrationPrompt: string }> {
+    const result = await bridge.call<{ item: TechWatchItem; gap: SoftwareGap }>(
+      'capability_lab.tech_watch.promote',
+      { ...this.channelParams, watchId },
+    );
+    const highlights = result.item.highlights.length > 0
+      ? `\nPoints clés :\n${result.item.highlights.map((h) => `- ${h}`).join('\n')}`
+      : '';
+    const integrationPrompt = `Intègre sélectivement la release ${result.item.sourceRepo} ${result.item.releaseTag} (${result.item.title}) dans Track Content.\nGap ID : ${result.gap.gapId}${highlights}\nSource : ${result.item.releaseUrl}`;
+    await Promise.all([this.loadTechWatch(), this.loadAll({ quiet: true })]);
+    return { ...result, integrationPrompt };
   }
 
   applyPush(payload: unknown): void {

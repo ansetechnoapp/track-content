@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::Workspace;
 #[cfg(test)]
-use crate::agent_runtime::contract::STUDIO_PREVIEW_RANGE_UNSPECIFIED_US;
+use tc_core::agent_runtime_contract::STUDIO_PREVIEW_RANGE_UNSPECIFIED_US;
 use crate::editing_studio::{Composition, CompositionRenderEngine, Version};
 #[cfg(test)]
 use limits::preview_encoded_dimensions;
@@ -1147,7 +1147,7 @@ fn supervise_render(
             let executable = std::env::current_exe().map_err(|error| {
                 format!("Impossible de localiser l’application Desktop : {error}")
             })?;
-            let root = crate::script_bridge::distribution_root(&executable)?;
+            let root = crate::runtime_paths::distribution_root(&executable)?;
             let runner_name = match job.composition.render_engine {
                 CompositionRenderEngine::PixiWebcodecs => "tools/studio-composition-render.mjs",
                 CompositionRenderEngine::Hyperframes => {
@@ -1471,7 +1471,7 @@ fn supervise_render_process(
         add_preview_args(&mut command, preview)?;
     }
     if root.join("runtime/node.exe").is_file() {
-        let path = crate::script_bridge::runtime_search_path(root, std::env::var_os("PATH"))?;
+        let path = crate::runtime_paths::runtime_search_path(root, std::env::var_os("PATH"))?;
         command.env("PATH", path);
     }
     if cancelled.load(Ordering::Acquire) {

@@ -1,5 +1,5 @@
 //! Durable local mailbox. This is communication state, never a project authority.
-use super::contract::{PROTOCOL, Request, SESSION_TTL_MS};
+use super::contract::{Request, SESSION_TTL_MS};
 use crate::storage::Database;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
@@ -172,28 +172,7 @@ impl Store {
     }
 
     pub fn status(&self) -> Result<Value, String> {
-        let mut query=self.database.connection.prepare("SELECT session_id,process_id,started_at_ms,updated_at_ms,state_json FROM desktop_agent_sessions WHERE active=1 AND updated_at_ms>=?1 ORDER BY started_at_ms").map_err(|e|e.to_string())?;
-        let rows = query
-            .query_map([now_ms() - SESSION_TTL_MS], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, u32>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, String>(4)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        let mut sessions = Vec::new();
-        for row in rows {
-            let (id, pid, started, updated, state) = row.map_err(|e| e.to_string())?;
-            let state: Value = serde_json::from_str(&state)
-                .map_err(|e| format!("État de session illisible : {e}"))?;
-            sessions.push(json!({"session_id":id,"process_id":pid,"started_at_ms":started,"updated_at_ms":updated,"state":state}));
-        }
-        Ok(
-            json!({"schema_version":1,"protocol":PROTOCOL,"running":!sessions.is_empty(),"sessions":sessions}),
-        )
+        tc_core::agent_runtime_status::status(&self.database)
     }
 
     pub fn is_live(&self, id: &str) -> Result<bool, String> {
@@ -260,6 +239,7 @@ impl Store {
         &mut self,
         request: &Request,
         result: Result<Value, String>,
+        domain: &str,
     ) -> Result<(), String> {
         let ok_flag = result.is_ok();
         let error_code = result.as_ref().err().cloned();
@@ -294,9 +274,6 @@ impl Store {
             .and_then(|v| v.get("action").and_then(Value::as_str).map(str::to_owned))
             .unwrap_or_else(|| "unknown".to_owned());
         let command_id = format!("live.{action_name}");
-        let domain = crate::agent_registry::find_by_id(&command_id)
-            .map(|d| crate::agent_registry::enum_label(&d.domain))
-            .unwrap_or_else(|| "window".to_owned());
         let project_id = request.expected_project_id.clone().or_else(|| {
             serde_json::to_value(&request.command)
                 .ok()
@@ -308,7 +285,7 @@ impl Store {
             agent_id: request.agent_id.clone(),
             command_id,
             surface: "live".to_owned(),
-            domain,
+            domain: domain.to_owned(),
             project_id,
             ok: ok_flag,
             error_code,

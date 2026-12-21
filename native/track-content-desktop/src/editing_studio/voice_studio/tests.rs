@@ -2,20 +2,27 @@
 
 use super::edge_runner::{resolve_edge_profile, validate_edge_voice_id};
 use super::gemini_client::{
-    GeminiSynthesisPart, GeminiSynthesisRequest, build_generate_content_payload,
-    check_billing_or_quota_error, decode_audio_inline_data, wrap_pcm_l16_24khz_mono_to_wav,
+    GeminiSynthesisPart, GeminiSynthesisRequest, GeminiVoiceDesignRequest,
+    build_generate_content_payload, build_voice_design_payload, check_billing_or_quota_error,
+    decode_audio_inline_data, parse_voice_design_response, split_duo_text_into_parts,
+    wrap_pcm_l16_24khz_mono_to_wav,
 };
 use super::keyring_store::{mask_api_key, validate_api_key};
-use super::pipeline::session_work_dir;
+use super::pipeline::{
+    VoiceSessionOptions, build_mastering_filter_chain, session_work_dir,
+};
 use super::store::{
     VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms, voice_studio_media_root,
 };
 use super::{
     AUDITION_RECOMMENDED_MAX_CHARS, GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_LITE, GEMINI_STUDIO_VOICES,
-    GenerationPurpose, VoiceErrorKind, VoiceMode, VoicePlanRequest, VoiceProvider,
-    clean_script_for_tts, compute_generation_fingerprint, detect_expressive_markers,
-    estimate_generation_plan, split_for_generation, split_into_quota_safe_chunks,
-    validate_gemini_model,
+    GenerationPurpose, VoiceErrorKind, VoiceMasteringProfile, VoiceMode, VoicePlanRequest,
+    VoiceProvider, STYLE_PRESETS, clean_script_for_tts, compute_generation_fingerprint,
+    detect_expressive_markers, estimate_generation_plan, split_for_generation,
+    split_into_quota_safe_chunks, validate_gemini_model,
+};
+use super::oralizer::{
+    GEMINI_OFFICIAL_INLINE_TAGS, audit_text_for_voice, prepare_text_for_provider,
 };
 use super::queue::{self, VoiceBatchGenerateRequest};
 use super::retention::{self, VoiceRetentionPolicy};
@@ -115,10 +122,12 @@ fn gemini_payload_serializes_solo_duo_and_multipart_styles() {
             GeminiSynthesisPart {
                 text: "Ouverture calme.".to_owned(),
                 style: Some("Documentary calm".to_owned()),
+                speaker: None,
             },
             GeminiSynthesisPart {
                 text: "Révélation tendue.".to_owned(),
                 style: Some("Tense whisper".to_owned()),
+                speaker: None,
             },
         ],
     };
@@ -148,6 +157,7 @@ fn gemini_payload_serializes_solo_duo_and_multipart_styles() {
         parts: vec![GeminiSynthesisPart {
             text: "Locuteur 1: Salut.\nLocuteur 2: Bonjour.".to_owned(),
             style: None,
+            speaker: None,
         }],
     };
     let duo_payload = build_generate_content_payload(&duo).unwrap();
@@ -339,6 +349,7 @@ fn plan_adapts_chunks_and_warns_on_long_audition() {
         purpose: Some(GenerationPurpose::Audition),
         text: long_text.clone(),
         voice_ids: vec!["Kore".to_owned()],
+        style: None,
         clean_markdown: None,
         chunk_target_chars: None,
         pacing_ms: None,
@@ -358,6 +369,7 @@ fn plan_adapts_chunks_and_warns_on_long_audition() {
         purpose: Some(GenerationPurpose::Segment),
         text: "Bonjour.".to_owned(),
         voice_ids: vec!["fr-FR-RemyMultilingualNeural".to_owned()],
+        style: None,
         clean_markdown: None,
         chunk_target_chars: None,
         pacing_ms: None,
@@ -409,6 +421,7 @@ fn fingerprint_is_stable_and_detects_changes() {
         None,
         400,
         true,
+        VoiceMasteringProfile::default(),
     );
     let again = compute_generation_fingerprint(
         VoiceProvider::Gemini,
@@ -422,6 +435,7 @@ fn fingerprint_is_stable_and_detects_changes() {
         None,
         400,
         true,
+        VoiceMasteringProfile::default(),
     );
     assert_eq!(base, again);
     assert_eq!(base.len(), 64);
@@ -438,6 +452,7 @@ fn fingerprint_is_stable_and_detects_changes() {
         None,
         400,
         true,
+        VoiceMasteringProfile::default(),
     );
     assert_ne!(base, other_voice);
     let other_style = compute_generation_fingerprint(
@@ -452,6 +467,7 @@ fn fingerprint_is_stable_and_detects_changes() {
         None,
         400,
         true,
+        VoiceMasteringProfile::default(),
     );
     assert_ne!(base, other_style);
 }
@@ -555,6 +571,7 @@ fn batch_preparation_deduplicates_voices_and_respects_max_limit() {
         pacing_ms: None,
         trim_silences_ms: None,
         normalize_lufs: None,
+        mastering_profile: None,
         skip_duplicates: skip,
         user_authorization: None,
     };
@@ -742,6 +759,7 @@ fn solo_and_batch_fingerprints_match_for_identical_params() {
         None,
         400,
         true,
+        VoiceMasteringProfile::default(),
     );
     let batch = compute_generation_fingerprint(
         VoiceProvider::Gemini,
@@ -755,6 +773,255 @@ fn solo_and_batch_fingerprints_match_for_identical_params() {
         None,
         400,
         true,
+        VoiceMasteringProfile::default(),
     );
     assert_eq!(solo, batch);
+}
+
+#[test]
+fn oralizer_strips_markdown_brackets_ipa_and_keeps_official_gemini_tags() {
+    let text = prepare_text_for_provider(
+        "## Titre\n- **que ASML** [pause] [rires] [Doc](https://example.test/a) /aɛsɛmɛl/ <BREATH> <applause> 12/2026 24/7\n---",
+        VoiceProvider::Gemini,
+    );
+    assert_eq!(
+        text,
+        "Titre\nqu'ASML <short pause> Doc <breath> 12/2026 24/7"
+    );
+    assert_eq!(GEMINI_OFFICIAL_INLINE_TAGS.len(), 12);
+}
+
+#[test]
+fn oralizer_preserves_slashes_in_units_and_compound_nouns() {
+    let text = prepare_text_for_provider(
+        "50 machines/an. Puis 90 puces/an. La vitesse est de 80 km/h.",
+        VoiceProvider::Gemini,
+    );
+    assert_eq!(
+        text,
+        "50 machines/an. Puis 90 puces/an. La vitesse est de 80 km/h."
+    );
+}
+
+#[test]
+fn oralizer_converts_pauses_and_strips_all_angle_tags_for_edge_tts() {
+    let text = prepare_text_for_provider(
+        "Début [pause] Milieu [pause longue] Fin <breath> <break time=\"1s\">",
+        VoiceProvider::EdgeTts,
+    );
+    assert_eq!(text, "Début\nMilieu\n\nFin");
+    assert!(!text.contains('<'));
+}
+
+#[test]
+fn oral_audit_flags_long_sentences_and_style_drift_risk() {
+    let text = format!("{}.", "mot ".repeat(33));
+    let audit = audit_text_for_voice(
+        &text,
+        Some(&format!("quiet {}", "calm ".repeat(30))),
+        VoiceProvider::Gemini,
+    );
+    assert_eq!(audit.long_sentence_count, 1);
+    assert!(audit.style_drift_risk);
+    assert_eq!(audit.score, 67);
+    assert!(
+        audit
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("dépassent 32 mots"))
+    );
+    assert!(
+        audit
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("trop longue"))
+    );
+}
+
+#[test]
+fn oral_audit_ignores_markdown_links_and_normalized_pause_markers() {
+    let audit = audit_text_for_voice(
+        "[Documentation](https://example.test) [pause] [pause courte] [pause longue]",
+        None,
+        VoiceProvider::Gemini,
+    );
+    assert_eq!(audit.stripped_incompatible_tags, 0);
+    assert!(
+        !audit
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("seront nettoyées automatiquement"))
+    );
+
+    let audit = audit_text_for_voice("[rires]", None, VoiceProvider::Gemini);
+    assert_eq!(audit.stripped_incompatible_tags, 1);
+}
+
+#[test]
+fn gemini_design_payload_matches_v1beta_voices_nested_schema_for_prompted_and_remixed() {
+    let prompted = GeminiVoiceDesignRequest {
+        mode: "prompted".to_owned(),
+        prompt: "  Voix documentaire chaleureuse  ".to_owned(),
+        base_voice: Some(" Base ".to_owned()),
+        sample_text: "Bonjour".to_owned(),
+        store: true,
+        display_name: Some(" Voix test ".to_owned()),
+        language_code: None,
+    };
+    let payload = build_voice_design_payload(&prompted).unwrap();
+    assert_eq!(payload["store"], true);
+    assert_eq!(payload["voice"]["type"], "prompted");
+    assert_eq!(payload["voice"]["display_name"], "Voix test");
+    assert_eq!(payload["voice"]["language_code"], "fr-FR");
+    assert_eq!(payload["voice"]["prompted"]["input"], "Voix documentaire chaleureuse");
+    assert!(payload["voice"]["prompted"].get("base_voice").is_none());
+
+    let remixed = GeminiVoiceDesignRequest {
+        mode: "remixed".to_owned(),
+        prompt: "Voix remixée".to_owned(),
+        base_voice: Some(" Kore ".to_owned()),
+        sample_text: "Bonjour".to_owned(),
+        store: false,
+        display_name: None,
+        language_code: Some(" fr-CA ".to_owned()),
+    };
+    let payload = build_voice_design_payload(&remixed).unwrap();
+    assert_eq!(payload["voice"]["prompted"]["base_voice"], "Kore");
+    assert_eq!(payload["voice"]["language_code"], "fr-CA");
+}
+
+#[test]
+fn gemini_design_response_parses_snake_case_and_camel_case_without_network() {
+    let response = parse_voice_design_response(&serde_json::json!({
+        "id": "voice_snake",
+        "sample_audio": { "mime_type": "audio/wav", "data": BASE64.encode([1_u8, 2, 3]) }
+    }))
+    .unwrap();
+    assert_eq!(response.voice_id, "voice_snake");
+    assert_eq!(response.wav_bytes, vec![1, 2, 3]);
+
+    let compatible = parse_voice_design_response(&serde_json::json!({
+        "voice": { "id": "voice_nested" },
+        "sampleAudio": {
+            "mimeType": "audio/L16;codec=pcm;rate=24000",
+            "data": BASE64.encode([0_u8, 0])
+        }
+    }))
+    .unwrap();
+    assert_eq!(compatible.voice_id, "voice_nested");
+    assert_eq!(&compatible.wav_bytes[..4], b"RIFF");
+}
+
+#[test]
+fn gemini_duo_payload_splits_turns_into_parts_with_speech_metadata_speaker() {
+    let parts = split_duo_text_into_parts(
+        "Locuteur 1: Salut.\nSpeaker 1: Comment vas-tu?\nSpeaker 2: Très bien.",
+        Some("Warm, sincere"),
+    );
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].text, "Salut.\nComment vas-tu?");
+    assert_eq!(parts[0].speaker.as_deref(), Some("Locuteur 1"));
+    assert_eq!(parts[1].speaker.as_deref(), Some("Locuteur 2"));
+
+    let payload = build_generate_content_payload(&GeminiSynthesisRequest {
+        model: GEMINI_MODEL_FLASH.to_owned(),
+        mode: VoiceMode::Duo,
+        voice_id: "Kore".to_owned(),
+        secondary_voice_id: Some("Charon".to_owned()),
+        parts: vec![GeminiSynthesisPart {
+            text: "Locuteur 1: Salut.\nLocuteur 2: Bonjour.".to_owned(),
+            style: Some("Warm, sincere".to_owned()),
+            speaker: None,
+        }],
+    })
+    .unwrap();
+    let emitted = payload.pointer("/contents/0/parts").unwrap().as_array().unwrap();
+    assert_eq!(emitted.len(), 2);
+    assert_eq!(emitted[0]["text"], "Salut.");
+    assert_eq!(emitted[0]["speechMetadata"]["speaker"], "Locuteur 1");
+    assert_eq!(emitted[0]["speechMetadata"]["style"], "Warm, sincere");
+    assert_eq!(emitted[1]["speechMetadata"]["speaker"], "Locuteur 2");
+    assert!(!emitted[0]["text"].as_str().unwrap().contains("Locuteur"));
+}
+
+#[test]
+fn style_presets_start_with_empty_natural_default() {
+    assert_eq!(STYLE_PRESETS[0], ("Naturel pur (recommandé)", ""));
+    assert_eq!(STYLE_PRESETS.len(), 6);
+}
+
+#[test]
+fn mastering_filter_chain_builds_documentary_warm_podcast_close_clean_and_raw() {
+    let documentary = build_mastering_filter_chain(
+        VoiceMasteringProfile::DocumentaryWarm,
+        400,
+        true,
+    );
+    assert!(documentary[0].contains("stop_silence=0.260"));
+    assert!(documentary.contains(&"equalizer=f=3000:t=q:w=1.6:g=-1.6".to_owned()));
+    assert!(documentary.contains(
+        &"acompressor=threshold=-18dB:ratio=2.2:attack=15:release=180:makeup=1".to_owned()
+    ));
+
+    let podcast =
+        build_mastering_filter_chain(VoiceMasteringProfile::PodcastClose, 0, true);
+    assert!(podcast.contains(&"highpass=f=80".to_owned()));
+    assert!(podcast.contains(&"equalizer=f=2200:t=q:w=1.5:g=1.0".to_owned()));
+
+    let clean =
+        build_mastering_filter_chain(VoiceMasteringProfile::CleanBroadcast, 0, true);
+    assert_eq!(clean.len(), 2);
+    assert!(clean.contains(&"highpass=f=75".to_owned()));
+
+    let raw = build_mastering_filter_chain(VoiceMasteringProfile::Raw, 400, true);
+    assert_eq!(raw.len(), 1);
+    assert!(raw[0].starts_with("silenceremove="));
+    assert!(build_mastering_filter_chain(VoiceMasteringProfile::DocumentaryWarm, 0, false).is_empty());
+}
+
+#[test]
+fn fingerprint_changes_when_mastering_profile_changes() {
+    let fingerprint = |profile| {
+        compute_generation_fingerprint(
+            VoiceProvider::Gemini,
+            GEMINI_MODEL_FLASH,
+            VoiceMode::Solo,
+            "Kore",
+            None,
+            None,
+            "Bonjour.",
+            None,
+            None,
+            0,
+            true,
+            profile,
+        )
+    };
+    assert_ne!(
+        fingerprint(VoiceMasteringProfile::DocumentaryWarm),
+        fingerprint(VoiceMasteringProfile::PodcastClose)
+    );
+}
+
+#[test]
+fn audio_skills_catalog_includes_human_voice_direction() {
+    let skills = crate::editing_studio::audio_skills_catalog();
+    assert_eq!(skills.len(), 6);
+    let skill = skills
+        .iter()
+        .find(|skill| skill.id == "human_voice_direction")
+        .expect("human voice skill");
+    assert!(skill.markdown_guide.contains("Hook"));
+    assert!(skill.markdown_guide.contains("documentary_warm"));
+}
+
+#[test]
+fn voice_session_options_defaults_mastering_for_legacy_json() {
+    let options: VoiceSessionOptions =
+        serde_json::from_str(r#"{"mode":"solo","pacingMs":4000,"trimSilencesMs":0,"normalizeLufs":false}"#)
+            .unwrap();
+    assert_eq!(
+        options.mastering_profile,
+        VoiceMasteringProfile::DocumentaryWarm
+    );
 }

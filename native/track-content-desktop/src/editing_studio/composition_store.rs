@@ -23,7 +23,7 @@ pub struct CompositionPage {
     pub next_cursor: Option<CompositionCursor>,
 }
 
-pub(crate) fn merge_project_composition_assets(compositions: &mut [Composition]) {
+pub fn merge_project_composition_assets(compositions: &mut [Composition]) {
     let mut project_assets = Vec::new();
     let mut project_asset_ids = HashSet::new();
     for composition in compositions.iter() {
@@ -303,7 +303,7 @@ impl StudioStore {
         self.save_composition_with_transaction(composition, |_| Ok(()))
     }
 
-    pub(crate) fn save_composition_with_transaction<F>(
+    pub fn save_composition_with_transaction<F>(
         &mut self,
         composition: &Composition,
         before_commit: F,
@@ -420,7 +420,7 @@ impl StudioStore {
         tx.commit().map_err(|error| {
             format!("Impossible de valider l’enregistrement de la composition : {error}")
         })?;
-        crate::ui_bridge::cli_notify::notify_composition_changed(
+        crate::events::cli_notify::notify_composition_changed(
             &saved.project_id,
             &saved.composition_id,
             saved.revision,
@@ -437,7 +437,7 @@ impl StudioStore {
         self.delete_composition_inner(project_id, composition_id, None, false)
     }
 
-    pub(crate) fn delete_composition_checked(
+    pub fn delete_composition_checked(
         &mut self,
         project_id: &str,
         composition_id: &str,
@@ -558,7 +558,7 @@ impl StudioStore {
         tx.commit().map_err(|error| {
             format!("Impossible de valider la suppression de la chronologie : {error}")
         })?;
-        crate::ui_bridge::cli_notify::notify_composition_changed(
+        crate::events::cli_notify::notify_composition_changed(
             project_id,
             composition_id,
             0,

@@ -8,7 +8,7 @@ const MAX_REFERENCE_BYTES: u64 = 32 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct TemplateReference {
+pub struct TemplateReference {
     #[serde(default, rename = "$schema", skip_serializing_if = "Option::is_none")]
     pub schema: Option<String>,
     pub id: String,
@@ -34,7 +34,7 @@ pub(crate) struct TemplateReference {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum TemplateReferenceRightsStatus {
+pub enum TemplateReferenceRightsStatus {
     Unverified,
     Licensed,
     PermissionGranted,
@@ -44,11 +44,11 @@ pub(crate) enum TemplateReferenceRightsStatus {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum TemplateReferenceIntendedUse {
+pub enum TemplateReferenceIntendedUse {
     VisualAnalysisOnly,
 }
 
-pub(crate) fn load_reference(
+pub fn load_reference(
     link: &TemplateReferenceLink,
 ) -> Result<Option<TemplateReference>, String> {
     if link.version == 0
@@ -134,7 +134,7 @@ pub(crate) fn load_reference(
     Ok(Some(reference))
 }
 
-pub(crate) fn reference_rights_warning(manifest: &super::TemplateManifest) -> Option<&'static str> {
+pub fn reference_rights_warning(manifest: &super::TemplateManifest) -> Option<&'static str> {
     let reference = load_reference(manifest.reference.as_ref()?).ok()??;
     match reference.rights_status {
         TemplateReferenceRightsStatus::Restricted => {

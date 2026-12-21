@@ -76,6 +76,18 @@ export class BrowserStore {
       .catch(() => undefined);
   }
 
+  discardPage(pageId: number): void {
+    this.call('browser.page.discard', { pageId });
+  }
+
+  detachPage(pageId: number): void {
+    this.call('browser.page.detach', { pageId });
+  }
+
+  reattachPage(pageId: number): void {
+    this.call('browser.page.reattach', { pageId });
+  }
+
   startNameEditor(name = ''): void {
     this.nameEditorOpen = true;
     this.nameEditorValue = name;

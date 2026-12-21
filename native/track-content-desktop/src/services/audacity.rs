@@ -10,7 +10,7 @@ const MAX_AUDACITY_RUN_FILES_JSON_BYTES: usize = 1024 * 1024;
 
 /// Extraction du JSON stdout d'un run Audacity, partagée avec le pont UI v2
 /// (`ui_bridge::studio_audio`).
-pub(crate) fn audacity_stdout_json(run: &Value) -> Result<Option<Value>, String> {
+pub fn audacity_stdout_json(run: &Value) -> Result<Option<Value>, String> {
     let script_id = run
         .get("scriptId")
         .and_then(Value::as_str)
@@ -49,7 +49,7 @@ pub(crate) fn audacity_stdout_json(run: &Value) -> Result<Option<Value>, String>
 
 /// Validation locale d'un chemin `.aup3`, partagée avec le pont UI v2
 /// (`ui_bridge::studio_audio`).
-pub(crate) fn validate_audacity_project_path(path: &str) -> Result<std::path::PathBuf, String> {
+pub fn validate_audacity_project_path(path: &str) -> Result<std::path::PathBuf, String> {
     let path_ref = Path::new(path);
     let metadata = std::fs::symlink_metadata(path_ref)
         .map_err(|error| format!("Impossible de vérifier le fichier Audacity : {error}"))?;

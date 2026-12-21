@@ -34,8 +34,12 @@ impl FlowBrowser {
                 .session
                 .as_ref()
                 .is_some_and(|s| s.component.restore_pending())
-            || self.background_requested
-            || self.controlled
+            || (self.background_requested && !self.controlled)
+    }
+
+    pub(in crate::sites) fn idle_timeout_override(&self) -> Option<std::time::Duration> {
+        (self.controlled && !self.is_busy_for_idle_reaper())
+            .then(|| std::time::Duration::from_secs(15))
     }
 
     pub(in crate::sites) fn sleep_idle_session(&mut self) -> bool {
@@ -210,6 +214,8 @@ mod tests {
                     url: "https://example.org/first".into(),
                     session_id: "default".into(),
                     target_id: None,
+                    discarded: false,
+                    detached: false,
                 },
                 PageInfo {
                     id: 42,
@@ -217,6 +223,8 @@ mod tests {
                     url: "https://example.org/second".into(),
                     session_id: profile.id.clone(),
                     target_id: None,
+                    discarded: false,
+                    detached: false,
                 },
             ],
             active_page_id: Some(42),
@@ -244,6 +252,8 @@ mod tests {
                 url: "https://example.org/kept".into(),
                 session_id: profile.id.clone(),
                 target_id: None,
+                discarded: false,
+                detached: false,
             }],
             active_page_id: Some(73),
             ..FlowBrowser::default()
@@ -267,8 +277,13 @@ mod idle_reaper_tests {
         assert!(!browser.is_busy_for_idle_reaper());
 
         browser.controlled = true;
-        assert!(browser.is_busy_for_idle_reaper());
+        assert!(!browser.is_busy_for_idle_reaper());
+        assert_eq!(
+            browser.idle_timeout_override(),
+            Some(std::time::Duration::from_secs(15))
+        );
         browser.controlled = false;
+        assert_eq!(browser.idle_timeout_override(), None);
 
         browser.background_requested = true;
         assert!(browser.is_busy_for_idle_reaper());

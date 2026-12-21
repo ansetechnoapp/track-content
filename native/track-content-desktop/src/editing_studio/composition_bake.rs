@@ -20,7 +20,11 @@ use std::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::editing_studio::{Composition, CompositionRenderEngine};
+use crate::editing_studio::{
+    Composition, CompositionRenderEngine, native_motion_scene::RenderEngineKind,
+};
+
+pub const ACTIVE_UNIFIED_ENGINE: RenderEngineKind = RenderEngineKind::NativeUnified;
 
 const MAX_REPORTED_STDERR_BYTES: u64 = 64 * 1024;
 const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
@@ -28,12 +32,12 @@ const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
 /// French wording shared by the callers of this machinery. `noun` names the render inside
 /// a sentence, `store` names the folder or file the user would recognise.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BakeVocabulary {
-    pub(crate) noun: &'static str,
-    pub(crate) store: &'static str,
+pub struct BakeVocabulary {
+    pub noun: &'static str,
+    pub store: &'static str,
 }
 
-pub(crate) struct BakeJob {
+pub struct BakeJob {
     key: String,
     composition: Composition,
     render_start_us: i64,
@@ -121,7 +125,7 @@ impl BakeJob {
     /// `<composition folder>/.cache/<cache_dir>`. The composition must already carry the
     /// project and composition ids of the folder it is written to.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare(
+    pub fn prepare(
         normalized: &Composition,
         manifest_bytes: Vec<u8>,
         render_start_us: i64,
@@ -168,7 +172,7 @@ impl BakeJob {
 
         let executable = std::env::current_exe()
             .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
-        let distribution_root = crate::script_bridge::distribution_root(&executable)?;
+        let distribution_root = crate::runtime_paths::distribution_root(&executable)?;
         let (runner_relative, engine_sources): (&str, &[&str]) = match normalized.render_engine {
             CompositionRenderEngine::Hyperframes => (
                 "tools/studio-hyperframes-composition-render.mjs",
@@ -198,8 +202,8 @@ impl BakeJob {
                     "tools/canvas-desktop-browser.mjs",
                     "tools/render-dimensions.mjs",
                     "tools/render-duration.mjs",
-                    "native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js",
-                    "native/track-content-desktop/src/editing_studio/composition-renderer.js",
+                    "native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js",
+                    "native/track-content-desktop/resources/ui-v2/src/lib/studio/webgl2Compositor.ts",
                     "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
                 ],
             ),
@@ -287,20 +291,20 @@ impl BakeJob {
         })
     }
 
-    pub(crate) fn key(&self) -> &str {
+    pub fn key(&self) -> &str {
         &self.key
     }
 
-    pub(crate) fn output_path(&self) -> &Path {
+    pub fn output_path(&self) -> &Path {
         &self.output_path
     }
 
-    pub(crate) fn render_range(&self) -> (i64, i64) {
+    pub fn render_range(&self) -> (i64, i64) {
         (self.render_start_us, self.render_end_us)
     }
 
     /// Bakes when the cache is cold, reuses the verified file when it is warm.
-    pub(crate) fn run(
+    pub fn run(
         &self,
         progress: &mut dyn FnMut(String),
         cancel: &AtomicBool,
@@ -703,14 +707,14 @@ fn drain(messages: &Arc<std::sync::Mutex<Vec<String>>>) -> Vec<String> {
     std::mem::take(&mut *messages.lock().unwrap_or_else(|entry| entry.into_inner()))
 }
 
-pub(crate) fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
-    match engine {
-        CompositionRenderEngine::Hyperframes => "HyperFrames",
-        CompositionRenderEngine::PixiWebcodecs => "PixiJS",
+pub fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
+    match (ACTIVE_UNIFIED_ENGINE, engine) {
+        (RenderEngineKind::NativeUnified, CompositionRenderEngine::Hyperframes) => "HyperFrames",
+        (RenderEngineKind::NativeUnified, CompositionRenderEngine::PixiWebcodecs) => "PixiJS",
     }
 }
 
-pub(crate) fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
+pub fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
     (bytes.len() <= 1024 * 1024)
         .then(|| serde_json::from_slice(bytes).ok())
         .flatten()

@@ -15,7 +15,6 @@ pub(super) use projects_handlers::{load_project_lists, project_title_for};
 pub(super) use shell_handlers::build_bootstrap_payload;
 
 use super::browser::{BrowserUiCommand, SharedBrowserHostState};
-use super::hyperframes::SharedHyperframesHostState;
 use super::protocol::{PushEvent, RpcRequest, RpcResponse, WindowCommand};
 use super::render_controller::RenderController;
 use super::studio_silence::SilenceJobManager;
@@ -46,7 +45,6 @@ pub struct BridgeContext {
     pub window_tx: Sender<WindowCommand>,
     pub browser_tx: Sender<BrowserUiCommand>,
     pub browser_state: SharedBrowserHostState,
-    pub hyperframes_state: SharedHyperframesHostState,
     pub bridge_port: u16,
     pub render_controller: RenderController,
     pub silence_jobs: SilenceJobManager,
@@ -89,7 +87,6 @@ impl BridgeContext {
             bridge_port,
             None,
             browser_state,
-            super::hyperframes::shared_initial_state(),
         )
     }
 
@@ -99,7 +96,6 @@ impl BridgeContext {
         bridge_port: u16,
         hub: Arc<EventHub>,
         browser_state: SharedBrowserHostState,
-        hyperframes_state: SharedHyperframesHostState,
     ) -> Self {
         Self::build(
             window_tx,
@@ -107,7 +103,6 @@ impl BridgeContext {
             bridge_port,
             Some(hub),
             browser_state,
-            hyperframes_state,
         )
     }
 
@@ -117,7 +112,6 @@ impl BridgeContext {
         bridge_port: u16,
         hub: Option<Arc<EventHub>>,
         browser_state: SharedBrowserHostState,
-        hyperframes_state: SharedHyperframesHostState,
     ) -> Self {
         let mut initial = BridgeSessionState {
             active_screen: "editing_studio".to_owned(),
@@ -145,7 +139,6 @@ impl BridgeContext {
             window_tx,
             browser_tx,
             browser_state,
-            hyperframes_state,
             bridge_port,
             silence_jobs: SilenceJobManager::new(hub.clone()),
             ui_live_state: Arc::new(Mutex::new(json!({}))),
@@ -261,9 +254,6 @@ impl BridgeContext {
 
 pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, Vec<PushEvent>) {
     let mut events = Vec::new();
-    if request.method.starts_with("hyperframes.") {
-        return super::hyperframes::dispatch(request, context);
-    }
     let (active_project_id, active_folder_id) = context.active_project_and_folder();
     let resolve_pid = |params: &Value| -> String {
         params
@@ -305,7 +295,7 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                     .or_else(|| request.params.get("project_id"))
                     .and_then(Value::as_str);
                 let runtime_ctx =
-                    crate::agent_registry::runtime_context_from_bridge(context, project_override);
+                    super::inspect::runtime_context_from_bridge(context, project_override);
                 crate::agent_registry::rpc_search(&request.params, &runtime_ctx)
                     .map_err(|e| ("registry_error", e))
             }
@@ -316,7 +306,7 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                     .or_else(|| request.params.get("project_id"))
                     .and_then(Value::as_str);
                 let runtime_ctx =
-                    crate::agent_registry::runtime_context_from_bridge(context, project_override);
+                    super::inspect::runtime_context_from_bridge(context, project_override);
                 crate::agent_registry::rpc_suggest(&request.params, &runtime_ctx)
                     .map_err(|e| ("registry_error", e))
             }

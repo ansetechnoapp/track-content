@@ -26,6 +26,10 @@
     "pacingMs": { "type": "integer", "minimum": 0, "maximum": 30000 },
     "trimSilencesMs": { "type": "integer", "minimum": 0, "maximum": 5000 },
     "normalizeLufs": { "type": "boolean" },
+    "masteringProfile": {
+      "type": "string",
+      "enum": ["documentary_warm", "podcast_close", "clean_broadcast", "raw"]
+    },
     "broadcastMaster": { "type": "boolean" },
     "userAuthorization": {
       "type": "string",

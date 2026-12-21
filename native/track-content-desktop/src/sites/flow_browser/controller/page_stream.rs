@@ -285,16 +285,31 @@ mod tests {
             "title": project_title,
             "capcutDrafts": [{"draftId": draft_id, "label": project_title}]
         });
-        let mut database = crate::storage::Database::open().unwrap();
+        let database = crate::storage::Database::open().unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap_or_default();
+        let content_json = serde_json::to_string(&content).unwrap();
         database
-            .create_native_project_with_capcut(
-                &project_id,
-                project_title,
-                draft_id,
-                project_title,
-                &content,
-                "fixture://capcut-draft-never-opened",
-                "fixture-only-test-approval",
+            .connection
+            .execute(
+                "INSERT INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?1,?2,1,'native',?3,?3)",
+                rusqlite::params![&project_id, project_title, now],
+            )
+            .unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO project_revisions(project_id,revision,title,content_json,source,source_fingerprint,created_at_ms) VALUES(?1,1,?2,?3,'native',NULL,?4)",
+                rusqlite::params![&project_id, project_title, &content_json, now],
+            )
+            .unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO capcut_links(project_id,draft_id,studio_title,capcut_title,linked_at_ms) VALUES(?1,?2,?3,?3,?4)",
+                rusqlite::params![&project_id, draft_id, project_title, now],
             )
             .unwrap();
         drop(database);

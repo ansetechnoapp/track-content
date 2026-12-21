@@ -1,0 +1,45 @@
+#![recursion_limit = "256"]
+
+pub use tc_core::{
+    artifact_access, catalog, desktop_data, domain, events, media,
+    offscreen_renderer_contract, project_media_paths, project_root, runtime_paths, storage,
+    system_command, worktree_runtime, workspace_hub, workspace_root,
+};
+pub use tc_core::runtime_paths as script_bridge;
+pub use tc_core::{host_wakeup as host_window, worker};
+#[path = "../../../src/active_planner/mod.rs"]
+pub mod active_planner;
+#[path = "../../../src/autopilot/mod.rs"]
+pub mod autopilot;
+#[path = "../../../src/capability_lab/mod.rs"]
+pub mod capability_lab;
+#[path = "../../../src/channel_plan/mod.rs"]
+pub mod channel_plan;
+#[path = "../../../src/creators_radar/mod.rs"]
+pub mod creators_radar;
+mod cross_crate;
+#[path = "../../../src/dossiers.rs"]
+pub mod dossiers;
+#[path = "../../../src/editing_studio/mod.rs"]
+pub mod editing_studio;
+#[path = "../../../src/google_drive/mod.rs"]
+pub mod google_drive;
+#[path = "../../../src/motion.rs"]
+pub mod motion;
+#[path = "../../../src/motion_templates.rs"]
+pub mod motion_templates;
+#[path = "../../../src/niche_forge/mod.rs"]
+pub mod niche_forge;
+#[path = "../../../src/planner.rs"]
+pub mod planner;
+#[path = "../../../src/project_coordinator/mod.rs"]
+pub mod project_coordinator;
+#[path = "../../../src/project_registry_sync.rs"]
+pub mod project_registry_sync;
+#[path = "../../../src/quiz_video.rs"]
+pub mod quiz_video;
+#[path = "../../../src/services/mod.rs"]
+pub mod services;
+#[path = "../../../src/speech.rs"]
+pub mod speech;
+pub mod workspace_leases;

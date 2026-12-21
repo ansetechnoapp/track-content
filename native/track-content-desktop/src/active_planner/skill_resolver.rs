@@ -36,6 +36,21 @@ fn matches_step(skill: &ProjectSkillRecord, step: &ActivePlanStepRecord) -> bool
     }
 }
 
+fn global_skill_digest(
+    id: &str,
+    hint: crate::editing_studio::skill_catalog::GlobalSkillHint,
+) -> GlobalSkillHintDigest {
+    GlobalSkillHintDigest {
+        id: id.to_owned(),
+        section: hint.section,
+        title: clip(&hint.name_fr, 80),
+        summary: clip(&hint.summary_fr, 140),
+        use_when: clip(&hint.use_when_fr, 120),
+        not_when: clip(&hint.not_when_fr, 120),
+        entry_command: clip(&hint.entry_command, 120),
+    }
+}
+
 impl ActivePlannerStore {
     pub fn resolve_effective_skill(
         &mut self,
@@ -76,17 +91,19 @@ impl ActivePlannerStore {
         if let Some(ref base) = base_niche {
             for global_id in base.extends_global_skills.iter().take(4) {
                 if let Some(hint) = find_global_skill_hint(global_id) {
-                    global_hints.push(GlobalSkillHintDigest {
-                        id: hint.id,
-                        section: hint.section,
-                        title: clip(&hint.name_fr, 80),
-                        summary: clip(&hint.summary_fr, 140),
-                        use_when: clip(&hint.use_when_fr, 120),
-                        not_when: clip(&hint.not_when_fr, 120),
-                        entry_command: clip(&hint.entry_command, 120),
-                    });
+                    global_hints.push(global_skill_digest(global_id, hint));
                 }
             }
+        }
+        let niche_skill_slots = base_niche
+            .as_ref()
+            .map_or(0, |base| base.extends_global_skills.len());
+        if step.step_key == "voice_generation_or_import"
+            && niche_skill_slots < 4
+            && !global_hints.iter().any(|hint| hint.id == "human_voice_direction")
+            && let Some(hint) = find_global_skill_hint("human_voice_direction")
+        {
+            global_hints.push(global_skill_digest("human_voice_direction", hint));
         }
 
         // Couche 2 (Projet)

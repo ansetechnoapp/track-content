@@ -4,7 +4,7 @@ use std::sync::{
 };
 
 #[derive(Clone)]
-pub(crate) struct AudioMasterClock {
+pub struct AudioMasterClock {
     state: Arc<ClockState>,
 }
 
@@ -29,7 +29,7 @@ struct ClockSnapshot {
 }
 
 impl AudioMasterClock {
-    pub(crate) fn new(sample_rate: u32) -> Self {
+    pub fn new(sample_rate: u32) -> Self {
         Self {
             state: Arc::new(ClockState {
                 sequence: AtomicU64::new(0),
@@ -46,7 +46,7 @@ impl AudioMasterClock {
 
     /// Rebase playback. When starting, the first output callback supplies the
     /// device's predicted DAC time, so the clock begins with its first sample.
-    pub(crate) fn set_position(&self, time_us: i64, playing: bool, now_stream_ns: u64) {
+    pub fn set_position(&self, time_us: i64, playing: bool, now_stream_ns: u64) {
         self.state.sequence.fetch_add(1, Ordering::AcqRel);
         let generation = self
             .state
@@ -73,7 +73,7 @@ impl AudioMasterClock {
     }
 
     /// Called by the audio callback before filling each output buffer.
-    pub(crate) fn anchor_output_buffer(&self, playback_stream_ns: u64) {
+    pub fn anchor_output_buffer(&self, playback_stream_ns: u64) {
         let generation = self.state.generation.load(Ordering::Acquire);
         if self.state.anchored_generation.load(Ordering::Acquire) == generation {
             return;
@@ -92,7 +92,7 @@ impl AudioMasterClock {
         }
     }
 
-    pub(crate) fn current_time_us_at(&self, now_stream_ns: u64) -> i64 {
+    pub fn current_time_us_at(&self, now_stream_ns: u64) -> i64 {
         let snapshot = self.snapshot();
         let time_us = self.time_for_snapshot(snapshot, now_stream_ns);
         if snapshot.is_playing && snapshot.generation == snapshot.anchored_generation {
@@ -109,17 +109,17 @@ impl AudioMasterClock {
         time_us
     }
 
-    pub(crate) fn timeline_time_us_at(&self, playback_stream_ns: u64) -> i64 {
+    pub fn timeline_time_us_at(&self, playback_stream_ns: u64) -> i64 {
         let snapshot = self.snapshot();
         self.time_for_snapshot(snapshot, playback_stream_ns)
     }
 
     #[cfg(test)]
-    pub(crate) fn samples_played(&self) -> u64 {
+    pub fn samples_played(&self) -> u64 {
         self.state.samples_played.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn is_playing(&self) -> bool {
+    pub fn is_playing(&self) -> bool {
         self.state.is_playing.load(Ordering::Acquire)
     }
 

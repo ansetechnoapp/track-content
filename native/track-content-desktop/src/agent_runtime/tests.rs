@@ -105,7 +105,7 @@ fn command_idempotency_reservation_and_completion_do_not_replay_actions() {
     assert_eq!(received.request_id, "one");
     assert!(store.take_next("window-a").unwrap().is_none());
     store
-        .complete(&received, Ok(json!({"disposition":"applied"})))
+        .complete(&received, Ok(json!({"disposition":"applied"})), "desktop")
         .unwrap();
     store.close("window-a").unwrap();
     assert_eq!(store.enqueue(&req).unwrap()["status"], "completed");
@@ -169,7 +169,7 @@ fn unconfirmed_sessions_mark_pending_effects_without_changing_receipt_status() {
         .unwrap();
     let (completed_request, _) = store.take_next("completed-window").unwrap().unwrap();
     store
-        .complete(&completed_request, Ok(json!({"disposition":"applied"})))
+        .complete(&completed_request, Ok(json!({"disposition":"applied"})), "desktop")
         .unwrap();
     store
         .database
@@ -843,8 +843,8 @@ fn cancellation_is_atomic_and_completion_retries_do_not_duplicate_events() {
     store.enqueue(&request("active", "one")).unwrap();
     let (request, _) = store.take_next("one").unwrap().unwrap();
     assert!(store.cancel("active").is_err());
-    store.complete(&request, Ok(json!({"ok":true}))).unwrap();
-    store.complete(&request, Ok(json!({"ok":true}))).unwrap();
+    store.complete(&request, Ok(json!({"ok":true})), "desktop").unwrap();
+    store.complete(&request, Ok(json!({"ok":true})), "desktop").unwrap();
     let page = store.events("one", 0).unwrap();
     assert_eq!(
         page["events"]

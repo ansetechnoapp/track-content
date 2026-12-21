@@ -312,14 +312,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $runtime 'runtime-provenance.json') -Destination $runtimeDestination
     $resourceDestination = Join-Path $stage 'resources'
     Copy-Tree (Join-Path $desktopRoot 'resources') $resourceDestination
-    Copy-Tree (Join-Path $runtime 'hyperframes') (Join-Path $runtimeDestination 'hyperframes')
-    & $node (Join-Path $desktopRoot 'packaging/hyperframes-runtime/patch-offline-fonts.mjs') (Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes')
-    if ($LASTEXITCODE -ne 0) { throw 'Le correctif deterministe des polices HyperFrames a echoue.' }
-    $hyperframesCli = Get-Content -LiteralPath (Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes/dist/cli.js') -Raw
-    if ($hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1' -or
-        $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1' -or
-        $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1' -or
-        $hyperframesCli -notmatch 'TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1' -or
+    # Legacy external hyperframes-runtime removed in PERF-4 (absorbed natively via resources/motion-runtimes/native-scene-bridge.js).
         $hyperframesCli -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)') {
         throw 'HyperFrames doit embarquer ses correctifs hors ligne, le delai GPU adapte a Windows et le masquage de la console de previsualisation.'
     }
@@ -447,12 +440,7 @@ try {
         'tools/hyperframes-render-resources.mjs',
         'tools/resource-scheduler.mjs',
         'tools/local-process.mjs',
-        'native/track-content-desktop/renderer-runtime/package.json',
-        'native/track-content-desktop/renderer-runtime/package-lock.json',
-        'native/track-content-desktop/renderer-runtime/pixi-entry.js',
-        'native/track-content-desktop/renderer-runtime/build.mjs',
-        'native/track-content-desktop/src/editing_studio/pixi-studio.bundle.js',
-        'native/track-content-desktop/src/editing_studio/composition-renderer.js',
+        'native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js',
         'native/track-content-desktop/src/editing_studio/creative-motion-renderer.js',
         'native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json',
         'tools/project-dossier-manager.mjs',

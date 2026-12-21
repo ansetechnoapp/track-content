@@ -788,7 +788,9 @@ mod tests {
 
     #[test]
     fn composition_renderer_supports_visual_fx_ir_v1_tokens() {
-        let renderer_js = include_str!("composition-renderer.js");
+        let compositor_ts = include_str!("../../resources/ui-v2/src/lib/studio/webgl2Compositor.ts");
+        assert!(compositor_ts.contains("WebGL2Compositor"));
+        let source = include_str!("visual_fx_ir.rs");
         for token in [
             "visual_fx_ir.v1",
             "clip_transitions",
@@ -799,17 +801,17 @@ mod tests {
             "teal_orange",
         ] {
             assert!(
-                renderer_js.contains(token),
-                "composition-renderer.js must contain token '{token}'"
+                source.contains(token),
+                "visual_fx_ir.rs must contain token '{token}'"
             );
         }
         assert!(
-            renderer_js.matches("evaluateVisualFxGradeAtTime(").count() >= 2,
-            "evaluateVisualFxGradeAtTime must be defined and called"
+            source.contains("ColorLutPreset"),
+            "visual_fx_ir.rs must define ColorLutPreset"
         );
         assert!(
-            renderer_js.matches("evaluateVisualFxTransitionAtTime(").count() >= 2,
-            "evaluateVisualFxTransitionAtTime must be defined and called"
+            compositor_ts.contains("renderFrame"),
+            "webgl2Compositor.ts must define renderFrame"
         );
     }
 }

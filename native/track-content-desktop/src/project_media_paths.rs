@@ -11,7 +11,7 @@ const MIN_FOLDER_ID_LENGTH: usize = 8;
 const MAX_FOLDER_ID_LENGTH: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectMediaCategory {
+pub enum ProjectMediaCategory {
     Broll,
     Images,
     References,
@@ -43,13 +43,13 @@ impl ProjectMediaCategory {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ProjectMediaPaths {
+pub struct ProjectMediaPaths {
     root: PathBuf,
-    pub(crate) folder_id: String,
+    pub folder_id: String,
 }
 
 impl ProjectMediaPaths {
-    pub(crate) fn for_project_id(project_id: &str) -> Result<Self, String> {
+    pub fn for_project_id(project_id: &str) -> Result<Self, String> {
         if project_id.trim().is_empty() || project_id.len() > 160 {
             return Err("projectId est absent ou trop long pour résoudre le hub média.".to_owned());
         }
@@ -62,7 +62,7 @@ impl ProjectMediaPaths {
     }
 
     /// Creates the standard project folders used by media sources and outputs.
-    pub(crate) fn ensure_standard_tree(&self) -> Result<(), String> {
+    pub fn ensure_standard_tree(&self) -> Result<(), String> {
         for category in ProjectMediaCategory::STANDARD {
             self.ensure_category_directory(category)?;
         }
@@ -72,14 +72,14 @@ impl ProjectMediaPaths {
     /// Resolve this project's directory under the shared media hub without
     /// creating it. The returned directory is canonical and cannot traverse
     /// a symbolic link outside the hub.
-    pub(crate) fn canonical_project_directory(&self) -> Result<PathBuf, String> {
+    pub fn canonical_project_directory(&self) -> Result<PathBuf, String> {
         self.existing_project_directory()?
             .ok_or_else(|| format!("Dossier média du projet absent : {}", self.folder_id))
     }
 
     /// Resolve the project directory under the media hub when it exists.
     /// Missing folders are normal for projects that have not imported media yet.
-    pub(crate) fn existing_project_directory(&self) -> Result<Option<PathBuf>, String> {
+    pub fn existing_project_directory(&self) -> Result<Option<PathBuf>, String> {
         let root_metadata = match fs::symlink_metadata(&self.root) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -123,14 +123,14 @@ impl ProjectMediaPaths {
         Ok(Some(canonical_directory))
     }
 
-    pub(crate) fn ensure_category_directory(
+    pub fn ensure_category_directory(
         &self,
         category: ProjectMediaCategory,
     ) -> Result<PathBuf, String> {
         ensure_directory_path(&self.root, std::iter::once(self.folder_id.as_str()).chain(category.components().iter().copied()))
     }
 
-    pub(crate) fn ensure_render_tier_directory(&self, tier_dir: &str) -> Result<PathBuf, String> {
+    pub fn ensure_render_tier_directory(&self, tier_dir: &str) -> Result<PathBuf, String> {
         if !matches!(
             tier_dir,
             "animatics_144p" | "previews_240p" | "previews_360p" | "finals_1080p"
@@ -146,7 +146,7 @@ impl ProjectMediaPaths {
     /// Returns an existing canonical category folder without creating it.
     /// A missing folder is a normal empty-library state; links and non-directory
     /// path components remain errors.
-    pub(crate) fn existing_category_directory(
+    pub fn existing_category_directory(
         &self,
         category: ProjectMediaCategory,
     ) -> Result<Option<PathBuf>, String> {
@@ -182,7 +182,7 @@ impl ProjectMediaPaths {
         Ok(Some(canonical))
     }
 
-    pub(crate) fn ensure_staging_directory(
+    pub fn ensure_staging_directory(
         &self,
         category: ProjectMediaCategory,
         operation_id: &str,
@@ -202,7 +202,7 @@ impl ProjectMediaPaths {
     /// Resolves an existing regular file below a fixed project category.
     /// Relative paths are accepted only when every component is an ordinary
     /// name and no symlink is present in the path.
-    pub(crate) fn resolve_existing_file(
+    pub fn resolve_existing_file(
         &self,
         category: ProjectMediaCategory,
         relative: &str,
@@ -248,7 +248,7 @@ impl ProjectMediaPaths {
 
 /// Returns the configured hub path without creating it. The default is the
 /// sibling `medias/` directory beside the canonical `project/` registry.
-pub(crate) fn resolve_media_root() -> Result<PathBuf, String> {
+pub fn resolve_media_root() -> Result<PathBuf, String> {
     let project_root = crate::project_root::discover_canonical_project_root()?;
     resolve_media_root_from(env::var_os("TRACK_CONTENT_MEDIA_ROOT").as_deref(), &project_root)
 }
@@ -256,7 +256,7 @@ pub(crate) fn resolve_media_root() -> Result<PathBuf, String> {
 /// Resolves an asset path to an existing file on disk if possible.
 /// Supports absolute paths, relative paths into `medias/`, relative paths into `editing-studio`,
 /// and relative paths from the workspace root.
-pub(crate) fn resolve_existing_media_path(raw_path: &str) -> PathBuf {
+pub fn resolve_existing_media_path(raw_path: &str) -> PathBuf {
     let raw = raw_path.trim();
     if raw.is_empty() {
         return PathBuf::new();
@@ -304,7 +304,7 @@ pub(crate) fn resolve_existing_media_path(raw_path: &str) -> PathBuf {
 /// - The desktop editing-studio media root
 /// - The canonical medias/ hub
 /// - The motion-media root
-pub(crate) fn is_allowed_media_path(path: &Path) -> bool {
+pub fn is_allowed_media_path(path: &Path) -> bool {
     let Ok(canonical) = path.canonicalize() else {
         return false;
     };
@@ -545,7 +545,7 @@ fn ensure_directory_path<'a>(
     Ok(current)
 }
 
-fn canonical_directory_path<'a>(
+pub fn canonical_directory_path<'a>(
     root: &Path,
     components: impl IntoIterator<Item = &'a str>,
 ) -> Result<PathBuf, String> {

@@ -86,6 +86,7 @@ foreach ($directory in @(
 
 $AllowedPrefixes = @(
     "native/track-content-desktop/src/",
+    "native/track-content-desktop/crates/",
     "native/track-content-desktop/tests/",
     "native/track-content-desktop/resources/",
     "native/track-content-desktop/schemas/",
@@ -1485,7 +1486,7 @@ function Write-BundleReport {
         [void]$builder.AppendLine("## Sortie $($result.Key)")
         [void]$builder.AppendLine('```text')
         if (Test-Path -LiteralPath $logPath) {
-            [void]$builder.AppendLine((Get-Content -LiteralPath $logPath -Tail 120 -Raw -Encoding UTF8))
+            [void]$builder.AppendLine(((Get-Content -LiteralPath $logPath -Tail 120 -Encoding UTF8) -join "`n"))
         }
         [void]$builder.AppendLine('```')
     }

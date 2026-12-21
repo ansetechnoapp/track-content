@@ -5,9 +5,9 @@ use std::{
 
 use super::{StudioStore, Version};
 
-mod composition_editor;
+pub mod composition_editor;
 mod composition_render;
-mod composition_silence;
+pub mod composition_silence;
 mod creative_proposals;
 mod design_composition_sync;
 mod timeline_tools;
@@ -18,7 +18,7 @@ pub use composition_editor::{
 pub(crate) use composition_editor::{Destination, apply_track_payload, capture_track};
 pub use composition_render::CompositionRenderState;
 pub use composition_render::CompositionRenderStatus;
-pub(crate) use composition_silence::{
+pub use composition_silence::{
     SilenceAnalysisParams, SilenceAnalysisReview, detect_voice_pause_ends,
     run_clip_silence_analysis, validate_clip_silence_analysis, verify_clip_silence_source,
 };

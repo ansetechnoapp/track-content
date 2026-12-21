@@ -263,7 +263,7 @@ pub(super) fn runtime_identity() -> Result<&'static RuntimeIdentity, String> {
 
 /// Start the first CEF integrity check off the UI thread. `libcef.dll` can be
 /// hundreds of MiB, so synchronously hashing it while opening a surface can
-/// starve egui and its live-agent heartbeat long enough to expire the session.
+/// starve the shell and its live-agent heartbeat long enough to expire the session.
 pub(super) fn request_runtime_validation() {
     if RUNTIME_IDENTITY.get().is_some()
         || RUNTIME_VALIDATION_REQUESTED
@@ -328,8 +328,8 @@ fn bounds(
     trigger_rect: Option<HostRect>,
 ) -> Result<Bounds, String> {
     let mut client = RECT::default();
-    // egui positions are logical points. CEF's Views bounds are DIPs, while the
-    // native child HWND must line up with the egui viewport in parent pixels.
+    // Host positions are logical points. CEF's Views bounds are DIPs, while the
+    // native child HWND must line up with the host viewport in parent pixels.
     let dpi = unsafe { GetDpiForWindow(parent) };
     if dpi == 0 || unsafe { GetClientRect(parent, &mut client) } == 0 {
         return Err(windows::last_error(
@@ -441,7 +441,6 @@ pub(super) struct Component {
     ipc_connected: Arc<AtomicBool>,
     pub page: String,
     pages: Vec<PageInfo>,
-    navigation_states: std::collections::HashMap<PageId, (bool, bool, bool)>,
     active_page_id: Option<PageId>,
     sender: mpsc::SyncSender<Command>,
     events: mpsc::Receiver<Event>,
@@ -469,6 +468,8 @@ pub(in crate::sites) struct PageInfo {
     pub url: String,
     pub session_id: String,
     pub target_id: Option<String>,
+    pub discarded: bool,
+    pub detached: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -498,7 +499,7 @@ impl Component {
     pub fn set_local_tools_menu_mouse_capture(&self, capture: bool) {
         let parent = self.parent as HWND;
         // SAFETY: The parent HWND was verified when this component started.
-        // This is called by the egui shell thread that owns the parent window.
+        // This is called by the shell thread that owns the parent window.
         unsafe {
             if capture {
                 if GetCapture() != parent {
@@ -632,6 +633,7 @@ impl Component {
             controlled,
             session_id: initial_session_id,
             session_ids,
+            max_active_renderers: Some(6),
             startup_restore: restore_plan
                 .as_ref()
                 .filter(|(pages, active_index)| {
@@ -738,7 +740,6 @@ impl Component {
                 ipc_connected,
                 page: String::new(),
                 pages: Vec::new(),
-                navigation_states: std::collections::HashMap::new(),
                 active_page_id: None,
                 sender,
                 events,
@@ -859,10 +860,6 @@ impl Component {
         self.active_page_id
     }
 
-    pub fn navigation_state(&self, page_id: PageId) -> Option<(bool, bool, bool)> {
-        self.navigation_states.get(&page_id).copied()
-    }
-
     pub fn restore_pending(&self) -> bool {
         self.restore_pending
     }
@@ -898,6 +895,18 @@ impl Component {
 
     pub fn close_page(&mut self, page_id: PageId) -> Result<(), String> {
         self.send(Command::ClosePage { page_id })
+    }
+
+    pub fn discard_page(&mut self, page_id: PageId) -> Result<(), String> {
+        self.send(Command::DiscardPage { page_id })
+    }
+
+    pub fn detach_page(&mut self, page_id: PageId) -> Result<(), String> {
+        self.send(Command::DetachPage { page_id })
+    }
+
+    pub fn reattach_page(&mut self, page_id: PageId) -> Result<(), String> {
+        self.send(Command::ReattachPage { page_id })
     }
 
     pub fn navigate(&mut self, page_id: PageId, url: String) -> Result<(), String> {
@@ -955,6 +964,9 @@ impl Component {
                             ..PageInfo::default()
                         });
                     }
+                    if let Some(page) = self.pages.iter_mut().find(|page| page.id == page_id) {
+                        page.discarded = false;
+                    }
                     self.active_page_id = Some(page_id);
                     self.page = self
                         .pages
@@ -983,6 +995,46 @@ impl Component {
                             .first()
                             .map(|page| page.url.clone())
                             .unwrap_or_default();
+                    }
+                }
+                Event::PageDiscarded {
+                    page_id,
+                    session_id,
+                    url,
+                    title,
+                } => {
+                    let page = self.pages.iter_mut().find(|page| page.id == page_id);
+                    if let Some(page) = page {
+                        page.session_id = session_id;
+                        page.url = url;
+                        page.title = title;
+                        page.discarded = true;
+                    } else {
+                        self.pages.push(PageInfo {
+                            id: page_id,
+                            session_id,
+                            url,
+                            title,
+                            discarded: true,
+                            ..PageInfo::default()
+                        });
+                    }
+                }
+                Event::PageDetached {
+                    page_id,
+                    session_id,
+                    detached,
+                } => {
+                    if let Some(page) = self.pages.iter_mut().find(|page| page.id == page_id) {
+                        page.session_id = session_id;
+                        page.detached = detached;
+                    } else {
+                        self.pages.push(PageInfo {
+                            id: page_id,
+                            session_id,
+                            detached,
+                            ..PageInfo::default()
+                        });
                     }
                 }
                 Event::RestoreComplete {
@@ -1027,6 +1079,7 @@ impl Component {
                         }
                         page.url = url;
                         page.session_id = session_id;
+                        page.discarded = false;
                     } else {
                         self.pages.push(PageInfo {
                             id: page_id,
@@ -1038,6 +1091,8 @@ impl Component {
                             },
                             url,
                             target_id: None,
+                            discarded: false,
+                            detached: false,
                         });
                     }
                     if self.active_page_id == Some(page_id) {
@@ -1049,14 +1104,7 @@ impl Component {
                             .unwrap_or_default();
                     }
                 }
-                event @ Event::NavigationState {
-                    page_id,
-                    is_loading,
-                    can_go_back,
-                    can_go_forward,
-                } => {
-                    self.navigation_states
-                        .insert(page_id, (is_loading, can_go_back, can_go_forward));
+                event @ Event::NavigationState { .. } => {
                     queue_surface_event(&mut self.surface_events, event);
                 }
                 Event::BookmarkOperationResult {
@@ -1683,7 +1731,7 @@ mod tests {
         }
         let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 9,
+            "protocol_version": 10,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

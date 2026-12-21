@@ -197,11 +197,11 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .promote_project_skill_to_niche(project_id, skill_ref, request.as_ref())
                 .map_err(display_error)?;
             notify_active_planner(&store)?;
-            if let Ok(summary) = store.forge.summary_json(None) {
-                crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+            if let Ok(summary) = store.forge_store().summary_json(None) {
+                crate::events::cli_notify::notify_event("niche_forge.updated", summary);
             }
             if let Ok(workspace) = crate::workspace_hub::bootstrap_summary_json() {
-                crate::ui_bridge::cli_notify::notify_event("workspace.changed", workspace);
+                crate::events::cli_notify::notify_event("workspace.changed", workspace);
             }
             print(&report)
         }
@@ -238,8 +238,8 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .promote_step_to_template(project_id, step_ref, request.as_ref())
                 .map_err(display_error)?;
             notify_active_planner(&store)?;
-            if let Ok(summary) = store.forge.summary_json(None) {
-                crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+            if let Ok(summary) = store.forge_store().summary_json(None) {
+                crate::events::cli_notify::notify_event("niche_forge.updated", summary);
             }
             print(&report)
         }
@@ -305,7 +305,7 @@ fn notify_active_planner(store: &ActivePlannerStore) -> Result<(), String> {
     let summary = store.status(None).map_err(display_error)?;
     let summary = serde_json::to_value(summary)
         .map_err(|error| format!("Résumé du planificateur invalide : {error}"))?;
-    crate::ui_bridge::cli_notify::notify_event("active_planner.updated", summary);
+    crate::events::cli_notify::notify_event("active_planner.updated", summary);
     Ok(())
 }
 
@@ -313,18 +313,18 @@ fn notify_channel_plan() {
     if let Ok(store) = crate::channel_plan::store::ChannelPlanStore::open()
         && let Ok(summary) = store.summary_json(None)
     {
-        crate::ui_bridge::cli_notify::notify_event("channel_plan.updated", summary);
+        crate::events::cli_notify::notify_event("channel_plan.updated", summary);
     }
 }
 
 fn notify_autopilot(store: &ActivePlannerStore) -> Result<(), String> {
     let summary = store
-        .autopilot
+        .autopilot_store()
         .status(None)
         .map_err(|error| error.to_string())?;
     let summary = serde_json::to_value(summary)
         .map_err(|error| format!("Résumé autopilote invalide : {error}"))?;
-    crate::ui_bridge::cli_notify::notify_event("autopilot.updated", summary);
+    crate::events::cli_notify::notify_event("autopilot.updated", summary);
     Ok(())
 }
 

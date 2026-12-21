@@ -1971,7 +1971,6 @@ mod tests {
     use crate::{
         editing_studio::{Composition, ScriptVisualDocument, hash_file},
         project_media_paths::ProjectMediaPaths,
-        storage::Database,
     };
 
     struct TransferFixture {
@@ -2043,8 +2042,9 @@ mod tests {
         let media_directory = paths.canonical_project_directory().unwrap();
         let image_directory = media_directory.join("01_sources").join("images");
 
-        let database = Database::open_at(&desktop_root).unwrap();
-        database
+        let mut store = StudioStore::from_root(&desktop_root).unwrap();
+        store
+            .database_ref()
             .connection
             .execute(
                 "INSERT INTO project_registry
@@ -2053,15 +2053,10 @@ mod tests {
                 rusqlite::params![folder_id, project_id, "fixture-fingerprint"],
             )
             .unwrap();
-        let mut store = StudioStore {
-            database,
-            desktop_root: desktop_root.clone(),
-            canonical_project_root: None,
-        };
 
         let mut composition = Composition::blank(&project_id, "Transfer fixture");
         composition = store.save_composition(&composition).unwrap();
-        let mut document = ScriptVisualDocument::new(&project_id);
+        let mut document = ScriptVisualDocument::new_for_composition(&project_id, None);
         document.draft_text = Some("Trois images à trois repères.".into());
 
         for (index, start_us) in [0_i64, 2_000_000, 4_000_000].into_iter().enumerate() {
@@ -2336,7 +2331,7 @@ mod tests {
 
     #[test]
     fn imported_agent_placements_are_proposed_and_timing_needs_review() {
-        let document = crate::editing_studio::ScriptVisualDocument::new("project-1");
+        let document = crate::editing_studio::ScriptVisualDocument::new_for_composition("project-1", None);
         let placement = import_placement(
             &PlacementInput {
                 placement_id: uuid::Uuid::new_v4().to_string(),
@@ -2362,7 +2357,7 @@ mod tests {
     #[test]
     fn exact_timed_passage_bounds_clear_timing_review_independently_of_approval() {
         let passage_id = uuid::Uuid::new_v4().to_string();
-        let mut document = ScriptVisualDocument::new("project-1");
+        let mut document = ScriptVisualDocument::new_for_composition("project-1", None);
         document
             .passages
             .push(crate::editing_studio::ScriptVisualPassage {
@@ -2470,7 +2465,7 @@ mod tests {
     fn auto_approval_rejects_noncontiguous_passage_coverage() {
         let first_id = uuid::Uuid::new_v4().to_string();
         let second_id = uuid::Uuid::new_v4().to_string();
-        let mut document = ScriptVisualDocument::new("project-1");
+        let mut document = ScriptVisualDocument::new_for_composition("project-1", None);
         for (passage_id, start_us, end_us) in [
             (first_id.clone(), 0, 1_000_000),
             (second_id.clone(), 2_000_000, 3_000_000),

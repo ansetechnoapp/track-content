@@ -602,7 +602,7 @@ pub(super) fn set_archived(project_id: &str, archived: bool) -> Result<(), Strin
             let _ = update_info_md_archived_status(&info_path, archived);
         }
     }
-    crate::ui_bridge::cli_notify::notify_event(
+    crate::events::cli_notify::notify_event(
         "app.refresh_requested",
         serde_json::json!({ "source": "cli" }),
     );
@@ -613,15 +613,7 @@ pub(super) fn set_archived(project_id: &str, archived: bool) -> Result<(), Strin
 #[cfg(test)]
 mod c3_tests {
     #[test]
-    fn cli_projects_archive_and_settings_update_persist_cleanly() {
-        assert!(crate::ui_bridge::inspect::handle_settings_update_cli(&[]).is_err());
-        let err = crate::ui_bridge::inspect::handle_settings_update_cli(&[
-            "--appearance".to_owned(),
-            "invalid_mode".to_owned(),
-        ])
-        .unwrap_err();
-        assert!(err.contains("Apparence invalide"));
-
+    fn cli_projects_archive_updates_project_info() {
         let tmp = std::env::temp_dir().join("track_content_c3_info_test.md");
         std::fs::write(&tmp, "# Projet\n- Titre : Test\n").unwrap();
         super::update_info_md_archived_status(&tmp, true).unwrap();

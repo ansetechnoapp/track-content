@@ -233,17 +233,7 @@
         {/if}
 
       {:else if app.workPanelActiveTab === 'browser'}
-        {#if app.screen === 'hyperframes_studio'}
-          <div class="studio-card">
-            <div class="studio-card-head">
-              <span class="studio-card-title">Navigateur partagé en pause</span>
-              <button class="btn sm" onclick={() => app.openScreen('hyperframes_studio')}>Ouvrir HyperFrames Studio</button>
-            </div>
-            <div class="studio-card-desc">HyperFrames Studio utilise la WebView intégrée. Le navigateur partagé sera disponible après avoir quitté cette section.</div>
-          </div>
-        {:else}
-          <AsyncView loader={loadNavigatorWorkspace} props={{ mode: 'dock' }} compact />
-        {/if}
+        <AsyncView loader={loadNavigatorWorkspace} props={{ mode: 'dock' }} compact />
 
       {:else if app.workPanelActiveTab === 'terminal'}
         <div class="term-bar">

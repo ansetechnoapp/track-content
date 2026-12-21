@@ -268,6 +268,55 @@ fn next_mission_returns_bounded_packet_under_6000_bytes_with_single_niche_skill_
 }
 
 #[test]
+fn compiled_voice_step_stays_under_6000_byte_mission_packet_budget() {
+    let (mut store, _root) = isolated();
+    let template = store
+        .forge
+        .compile_template(None, None)
+        .expect("default template");
+    let voice_step = template
+        .steps
+        .iter()
+        .find(|step| step.step_key == "voice_generation_or_import")
+        .expect("voice generation step");
+    assert!(voice_step.objective.contains("oralAudit"));
+    assert!(voice_step.objective.contains("documentary_warm"));
+
+    let detail = store
+        .init_plan("proj_voice_budget", None)
+        .expect("plan initialised");
+    let active_voice_step = detail
+        .steps
+        .iter()
+        .find(|step| step.step_key == "voice_generation_or_import")
+        .expect("active voice step");
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE active_plans SET current_step_id=?1 WHERE project_id=?2",
+            rusqlite::params![active_voice_step.step_id, "proj_voice_budget"],
+        )
+        .expect("select voice step");
+    let packet = store
+        .next_mission(Some("proj_voice_budget"))
+        .expect("voice mission");
+    assert_eq!(
+        packet.step.as_ref().map(|step| step.step_key.as_str()),
+        Some("voice_generation_or_import")
+    );
+    assert!(
+        packet
+            .global_skill_hints
+            .iter()
+            .any(|hint| hint.id == "human_voice_direction")
+    );
+    let bytes = serde_json::to_vec(&packet).expect("serialise mission").len();
+    assert!(bytes <= 6_000, "compiled voice MissionPacket is {bytes} bytes");
+    assert_eq!(packet.budget_bytes, bytes);
+}
+
+#[test]
 fn complete_step_passes_non_empty_artifact_file_exists_and_min_word_count_and_advances_step() {
     let (mut store, root) = isolated();
     plan_with_steps(
@@ -952,9 +1001,7 @@ fn small_agent_loop_completes_custom_multi_step_plan_and_validates_all_four_v1_s
             json!({ "stepKey": "fix_hook", "phase": "inconnue", "title": "Corriger" }),
         ),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("schemas")
-            .join(name);
+        let path = crate::workspace_root().join("schemas").join(name);
         let schema: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
         let validator = jsonschema::validator_for(&schema).expect("schema");

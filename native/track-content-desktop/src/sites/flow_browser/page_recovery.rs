@@ -107,6 +107,8 @@ mod tests {
             url: url.into(),
             session_id: session_id.into(),
             target_id: None,
+            discarded: false,
+            detached: false,
         }
     }
 

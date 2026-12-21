@@ -163,9 +163,6 @@
             <button type="button" class="menu-item" class:active={app.screen === 'browser'} onclick={() => app.openScreen('browser')}>
               <span>Navigateur</span>
             </button>
-            <button type="button" class="menu-item" class:active={app.screen === 'hyperframes_studio'} onclick={() => app.openScreen('hyperframes_studio')}>
-              <span>HyperFrames Studio</span>
-            </button>
             <button type="button" class="menu-item" onclick={() => app.openProjectsSidebar()}>
               <span>Projets</span>
             </button>

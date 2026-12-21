@@ -368,7 +368,6 @@ export const SCREEN_META: Record<ScreenId, { label: string; icon: string }> = {
   settings: { label: 'Paramètres', icon: 'settings' },
   browser: { label: 'Navigateur', icon: 'browser' },
   motion: { label: 'Bibliothèque Motion', icon: 'timeline' },
-  hyperframes_studio: { label: 'HyperFrames Studio', icon: 'play' },
   projects: { label: 'Projets & Médias', icon: 'folder' },
   import: { label: 'Importer les projets', icon: 'folder' },
 };
@@ -384,7 +383,6 @@ export const SCREEN_ORDER: ScreenId[] = [
   'settings',
   'browser',
   'motion',
-  'hyperframes_studio',
   'projects',
   'import',
 ];
@@ -401,17 +399,15 @@ export const MAIN_WORKSPACE_SCREENS: ScreenId[] = [
   'browser',
 ];
 
-export const PRODUCTION_VIEW_SCREENS: ScreenId[] = [
-  'hyperframes_studio',
-];
+export const PRODUCTION_VIEW_SCREENS: ScreenId[] = [];
 
 export function isScreenId(value: string): value is ScreenId {
   return Object.hasOwn(SCREEN_META, value);
 }
 
-/** `shell_ui.rs` : ancrage droit fixe dans le Studio et HyperFrames Studio. */
+/** `shell_ui.rs` : ancrage droit fixe dans le Studio. */
 export function isFixedRightDock(screen: ScreenId): boolean {
-  return screen === 'editing_studio' || screen === 'hyperframes_studio';
+  return screen === 'editing_studio';
 }
 
 export function screenMeta(screen: string): { label: string; icon: string } {
@@ -431,11 +427,6 @@ export function workPanelDockTooltip(
     return dock === 'bottom'
       ? 'L’ancrage inférieur est désactivé dans le Studio de montage.'
       : 'Afficher ou masquer le panneau partagé à droite du Studio de montage.';
-  }
-  if (screen === 'hyperframes_studio') {
-    return dock === 'bottom'
-      ? 'L’ancrage inférieur est désactivé dans HyperFrames Studio.'
-      : 'Afficher ou masquer le panneau partagé à droite de HyperFrames Studio.';
   }
   if (dock === 'right') {
     if (panelVisible && currentDock === 'right') {

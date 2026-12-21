@@ -13,11 +13,21 @@
   padding: 0 8px;
 }
 
+.stage-head-group:first-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .stage-title {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text-primary);
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 1;
 }
 
 .stage-pop-anchor {
@@ -352,8 +362,8 @@
   z-index: 12;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(13, 15, 20, 0.8);
-  color: #f2f5fa;
+  background: var(--bg-panel);
+  color: var(--text-primary);
   font-size: 11px;
   font-weight: 600;
   pointer-events: none;
@@ -366,8 +376,8 @@
   z-index: 11;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(13, 15, 20, 0.76);
-  color: #f2f5fa;
+  background: var(--bg-panel);
+  color: var(--text-primary);
   font-size: 10px;
   font-weight: 700;
   pointer-events: none;
@@ -393,7 +403,7 @@
   inset: 0;
   z-index: 6;
   pointer-events: none;
-  background: radial-gradient(circle, transparent 42%, rgba(0, 0, 0, 0.82) 100%);
+  background: radial-gradient(circle, transparent 42%, var(--preview-vignette) 100%);
 }
 
 /* ── Scrubber de l'Aperçu agrandi ────────────────────────────────────────── */
@@ -495,7 +505,7 @@
   width: 100%;
   height: 100%;
   border-radius: var(--radius-clip, 8px);
-  background: var(--player-bg, #0b0d12);
+  background: var(--bg-canvas);
   color: var(--text-muted);
   font-size: 12.5px;
 }
@@ -517,7 +527,7 @@
   border-radius: 10px;
   border: 2px solid var(--accent);
   text-align: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-popup);
 }
 
 .stage-follow-btn {

@@ -7,34 +7,34 @@ use super::super::{AudioBusGains, AudioClipKind, GainPoint};
 use super::clock::AudioMasterClock;
 use super::metering::AudioMeterSnapshot;
 
-pub(crate) const PLAYBACK_SAMPLE_RATE: u32 = 48_000;
-pub(crate) const AUDIO_WINDOW_BEHIND_US: i64 = 5_000_000;
-pub(crate) const AUDIO_WINDOW_AHEAD_US: i64 = 30_000_000;
-pub(crate) const AUDIO_SEGMENT_DURATION_US: i64 = 10_000_000;
-pub(crate) const MAX_AUDIO_CACHE_BYTES: usize = 64 * 1024 * 1024;
-pub(crate) const MAX_AUDIO_PLAN_BYTES: usize = 64 * 1024 * 1024;
+pub const PLAYBACK_SAMPLE_RATE: u32 = 48_000;
+pub const AUDIO_WINDOW_BEHIND_US: i64 = 5_000_000;
+pub const AUDIO_WINDOW_AHEAD_US: i64 = 30_000_000;
+pub const AUDIO_SEGMENT_DURATION_US: i64 = 10_000_000;
+pub const MAX_AUDIO_CACHE_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_AUDIO_PLAN_BYTES: usize = 64 * 1024 * 1024;
 /// Atténuation de l'écoute « dim » : -12 dB, soit un quart d'amplitude.
-pub(crate) const MIX_MONITOR_DIM_GAIN: f32 = 0.25;
+pub const MIX_MONITOR_DIM_GAIN: f32 = 0.25;
 
 /// Lecture de la mesure par l'interface. `Unavailable` n'est pas un silence :
 /// c'est l'absence de mesure, parce que la lecture est arrêtée ou que la
 /// cadence de sortie n'est pas qualifiée.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) enum AudioMeterReadout {
+pub enum AudioMeterReadout {
     #[default]
     Unavailable,
     Measured(AudioMeterSnapshot),
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct AudioSampleSegment {
-    pub(crate) asset_sha256: String,
-    pub(crate) chunk_index: u64,
-    pub(crate) source_start_us: i64,
-    pub(crate) samples: Arc<[f32]>,
+pub struct AudioSampleSegment {
+    pub asset_sha256: String,
+    pub chunk_index: u64,
+    pub source_start_us: i64,
+    pub samples: Arc<[f32]>,
 }
 
-pub(crate) struct AudioPlanMemoryBudget {
+pub struct AudioPlanMemoryBudget {
     segments: HashSet<(String, u64)>,
     bytes: usize,
     max_bytes: usize,
@@ -49,7 +49,7 @@ impl AudioPlanMemoryBudget {
         }
     }
 
-    pub(crate) fn account(&mut self, segments: &[AudioSampleSegment]) -> Result<(), String> {
+    pub fn account(&mut self, segments: &[AudioSampleSegment]) -> Result<(), String> {
         for segment in segments {
             let key = (segment.asset_sha256.clone(), segment.chunk_index);
             if self.segments.contains(&key) {
@@ -88,13 +88,13 @@ impl Default for AudioPlanMemoryBudget {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct AudioWindow {
-    pub(crate) start_us: i64,
-    pub(crate) end_us: i64,
+pub struct AudioWindow {
+    pub start_us: i64,
+    pub end_us: i64,
 }
 
 impl AudioWindow {
-    pub(crate) fn around(playhead_us: i64) -> Self {
+    pub fn around(playhead_us: i64) -> Self {
         let playhead_us = playhead_us.max(0);
         Self {
             start_us: playhead_us.saturating_sub(AUDIO_WINDOW_BEHIND_US).max(0),
@@ -102,16 +102,16 @@ impl AudioWindow {
         }
     }
 
-    pub(crate) fn contains(self, time_us: i64) -> bool {
+    pub fn contains(self, time_us: i64) -> bool {
         time_us >= self.start_us && time_us < self.end_us
     }
 
-    pub(crate) fn needs_prefetch(self, time_us: i64) -> bool {
+    pub fn needs_prefetch(self, time_us: i64) -> bool {
         time_us < self.start_us || time_us >= self.end_us.saturating_sub(AUDIO_WINDOW_BEHIND_US)
     }
 }
 
-pub(crate) struct AudioSegmentCache {
+pub struct AudioSegmentCache {
     entries: HashMap<(String, u64), AudioSegmentCacheEntry>,
     bytes: usize,
     tick: u64,
@@ -133,7 +133,7 @@ impl AudioSegmentCache {
         }
     }
 
-    pub(crate) fn get(&mut self, sha256: &str, chunk_index: u64) -> Option<Arc<[f32]>> {
+    pub fn get(&mut self, sha256: &str, chunk_index: u64) -> Option<Arc<[f32]>> {
         let key = (sha256.to_owned(), chunk_index);
         self.tick = self.tick.wrapping_add(1);
         let entry = self.entries.get_mut(&key)?;
@@ -141,7 +141,7 @@ impl AudioSegmentCache {
         Some(entry.samples.clone())
     }
 
-    pub(crate) fn insert(
+    pub fn insert(
         &mut self,
         sha256: &str,
         chunk_index: u64,
@@ -186,7 +186,7 @@ impl AudioSegmentCache {
         samples
     }
 
-    pub(crate) fn retain_only(&mut self, used: &std::collections::HashSet<(String, u64)>) {
+    pub fn retain_only(&mut self, used: &std::collections::HashSet<(String, u64)>) {
         let stale_keys = self
             .entries
             .keys()
@@ -218,36 +218,36 @@ impl Default for AudioSegmentCache {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct AudioMixPlan {
-    pub(crate) clips: Vec<AudioClipMix>,
-    pub(crate) window: AudioWindow,
+pub struct AudioMixPlan {
+    pub clips: Vec<AudioClipMix>,
+    pub window: AudioWindow,
     /// Gains des bus saisis par la console de mixage au moment du plan.
-    pub(crate) buses: AudioBusGains,
+    pub buses: AudioBusGains,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct AudioClipMix {
-    pub(crate) clip_id: String,
-    pub(crate) kind: AudioClipKind,
-    pub(crate) start_us: i64,
-    pub(crate) source_in_us: i64,
-    pub(crate) duration_us: i64,
-    pub(crate) source_rate: f64,
-    pub(crate) gain: f32,
-    pub(crate) fade_in_us: i64,
-    pub(crate) fade_out_us: i64,
-    pub(crate) muted: bool,
-    pub(crate) samples: Vec<AudioSampleSegment>,
-    pub(crate) envelope: Vec<GainPoint>,
-    pub(crate) ducking: Option<AudioDuckingMix>,
+pub struct AudioClipMix {
+    pub clip_id: String,
+    pub kind: AudioClipKind,
+    pub start_us: i64,
+    pub source_in_us: i64,
+    pub duration_us: i64,
+    pub source_rate: f64,
+    pub gain: f32,
+    pub fade_in_us: i64,
+    pub fade_out_us: i64,
+    pub muted: bool,
+    pub samples: Vec<AudioSampleSegment>,
+    pub envelope: Vec<GainPoint>,
+    pub ducking: Option<AudioDuckingMix>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct AudioDuckingMix {
-    pub(crate) voice_clip_ids: Vec<String>,
-    pub(crate) target_gain: f32,
-    pub(crate) attack_us: i64,
-    pub(crate) release_us: i64,
+pub struct AudioDuckingMix {
+    pub voice_clip_ids: Vec<String>,
+    pub target_gain: f32,
+    pub attack_us: i64,
+    pub release_us: i64,
 }
 
 /// Trame du mixage : somme de sortie et contributions séparées par bus
@@ -255,11 +255,11 @@ pub(crate) struct AudioDuckingMix {
 /// pistes du plan de montage ; l'audio embarqué d'un clip vidéo arrive déjà
 /// classé en [`AudioClipKind::Effect`] dans le plan de mixage.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MixFrame {
-    pub(crate) master: (f32, f32),
-    pub(crate) voice: (f32, f32),
-    pub(crate) music: (f32, f32),
-    pub(crate) effects: (f32, f32),
+pub struct MixFrame {
+    pub master: (f32, f32),
+    pub voice: (f32, f32),
+    pub music: (f32, f32),
+    pub effects: (f32, f32),
 }
 
 impl MixFrame {
@@ -284,7 +284,7 @@ impl MixFrame {
 impl AudioMixPlan {
     /// Mixe une trame et en garde la répartition par bus, pour que la mesure de
     /// loudness voie ce que chaque famille apporte sans un second parcours.
-    pub(crate) fn mix_frame_at_us(&self, time_us: i64) -> MixFrame {
+    pub fn mix_frame_at_us(&self, time_us: i64) -> MixFrame {
         let mut frame = MixFrame::default();
         if !self.window.contains(time_us) {
             return frame;
@@ -452,7 +452,7 @@ mod output {
         PLAYBACK_SAMPLE_RATE,
     };
 
-    pub(crate) struct AudioOutput {
+    pub struct AudioOutput {
         stream: Stream,
         plan_tx: mpsc::Sender<Arc<AudioMixPlan>>,
         clock: AudioMasterClock,
@@ -465,7 +465,7 @@ mod output {
     }
 
     impl AudioOutput {
-        pub(crate) fn new() -> Result<Self, String> {
+        pub fn new() -> Result<Self, String> {
             let host = cpal::default_host();
             let device = host.default_output_device().ok_or_else(|| {
                 "Aucun périphérique de sortie audio WASAPI n’est disponible.".to_owned()
@@ -610,50 +610,50 @@ mod output {
             })
         }
 
-        pub(crate) fn set_plan(&self, plan: Arc<AudioMixPlan>) {
+        pub fn set_plan(&self, plan: Arc<AudioMixPlan>) {
             let _ = self.plan_tx.send(plan);
         }
 
-        pub(crate) fn set_position(&self, time_us: i64, playing: bool) {
+        pub fn set_position(&self, time_us: i64, playing: bool) {
             let now = self.stream.now().as_nanos().min(u64::MAX as u128) as u64;
             self.clock.set_position(time_us, playing, now);
         }
 
-        pub(crate) fn current_time_us(&self) -> i64 {
+        pub fn current_time_us(&self) -> i64 {
             let now = self.stream.now().as_nanos().min(u64::MAX as u128) as u64;
             self.clock.current_time_us_at(now)
         }
 
-        pub(crate) fn set_master_gain(&self, gain: f32) {
+        pub fn set_master_gain(&self, gain: f32) {
             self.master_gain
                 .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         }
 
         /// Écoute en mono : addition des deux canaux, la destination réelle d'un
         /// téléphone ou d'une enceinte unique.
-        pub(crate) fn set_monitor_mono(&self, enabled: bool) {
+        pub fn set_monitor_mono(&self, enabled: bool) {
             self.monitor_mono.store(enabled, Ordering::Relaxed);
         }
 
         /// Écoute atténuée de -12 dB pour juger le mix à bas volume.
-        pub(crate) fn set_monitor_dim(&self, enabled: bool) {
+        pub fn set_monitor_dim(&self, enabled: bool) {
             self.monitor_dim.store(enabled, Ordering::Relaxed);
         }
 
         /// Remet l'intégrée et la crête vraie à zéro : elles doivent décrire ce
         /// qui vient d'être écouté, pas le défilement précédent.
-        pub(crate) fn reset_meter(&self) {
+        pub fn reset_meter(&self) {
             self.meter_epoch.fetch_add(1, Ordering::Relaxed);
         }
 
-        pub(crate) fn meter_snapshot(&self) -> AudioMeterReadout {
+        pub fn meter_snapshot(&self) -> AudioMeterReadout {
             if self.shared_meter.publications() == 0 {
                 return AudioMeterReadout::Unavailable;
             }
             AudioMeterReadout::Measured(self.shared_meter.snapshot())
         }
 
-        pub(crate) fn take_error(&self) -> Option<String> {
+        pub fn take_error(&self) -> Option<String> {
             self.stream_error.lock().ok()?.take()
         }
     }
@@ -672,31 +672,31 @@ mod output {
 
     use super::{AudioMeterReadout, AudioMixPlan};
 
-    pub(crate) struct AudioOutput;
+    pub struct AudioOutput;
 
     impl AudioOutput {
-        pub(crate) fn new() -> Result<Self, String> {
+        pub fn new() -> Result<Self, String> {
             Err("La sortie audio native WASAPI est disponible sur Windows.".to_owned())
         }
-        pub(crate) fn set_plan(&self, _plan: Arc<AudioMixPlan>) {}
-        pub(crate) fn set_position(&self, _time_us: i64, _playing: bool) {}
-        pub(crate) fn set_master_gain(&self, _gain: f32) {}
-        pub(crate) fn set_monitor_mono(&self, _enabled: bool) {}
-        pub(crate) fn set_monitor_dim(&self, _enabled: bool) {}
-        pub(crate) fn reset_meter(&self) {}
-        pub(crate) fn meter_snapshot(&self) -> AudioMeterReadout {
+        pub fn set_plan(&self, _plan: Arc<AudioMixPlan>) {}
+        pub fn set_position(&self, _time_us: i64, _playing: bool) {}
+        pub fn set_master_gain(&self, _gain: f32) {}
+        pub fn set_monitor_mono(&self, _enabled: bool) {}
+        pub fn set_monitor_dim(&self, _enabled: bool) {}
+        pub fn reset_meter(&self) {}
+        pub fn meter_snapshot(&self) -> AudioMeterReadout {
             AudioMeterReadout::Unavailable
         }
-        pub(crate) fn take_error(&self) -> Option<String> {
+        pub fn take_error(&self) -> Option<String> {
             None
         }
-        pub(crate) fn current_time_us(&self) -> i64 {
+        pub fn current_time_us(&self) -> i64 {
             0
         }
     }
 }
 
-pub(crate) use output::AudioOutput;
+pub use output::AudioOutput;
 
 #[cfg(test)]
 mod tests {

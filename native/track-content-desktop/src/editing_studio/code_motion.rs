@@ -127,7 +127,7 @@ pub(crate) fn bundled_runtime(
             HTML_CSS_RUNTIME_SHA256,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/resources/motion-runtimes/html-css-1/runtime.js"
+                "/../../resources/motion-runtimes/html-css-1/runtime.js"
             )),
         ),
         CodeMotionEngine::MotionLocal => (
@@ -135,7 +135,7 @@ pub(crate) fn bundled_runtime(
             MOTION_TIMELINE_RUNTIME_SHA256,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/resources/motion-runtimes/motion-timeline-1/runtime.js"
+                "/../../resources/motion-runtimes/motion-timeline-1/runtime.js"
             )),
         ),
         CodeMotionEngine::GsapLocal => (
@@ -143,7 +143,7 @@ pub(crate) fn bundled_runtime(
             GSAP_RUNTIME_SHA256,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/resources/motion-runtimes/gsap-3.14.2/gsap.min.js"
+                "/../../resources/motion-runtimes/gsap-3.14.2/gsap.min.js"
             )),
         ),
         CodeMotionEngine::ThreeLocal => (
@@ -151,7 +151,7 @@ pub(crate) fn bundled_runtime(
             THREE_RUNTIME_SHA256,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/resources/motion-runtimes/three-0.180.0/three.module.min.js"
+                "/../../resources/motion-runtimes/three-0.180.0/three.module.min.js"
             )),
         ),
     };

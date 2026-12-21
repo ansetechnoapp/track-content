@@ -2,7 +2,7 @@
 
 ## Intention
 
-Préparer une narration vivante et claire sans ajouter au texte des marques que le moteur pourrait prononcer. Cette fiche est un guide de rédaction; les balises ne sont pas automatiquement converties en commandes par Track Content.
+Préparer une narration vivante et claire sans ajouter au texte des marques que le moteur pourrait prononcer. Le `oralizer.rs` du Voice Studio nettoie automatiquement le Markdown, les anciennes didascalies entre crochets et les balises non compatibles avant synthèse. Cette préparation ne remplace pas l'écoute du rendu.
 
 ## Choisir le format selon le moteur
 
@@ -21,11 +21,11 @@ Microsoft Azure Speech possède une documentation SSML distincte : break pour le
 
 La modale Gemini du Studio propose Flash et Flash-Lite 3.8. Elle transmet séparément le texte et la consigne de style. Son interface demande la consigne en anglais et la limite à 500 caractères; Google recommande les balises inline anglaises même si le texte est en français.
 
-- Consigne en anglais, 500 caractères maximum dans le modal. Y placer le ton global, l’émotion, la cadence ou une livraison continue : calm, serious, speaking slowly, whispering.
-- Pour des événements ponctuels, employer les chevrons et les marqueurs anglais documentés par Google : <sigh>, <laugh>, <cough>, <breath>, <short pause>, <long pause>.
+- Laisser la consigne de style vide pour **Naturel pur**. Si nécessaire, employer 3 à 6 mots anglais constants; le plan signale les styles de plus de 140 caractères et certains termes qui risquent de figer la voix.
+- Pour des événements ponctuels, n'utiliser que les 12 balises inline Gemini officielles : <short pause>, <long pause>, <breath>, <heavy breath>, <exhales>, <sigh>, <laugh>, <chuckle>, <cough>, <gasp>, <pant>, <throat-clearing>.
 - Le texte est la transcription à prononcer. Les indications scéniques en prose peuvent être lues; n’y mettre que le texte et les balises inline compatibles.
-- Les crochets correspondent aux anciens exemples Gemini preview; le chemin 3.8 n’en fait pas la conversion. Ne pas utiliser de SSML.
-- Garder style, texte et balises cohérents. Google conseille d’essayer d’abord sans consigne de style, puis d’ajouter une consigne concise si elle apporte un résultat utile. Écouter l’extrait avant de lancer la narration complète.
+- Les crochets legacy sont convertis pour les pauses reconnues et les autres didascalies sont supprimées. Les balises inconnues ou SSML sont retirées; ne pas en dépendre.
+- Garder style, texte et balises cohérents. Écouter le Hook d'environ 20 secondes et obtenir une validation humaine avant la narration complète.
 - La même consigne de style est reprise sur les morceaux automatiques. Pour un changement de ton qui dure, séparer les sections en générations distinctes et vérifier leur raccord.
 - Pour insister sur un mot, la ponctuation et une capitalisation modérée sont préférables à une balise inventée. Les balises de bruitages non vocaux ne sont pas recommandées par cette intégration.
 

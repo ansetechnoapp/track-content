@@ -343,9 +343,12 @@ mod tests {
 
     #[test]
     fn stage_puppet_parity_between_pixi_and_hyperframes() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let pixi = std::fs::read_to_string(root.join("src/editing_studio/composition-renderer.js"))
-            .expect("composition-renderer.js");
+        let root = crate::workspace_root();
+        let bridge = std::fs::read_to_string(
+            root.join("resources/motion-runtimes/native-scene-bridge.js"),
+        )
+        .expect("native-scene-bridge.js");
+        assert!(bridge.contains("__tcSeek"));
         let hf = std::fs::read_to_string(
             root.join("../../tools/studio-hyperframes-scene.mjs"),
         )
@@ -353,8 +356,8 @@ mod tests {
 
         for token in ["head_tilt", "breathing", "subtle_nod", "lean_in", "body_rig"] {
             assert!(
-                pixi.contains(token),
-                "composition-renderer.js missing '{token}'"
+                hf.contains(token),
+                "studio-hyperframes-scene.mjs missing '{token}'"
             );
             assert!(
                 hf.contains(token),

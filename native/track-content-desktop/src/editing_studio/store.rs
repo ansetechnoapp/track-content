@@ -147,7 +147,6 @@ impl StudioStore {
     }
 
     /// Test-only: Studio isolé sur un profil temporaire (`temp_dir`).
-    #[cfg(test)]
     pub fn from_root(root: &std::path::Path) -> Result<Self, String> {
         let database = Database::open_at(root)?;
         let studio_root = root.join("editing-studio");

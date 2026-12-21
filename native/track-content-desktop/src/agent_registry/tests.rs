@@ -290,8 +290,8 @@ fn registry_aggregates_real_studio_skills_across_five_sections() {
         .filter(|c| c.surface == Surface::Skill)
         .collect();
     assert!(
-        skills.len() >= 37,
-        "expected >= 37 real Studio skills, got {}",
+        skills.len() >= 38,
+        "expected >= 38 real Studio skills, got {}",
         skills.len()
     );
     assert!(
@@ -341,7 +341,7 @@ fn all_builtin_studio_skills_have_complete_metadata_and_valid_entry_commands() {
         crate::editing_studio::workflow_delivery_skills_catalog(),
     ];
     let total: usize = all_catalogs.iter().map(|c| c.len()).sum();
-    assert_eq!(total, 37, "expected 37 built-in Studio skills, got {total}");
+    assert_eq!(total, 38, "expected 38 built-in Studio skills, got {total}");
 
     for catalog in all_catalogs {
         for skill in catalog {
@@ -459,33 +459,6 @@ fn headless_context_reads_running_flag_and_session_state() {
     assert_eq!(ctx.active_screen.as_deref(), Some("editing_studio"));
     assert_eq!(ctx.active_studio_view.as_deref(), Some("montage_video"));
     assert_eq!(ctx.active_project_id.as_deref(), Some("proj_42"));
-}
-
-#[test]
-fn rpc_search_and_suggest_populate_bridge_runtime_context() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let ctx = crate::ui_bridge::handlers::BridgeContext::new(tx, 0);
-    {
-        let mut s = ctx.session.lock().unwrap();
-        s.active_screen = "editing_studio".to_owned();
-        s.active_studio_view = "montage_video".to_owned();
-    }
-    let req_search = crate::ui_bridge::protocol::RpcRequest {
-        id: "1".to_owned(),
-        method: "agent.registry.search".to_owned(),
-        params: json!({"query": "timeline", "limit": 3}),
-    };
-    let (resp_search, _) = crate::ui_bridge::handlers::dispatch(&req_search, &ctx);
-    let val = resp_search.result.expect("search rpc ok");
-    assert_eq!(val["runtime_context"]["desktop_live"].as_bool(), Some(true));
-    assert_eq!(
-        val["runtime_context"]["active_screen"].as_str(),
-        Some("editing_studio")
-    );
-    assert_eq!(
-        val["runtime_context"]["active_studio_view"].as_str(),
-        Some("montage_video")
-    );
 }
 
 #[test]
@@ -679,7 +652,6 @@ fn agent_registry_integrity_and_zero_egui_leak() {
         "production",
         "motion",
         "browser",
-        "hyperframes_studio",
         "agent_scripts",
         "settings",
         "import",
@@ -808,10 +780,12 @@ fn search_discovers_x6_subject_mask_behind_people_and_auto_reframe() {
 #[test]
 fn zero_isolated_tools_contract() {
     use crate::agent_registry::search::SearchQuery;
-    use std::path::PathBuf;
 
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let repo_root = manifest.parent().and_then(|p| p.parent()).expect("repo root");
+    let workspace_root = crate::workspace_root();
+    let repo_root = workspace_root
+        .parent()
+        .and_then(|path| path.parent())
+        .expect("repo root");
     let report = super::tool_governance::audit_governed_tools(repo_root)
         .expect("audit_governed_tools should succeed");
     assert!(report.total_tools_scanned > 0);

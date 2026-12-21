@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn qrm1_schema_enum_parity_across_all_six_request_schemas() {
-        let schemas_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("schemas");
+        let schemas_dir = crate::workspace_root().join("schemas");
         let files = [
             "niche-forge-skill-request.v1.schema.json",
             "niche-forge-template-request.v1.schema.json",

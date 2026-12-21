@@ -8,6 +8,7 @@
 pub mod edge_runner;
 pub mod gemini_client;
 pub mod keyring_store;
+pub mod oralizer;
 pub mod pipeline;
 pub mod queue;
 pub mod retention;
@@ -39,6 +40,32 @@ pub const EDGE_BATCH_PACING_MS: u64 = 350;
 pub const EDGE_MAX_CONCURRENCY: usize = 2;
 pub const MAX_VOICES_PER_BATCH: usize = 10;
 pub const GEMINI_RECOMMENDED_AUDITION_VOICES: usize = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceMasteringProfile {
+    DocumentaryWarm,
+    PodcastClose,
+    CleanBroadcast,
+    Raw,
+}
+
+impl VoiceMasteringProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DocumentaryWarm => "documentary_warm",
+            Self::PodcastClose => "podcast_close",
+            Self::CleanBroadcast => "clean_broadcast",
+            Self::Raw => "raw",
+        }
+    }
+}
+
+impl Default for VoiceMasteringProfile {
+    fn default() -> Self {
+        Self::DocumentaryWarm
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VoiceErrorKind {
@@ -224,11 +251,12 @@ pub const GEMINI_STUDIO_VOICES: &[StudioVoicePreset] = &[
 ];
 
 pub const STYLE_PRESETS: &[(&str, &str)] = &[
-    ("Documentary calm", "Calm, measured documentary narrator, clear French diction"),
-    ("Warm storyteller", "Warm, engaging storyteller, natural pacing and gentle emphasis"),
-    ("Tense whisper", "Low, tense, hushed investigative tone with controlled pauses"),
-    ("Investigative serious", "Serious, authoritative investigative journalist tone"),
-    ("Energetic hook", "Crisp, energetic opening hook with upward inflection"),
+    ("Naturel pur (recommandé)", ""),
+    ("Documentaire posé", "Calm, measured, clear French narrator"),
+    ("Récit chaleureux", "Warm, sincere storyteller, natural pacing"),
+    ("Enquête sérieuse", "Focused, credible investigative narrator"),
+    ("Tension retenue", "Low, tense, hushed dramatic delivery"),
+    ("Accroche dynamique", "Crisp, engaging, present opening hook"),
 ];
 
 pub fn validate_gemini_model(raw: Option<&str>) -> VoiceResult<String> {
@@ -251,25 +279,7 @@ pub fn validate_gemini_model(raw: Option<&str>) -> VoiceResult<String> {
 
 /// Nettoie les marqueurs Markdown/éditoriaux avant synthèse TTS.
 pub fn clean_script_for_tts(raw: &str, provider: VoiceProvider) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed == "---" || trimmed == "***" {
-            out.push('\n');
-            continue;
-        }
-        let without_heading = trimmed.trim_start_matches('#').trim_start();
-        let cleaned = without_heading
-            .replace("**", "")
-            .replace("__", "")
-            .replace("[pause]", match provider {
-                VoiceProvider::Gemini => "<short pause>",
-                VoiceProvider::EdgeTts => "\n",
-            });
-        out.push_str(&cleaned);
-        out.push('\n');
-    }
-    out.trim().to_owned()
+    oralizer::prepare_text_for_provider(raw, provider)
 }
 
 /// Détecte les balises expressives `<...>` et transcriptions `/IPA/` présentes dans un texte.
@@ -559,6 +569,8 @@ pub struct VoicePlanRequest {
     pub purpose: Option<GenerationPurpose>,
     pub text: String,
     pub voice_ids: Vec<String>,
+    #[serde(default)]
+    pub style: Option<String>,
     pub clean_markdown: Option<bool>,
     pub chunk_target_chars: Option<usize>,
     pub pacing_ms: Option<u64>,
@@ -583,6 +595,8 @@ pub struct VoiceGenerationPlan {
     pub estimated_wait_sec: u64,
     pub audition_text_too_long: bool,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub oral_audit: oralizer::VoiceOralAudit,
 }
 
 /// Estimateur déterministe pré-lancement (0 requête réseau, 0 €).
@@ -670,6 +684,11 @@ pub fn estimate_generation_plan(req: &VoicePlanRequest) -> VoiceResult<VoiceGene
         estimated_wait_sec,
         audition_text_too_long,
         warnings,
+        oral_audit: oralizer::audit_text_for_voice(
+            &req.text,
+            req.style.as_deref(),
+            provider,
+        ),
     })
 }
 
@@ -686,6 +705,7 @@ pub fn compute_generation_fingerprint(
     edge_rate_percent: Option<i32>,
     trim_silences_ms: u64,
     normalize_lufs: bool,
+    mastering_profile: VoiceMasteringProfile,
 ) -> String {
     use sha2::{Digest, Sha256};
     let mode_str = match mode {
@@ -704,6 +724,7 @@ pub fn compute_generation_fingerprint(
         edge_rate_percent.map(|v| v.to_string()).unwrap_or_default(),
         trim_silences_ms.to_string(),
         normalize_lufs.to_string(),
+        mastering_profile.as_str().to_owned(),
     ]
     .join("\u{1f}");
     let mut hasher = Sha256::new();

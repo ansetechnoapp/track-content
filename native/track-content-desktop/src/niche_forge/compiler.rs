@@ -63,7 +63,7 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "voice_generation_or_import",
         "audio",
         "Générer ou importer la voix",
-        "Obtenir la voix off finale alignée sur le script.",
+        "Lancer purpose: audition (Hook 20 s), vérifier oralAudit et documentary_warm, valider humainement, puis purpose: full_narration.",
         None,
     ),
     (
@@ -176,6 +176,16 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
             "active-planner project-skills upsert <project-id> <request.json>",
             "active-planner project-skills promote <project-id> <skill-id> <request.json>",
             "benchmark gaps upsert <request.json>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
+    if step_key == "voice_generation_or_import" {
+        return [
+            "editing-studio skills show audio human_voice_direction",
+            "editing-studio timeline preview <request.json>",
+            "autopilot run advance <project-id> <request.json>",
         ]
         .iter()
         .map(|command| (*command).to_owned())

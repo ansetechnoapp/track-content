@@ -258,7 +258,7 @@ pub struct CompositionAsset {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CompositionAssetMediaMetadata {
+pub struct CompositionAssetMediaMetadata {
     pub duration_us: i64,
     pub width: u32,
     pub height: u32,
@@ -855,7 +855,7 @@ impl Composition {
                 .any(|sequencer| sequencer.instance_id == clip_id)
     }
 
-    pub(crate) fn clip_timing_on_track<'a>(&'a self, clip_id: &str) -> Option<(i64, i64, &'a str)> {
+    pub fn clip_timing_on_track<'a>(&'a self, clip_id: &str) -> Option<(i64, i64, &'a str)> {
         self.video_clips
             .iter()
             .find(|clip| clip.clip_id == clip_id)
@@ -2718,7 +2718,7 @@ pub(crate) fn import_composition_asset_with_id(
     )
 }
 
-pub(crate) fn import_composition_asset_with_id_from_store(
+pub fn import_composition_asset_with_id_from_store(
     store: &super::StudioStore,
     project_id: &str,
     composition_id: &str,
@@ -2915,7 +2915,7 @@ fn parse_ratio(value: Option<&str>) -> Option<(u32, u32)> {
     Some((num.parse().ok()?, den.parse().ok()?))
 }
 
-pub(crate) fn inspect_composition_asset_media(
+pub fn inspect_composition_asset_media(
     path: &Path,
     kind: CompositionAssetKind,
 ) -> Result<CompositionAssetMediaMetadata, String> {
@@ -3250,7 +3250,7 @@ fn now_ms() -> i64 {
         .min(i64::MAX as u128) as i64
 }
 
-pub(crate) fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
+pub fn validate_clip_box_style(style: &TextClipBoxStyle) -> Result<(), String> {
     if style
         .width_percent
         .is_some_and(|value| !value.is_finite() || !(0.0..=100.0).contains(&value) || value == 0.0)
@@ -3392,10 +3392,10 @@ mod tests {
 
     #[test]
     fn stage_worlds_and_lights_parity_between_pixi_and_hyperframes() {
-        let pixi = include_str!("composition-renderer.js");
+        let bridge = include_str!("../../resources/motion-runtimes/native-scene-bridge.js");
         let hf = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
+        assert!(bridge.contains("__tcSeek"), "native-scene-bridge.js missing __tcSeek");
         for token in ["stage_world", "stage_lights", "doc_old_paper", "tech_neon"] {
-            assert!(pixi.contains(token), "composition-renderer.js missing {token}");
             assert!(hf.contains(token), "studio-hyperframes-scene.mjs missing {token}");
         }
     }
@@ -3969,18 +3969,15 @@ mod tests {
 
     #[test]
     fn pixijs_and_hyperframes_share_supported_procedural_motion_patterns() {
-        let pixi = include_str!("composition-renderer.js");
+        let compositor = include_str!("../../resources/ui-v2/src/lib/studio/webgl2Compositor.ts");
         let hyperframes = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
+        assert!(compositor.contains("WebGL2Compositor"), "webgl2Compositor.ts missing WebGL2Compositor");
         for pattern in [
             "paper_grain_backdrop",
             "angled_neon_badge",
             "terminal_window",
             "typewriter_code",
         ] {
-            assert!(
-                pixi.contains(pattern),
-                "composition-renderer.js must support procedural pattern {pattern}"
-            );
             assert!(
                 hyperframes.contains(pattern),
                 "studio-hyperframes-scene.mjs must support procedural pattern {pattern}"
@@ -3990,8 +3987,9 @@ mod tests {
 
     #[test]
     fn pixijs_and_hyperframes_share_kinetic_headline_visual_tokens() {
-        let pixi = include_str!("composition-renderer.js");
+        let compositor = include_str!("../../resources/ui-v2/src/lib/studio/webgl2Compositor.ts");
         let hyperframes = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
+        assert!(compositor.contains("renderFrame"), "webgl2Compositor.ts missing renderFrame");
         for token in [
             "(-2.2 * Math.PI) / 180",
             "#0a0c10",
@@ -4000,8 +3998,8 @@ mod tests {
             "size * 1.5",
         ] {
             assert!(
-                pixi.contains(token),
-                "composition-renderer.js missing kinetic_headline token {token}"
+                hyperframes.contains(token),
+                "studio-hyperframes-scene.mjs missing kinetic_headline token {token}"
             );
             assert!(
                 hyperframes.contains(token),

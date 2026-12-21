@@ -35,6 +35,12 @@ pub fn window_info(bounds: Bounds) -> cef::WindowInfo {
     info
 }
 
+pub fn detached_window_info(bounds: Bounds) -> cef::WindowInfo {
+    let mut info = window_info(bounds);
+    info.style = windows_sys::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW;
+    info
+}
+
 pub fn configure_startup(line: &mut cef::CommandLine) {
     use cef::*;
     // Chrome otherwise restores profile.last_used from Local State, including a
@@ -62,6 +68,11 @@ pub fn configure_startup(line: &mut cef::CommandLine) {
         .split(',')
         .filter(|value| !value.is_empty() && !value.starts_with("ImprovedStartupBestEffortDelay"))
         .collect();
+    for feature in ["BackForwardCache", "IntensiveWakeUpThrottling"] {
+        if !features.contains(&feature) {
+            features.push(feature);
+        }
+    }
     features.push("ImprovedStartupBestEffortDelay:StartupDelayFailsafeTimeout/5s/StartupDelayVisibleTabTimeout/0s/StartupDelayIncludesSessionRestore/false");
     line.append_switch_with_value(
         Some(&name),

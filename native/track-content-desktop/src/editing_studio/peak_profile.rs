@@ -22,7 +22,7 @@ use std::{
 /// Tranche la plus fine : 10 ms, soit 100 crêtes par seconde. Le timeline en
 /// dessine une tous les 2,5 px : même zoomé, le média reste plus dense que
 /// l’écran.
-pub(crate) const MIN_PEAK_BUCKET_US: i64 = 10_000;
+pub const MIN_PEAK_BUCKET_US: i64 = 10_000;
 
 /// Nombre maximal de crêtes conservées en mémoire et sur disque : 800 ko.
 const MAX_PEAK_BUCKETS: usize = 200_000;
@@ -37,22 +37,22 @@ const MIN_PEAK_RATE_HZ: u32 = 2_000;
 
 /// Au-delà d’une heure le profil n’est pas calculé : la réduction dépasserait
 /// le budget PCM, et l’interface retombe sur le corps de clip plein.
-pub(crate) const MAX_PEAK_PROFILE_DURATION_US: i64 = 3_600_000_000;
+pub const MAX_PEAK_PROFILE_DURATION_US: i64 = 3_600_000_000;
 
 const CACHE_SUFFIX: &str = "-peaks.bin";
 const PEAK_MAGIC: [u8; 4] = *b"PKv1";
 const CHUNK_FRAMES: usize = 8_192;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PeakProfile {
-    pub(crate) bucket_us: i64,
-    pub(crate) peaks: Vec<f32>,
+pub struct PeakProfile {
+    pub bucket_us: i64,
+    pub peaks: Vec<f32>,
 }
 
 impl PeakProfile {
     /// Tranches `[début, fin)` qui recouvrent la plage demandée, vides si la
     /// plage ne touche aucun échantillon stocké.
-    pub(crate) fn bucket_range(&self, start_us: i64, end_us: i64) -> Option<(usize, usize)> {
+    pub fn bucket_range(&self, start_us: i64, end_us: i64) -> Option<(usize, usize)> {
         if self.peaks.is_empty() || end_us <= start_us || self.bucket_us <= 0 {
             return None;
         }
@@ -67,7 +67,7 @@ impl PeakProfile {
 
     /// Crête maximale sur la plage, pour les pastilles dB et l’alerte
     /// d’écrêtage d’un clip.
-    pub(crate) fn max_in_range(&self, start_us: i64, end_us: i64) -> Option<f32> {
+    pub fn max_in_range(&self, start_us: i64, end_us: i64) -> Option<f32> {
         let (start, end) = self.bucket_range(start_us, end_us)?;
         self.peaks[start..end]
             .iter()
@@ -75,13 +75,13 @@ impl PeakProfile {
             .into()
     }
 
-    pub(crate) fn read(path: &Path) -> Result<Self, String> {
+    pub fn read(path: &Path) -> Result<Self, String> {
         let bytes = fs::read(path)
             .map_err(|error| format!("Impossible de lire le profil de crêtes : {error}"))?;
         Self::decode(&bytes)
     }
 
-    pub(crate) fn write(&self, path: &Path) -> Result<(), String> {
+    pub fn write(&self, path: &Path) -> Result<(), String> {
         let mut bytes = Vec::with_capacity(12 + self.peaks.len() * 4);
         bytes.extend_from_slice(&PEAK_MAGIC);
         bytes.extend_from_slice(&(self.bucket_us as u32).to_le_bytes());
@@ -120,13 +120,13 @@ impl PeakProfile {
 
 /// Tranche choisie pour un média : fines tant que le budget de crêtes tient,
 /// plus large ensuite pour que la mémoire reste bornée.
-pub(crate) fn bucket_us_for(duration_us: i64) -> i64 {
+pub fn bucket_us_for(duration_us: i64) -> i64 {
     let stretched = (duration_us.max(0) + MAX_PEAK_BUCKETS as i64 - 1) / MAX_PEAK_BUCKETS as i64;
     MIN_PEAK_BUCKET_US.max(stretched)
 }
 
 /// Taux de PCM qui tient dans le budget pour la durée du média.
-pub(crate) fn pcm_rate_hz_for(duration_us: i64) -> u32 {
+pub fn pcm_rate_hz_for(duration_us: i64) -> u32 {
     let budget_limited = MAX_PEAK_PCM_BYTES
         .saturating_mul(1_000_000)
         .checked_div(4_u64.saturating_mul(duration_us.max(1) as u64))
@@ -135,14 +135,14 @@ pub(crate) fn pcm_rate_hz_for(duration_us: i64) -> u32 {
     budget_limited as u32
 }
 
-pub(crate) fn samples_per_bucket(rate_hz: u32, bucket_us: i64) -> usize {
+pub fn samples_per_bucket(rate_hz: u32, bucket_us: i64) -> usize {
     let samples = rate_hz as u64 * bucket_us.max(1) as u64;
     (samples / 1_000_000).max(1) as usize
 }
 
 /// Chemin du cache, dérivé du média : `{asset_id}-peaks.bin` à côté du
 /// `{asset_id}.{ext}` importé, comme le PNG de forme d’onde.
-pub(crate) fn cache_path(media_path: &Path) -> PathBuf {
+pub fn cache_path(media_path: &Path) -> PathBuf {
     let stem = media_path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -154,7 +154,7 @@ pub(crate) fn cache_path(media_path: &Path) -> PathBuf {
 }
 
 /// Profil du média, lu du cache s’il y est, sinon calculé puis écrit.
-pub(crate) fn load_or_build(media_path: &Path, duration_us: i64) -> Result<PeakProfile, String> {
+pub fn load_or_build(media_path: &Path, duration_us: i64) -> Result<PeakProfile, String> {
     let studio_root = crate::desktop_data::root()?
         .join("editing-studio")
         .canonicalize()
@@ -300,7 +300,7 @@ fn estimated_pcm_bytes(duration_us: i64, rate_hz: u32) -> u64 {
 
 /// Accumulateur de crêtes : une amplitude maximale par tranche de
 /// `samples_per_bucket` échantillons.
-pub(crate) struct PeakFolder {
+pub struct PeakFolder {
     samples_per_bucket: usize,
     peaks: Vec<f32>,
     peak: f32,
@@ -308,7 +308,7 @@ pub(crate) struct PeakFolder {
 }
 
 impl PeakFolder {
-    pub(crate) fn new(samples_per_bucket: usize) -> Self {
+    pub fn new(samples_per_bucket: usize) -> Self {
         Self {
             samples_per_bucket: samples_per_bucket.max(1),
             peaks: Vec::new(),
@@ -317,7 +317,7 @@ impl PeakFolder {
         }
     }
 
-    pub(crate) fn push(&mut self, sample: f32) {
+    pub fn push(&mut self, sample: f32) {
         let magnitude = sample.abs();
         if magnitude > self.peak {
             self.peak = magnitude;
@@ -330,7 +330,7 @@ impl PeakFolder {
         }
     }
 
-    pub(crate) fn push_chunk(&mut self, samples: &[f32]) {
+    pub fn push_chunk(&mut self, samples: &[f32]) {
         for sample in samples {
             self.push(*sample);
         }
@@ -338,7 +338,7 @@ impl PeakFolder {
 
     /// Rend la tranche inachevée s’il en reste une : un média dont la longueur
     /// n’est pas un multiple de la tranche doit quand même montrer sa fin.
-    pub(crate) fn finish(mut self) -> Vec<f32> {
+    pub fn finish(mut self) -> Vec<f32> {
         if self.filled > 0 {
             self.peaks.push(self.peak);
         }
@@ -347,7 +347,7 @@ impl PeakFolder {
 }
 
 #[cfg(test)]
-pub(crate) fn fold_peaks(samples: &[f32], samples_per_bucket: usize) -> Vec<f32> {
+pub fn fold_peaks(samples: &[f32], samples_per_bucket: usize) -> Vec<f32> {
     let mut folder = PeakFolder::new(samples_per_bucket);
     folder.push_chunk(samples);
     folder.finish()

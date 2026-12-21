@@ -54,7 +54,7 @@ pub fn cli_commands() -> Vec<CommandDescriptor> {
     use Precondition::*;
     use RiskLevel as R;
 
-    vec![
+    let mut commands = vec![
         // --- Agent Discovery ---
         cli("cli.agent.capabilities", Discovery, Discover, "Capacités CLI Agent",
             "Retourne les capacités globales, chemins et protocoles du binaire agent.",
@@ -153,6 +153,21 @@ pub fn cli_commands() -> Vec<CommandDescriptor> {
             "desktop cancel <request_id>", &["cancel"], &["desktop", "cancel", "annuler"],
             None, R::Write, H::None, true, false, &[DesktopLive], &["desktop.status"],
             &[], "track-content-desktop --compact desktop cancel req_123"),
+        cli("cli.browser.page.discard", Window, Manage, "Mettre un Onglet en Veille",
+            "Libère le renderer d'un onglet navigateur inactif en conservant sa session.",
+            "browser page discard <page_id>", &["browser discard"], &["browser", "page", "discard", "veille"],
+            None, R::Write, H::None, true, false, &[DesktopLive], &["desktop.status"],
+            &[], "track-content-desktop --compact browser page discard 123"),
+        cli("cli.browser.page.detach", Window, Manage, "Détacher un Onglet Navigateur",
+            "Ouvre l'onglet dans une fenêtre autonome pour Google 2FA ou Passkeys.",
+            "browser page detach <page_id>", &["browser detach"], &["browser", "page", "detach", "2fa", "passkeys"],
+            None, R::Write, H::None, true, false, &[DesktopLive], &["desktop.status"],
+            &["cli.browser.page.reattach"], "track-content-desktop --compact browser page detach 123"),
+        cli("cli.browser.page.reattach", Window, Manage, "Ré-ancrer un Onglet Navigateur",
+            "Réintègre une fenêtre navigateur autonome dans le panneau Desktop.",
+            "browser page reattach <page_id>", &["browser reattach"], &["browser", "page", "reattach", "ancrer"],
+            None, R::Write, H::None, true, false, &[DesktopLive], &["desktop.status"],
+            &["cli.browser.page.detach"], "track-content-desktop --compact browser page reattach 123"),
 
         // --- Projects & Dossiers ---
         cli("cli.projects.list", Projects, Inspect, "Lister les Projets",
@@ -387,5 +402,15 @@ pub fn cli_commands() -> Vec<CommandDescriptor> {
             &["settings update"], &["settings", "update", "preferences"],
             None, R::Write, H::None, true, false, &[], &["cli.settings.show"],
             &[], "track-content-desktop --compact settings update --compact-layout true"),
-    ]
+    ];
+    for (command_id, rpc) in [
+        ("cli.browser.page.discard", "browser.page.discard"),
+        ("cli.browser.page.detach", "browser.page.detach"),
+        ("cli.browser.page.reattach", "browser.page.reattach"),
+    ] {
+        if let Some(command) = commands.iter_mut().find(|command| command.id == command_id) {
+            command.ui_rpc_equivalents.push(rpc.to_owned());
+        }
+    }
+    commands
 }

@@ -131,7 +131,7 @@ struct MotionCacheState {
 }
 
 #[derive(Default)]
-pub(crate) struct NativePlaybackEngine {
+pub struct NativePlaybackEngine {
     audio_output: Option<AudioOutput>,
     audio_init_attempted: bool,
     master_volume: Option<f32>,
@@ -165,7 +165,7 @@ pub(crate) struct NativePlaybackEngine {
 }
 
 impl NativePlaybackEngine {
-    pub(crate) fn current_time_us(&mut self) -> i64 {
+    pub fn current_time_us(&mut self) -> i64 {
         if self.current_playing {
             if let Some(audio) = &self.audio_output {
                 self.current_time_us = audio.current_time_us();
@@ -178,7 +178,7 @@ impl NativePlaybackEngine {
         self.current_time_us.max(0)
     }
 
-    pub(crate) fn is_loading(&self) -> bool {
+    pub fn is_loading(&self) -> bool {
         if self.audio_error.is_some() || self.error.is_some() {
             return false;
         }
@@ -189,23 +189,23 @@ impl NativePlaybackEngine {
             || !self.last_frame_ready
     }
 
-    pub(crate) fn set_master_volume(&mut self, volume: f32) {
+    pub fn set_master_volume(&mut self, volume: f32) {
         self.master_volume = Some(volume.clamp(0.0, 1.0));
         self.apply_master_gain();
     }
 
     /// Niveau d'écoute courant : la console doit montrer ce que le moteur applique,
     /// pas un curseur qui repart à zéro à chaque frame.
-    pub(crate) fn master_volume(&self) -> f32 {
+    pub fn master_volume(&self) -> f32 {
         self.master_volume.unwrap_or(1.0)
     }
 
-    pub(crate) fn set_master_muted(&mut self, muted: bool) {
+    pub fn set_master_muted(&mut self, muted: bool) {
         self.master_muted = muted;
         self.apply_master_gain();
     }
 
-    pub(crate) fn master_muted(&self) -> bool {
+    pub fn master_muted(&self) -> bool {
         self.master_muted
     }
 
@@ -221,24 +221,24 @@ impl NativePlaybackEngine {
 
     /// Écoute en mono : addition des deux canaux, ce que rend un téléphone ou
     /// une enceinte unique. Ne change rien à la mesure, qui reste stéréo.
-    pub(crate) fn set_monitor_mono(&mut self, enabled: bool) {
+    pub fn set_monitor_mono(&mut self, enabled: bool) {
         self.monitor_mono = enabled;
         self.apply_monitor_settings();
     }
 
     /// État courant de l’écoute mono, pour que la capsule de l’interface montre
     /// ce que le moteur fait vraiment.
-    pub(crate) fn monitor_mono_enabled(&self) -> bool {
+    pub fn monitor_mono_enabled(&self) -> bool {
         self.monitor_mono
     }
 
     /// Écoute atténuée de 12 dB pour juger l'équilibre à bas volume.
-    pub(crate) fn set_monitor_dim(&mut self, enabled: bool) {
+    pub fn set_monitor_dim(&mut self, enabled: bool) {
         self.monitor_dim = enabled;
         self.apply_monitor_settings();
     }
 
-    pub(crate) fn monitor_dim_enabled(&self) -> bool {
+    pub fn monitor_dim_enabled(&self) -> bool {
         self.monitor_dim
     }
 
@@ -252,7 +252,7 @@ impl NativePlaybackEngine {
     /// Mesure live du mix. [`AudioMeterReadout::Unavailable`] quand la sortie
     /// audio n'existe pas encore : l'interface doit afficher « pas de mesure »,
     /// jamais un faux -120.
-    pub(crate) fn meter_readout(&self) -> AudioMeterReadout {
+    pub fn meter_readout(&self) -> AudioMeterReadout {
         self.audio_output
             .as_ref()
             .map(AudioOutput::meter_snapshot)
@@ -265,7 +265,7 @@ impl NativePlaybackEngine {
         }
     }
 
-    pub(crate) fn set_position(&mut self, time_us: i64, playing: bool) {
+    pub fn set_position(&mut self, time_us: i64, playing: bool) {
         let time_us = time_us.max(0);
         self.fallback_base_us = time_us;
         self.fallback_started_at = playing.then(Instant::now);
@@ -276,7 +276,7 @@ impl NativePlaybackEngine {
         }
     }
 
-    pub(crate) fn pause_at_current_time(&mut self) -> i64 {
+    pub fn pause_at_current_time(&mut self) -> i64 {
         let time_us = self.current_time_us();
         if let Some(audio) = &self.audio_output {
             audio.set_position(time_us, false);
@@ -288,7 +288,7 @@ impl NativePlaybackEngine {
         time_us
     }
 
-    pub(crate) fn clear_active_media(&mut self) {
+    pub fn clear_active_media(&mut self) {
         self.pause_at_current_time();
         self.media_signature = None;
         self.cancel_motion_cache();
@@ -300,7 +300,7 @@ impl NativePlaybackEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_composition(
+    pub fn sync_composition(
         &mut self,
         wakeup: &crate::host_window::HostWakeup,
         ffmpeg: Option<&Path>,

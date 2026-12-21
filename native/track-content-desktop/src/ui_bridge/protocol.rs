@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use tc_core::events::PushEvent;
 
 pub const UI_BRIDGE_PROTOCOL_VERSION: u32 = 1;
 
@@ -55,23 +56,6 @@ impl RpcResponse {
                 code: code.into(),
                 message: message.into(),
             }),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PushEvent {
-    pub schema_version: u32,
-    pub event: String,
-    pub payload: Value,
-}
-
-impl PushEvent {
-    pub fn new(event: impl Into<String>, payload: Value) -> Self {
-        Self {
-            schema_version: UI_BRIDGE_PROTOCOL_VERSION,
-            event: event.into(),
-            payload,
         }
     }
 }

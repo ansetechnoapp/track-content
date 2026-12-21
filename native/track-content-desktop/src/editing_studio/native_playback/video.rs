@@ -12,24 +12,24 @@ use std::{
 
 const DEFAULT_RING_FRAMES: usize = 15;
 const MAX_RECYCLED_FRAME_BUFFERS: usize = 3;
-pub(crate) const MAX_PREVIEW_LONG_EDGE: u32 = 1920;
+pub const MAX_PREVIEW_LONG_EDGE: u32 = 1920;
 
 #[derive(Clone, Debug)]
-pub(crate) struct DecodedFrame {
+pub struct DecodedFrame {
     #[cfg(test)]
-    pub(crate) pts_us: i64,
-    pub(crate) rgba_data: Vec<u8>,
+    pub pts_us: i64,
+    pub rgba_data: Vec<u8>,
 }
 
 #[derive(Debug)]
-pub(crate) struct VideoTrackRingBuffer {
+pub struct VideoTrackRingBuffer {
     frames: Mutex<VecDeque<DecodedFrame>>,
     free_buffers: Mutex<Vec<Vec<u8>>>,
     max_frames: usize,
 }
 
 impl VideoTrackRingBuffer {
-    pub(crate) fn new(max_frames: usize) -> Self {
+    pub fn new(max_frames: usize) -> Self {
         Self {
             frames: Mutex::new(VecDeque::with_capacity(max_frames.max(1))),
             free_buffers: Mutex::new(Vec::with_capacity(MAX_RECYCLED_FRAME_BUFFERS)),
@@ -37,7 +37,7 @@ impl VideoTrackRingBuffer {
         }
     }
 
-    pub(crate) fn push_latest(&self, frame: DecodedFrame) {
+    pub fn push_latest(&self, frame: DecodedFrame) {
         let Ok(mut frames) = self.frames.lock() else {
             return;
         };
@@ -70,7 +70,7 @@ impl VideoTrackRingBuffer {
     }
 
     #[cfg(test)]
-    pub(crate) fn pop_latest_at_or_before(&self, time_us: i64) -> Option<DecodedFrame> {
+    pub fn pop_latest_at_or_before(&self, time_us: i64) -> Option<DecodedFrame> {
         let mut frames = self.frames.lock().ok()?;
         let mut latest = None;
         while frames.front().is_some_and(|frame| frame.pts_us <= time_us) {
@@ -89,22 +89,22 @@ impl VideoTrackRingBuffer {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct VideoDecodeRequest {
-    pub(crate) ffmpeg: PathBuf,
-    pub(crate) asset_path: PathBuf,
-    pub(crate) source_in_us: i64,
-    pub(crate) duration_us: i64,
-    pub(crate) playback_rate: f64,
-    pub(crate) fps_num: u32,
-    pub(crate) fps_den: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) realtime: bool,
-    pub(crate) single_frame: bool,
-    pub(crate) subtle_look: bool,
+pub struct VideoDecodeRequest {
+    pub ffmpeg: PathBuf,
+    pub asset_path: PathBuf,
+    pub source_in_us: i64,
+    pub duration_us: i64,
+    pub playback_rate: f64,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub width: u32,
+    pub height: u32,
+    pub realtime: bool,
+    pub single_frame: bool,
+    pub subtle_look: bool,
 }
 
-pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+pub fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
     let long_edge = width.max(height);
     if long_edge <= MAX_PREVIEW_LONG_EDGE || long_edge == 0 {
         return (width, height);
@@ -114,8 +114,8 @@ pub(crate) fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
-pub(crate) struct AsyncClipDecoder {
-    pub(crate) realtime: bool,
+pub struct AsyncClipDecoder {
+    pub realtime: bool,
     stop: Arc<AtomicBool>,
     child: Arc<Mutex<Option<Child>>>,
 }
@@ -125,7 +125,7 @@ struct DecodeAttempt {
 }
 
 impl AsyncClipDecoder {
-    pub(crate) fn spawn(clip_id: String, request: VideoDecodeRequest) -> Result<Self, String> {
+    pub fn spawn(clip_id: String, request: VideoDecodeRequest) -> Result<Self, String> {
         let dimensions = frame_dimensions(request.width, request.height)?;
         let fps_num = request.fps_num.max(1);
         let fps_den = request.fps_den.max(1);

@@ -28,7 +28,7 @@ const DEFAULT_CHANNEL_ID: &str = "ch_default";
 const DEFAULT_AVATAR_COLOR: &str = "#4E9AF1";
 const DEFAULT_ACCENT_COLOR: &str = "#7AC8C5";
 
-pub(crate) fn validate_json_schema_request(
+pub fn validate_json_schema_request(
     payload: &Value,
     schema_raw: &str,
 ) -> Result<(), String> {

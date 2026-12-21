@@ -12,7 +12,6 @@ export function drawerForScreen(screen: ScreenId): ActivityDrawerId | null {
     case 'agent_scripts':
     case 'production': return 'agents';
     case 'browser':
-    case 'hyperframes_studio':
     case 'motion': return 'workspaces';
     case 'settings': return null;
     default: return null;
@@ -66,7 +65,7 @@ export const ACTIVITY_BAR_DRAWERS: ActivityDrawerMeta[] = [
     shortLabel: 'Espaces',
     icon: 'grid',
     shortcut: 'Ctrl+Maj+4',
-    detail: 'Navigateur intégré, HyperFrames Studio et Bibliothèque Motion',
+    detail: 'Navigateur intégré et Bibliothèque Motion',
   },
   {
     id: 'activity',

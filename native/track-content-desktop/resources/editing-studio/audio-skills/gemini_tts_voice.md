@@ -21,7 +21,9 @@ bloqué (`FEATURE_DEFERRED_TIER1`). Aucun appel vers `texttospeech.googleapis.co
 ### 1. `plan <request.json>` — estimer avant d'appeler
 `studio.audio.voice.plan` calcule sans requête réseau : caractères, mots, durée estimée, blocs par
 voix, requêtes totales, concurrence, pacing et attente prévue. Il renvoie aussi les avertissements
-(audition > 600 caractères, plus de 6 voix en Gemini). Schéma :
+(audition > 600 caractères, plus de 6 voix en Gemini) et `oralAudit` (`score`,
+`longSentenceCount`, `inlineTagCount`, `strippedIncompatibleTags`, `styleDriftRisk`, `warnings`).
+`oralAudit` est un diagnostic avant génération, jamais une validation automatique. Schéma :
 `voice-studio-batch-generate-request.v1`.
 
 ### 2. `generate-batch <request.json> [--dry-run]` — file d'attente non bloquante
@@ -32,6 +34,19 @@ voix, requêtes totales, concurrence, pacing et attente prévue. Il renvoie auss
 - Sur `HTTP 429`, la voix courante et toutes les voix suivantes passent en `paused_quota` ; les
   prises déjà terminées restent écoutables.
 - Annulation réelle : jetons d'annulation partagés, sommeil interruptible par tranches de `200 ms`.
+
+### Direction naturelle, mastering et validation
+
+- Le style Gemini est **vide par défaut** (`Naturel pur`). Si utile, choisis une consigne courte,
+  constante de 3 à 6 mots en anglais; évite les consignes longues ou les mots qui figent la voix.
+- En Duo, les lignes `Locuteur 1:` / `Locuteur 2:` deviennent des parts séparées avec
+  `speechMetadata.speaker`; le préfixe n'est pas lu à haute voix.
+- `masteringProfile` accepte `documentary_warm` (défaut), `podcast_close`, `clean_broadcast` ou
+  `raw`. Le profil modifie l'empreinte de génération et ne réutilise donc pas une prise traitée
+  avec un autre mastering.
+- Workflow obligatoire : auditionner le Hook d'environ 20 secondes avec `purpose: "audition"`,
+  écouter la prise et la valider humainement, puis seulement lancer
+  `purpose: "full_narration"`. Retoucher un segment précis plutôt que régénérer toute la narration.
 
 ### 3. `batch-resume <batch-id>` — reprendre un lot
 Repasse uniquement les voix `paused_quota` ou `interrupted` en file. Les prises terminées ne sont

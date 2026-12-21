@@ -11,7 +11,6 @@ export type ScreenId =
   | 'settings'
   | 'browser'
   | 'motion'
-  | 'hyperframes_studio'
   | 'projects'
   | 'import';
 
@@ -120,37 +119,6 @@ export interface WorkspaceBootstrapSummary {
   accountCount: number;
   channelCount: number;
   projectCount: number;
-}
-
-export type HyperframesStatusBadge =
-  | 'starting'
-  | 'checking'
-  | 'connected'
-  | 'retry'
-  | 'offline'
-  | 'waiting';
-
-export interface HyperframesStateSnapshot {
-  projectId: string;
-  starting: boolean;
-  checking: boolean;
-  connected: boolean;
-  attempted: boolean;
-  currentUrl: string;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  notice: string | null;
-  noticeIsError: boolean;
-  error: string | null;
-  statusBadge: HyperframesStatusBadge;
-  windowsSupported: boolean;
-}
-
-export interface HyperframesViewportRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
 }
 
 export type SettingsDashboardTab = 'overview' | 'google_drive' | 'appearance' | 'system';
@@ -481,7 +449,7 @@ export interface SystemDiagnostics {
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
-export type BrowserSurfaceKind = 'navigator' | 'hyperframes_studio';
+export type BrowserSurfaceKind = 'navigator';
 
 export interface BrowserSession {
   id: string;
@@ -494,6 +462,8 @@ export interface BrowserPage {
   title: string;
   sessionId: string;
   subtitle: string;
+  discarded: boolean;
+  detached: boolean;
 }
 
 export interface BrowserViewportRect {

@@ -30,6 +30,10 @@
     return pages.filter((page) => page.sessionId === sid);
   });
 
+  const activePage = $derived.by(() =>
+    visiblePages.find((page) => page.id === browser.snapshot?.activePageId) ?? null,
+  );
+
   const activeSessionLabel = $derived.by(() => {
     const sid = browser.snapshot?.activeSessionId;
     if (principalViewActive || !sid) return 'Principal · Tous les onglets';
@@ -119,7 +123,6 @@
       mode === 'screen'
         ? app.screen === 'browser' && rect !== null
         : app.screen !== 'browser' &&
-          app.screen !== 'hyperframes_studio' &&
           app.workPanelVisible &&
           app.workPanelActiveTab === 'browser' &&
           rect !== null;
@@ -179,9 +182,8 @@
     browser.call('browser.rail.toggle');
   }
 
-  function selectSurface(surface: 'navigator' | 'hyperframes_studio'): void {
+  function selectSurface(surface: 'navigator'): void {
     browser.call('browser.surface.select', { surface });
-    if (surface === 'hyperframes_studio') app.openScreen('hyperframes_studio');
   }
 
   function selectSession(view: 'principal' | 'session', sessionId?: string): void {
@@ -231,7 +233,6 @@
           <span class="surface-dot"></span>
           <span><strong>Navigateur</strong><small>Web et sessions</small></span>
         </button>
-        <button class="surface-alt" title="HyperFrames Studio" onclick={() => selectSurface('hyperframes_studio')}>↗</button>
       </div>
       <div class="rail-separator"></div>
       <div class="rail-section">
@@ -271,15 +272,25 @@
             <div class="empty-tabs">Aucun onglet</div>
           {:else}
             {#each visiblePages as page (page.id)}
-              <div class="tab-row" class:active={browser.snapshot?.activePageId === page.id}>
+              <div class="tab-row" class:active={browser.snapshot?.activePageId === page.id} class:discarded={page.discarded}>
                 <button class="tab-main" onclick={() => activatePage(page.id)}>
                   <span class="tab-dot">{page.title?.trim().charAt(0).toUpperCase() || '·'}</span>
-                  <span class="tab-copy"><strong>{page.title || 'Nouvel onglet'}</strong><small>{page.subtitle || page.url}</small></span>
+                  <span class="tab-copy">
+                    <strong>{page.title || 'Nouvel onglet'}</strong>
+                    <small>{page.discarded ? '☾ Veille' : page.subtitle || page.url}</small>
+                  </span>
                 </button>
                 <button class="tab-menu" title="Ouvrir dans…" onclick={() => { browser.openPageMenuId = browser.openPageMenuId === page.id ? null : page.id; }}>…</button>
                 <button class="tab-close" title="Fermer cette page" onclick={() => browser.call('browser.page.close', { pageId: page.id })}>×</button>
                 {#if browser.openPageMenuId === page.id}
                   <div class="page-menu">
+                    {#if !page.discarded}
+                      <button
+                        disabled={browser.snapshot?.activePageId === page.id || browser.snapshot?.tabsLocked}
+                        title="Libérer le renderer de cet onglet"
+                        onclick={() => { browser.discardPage(page.id); browser.closeTransientMenus(); }}
+                      >Mettre en veille</button>
+                    {/if}
                     {#each browser.snapshot?.sessions ?? [] as session (session.id)}
                       <button onclick={() => { resetPhaseTimer(); browser.call('browser.page.open_in_session', { url: page.url, sessionId: session.id }); browser.closeTransientMenus(); }}>
                         Ouvrir dans {session.name}
@@ -320,6 +331,13 @@
         </button>
       </div>
       <div class="toolbar-actions">
+        {#if activePage}
+          <button
+            class="toolbar-btn"
+            title="Ouvrir dans une fenêtre autonome pour connexion Google 2FA / Passkeys"
+            onclick={() => activePage?.detached ? browser.reattachPage(activePage.id) : browser.detachPage(activePage.id)}
+          >{activePage.detached ? 'Ré-ancrer' : 'Détacher'}</button>
+        {/if}
         {#if browser.snapshot?.flow.downloadRetryAvailable}
           <button class="toolbar-btn" onclick={() => browser.call('browser.media.retry_downloads')}>Reprendre les téléchargements</button>
         {/if}
@@ -473,8 +491,6 @@
   .surface-main strong,.surface-main small { display:block; }
   .surface-main small { color:var(--text-muted); font-size:10px; }
   .surface-dot,.session-live { width:8px; height:8px; border-radius:50%; background:var(--success); flex-shrink:0; }
-  .surface-alt { width:34px; border:0; border-left:1px solid var(--border); background:var(--bg-panel); color:var(--text-secondary); cursor:pointer; }
-  .surface-alt:hover { background:var(--bg-surface-hover); color:var(--text-primary); }
   .rail-separator { height:1px; background:var(--separator); margin:12px 0; flex-shrink:0; }
   .rail-section { position:relative; flex-shrink:0; }
   .rail-heading { display:flex; align-items:center; gap:6px; min-height:26px; font-size:10px; letter-spacing:.08em; color:var(--text-muted); font-weight:800; }
@@ -483,6 +499,7 @@
   .session-menu,.page-menu { position:absolute; z-index:40; left:0; right:0; background:var(--bg-panel); border:1px solid var(--border); box-shadow:var(--shadow-popup); border-radius:8px; padding:6px; display:flex; flex-direction:column; gap:4px; }
   .session-menu button,.page-menu button { border:0; background:transparent; color:var(--text-primary); text-align:left; padding:7px; border-radius:5px; cursor:pointer; }
   .session-menu button:hover,.page-menu button:hover { background:var(--bg-surface-hover); }
+  .page-menu button:disabled { color:var(--text-muted); cursor:not-allowed; }
   .session-menu input { width:100%; box-sizing:border-box; border:1px solid var(--border); border-radius:5px; background:var(--bg-surface); color:var(--text-primary); padding:5px 7px; }
   .tabs-section { margin-top:16px; flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
   .tabs-heading { display:grid; grid-template-columns:1fr auto auto; flex-shrink:0; }
@@ -491,6 +508,7 @@
   .tab-add { border:1px solid var(--border-subtle); width:26px; height:26px; border-radius:6px; background:var(--bg-surface); color:var(--text-primary); cursor:pointer; }
   .tab-add:hover { background:var(--bg-surface-hover); }
   .tab-row { min-height:44px; display:grid; grid-template-columns:1fr auto auto; align-items:center; border-radius:7px; position:relative; flex-shrink:0; }
+  .tab-row.discarded { opacity:.68; }
   .tab-row:hover { background:var(--bg-surface-hover); }
   .tab-row.active { background:var(--bg-panel); box-shadow:inset 3px 0 var(--accent); }
   .tab-main { min-width:0; display:flex; align-items:center; gap:8px; border:0; background:transparent; color:var(--text-primary); text-align:left; padding:6px; cursor:pointer; }

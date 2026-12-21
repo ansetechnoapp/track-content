@@ -64,7 +64,7 @@ fn active(db: &Path) -> Vec<ResourceLease> {
 fn seeded_studio(root: &Path) -> (StudioStore, Composition) {
     let mut studio = StudioStore::from_root(root).expect("studio store");
     studio
-        .database
+        .database_ref()
         .connection
         .execute(
             "INSERT OR IGNORE INTO project_registry

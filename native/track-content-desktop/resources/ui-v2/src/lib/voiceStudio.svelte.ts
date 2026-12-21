@@ -10,6 +10,7 @@ import {
   type GeminiStudioVoice,
   type StylePreset,
   type VoiceBatchAccepted,
+  type VoiceBatchGenerationParams,
   type VoiceBatchSummary,
   type VoiceCleanupReport,
   type VoiceGenerationPlan,
@@ -245,7 +246,7 @@ class VoiceStudioStore {
     return res.plan;
   }
 
-  async generateBatch(params: Record<string, unknown>): Promise<VoiceBatchAccepted> {
+  async generateBatch(params: VoiceBatchGenerationParams): Promise<VoiceBatchAccepted> {
     this.initListeners();
     this.lastError = null;
     try {

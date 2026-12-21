@@ -7,8 +7,7 @@
 
 use super::store::WorkspaceLeaseStore;
 use super::{LeaseAcquireRequest, LeaseControlRequest, LeaseError, LeaseResult, ResourceLease};
-use crate::ui_bridge::protocol::PushEvent;
-use crate::ui_bridge::ws::EventHub;
+use crate::events::{EventHub, PushEvent};
 use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,7 +47,6 @@ pub struct ScopedZoneLease {
     hub: Option<Arc<EventHub>>,
     notify_cli: bool,
     last_heartbeat_at: Instant,
-    #[cfg(test)]
     test_store: Option<WorkspaceLeaseStore>,
 }
 
@@ -65,7 +63,6 @@ impl ScopedZoneLease {
             hub,
             notify_cli,
             last_heartbeat_at: Instant::now(),
-            #[cfg(test)]
             test_store: None,
         }
     }
@@ -129,7 +126,6 @@ impl ScopedZoneLease {
     }
 
     /// Test-only: acquisition sur un magasin temporaire, jamais sur le profil.
-    #[cfg(test)]
     pub fn acquire_in_store(
         store: WorkspaceLeaseStore,
         request: &LeaseAcquireRequest,
@@ -238,14 +234,18 @@ impl ScopedZoneLease {
         self.owned_by_guard = false;
     }
 
-    #[cfg(not(test))]
     fn release_store(&mut self) -> Option<WorkspaceLeaseStore> {
-        WorkspaceLeaseStore::open().ok()
-    }
-
-    #[cfg(test)]
-    fn release_store(&mut self) -> Option<WorkspaceLeaseStore> {
-        self.test_store.take()
+        if let Some(store) = self.test_store.take() {
+            return Some(store);
+        }
+        #[cfg(not(test))]
+        {
+            WorkspaceLeaseStore::open().ok()
+        }
+        #[cfg(test)]
+        {
+            None
+        }
     }
 
     fn notify(&self, action: &str, lease: &ResourceLease) {
@@ -261,7 +261,7 @@ impl ScopedZoneLease {
             ));
         }
         if self.notify_cli {
-            crate::ui_bridge::cli_notify::notify_event(
+            crate::events::cli_notify::notify_event(
                 "workspace.leases.changed",
                 json!({
                     "projectId": lease.project_id,
@@ -274,7 +274,6 @@ impl ScopedZoneLease {
     }
 
     /// Heartbeat manuel sur un magasin fourni (tests et jobs injectés).
-    #[cfg(test)]
     pub fn heartbeat_in_store(
         &mut self,
         store: &mut WorkspaceLeaseStore,

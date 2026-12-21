@@ -75,7 +75,7 @@ fn version_in_project(
 ) -> Result<Version, String> {
     let version = store.version(version_id)?;
     let owner: Option<String> = store
-        .database
+        .database_ref()
         .connection
         .query_row(
             "SELECT project_id FROM studio_renders WHERE render_id=?1",
@@ -470,7 +470,7 @@ pub fn handle_save_comment(project_id: &str, params: &Value) -> RpcResult {
             meta.annotated_proof_path = Some(annotated_path.to_string_lossy().into_owned());
         }
         crate::editing_studio::review_live::upsert_comment_meta(
-            &store.database.connection,
+            &store.database_ref().connection,
             &comment.comment_id,
             meta,
         )
@@ -543,7 +543,7 @@ pub fn handle_request_live_proof(project_id: &str, params: &Value) -> RpcResult 
     let transcript_excerpt = params.get("transcriptExcerpt").and_then(Value::as_str);
 
     let store = open_store().map_err(store_error("video_review.live_proof"))?;
-    let proofs_dir = store.desktop_root.join("review-proofs").join(project_id);
+    let proofs_dir = store.desktop_root_path().join("review-proofs").join(project_id);
     let proof = crate::editing_studio::review_live::prepare_live_composition_proof(
         &store,
         project_id,

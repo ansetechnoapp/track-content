@@ -31,7 +31,7 @@ const SUB_BLOCK_FRAMES: usize = 4_800;
 const LEVEL_FRAMES: usize = 480;
 /// Cadence à laquelle l'interface doit relire le pont : à chaque rafraîchissement
 /// des niveaux, donc jamais plus d'un cadre d'audio de retard.
-pub(crate) const METER_PUBLISH_FRAMES: usize = LEVEL_FRAMES;
+pub const METER_PUBLISH_FRAMES: usize = LEVEL_FRAMES;
 const MOMENTARY_SUB_BLOCKS: usize = 4;
 const SHORT_SUB_BLOCKS: usize = 30;
 /// Fenêtre de l'intégrée et de la plage : quinze minutes de sous-blocs.
@@ -53,16 +53,16 @@ const HISTOGRAM_FLOOR: f32 = -70.0;
 const HISTOGRAM_BINS: usize = 96;
 
 /// Bus indexés dans [`AudioMeterSnapshot`] et dans les niveaux par bus.
-pub(crate) const VOICE_BUS: usize = 0;
-pub(crate) const MUSIC_BUS: usize = 1;
-pub(crate) const EFFECTS_BUS: usize = 2;
-pub(crate) const MASTER_BUS: usize = 3;
+pub const VOICE_BUS: usize = 0;
+pub const MUSIC_BUS: usize = 1;
+pub const EFFECTS_BUS: usize = 2;
+pub const MASTER_BUS: usize = 3;
 const MEASURED_BUSES: usize = 4;
 
 /// Niveau rendu à l'interface quand rien n'est mesurable.
-pub(crate) const DB_FLOOR: f32 = -120.0;
+pub const DB_FLOOR: f32 = -120.0;
 
-pub(crate) fn amplitude_to_db(amplitude: f32) -> f32 {
+pub fn amplitude_to_db(amplitude: f32) -> f32 {
     if !amplitude.is_finite() || amplitude <= 0.0 {
         return DB_FLOOR;
     }
@@ -370,32 +370,32 @@ impl LoudnessHistogram {
 /// les vumètres simples de la timeline. Les crêtes par canal alimentent le
 /// vumètre stéréo de la console, qui ne doit rien inventer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct BusLevel {
-    pub(crate) peak: f32,
-    pub(crate) rms: f32,
-    pub(crate) peak_left: f32,
-    pub(crate) peak_right: f32,
+pub struct BusLevel {
+    pub peak: f32,
+    pub rms: f32,
+    pub peak_left: f32,
+    pub peak_right: f32,
 }
 
 /// Instantané complet lu par l'interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct AudioMeterSnapshot {
+pub struct AudioMeterSnapshot {
     /// Loudness instantanée sur 400 ms.
-    pub(crate) momentary_lufs: f32,
+    pub momentary_lufs: f32,
     /// Loudness court terme sur 3 s.
-    pub(crate) short_term_lufs: f32,
+    pub short_term_lufs: f32,
     /// Loudness intégrée avec gating, depuis la dernière remise à zéro.
-    pub(crate) integrated_lufs: f32,
+    pub integrated_lufs: f32,
     /// Plage de loudness en LU.
-    pub(crate) loudness_range_lu: f32,
+    pub loudness_range_lu: f32,
     /// Crête vraie en dBTP, maximale depuis la dernière remise à zéro.
-    pub(crate) true_peak_dbtp: f32,
+    pub true_peak_dbtp: f32,
     /// Corrélation de phase sur 400 ms, dans [-1.0, +1.0].
-    pub(crate) phase_correlation: f32,
-    pub(crate) voice: BusLevel,
-    pub(crate) music: BusLevel,
-    pub(crate) effects: BusLevel,
-    pub(crate) master: BusLevel,
+    pub phase_correlation: f32,
+    pub voice: BusLevel,
+    pub music: BusLevel,
+    pub effects: BusLevel,
+    pub master: BusLevel,
 }
 
 const LEVEL_ATOMICS_PER_BUS: usize = 4;
@@ -421,7 +421,7 @@ fn load_linear(slot: &AtomicU32) -> f32 {
 
 /// Pont sans verrou entre le callback audio et l'interface. L'unique écrivain
 /// est le callback ; l'interface ne fait que lire.
-pub(crate) struct AudioMeterShared {
+pub struct AudioMeterShared {
     publications: AtomicU64,
     levels: [AtomicU32; MEASURED_BUSES * LEVEL_ATOMICS_PER_BUS],
     momentary: AtomicU32,
@@ -448,12 +448,12 @@ impl Default for AudioMeterShared {
 }
 
 impl AudioMeterShared {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
     /// Publication depuis le callback : des stores atomiques uniquement.
-    pub(crate) fn publish(&self, snapshot: &AudioMeterSnapshot) {
+    pub fn publish(&self, snapshot: &AudioMeterSnapshot) {
         let buses = [
             snapshot.voice,
             snapshot.music,
@@ -476,7 +476,7 @@ impl AudioMeterShared {
         self.publications.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn snapshot(&self) -> AudioMeterSnapshot {
+    pub fn snapshot(&self) -> AudioMeterSnapshot {
         let level = |bus: usize| {
             let base = bus * LEVEL_ATOMICS_PER_BUS;
             BusLevel {
@@ -504,19 +504,19 @@ impl AudioMeterShared {
 
     /// Nombre de publications : zéro tant que rien n'a été mesuré. C'est le
     /// seul moyen de distinguer « pas encore mesuré » de « silence ».
-    pub(crate) fn publications(&self) -> u64 {
+    pub fn publications(&self) -> u64 {
         self.publications.load(Ordering::Relaxed)
     }
 }
 
-pub(crate) type SharedMeter = Arc<AudioMeterShared>;
+pub type SharedMeter = Arc<AudioMeterShared>;
 
-pub(crate) fn shared_meter() -> SharedMeter {
+pub fn shared_meter() -> SharedMeter {
     Arc::new(AudioMeterShared::new())
 }
 
 /// Enregistreur de loudness BS.1770-4 / EBU R 128 pour 48 kHz.
-pub(crate) struct LoudnessMeter {
+pub struct LoudnessMeter {
     filters: [[Biquad; 2]; 2],
     pending: SubBlockEnergy,
     pending_frames: usize,
@@ -556,7 +556,7 @@ impl LoudnessMeter {
     /// La pondération K employée n'est qualifiée qu'à 48 kHz, cadence fixe du
     /// moteur de lecture. Une autre cadence renvoie `None` : la mesure reste
     /// muette plutôt que d'afficher un chiffre faux.
-    pub(crate) fn try_new(sample_rate: u32) -> Option<Self> {
+    pub fn try_new(sample_rate: u32) -> Option<Self> {
         if sample_rate != 48_000 {
             return None;
         }
@@ -594,7 +594,7 @@ impl LoudnessMeter {
     }
 
     /// Remise à zéro demandée par un seek ou un changement de média.
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         for channel in self.filters.iter_mut() {
             for stage in channel {
                 stage.clear_state();
@@ -625,7 +625,7 @@ impl LoudnessMeter {
     /// contribution qui lui correspond. `buses` est indexé de [`VOICE_BUS`] à
     /// [`EFFECTS_BUS`] ; `None` quand le bus ne contribue pas à cette frame. Le
     /// niveau du bus Master est déduit de `master`.
-    pub(crate) fn push_frame(
+    pub fn push_frame(
         &mut self,
         master: (f32, f32),
         buses: [Option<(f32, f32)>; MEASURED_BUSES - 1],
@@ -776,18 +776,18 @@ impl LoudnessMeter {
         }
     }
 
-    pub(crate) fn momentary_lufs(&self) -> f32 {
+    pub fn momentary_lufs(&self) -> f32 {
         self.momentary.lufs()
     }
 
-    pub(crate) fn true_peak_dbtp(&self) -> f32 {
+    pub fn true_peak_dbtp(&self) -> f32 {
         amplitude_to_db(self.true_peak_amplitude)
     }
 
     /// Corrélation de Pearson entre les deux canaux sur la fenêtre instantanée.
     /// +1 : stéréo identique, donc monocompatible. -1 : canaux inversés, donc
     /// annulés en mono.
-    pub(crate) fn phase_correlation(&self) -> f32 {
+    pub fn phase_correlation(&self) -> f32 {
         let denominator = (self.momentary.raw_left * self.momentary.raw_right).sqrt();
         if !(denominator > 1e-12) {
             return 1.0;
@@ -796,7 +796,7 @@ impl LoudnessMeter {
     }
 
     /// Instantané courant, prêt à publier.
-    pub(crate) fn snapshot(&self) -> AudioMeterSnapshot {
+    pub fn snapshot(&self) -> AudioMeterSnapshot {
         AudioMeterSnapshot {
             momentary_lufs: self.momentary_lufs(),
             short_term_lufs: self.short_term_lufs,
@@ -829,7 +829,7 @@ fn average(records: &VecDeque<SubBlockEnergy>) -> SubBlockEnergy {
 /// Analyse hors temps réel d'un tampon stéréo entrelacé, pour mesurer un extrait
 /// déjà décodé sans repasser par la lecture.
 #[cfg(test)]
-pub(crate) fn analyze_stereo(samples: &[f32]) -> AudioMeterSnapshot {
+pub fn analyze_stereo(samples: &[f32]) -> AudioMeterSnapshot {
     let mut meter = LoudnessMeter::new();
     let frames = samples.len() / 2;
     for frame in 0..frames {

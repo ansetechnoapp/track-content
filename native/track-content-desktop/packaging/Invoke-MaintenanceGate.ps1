@@ -73,7 +73,7 @@ if ([string]::IsNullOrWhiteSpace($BridgeReportsDir)) {
     }
 }
 
-$CargoTargets = @("--bins", "--tests")
+$CargoTargets = @("--workspace", "--bins", "--tests")
 $CargoTargetsLabel = $CargoTargets -join " "
 
 $StartedAt = Get-Date
@@ -150,7 +150,18 @@ if ($hygieneIssues.Count -eq 0) {
 # Gate 2: Modularity Budget (Rust src/ & UI v2 src/)
 # ---------------------------------------------------------------------------
 $srcRoot = Join-Path $DesktopDir "src"
-$rustFiles = @(Get-ChildItem -Path $srcRoot -Recurse -Filter "*.rs" -File -ErrorAction SilentlyContinue)
+$rustRoots = @($srcRoot)
+$cratesRoot = Join-Path $DesktopDir "crates"
+if (Test-Path $cratesRoot) {
+    foreach ($crateDir in Get-ChildItem -LiteralPath $cratesRoot -Directory -ErrorAction SilentlyContinue) {
+        $crateSrcRoot = Join-Path $crateDir.FullName "src"
+        if (Test-Path $crateSrcRoot) { $rustRoots += $crateSrcRoot }
+    }
+}
+$rustFiles = @()
+foreach ($rustRoot in $rustRoots) {
+    $rustFiles += @(Get-ChildItem -Path $rustRoot -Recurse -Filter "*.rs" -File -ErrorAction SilentlyContinue)
+}
 $rustOver200 = @($rustFiles | Where-Object { $_.Length -ge 204800 } | Sort-Object Length -Descending)
 $rust100To200 = @($rustFiles | Where-Object { $_.Length -ge 102400 -and $_.Length -lt 204800 } | Sort-Object Length -Descending)
 
@@ -260,18 +271,20 @@ if ($SkipUiBuild) {
             if (Test-Path -LiteralPath $entryPath -PathType Leaf) { $entryJsFile = Get-Item -LiteralPath $entryPath }
         }
     }
-    $entryJsKb = if ($entryJsFile) { [Math]::Round($entryJsFile.Length / 1024.0, 1) } else { 0 }
+    $entryJsBytes = if ($entryJsFile) { [long]$entryJsFile.Length } else { 0 }
+    $entryJsKb = [Math]::Round($entryJsBytes / 1024.0, 1)
     $largestChunkKb = if ($jsFiles.Count -gt 0) {
         [Math]::Round((($jsFiles | Sort-Object Length -Descending | Select-Object -First 1).Length) / 1024.0, 1)
     } else { 0 }
     $totalDistBytes = [long](($distFiles | Measure-Object -Property Length -Sum).Sum)
     $totalDistKb = [Math]::Round($totalDistBytes / 1024.0, 1)
     $chunkCount = $assetFiles.Count
-    if ($pnpmCheckExit -eq 0 -and $pnpmBuildExit -eq 0 -and $distExists -and $jsFiles.Count -gt 0) {
-        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "PASS" -Summary ("0 svelte-check errors, dist built (entry: {0} KB, largest: {1} KB, total: {2} KB, {3} assets)." -f $entryJsKb, $largestChunkKb, $totalDistKb, $chunkCount)
+    if ($pnpmCheckExit -eq 0 -and $pnpmBuildExit -eq 0 -and $distExists -and $jsFiles.Count -gt 0 -and $entryJsFile -and $entryJsBytes -le (205 * 1024)) {
+        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "PASS" -Summary ("0 svelte-check errors, dist built (entry: {0} KB (limit 205 KB), largest: {1} KB, total: {2} KB, {3} assets)." -f $entryJsKb, $largestChunkKb, $totalDistKb, $chunkCount)
     } else {
         $details = "=== pnpm check (exit $pnpmCheckExit) ===`n" + (($pnpmCheckOut | Select-Object -Last 30) -join "`n") + "`n=== pnpm build (exit $pnpmBuildExit) ===`n" + (($pnpmBuildOut | Select-Object -Last 30) -join "`n")
-        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "FAIL" -Summary ("check={0}, build={1}, distExists={2}, jsChunks={3}" -f $pnpmCheckExit, $pnpmBuildExit, $distExists, $jsFiles.Count) -Details $details
+        $details += "`nentry: $entryJsKb KB (limit 205 KB; $entryJsBytes bytes)"
+        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "FAIL" -Summary ("check={0}, build={1}, distExists={2}, jsChunks={3}, entryBytes={4}" -f $pnpmCheckExit, $pnpmBuildExit, $distExists, $jsFiles.Count, $entryJsBytes) -Details $details
     }
 }
 

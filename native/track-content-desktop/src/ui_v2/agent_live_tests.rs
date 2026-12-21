@@ -70,11 +70,9 @@
     fn live_state_snapshot_satisfies_agent_control_contract() {
         let bridge = UiBridgeServer::start_ephemeral().unwrap();
         let mut sites = crate::sites::Workspace::default();
-        let hyperframes = crate::hyperframes_studio::Workspace::default();
         let snapshot = build_live_state_snapshot(
             &bridge,
             &mut sites,
-            &hyperframes,
             HostRect::from_min_size(0.0, 0.0, 1360.0, 860.0),
             1.0,
         );
@@ -101,12 +99,10 @@
     fn navigate_and_message_commands_emit_push_events_and_complete() {
         let bridge = UiBridgeServer::start_ephemeral().unwrap();
         let mut sites = crate::sites::Workspace::default();
-        let hyperframes = crate::hyperframes_studio::Workspace::default();
         let wakeup = HostWakeup::noop();
         let snapshot = build_live_state_snapshot(
             &bridge,
             &mut sites,
-            &hyperframes,
             HostRect::from_min_size(0.0, 0.0, 1360.0, 860.0),
             1.0,
         );
@@ -154,12 +150,10 @@
     fn shell_preferences_maps_to_settings_and_layout_rpcs() {
         let bridge = UiBridgeServer::start_ephemeral().unwrap();
         let mut sites = crate::sites::Workspace::default();
-        let hyperframes = crate::hyperframes_studio::Workspace::default();
         let wakeup = HostWakeup::noop();
         let snapshot = build_live_state_snapshot(
             &bridge,
             &mut sites,
-            &hyperframes,
             HostRect::from_min_size(0.0, 0.0, 1360.0, 860.0),
             1.0,
         );

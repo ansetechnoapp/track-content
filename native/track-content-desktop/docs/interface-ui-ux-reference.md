@@ -1,5 +1,16 @@
 # Référence UI/UX — Track Content Desktop
 
+## Studio → Audio — Voice Studio AV1/AV2 — 19 décembre 2026
+
+**Statut :** code UI v2 modifié et contrôlé; aucune capture ni revue visuelle runtime n’est revendiquée. Le mode Code-Only a été explicitement autorisé pour ce lot.
+
+- **Navigation et Sources :** `AudioLeftPanel.svelte` garde sa barre d’onglets compacte. `AudioSourcesTab.svelte` replie les rendus lorsqu’il n’y en a aucun (dépliage manuel possible), affiche les durées des clips en `mm:ss` et ouvre le sélecteur d’import natif existant avec `+ Importer`.
+- **Voix :** `AudioVoiceGeneratorTab.svelte` commence en style Gemini vide (Naturel pur), expose les étapes `1 · Audition`, `2 · Complet`, `3 · Segment`, le profil `Mastering Studio`, le score et les avertissements `oralAudit`, ainsi qu’un pied fixe `Générer`. Pour une prise candidate sélectionnée, `AudioInspector.svelte` ouvre l’onglet Voix en mode Segment via `Régénérer…`.
+- **Mixage et pauses :** `AudioMixerConsole.svelte` présente les bus Voix, Musique, Effets et Master sur une grille de quatre tranches, avec repères dB et de phase; les couleurs d’interface proviennent des tokens sémantiques. Le texte vide de `AudioPausesSection.svelte` décrit l’analyse sans exposer de méthode RPC.
+- **Repères, compact et aperçu :** l’état vide de `AudioCuesTab.svelte` propose `Ouvrir l’atelier Texte →`; `TabSkills.svelte` choisit 1/2/3 colonnes aux seuils 330/560 px; `StudioAudioView.svelte` nomme le panneau compact `Voix & Sources`; les titres longs du lecteur s’ellipsent dans `PreviewHeaderBar.svelte` sans supprimer les commandes voisines.
+- **Timeline :** `AudioTimeline.svelte` distingue les formes d’onde Voix/Musique/Effets par des tokens de thème, augmente le contraste des outils au repos, au survol et actifs, conserve 320 bins WAV rapides, les durées `mm:ss` et les images/vidéos dans `V1 · Frames`.
+- **Contrôles de code :** `pnpm check` donne 0 erreur et aucun avertissement dans les fichiers AV2 touchés; ses 3 avertissements globaux restent dans les composants explicitement exclus. `pnpm build`, Clippy strict, les suites Rust ciblées, le Maintenance Gate et le build Desktop debug passent. Les captures, le parcours clavier live et les comportements visuels WebView2 restent non observés.
+
 ## Production — Hub Créateurs & Veille par niche — 11 décembre 2026
 
 **Statut :** le code UI v2 est intégré; `pnpm check` (0 erreur) et `pnpm build` passent. La capture baseline WebView2 et les maquettes synthétiques ont été comparées avant l'implémentation. La fenêtre Desktop déjà ouverte utilise un exécutable antérieur et a été laissée intacte; le rendu de l'implémentation finale, le focus et le parcours clavier n'ont donc pas été vérifiés en fenêtre live.

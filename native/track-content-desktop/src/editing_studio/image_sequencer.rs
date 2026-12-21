@@ -133,7 +133,7 @@ impl ImageSequencerInstance {
         }
     }
 
-    pub(crate) fn has_assigned_images(&self) -> bool {
+    pub fn has_assigned_images(&self) -> bool {
         self.slots.iter().any(|slot| slot.asset_id.is_some())
     }
 }
@@ -164,7 +164,7 @@ fn default_is_collapsed() -> bool {
 
 impl Composition {
     /// Checks structural references and timeline bounds for all macro sequencers.
-    pub(crate) fn validate_image_sequencers(&self) -> Result<(), String> {
+    pub fn validate_image_sequencers(&self) -> Result<(), String> {
         if self.image_sequencers.len() > MAX_CLIPS {
             return Err("La composition dépasse la limite de séquenceurs d’images.".into());
         }
@@ -287,7 +287,7 @@ impl Composition {
 
     /// Resets unrendered legacy sequencer style presets back to static `"none"`
     /// so saved compositions remain playable and exportable across all engines.
-    pub(crate) fn normalize_legacy_sequencer_styles(&mut self) -> bool {
+    pub fn normalize_legacy_sequencer_styles(&mut self) -> bool {
         let mut changed = false;
         for instance in &mut self.image_sequencers {
             if instance.motion_style != "none" {

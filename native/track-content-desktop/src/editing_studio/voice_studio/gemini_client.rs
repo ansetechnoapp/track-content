@@ -3,7 +3,9 @@
 //! URL de base stricte : `https://generativelanguage.googleapis.com/v1beta`.
 //! Interdiction absolue d'appeler `texttospeech.googleapis.com` ou tout endpoint facturé.
 
-use super::{VoiceError, VoiceErrorKind, VoiceMode, VoiceResult, validate_gemini_model};
+use super::{
+    VoiceError, VoiceErrorKind, VoiceMode, VoiceResult, oralizer, validate_gemini_model,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,6 +18,8 @@ pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1b
 pub struct GeminiSynthesisPart {
     pub text: String,
     pub style: Option<String>,
+    #[serde(default)]
+    pub speaker: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,6 +40,10 @@ pub struct GeminiVoiceDesignRequest {
     pub base_voice: Option<String>,
     pub sample_text: String,
     pub store: bool,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub language_code: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -93,13 +101,30 @@ pub fn build_generate_content_payload(req: &GeminiSynthesisRequest) -> VoiceResu
         }
     };
 
-    let parts_json: Vec<Value> = req
-        .parts
+    let mut expanded_parts = Vec::new();
+    for part in &req.parts {
+        if req.mode == VoiceMode::Duo && part.speaker.is_none() {
+            expanded_parts.extend(split_duo_text_into_parts(
+                &part.text,
+                part.style.as_deref(),
+            ));
+        } else {
+            expanded_parts.push(part.clone());
+        }
+    }
+    let parts_json: Vec<Value> = expanded_parts
         .iter()
         .map(|part| {
             let mut obj = json!({ "text": part.text });
+            let mut metadata = json!({});
+            if let Some(speaker) = part.speaker.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                metadata["speaker"] = json!(speaker);
+            }
             if let Some(style) = part.style.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                obj["speechMetadata"] = json!({ "style": style });
+                metadata["style"] = json!(style);
+            }
+            if !metadata.as_object().is_some_and(serde_json::Map::is_empty) {
+                obj["speechMetadata"] = metadata;
             }
             obj
         })
@@ -119,13 +144,16 @@ pub fn build_generate_content_payload(req: &GeminiSynthesisRequest) -> VoiceResu
 
 pub fn check_billing_or_quota_error(status: u16, body: &str) -> Option<VoiceError> {
     let lower = body.to_ascii_lowercase();
-    if lower.contains("billing")
-        || lower.contains("paid tier")
-        || lower.contains("credit card")
-        || lower.contains("voice replication")
+    if matches!(status, 400 | 403)
+        && (lower.contains("billing")
+            || lower.contains("paid tier")
+            || lower.contains("tier 1")
+            || lower.contains("tier1")
+            || lower.contains("credit card")
+            || lower.contains("voice replication"))
     {
         return Some(VoiceError::billing_blocked(
-            "Requête bloquée par la politique stricte 0 € : l'API Gemini demande un compte facturé.",
+            "Requête bloquée par la politique stricte 0 € : Gemini indique que cette opération (notamment le Voice Remixing) peut exiger le Tier 1 ou un compte avec facturation.",
         ));
     }
     if status == 429 || lower.contains("resource_exhausted") {
@@ -135,6 +163,13 @@ pub fn check_billing_or_quota_error(status: u16, body: &str) -> Option<VoiceErro
         ));
     }
     None
+}
+
+pub fn split_duo_text_into_parts(
+    text: &str,
+    style: Option<&str>,
+) -> Vec<GeminiSynthesisPart> {
+    oralizer::split_duo_text_into_parts(text, style)
 }
 
 /// Encapsule du PCM L16 24 kHz mono brut en conteneur RIFF/WAVE valide (pur Rust).
@@ -297,15 +332,7 @@ pub fn design_or_remix_voice(
             "Mode Voice Design invalide. Attendu : prompted ou remixed.",
         ));
     }
-    let mut payload = json!({
-        "type": req.mode,
-        "prompt": req.prompt,
-        "sampleText": req.sample_text,
-        "store": req.store,
-    });
-    if let Some(base) = req.base_voice.as_deref().filter(|s| !s.trim().is_empty()) {
-        payload["baseVoice"] = json!(base);
-    }
+    let payload = build_voice_design_payload(req)?;
 
     let url = format!("{GEMINI_API_BASE}/voices");
     let resp = http_client()?
@@ -340,32 +367,84 @@ pub fn design_or_remix_voice(
         )
     })?;
 
-    let voice_id = json
-        .get("voiceId")
-        .or_else(|| json.get("name"))
-        .and_then(Value::as_str)
+    parse_voice_design_response(&json)
+}
+
+pub fn build_voice_design_payload(req: &GeminiVoiceDesignRequest) -> VoiceResult<Value> {
+    if req.mode != "prompted" && req.mode != "remixed" {
+        return Err(VoiceError::invalid(
+            "Mode Voice Design invalide. Attendu : prompted ou remixed.",
+        ));
+    }
+    let mut prompted = json!({
+        "input": req.prompt.trim(),
+    });
+    if req.mode == "remixed"
+        && let Some(base) = req.base_voice.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        prompted["base_voice"] = json!(base);
+    }
+    let mut voice_obj = json!({
+        "type": "prompted",
+        "prompted": prompted,
+    });
+    if let Some(name) = req.display_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        voice_obj["display_name"] = json!(name);
+    }
+    let language = req
+        .language_code
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            VoiceError::new(
-                "gemini_invalid_response",
-                "Réponse Voice Design sans voiceId.",
-                VoiceErrorKind::NetworkError,
-            )
-        })?
-        .to_owned();
+        .unwrap_or("fr-FR");
+    voice_obj["language_code"] = json!(language);
+    Ok(json!({
+        "store": req.store,
+        "voice": voice_obj,
+    }))
+}
 
-    let b64 = json
-        .get("sampleAudioBase64")
-        .or_else(|| json.pointer("/sampleAudio/data"))
+pub fn parse_voice_design_response(json: &Value) -> VoiceResult<GeminiVoiceDesignResponse> {
+    let voice_id = [
+        json.get("id"),
+        json.pointer("/voice/id"),
+        json.get("voiceId"),
+        json.get("name"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .map(str::trim)
+    .find(|id| !id.is_empty())
+    .ok_or_else(|| {
+        VoiceError::new(
+            "gemini_invalid_response",
+            "Réponse Voice Design sans voiceId.",
+            VoiceErrorKind::NetworkError,
+        )
+    })?
+    .to_owned();
+    let b64 = [
+        json.pointer("/sample_audio/data"),
+        json.pointer("/voice/sample_audio/data"),
+        json.pointer("/sampleAudio/data"),
+        json.get("sampleAudioBase64"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .find(|data| !data.is_empty())
+    .unwrap_or_default();
+    let mime_type = json
+        .pointer("/sample_audio/mime_type")
+        .or_else(|| json.pointer("/sampleAudio/mimeType"))
         .and_then(Value::as_str)
-        .unwrap_or_default();
+        .unwrap_or("audio/wav");
     let wav_bytes = if b64.is_empty() {
         Vec::new()
     } else {
-        decode_audio_inline_data("audio/L16;codec=pcm;rate=24000", b64)?
+        decode_audio_inline_data(mime_type, b64)?
     };
-
     Ok(GeminiVoiceDesignResponse { voice_id, wav_bytes })
 }
 

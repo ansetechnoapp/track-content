@@ -370,21 +370,6 @@ fn is_owned_viewport(viewport: HWND) -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::mapping_is_current;
-
-    #[test]
-    fn viewport_mapping_is_discarded_after_hwnd_reuse_or_reparenting() {
-        assert!(mapping_is_current(true, true, true, true, true));
-        assert!(!mapping_is_current(false, true, false, false, true));
-        assert!(!mapping_is_current(true, false, false, false, false));
-        assert!(!mapping_is_current(true, true, false, true, true));
-        assert!(!mapping_is_current(true, true, true, false, true));
-        assert!(!mapping_is_current(true, true, true, true, false));
-    }
-}
-
 fn mask(chrome: HWND) -> Result<(), String> {
     if MASKED.with(|masked| masked.borrow().contains(&(chrome as usize))) {
         return Ok(());
@@ -493,12 +478,11 @@ unsafe fn place(window: HWND, x: i32, y: i32, width: i32, height: i32) -> Result
             y: rect.top,
         };
         windows_sys::Win32::Graphics::Gdi::ScreenToClient(GetParent(window), &mut point);
-        if point.x != x
+        if (point.x != x
             || point.y != y
             || rect.right - rect.left != width
-            || rect.bottom - rect.top != height
-        {
-            if SetWindowPos(
+            || rect.bottom - rect.top != height)
+            && SetWindowPos(
                 window,
                 std::ptr::null_mut(),
                 x,
@@ -507,10 +491,24 @@ unsafe fn place(window: HWND, x: i32, y: i32, width: i32, height: i32) -> Result
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             ) == 0
-            {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
+        {
+            return Err(std::io::Error::last_os_error().to_string());
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mapping_is_current;
+
+    #[test]
+    fn viewport_mapping_is_discarded_after_hwnd_reuse_or_reparenting() {
+        assert!(mapping_is_current(true, true, true, true, true));
+        assert!(!mapping_is_current(false, true, false, false, true));
+        assert!(!mapping_is_current(true, false, false, false, false));
+        assert!(!mapping_is_current(true, true, false, true, true));
+        assert!(!mapping_is_current(true, true, true, false, true));
+        assert!(!mapping_is_current(true, true, true, true, false));
+    }
 }

@@ -6,12 +6,6 @@ import type {
   ScreenId,
   StudioViewOverrides,
 } from '../types';
-import { activePlanner } from '../activePlanner.svelte';
-import { creatorsRadar } from '../creatorsRadar.svelte';
-import { autopilot } from '../autopilot.svelte';
-import { capabilityLab } from '../capabilityLab.svelte';
-import { workspaceHub } from '../workspaceHub.svelte';
-import { channelPlan } from '../channelPlan.svelte';
 
 export interface AgentMessageEntry {
   message_id?: string;
@@ -52,39 +46,63 @@ export interface ShellPushTarget {
   notify(kind: 'info' | 'success' | 'warning' | 'error', text: string): void;
 }
 
+type PushListener = (payload: unknown) => void | Promise<void>;
+
+const pushListeners = new Map<string, Set<PushListener>>();
+
+export function registerPushListener(event: string, listener: PushListener): () => void {
+  const listeners = pushListeners.get(event) ?? new Set<PushListener>();
+  listeners.add(listener);
+  pushListeners.set(event, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) pushListeners.delete(event);
+  };
+}
+
+registerPushListener('creators.updated', async (payload) => {
+  (await import('../creatorsRadar.svelte')).creatorsRadar.applyPush(payload);
+});
+registerPushListener('capability_lab.updated', async (payload) => {
+  (await import('../capabilityLab.svelte')).capabilityLab.applyPush(payload);
+});
+registerPushListener('autopilot.updated', async (payload) => {
+  (await import('../autopilot.svelte')).autopilot.applyPush(payload);
+});
+registerPushListener('active_planner.updated', async (payload) => {
+  (await import('../activePlanner.svelte')).activePlanner.applyPlannerPush(payload);
+});
+registerPushListener('niche_forge.updated', async (payload) => {
+  (await import('../activePlanner.svelte')).activePlanner.applyForgePush(payload);
+});
+registerPushListener('channel_plan.updated', async (payload) => {
+  (await import('../channelPlan.svelte')).channelPlan.applyPush(payload);
+});
+registerPushListener('workspace.changed', async (payload) => {
+  (await import('../workspaceHub.svelte')).workspaceHub.applyPush(payload);
+});
+
+function dispatchPush(event: string, payload: unknown): boolean {
+  const listeners = pushListeners.get(event);
+  if (!listeners?.size) return false;
+  for (const listener of listeners) {
+    try {
+      void Promise.resolve(listener(payload)).catch((error: unknown) =>
+        console.error(`Traitement de l’événement natif "${event}" impossible.`, error),
+      );
+    } catch (error) {
+      console.error(`Traitement de l’événement natif "${event}" impossible.`, error);
+    }
+  }
+  return true;
+}
+
 export function applyShellPushEvent(
   target: ShellPushTarget,
   event: string,
   payload: unknown,
 ): void {
-  if (event === 'creators.updated') {
-    creatorsRadar.applyPush(payload);
-    return;
-  }
-  if (event === 'capability_lab.updated') {
-    capabilityLab.applyPush(payload);
-    return;
-  }
-  if (event === 'autopilot.updated') {
-    autopilot.applyPush(payload);
-    return;
-  }
-  if (event === 'active_planner.updated') {
-    activePlanner.applyPlannerPush(payload);
-    return;
-  }
-  if (event === 'niche_forge.updated') {
-    activePlanner.applyForgePush(payload);
-    return;
-  }
-  if (event === 'channel_plan.updated') {
-    channelPlan.applyPush(payload);
-    return;
-  }
-  if (event === 'workspace.changed') {
-    workspaceHub.applyPush(payload);
-    return;
-  }
+  if (dispatchPush(event, payload)) return;
   if (event === 'projects.updated' && payload && typeof payload === 'object') {
     target.data = payload as BootstrapData;
     target.applyTheme();

@@ -61,11 +61,9 @@ fn ui_state_sync_feeds_desktop_inspect_and_live_snapshot() {
 
     if let Ok(server) = UiBridgeServer::start_ephemeral() {
         let mut sites = crate::sites::Workspace::default();
-        let hyperframes = crate::hyperframes_studio::Workspace::default();
         let live = build_live_heartbeat_state(
             &server,
             &mut sites,
-            &hyperframes,
             HostRect {
                 left: 0.0,
                 top: 0.0,
@@ -111,4 +109,31 @@ fn settings_show_returns_structured_preferences() {
     let val = resp.result.expect("settings.show ok");
     assert_eq!(val["schema_version"], 1);
     assert!(val["settings"].is_object());
+}
+
+#[test]
+fn registry_rpc_uses_live_bridge_context() {
+    let (tx, _rx) = mpsc::channel();
+    let context = BridgeContext::new(tx, 0);
+    {
+        let mut session = context.session.lock().unwrap();
+        session.active_screen = "editing_studio".to_owned();
+        session.active_studio_view = "montage_video".to_owned();
+    }
+    let request = crate::ui_bridge::protocol::RpcRequest {
+        id: "1".to_owned(),
+        method: "agent.registry.search".to_owned(),
+        params: json!({"query": "timeline", "limit": 3}),
+    };
+    let (response, _) = crate::ui_bridge::handlers::dispatch(&request, &context);
+    let result = response.result.expect("search RPC succeeds");
+    assert_eq!(result["runtime_context"]["desktop_live"].as_bool(), Some(true));
+    assert_eq!(
+        result["runtime_context"]["active_screen"].as_str(),
+        Some("editing_studio")
+    );
+    assert_eq!(
+        result["runtime_context"]["active_studio_view"].as_str(),
+        Some("montage_video")
+    );
 }

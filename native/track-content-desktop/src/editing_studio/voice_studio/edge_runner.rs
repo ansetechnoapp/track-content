@@ -235,6 +235,18 @@ pub fn synthesize_edge_to_wav(
     })?;
 
     if mode == VoiceMode::Solo {
+        let paragraphs = split_edge_paragraphs(text);
+        if text.contains("\n\n") || text.chars().count() > 900 {
+            let mut wavs = Vec::with_capacity(paragraphs.len());
+            for (index, paragraph) in paragraphs.iter().enumerate() {
+                let mp3 = work_dir.join(format!("edge_paragraph_{index:03}.mp3"));
+                let wav = work_dir.join(format!("edge_paragraph_{index:03}.wav"));
+                run_edge_tts_to_mp3(&primary, paragraph, prosody, &mp3)?;
+                mp3_to_wav_48k_mono(&mp3, &wav)?;
+                wavs.push(wav);
+            }
+            return super::pipeline::concat_wavs_with_gap(&wavs, 300, work_dir, out_wav_path);
+        }
         let mp3 = work_dir.join("edge_solo.mp3");
         run_edge_tts_to_mp3(&primary, text, prosody, &mp3)?;
         mp3_to_wav_48k_mono(&mp3, out_wav_path)?;
@@ -269,4 +281,61 @@ pub fn synthesize_edge_to_wav(
         return Err(VoiceError::invalid("Aucune réplique valide pour le mode Duo Edge."));
     }
     super::pipeline::concat_wavs_with_gap(&turn_wavs, 250, work_dir, out_wav_path)
+}
+
+fn split_edge_paragraphs(text: &str) -> Vec<String> {
+    let mut paragraphs = Vec::new();
+    let mut current = String::new();
+    for source_paragraph in text.split("\n\n").map(str::trim).filter(|s| !s.is_empty()) {
+        let mut sentences = Vec::new();
+        let mut sentence_start = 0;
+        for (index, ch) in source_paragraph.char_indices() {
+            if matches!(ch, '.' | '!' | '?') {
+                let end = index + ch.len_utf8();
+                sentences.push(source_paragraph[sentence_start..end].trim());
+                sentence_start = end;
+            }
+        }
+        if sentence_start < source_paragraph.len() {
+            sentences.push(source_paragraph[sentence_start..].trim());
+        }
+        for sentence in sentences.into_iter().filter(|s| !s.is_empty()) {
+            if sentence.chars().count() > 900 {
+                for word in sentence.split_whitespace() {
+                    if !current.is_empty() && current.chars().count() + word.len() + 1 > 800 {
+                        paragraphs.push(std::mem::take(&mut current));
+                    }
+                    if !current.is_empty() {
+                        current.push(' ');
+                    }
+                    current.push_str(word);
+                }
+            } else {
+                if !current.is_empty() && current.chars().count() + sentence.chars().count() + 1 > 800 {
+                    paragraphs.push(std::mem::take(&mut current));
+                }
+                if !current.is_empty() {
+                    current.push(' ');
+                }
+                current.push_str(sentence);
+            }
+        }
+        if !current.is_empty() {
+            paragraphs.push(std::mem::take(&mut current));
+        }
+    }
+    paragraphs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_edge_paragraphs;
+
+    #[test]
+    fn split_edge_paragraphs_keeps_act_boundaries() {
+        assert_eq!(
+            split_edge_paragraphs("Premier acte.\n\nDeuxième acte."),
+            vec!["Premier acte.".to_owned(), "Deuxième acte.".to_owned()]
+        );
+    }
 }

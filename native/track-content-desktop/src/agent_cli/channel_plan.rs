@@ -150,32 +150,32 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .launch_item(channel_id.as_deref(), item_id, Some(&body))
                 .map_err(display_error)?;
             notify(&store, channel_id.as_deref())?;
-            crate::ui_bridge::cli_notify::notify_event(
+            crate::events::cli_notify::notify_event(
                 "active_planner.updated",
                 serde_json::to_value(
                     store
-                        .planner
+                        .planner_store()
                         .status(Some(&report.project_id))
                         .map_err(|error| error.to_string())?,
                 )
                 .map_err(|error| format!("Résumé du planificateur invalide : {error}"))?,
             );
-            crate::ui_bridge::cli_notify::notify_event(
+            crate::events::cli_notify::notify_event(
                 "autopilot.updated",
                 serde_json::to_value(
                     store
-                        .planner
-                        .autopilot
+                        .planner_store()
+                        .autopilot_store()
                         .status(None)
                         .map_err(|error| error.to_string())?,
                 )
                 .map_err(|error| format!("Résumé autopilote invalide : {error}"))?,
             );
             if let Ok(workspace) = crate::workspace_hub::bootstrap_summary_json() {
-                crate::ui_bridge::cli_notify::notify_event("workspace.changed", workspace);
+                crate::events::cli_notify::notify_event("workspace.changed", workspace);
             }
             if report.created_new_project {
-                crate::ui_bridge::cli_notify::notify_event(
+                crate::events::cli_notify::notify_event(
                     "app.refresh_requested",
                     json!({ "reason": "channel_plan.launch", "projectId": report.project_id }),
                 );
@@ -188,7 +188,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
 
 fn notify(store: &ChannelPlanStore, channel: Option<&str>) -> Result<(), String> {
     let summary = store.summary_json(channel).map_err(display_error)?;
-    crate::ui_bridge::cli_notify::notify_event("channel_plan.updated", summary);
+    crate::events::cli_notify::notify_event("channel_plan.updated", summary);
     Ok(())
 }
 

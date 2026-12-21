@@ -11,7 +11,6 @@ pub mod drive;
 mod embedded_ui;
 pub mod handlers;
 pub mod home;
-pub mod hyperframes;
 pub mod inspect;
 pub mod motion;
 pub mod niche_forge;
@@ -52,7 +51,6 @@ pub mod ws;
 
 use browser::{BrowserUiCommand, SharedBrowserHostState};
 use handlers::BridgeContext;
-use hyperframes::SharedHyperframesHostState;
 use protocol::{PushEvent, RpcRequest, RpcResponse, WindowCommand};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -77,7 +75,6 @@ pub struct UiBridgeServer {
     window_rx: Receiver<WindowCommand>,
     browser_rx: Receiver<BrowserUiCommand>,
     browser_state: SharedBrowserHostState,
-    hyperframes_state: SharedHyperframesHostState,
     shutdown: Arc<AtomicBool>,
     session_file: Option<PathBuf>,
 }
@@ -138,7 +135,6 @@ impl UiBridgeServer {
             snapshot: browser::initial_snapshot(),
             ..Default::default()
         }));
-        let hyperframes_state = hyperframes::shared_initial_state();
         let hub = Arc::new(EventHub::default());
         let context = Arc::new(BridgeContext::with_hub(
             window_tx,
@@ -146,7 +142,6 @@ impl UiBridgeServer {
             port,
             Arc::clone(&hub),
             Arc::clone(&browser_state),
-            Arc::clone(&hyperframes_state),
         ));
         let shutdown = Arc::new(AtomicBool::new(false));
         let dist_root = discover_ui_dist_root();
@@ -175,7 +170,6 @@ impl UiBridgeServer {
             window_rx,
             browser_rx,
             browser_state,
-            hyperframes_state,
             shutdown,
             session_file: None,
         };
@@ -296,10 +290,6 @@ impl UiBridgeServer {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .viewport
             .clone()
-    }
-
-    pub fn hyperframes_state(&self) -> SharedHyperframesHostState {
-        Arc::clone(&self.hyperframes_state)
     }
 }
 

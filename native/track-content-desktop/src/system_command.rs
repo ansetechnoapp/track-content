@@ -6,7 +6,7 @@ use std::process::Command;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Creates a background process with the platform's no-console defaults.
-pub(crate) fn background_command<S: AsRef<OsStr>>(program: S) -> Command {
+pub fn background_command<S: AsRef<OsStr>>(program: S) -> Command {
     let mut command = Command::new(program);
     hide_background_console(&mut command);
     command
@@ -15,7 +15,7 @@ pub(crate) fn background_command<S: AsRef<OsStr>>(program: S) -> Command {
 /// Creates a background process while preserving additional Win32 creation flags.
 /// `CREATE_NO_WINDOW` is always included on Windows.
 #[cfg(windows)]
-pub(crate) fn background_command_with_creation_flags<S: AsRef<OsStr>>(
+pub fn background_command_with_creation_flags<S: AsRef<OsStr>>(
     program: S,
     additional_flags: u32,
 ) -> Command {

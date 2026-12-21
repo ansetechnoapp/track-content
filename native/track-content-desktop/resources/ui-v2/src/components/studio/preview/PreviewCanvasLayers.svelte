@@ -2,6 +2,7 @@
   import { bridge } from '../../../lib/ipc';
   import { studio } from '../../../lib/studio.svelte';
   import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
+  import { WebGL2Compositor } from '../../../lib/studio/webgl2Compositor';
   import type { ExtendedComposition, TextTreatmentEntry } from '../../../lib/studio.svelte';
   import type { VectorRigSpec } from '../../../lib/types';
   import MotionStageAtmosphereOverlay from '../motion-workspace/MotionStageAtmosphereOverlay.svelte';
@@ -76,6 +77,19 @@
     overlayKeyframeStyle: (clipId: string, startUs: number, trackId: string) => string;
     isVideoLayerMuted: (layer: StageVisualLayer) => boolean;
   } = $props();
+
+  let webglCanvasEl: HTMLCanvasElement | undefined = $state();
+  let webglCompositor: WebGL2Compositor | null = null;
+
+  $effect(() => {
+    if (!webglCanvasEl) return;
+    const compInstance = new WebGL2Compositor(webglCanvasEl);
+    webglCompositor = compInstance;
+    return () => {
+      compInstance.dispose();
+      webglCompositor = null;
+    };
+  });
 
   function bindVideo(node: HTMLVideoElement, clipId: string) {
     onRegisterVideoEl(clipId, node);

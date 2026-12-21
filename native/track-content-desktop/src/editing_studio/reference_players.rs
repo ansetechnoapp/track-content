@@ -78,7 +78,7 @@ fn cached_file_hash(path: &Path) -> Result<String, String> {
     Ok(hash)
 }
 
-pub(crate) fn scan_reference_catalog(
+pub fn scan_reference_catalog(
     project_id: &str,
     composition_assets: &[CompositionAsset],
 ) -> Result<Vec<ReferenceMediaCandidate>, String> {
@@ -286,7 +286,7 @@ fn ensure_references_directory(paths: &ProjectMediaPaths) -> Result<PathBuf, Str
     paths.ensure_category_directory(ProjectMediaCategory::References)
 }
 
-pub(crate) fn import_reference_file(
+pub fn import_reference_file(
     project_id: &str,
     slot_index: usize,
     source_path: &Path,
@@ -501,7 +501,7 @@ fn deduplicate_candidates(candidates: &mut Vec<ReferenceMediaCandidate>) {
     *candidates = deduplicated;
 }
 
-pub(crate) fn last_frame_timestamp_us(duration_us: i64, fps_num: u32, fps_den: u32) -> i64 {
+pub fn last_frame_timestamp_us(duration_us: i64, fps_num: u32, fps_den: u32) -> i64 {
     let duration_us = duration_us.max(0);
     if duration_us == 0 {
         return 0;

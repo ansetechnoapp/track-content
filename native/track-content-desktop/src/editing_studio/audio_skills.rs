@@ -26,6 +26,10 @@ const SKILL_GEMINI_TTS_VOICE_JSON: &str =
     include_str!("../../resources/editing-studio/audio-skills/gemini_tts_voice.json");
 const SKILL_GEMINI_TTS_VOICE_MD: &str =
     include_str!("../../resources/editing-studio/audio-skills/gemini_tts_voice.md");
+const SKILL_HUMAN_VOICE_DIRECTION_JSON: &str =
+    include_str!("../../resources/editing-studio/audio-skills/human_voice_direction.json");
+const SKILL_HUMAN_VOICE_DIRECTION_MD: &str =
+    include_str!("../../resources/editing-studio/audio-skills/human_voice_direction.md");
 
 #[derive(Deserialize)]
 struct RawSkillJson {
@@ -49,6 +53,12 @@ pub(crate) fn audio_skills_catalog() -> Vec<MotionSkillItem> {
             SKILL_GEMINI_TTS_VOICE_MD,
             "gemini_tts_voice.json",
             "gemini_tts_voice.md",
+        ),
+        (
+            SKILL_HUMAN_VOICE_DIRECTION_JSON,
+            SKILL_HUMAN_VOICE_DIRECTION_MD,
+            "human_voice_direction.json",
+            "human_voice_direction.md",
         ),
         (
             SKILL_AUDIO_DUCKING_AUTO_JSON,
@@ -138,10 +148,11 @@ mod audio_skills_tests {
     #[test]
     fn audio_skills_catalog_loads_all_skills() {
         let skills = audio_skills_catalog();
-        assert_eq!(skills.len(), 5);
+        assert_eq!(skills.len(), 6);
 
         let ids: Vec<&str> = skills.iter().map(|s| s.id.as_str()).collect();
         assert!(ids.contains(&"gemini_tts_voice"));
+        assert!(ids.contains(&"human_voice_direction"));
         assert!(ids.contains(&"audio_ducking_auto"));
         assert!(ids.contains(&"audio_silence_cleaner"));
         assert!(ids.contains(&"audio_sfx_placement"));

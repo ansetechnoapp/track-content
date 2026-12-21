@@ -4,12 +4,15 @@
     audio,
     audioKindKey,
     formatGainDb,
-    formatSeconds,
     kindLabel,
   } from '../../../lib/audio.svelte';
   import type { AudioClipFull, AudioRowKind, AudioSourceFilter, AudioSortOption } from '../../../lib/audioTypes';
 
   let menuClipId = $state<string | null>(null);
+  let emptyResultsOpen = $state(false);
+  const resultsOpen = $derived(
+    audio.projectResults.length > 0 ? audio.productionResultsOpen : emptyResultsOpen,
+  );
 
   const RESULT_LABELS: Record<string, string> = {
     approved: 'Approuvé',
@@ -25,6 +28,13 @@
   function playClip(clip: AudioClipFull): void {
     audio.seek(clip.start_us);
     if (!studio.playing) studio.togglePlay();
+  }
+
+  function formatDurationClock(microseconds: number): string {
+    const totalSeconds = Math.max(0, Math.floor(microseconds / 1_000_000));
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
   }
 
   function removeClip(clip: AudioClipFull): void {
@@ -49,8 +59,17 @@
 
 <div class="src-tab">
   <section class="src-results">
-    <button class="src-head" onclick={() => (audio.productionResultsOpen = !audio.productionResultsOpen)}>
-      {audio.productionResultsOpen ? '▾' : '▸'} Rendus de production · {audio.projectResults.length}
+    <button
+      class="src-head"
+      onclick={() => {
+        if (audio.projectResults.length > 0) {
+          audio.productionResultsOpen = !audio.productionResultsOpen;
+        } else {
+          emptyResultsOpen = !emptyResultsOpen;
+        }
+      }}
+    >
+      {resultsOpen ? '▾' : '▸'} Rendus de production · {audio.projectResults.length}
       <span class="src-head-actions">
         <span
           class="btn xs"
@@ -66,7 +85,7 @@
         >Actualiser</span>
       </span>
     </button>
-    {#if audio.productionResultsOpen}
+    {#if resultsOpen}
       {#if audio.projectResults.length === 0}
         <div class="src-empty muted">
           Aucun rendu audio du projet n’attend de revue.
@@ -121,6 +140,7 @@
         <option value={option.id as AudioSortOption}>{option.label}</option>
       {/each}
     </select>
+    <button class="btn xs" onclick={() => void studio.pickImportMedia()}>+ Importer</button>
   </div>
 
   <div class="src-filters">
@@ -159,7 +179,7 @@
           <div class="clip-name" title={assetName(clip)}>{assetName(clip)}</div>
           <div class="clip-meta muted">
             <span class="kind-dot kind-{kind}"></span>
-            {kindLabel(kind)} · {formatSeconds(clip.duration_us, 1)}s · {formatGainDb(clip.gain)}
+            {kindLabel(kind)} · {formatDurationClock(clip.duration_us)} · {formatGainDb(clip.gain)}
             {#if treatment.ducking}<span class="duck-badge">DUCK</span>{/if}
             {#if clip.voiceover_generation?.status === 'candidate'}
               <span class="candidate-badge">À VALIDER</span>
@@ -247,7 +267,7 @@
   }
   .src-error {
     margin-top: 4px;
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
     font-size: 10.5px;
   }
   .result-card {
@@ -255,10 +275,10 @@
     flex-direction: column;
     gap: 5px;
     padding: 8px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     margin-bottom: 6px;
-    background: var(--bg-panel, rgba(255, 255, 255, 0.02));
+    background: var(--bg-panel);
   }
   .result-top {
     display: flex;
@@ -280,17 +300,17 @@
     font-size: 9.5px;
     padding: 1px 6px;
     border-radius: 999px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+    border: 1px solid var(--border-subtle);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
   .badge.ok {
-    color: var(--success, #62c08a);
+    color: var(--success);
     border-color: currentColor;
   }
   .src-search {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 6px;
   }
   .src-filters {
@@ -299,7 +319,7 @@
     gap: 5px;
   }
   .chip {
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+    border: 1px solid var(--border-subtle);
     background: none;
     color: var(--text-secondary);
     border-radius: 999px;
@@ -309,8 +329,8 @@
   }
   .chip.active {
     color: var(--text-primary);
-    border-color: var(--accent, #00c1cd);
-    background: color-mix(in srgb, var(--accent, #00c1cd) 14%, transparent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .src-list {
     display: flex;
@@ -328,11 +348,11 @@
     cursor: pointer;
   }
   .clip-card:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-surface-hover);
   }
   .clip-card.selected {
-    border-color: var(--accent, #00c1cd);
-    background: color-mix(in srgb, var(--accent, #00c1cd) 10%, transparent);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .clip-wave {
     flex: 0 0 auto;
@@ -343,9 +363,9 @@
     background-repeat: no-repeat;
     opacity: 0.85;
   }
-  .kind-voice { background-color: #50c8b4; color: #50c8b4; }
-  .kind-music { background-color: #8c78dc; color: #8c78dc; }
-  .kind-effects { background-color: #dca03c; color: #dca03c; }
+  .kind-voice { background-color: var(--success); color: var(--success); }
+  .kind-music { background-color: var(--accent); color: var(--accent); }
+  .kind-effects { background-color: var(--warning); color: var(--warning); }
   .clip-main {
     min-width: 0;
     flex: 1 1 auto;
@@ -381,7 +401,7 @@
     letter-spacing: 0.04em;
   }
   .candidate-badge {
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
   }
   .clip-actions {
     display: flex;
@@ -399,9 +419,9 @@
     min-width: 168px;
     padding: 4px;
     border-radius: 7px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
-    background: var(--bg-panel, #1b2026);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
+    box-shadow: var(--shadow-popup);
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -418,17 +438,17 @@
   }
   .menu-item:hover,
   .menu-item.active {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--bg-surface-hover);
   }
   .menu-item.danger {
-    color: var(--error, #e06c75);
+    color: var(--error);
   }
   .menu-sep {
     padding: 3px 7px;
     font-size: 9.5px;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--text-muted, #8b949e);
+    color: var(--text-muted);
   }
   .menu-scrim {
     position: fixed;

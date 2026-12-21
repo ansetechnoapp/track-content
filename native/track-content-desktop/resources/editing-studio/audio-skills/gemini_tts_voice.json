@@ -30,6 +30,9 @@
     "insert_batch_stacked_tracks",
     "preview_cache_3s",
     "retention_policy_manual_default",
+    "oral_audit",
+    "mastering_profile",
+    "human_voice_direction",
     "retention_dry_run",
     "storage_stats"
   ],
@@ -78,6 +81,28 @@
     "protect_pinned": true,
     "protect_inserted": true
   },
+  "mastering_profile_default": "documentary_warm",
+  "mastering_profiles": [
+    "documentary_warm",
+    "podcast_close",
+    "clean_broadcast",
+    "raw"
+  ],
+  "plan_audit_fields": [
+    "oralAudit.score",
+    "oralAudit.longSentenceCount",
+    "oralAudit.inlineTagCount",
+    "oralAudit.strippedIncompatibleTags",
+    "oralAudit.styleDriftRisk",
+    "oralAudit.warnings"
+  ],
+  "workflow": [
+    "Hook 20 s en purpose audition",
+    "Écoute complète et validation humaine",
+    "Narration complète en purpose full_narration"
+  ],
+  "default_style": "",
+  "duo_parts": "Les préfixes Locuteur 1 / Locuteur 2 sont retirés du texte et envoyés en speechMetadata.speaker.",
   "policy": "0 EUR Free Tier AI Studio uniquement",
   "not_when_fr": "Ne pas utiliser pour baliser le texte avant génération sans appeler le moteur vocal (utiliser audio_expressive_tags).",
   "entry_command": "editing-studio text-audio"

@@ -198,7 +198,7 @@ fn rounded_duration_seconds(duration_us: i64) -> u32 {
     ((duration_us + 500_000) / 1_000_000).max(1) as u32
 }
 
-pub(crate) fn normalized_manifest(
+pub fn normalized_manifest(
     mut manifest: TemplateManifest,
 ) -> Result<TemplateManifest, String> {
     validate_manifest(&manifest)?;
@@ -592,12 +592,12 @@ pub fn custom_manifests() -> Vec<TemplateManifest> {
 
 /// Un playbook compile peut fondre ses fonds dans `V_Fond`, `G_Fond` ou `T_Fond`
 /// selon le type natif des calques d'arrière-plan de chaque scène.
-pub(crate) fn is_backdrop_track_name(track_name: &str) -> bool {
+pub fn is_backdrop_track_name(track_name: &str) -> bool {
     matches!(track_name, "V_Fond" | "T_Fond" | "G_Fond")
 }
 
 /// Renvoie le nom et l'identifiant natif de la piste de fond d'une instance, quel que soit son type.
-pub(crate) fn find_backdrop_track_entry(
+pub fn find_backdrop_track_entry(
     instance: &super::TemplateInstanceMetadata,
 ) -> Option<(&str, &str)> {
     ["V_Fond", "G_Fond", "T_Fond"].into_iter().find_map(|name| {
@@ -608,13 +608,13 @@ pub(crate) fn find_backdrop_track_entry(
     })
 }
 
-pub(crate) struct TemplateCatalog {
-    pub(crate) manifests: Vec<TemplateManifest>,
-    pub(crate) playbook_members: HashSet<String>,
+pub struct TemplateCatalog {
+    pub manifests: Vec<TemplateManifest>,
+    pub playbook_members: HashSet<String>,
 }
 
 impl TemplateCatalog {
-    pub(crate) fn visible_manifests(&self) -> Vec<TemplateManifest> {
+    pub fn visible_manifests(&self) -> Vec<TemplateManifest> {
         self.manifests
             .iter()
             .filter(|manifest| !self.playbook_members.contains(&manifest.id))
@@ -623,7 +623,7 @@ impl TemplateCatalog {
     }
 }
 
-pub(crate) fn load_template_catalog() -> Result<TemplateCatalog, String> {
+pub fn load_template_catalog() -> Result<TemplateCatalog, String> {
     let mut manifests = bundled_manifests()?;
     manifests.extend(custom_manifests());
     let (builtin_playbooks, mut playbook_members) =
@@ -694,7 +694,7 @@ fn find_manifest_version_in_dir(
     None
 }
 
-pub(crate) fn find_manifest_version(template_id: &str, version: u32) -> Option<TemplateManifest> {
+pub fn find_manifest_version(template_id: &str, version: u32) -> Option<TemplateManifest> {
     bundled_manifests()
         .ok()?
         .into_iter()
@@ -1310,7 +1310,7 @@ fn manifest_list_token(template: &str) -> Option<(String, usize)> {
     Some((key.to_owned(), index))
 }
 
-pub(crate) fn validate_parameter_value(
+pub fn validate_parameter_value(
     parameter: &TemplateParameter,
     value: &Value,
 ) -> Result<(), String> {
@@ -1458,7 +1458,7 @@ mod tests {
 
     #[test]
     fn manifest_accepts_subsecond_and_microsecond_duration_contract() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::workspace_root()
             .join("../../templates-hub/manifests/fable-css-wave-card.v3.json");
         let mut value: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
@@ -1480,7 +1480,7 @@ mod tests {
 
     #[test]
     fn fable_css_wave_card_v3_validates_against_schema_and_rust_rules() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate::workspace_root()
             .join("../../templates-hub/manifests/fable-css-wave-card.v3.json");
         let manifest: TemplateManifest =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

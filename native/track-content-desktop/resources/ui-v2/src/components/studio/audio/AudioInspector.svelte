@@ -83,6 +83,14 @@
   }
 
   const duckingTarget = $derived(treatment?.ducking?.target_gain ?? null);
+
+  let lastClipId = $state<string | null>(null);
+  $effect(() => {
+    const selectedClipId = clip?.clip_id ?? null;
+    if (selectedClipId && selectedClipId !== lastClipId) open.mix = true;
+    lastClipId = selectedClipId;
+  });
+
 </script>
 
 <div class="insp-wrap">
@@ -123,8 +131,8 @@
             >Valider la prise</button>
             <button
               class="btn xs"
-              disabled
-              title="La régénération reste pilotée par l’onglet Voix (pont non exposé)."
+              title="Ouvrir l’onglet Voix pour retoucher ce segment"
+              onclick={() => audio.setLeftTab('voice')}
             >Régénérer…</button>
             <button
               class="btn xs"

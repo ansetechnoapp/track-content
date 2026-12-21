@@ -357,7 +357,7 @@ fn read_request(path: &str) -> Result<Value, String> {
 
 fn notify_updated(store: &CreatorsRadarStore) -> Result<(), String> {
     let summary = store.summary_json(None).map_err(display_error)?;
-    crate::ui_bridge::cli_notify::notify_event("creators.updated", summary);
+    crate::events::cli_notify::notify_event("creators.updated", summary);
     Ok(())
 }
 

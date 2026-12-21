@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-pub(crate) const DB_FILE: &str = "workspace_leases.db";
+pub const DB_FILE: &str = "workspace_leases.db";
 const COLUMNS: &str = "lease_id, account_id, project_id, scope_kind, resource_id, owner_kind, \
      owner_id, owner_label, owner_pid, mode, task_summary, progress_current, progress_total, \
      cancel_requested, cancel_requested_at_ms, acquired_at_ms, heartbeat_at_ms, expires_at_ms";

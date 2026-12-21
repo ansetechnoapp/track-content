@@ -61,13 +61,13 @@ impl TrackCopyReport {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct CopiedSequencer {
+pub struct CopiedSequencer {
     instance: ImageSequencerInstance,
     disabled: bool,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct TrackClipboardPayload {
+pub struct TrackClipboardPayload {
     #[cfg(test)]
     source_composition_id: String,
     track_name: String,
@@ -82,19 +82,19 @@ pub(crate) struct TrackClipboardPayload {
 }
 
 impl TrackClipboardPayload {
-    pub(crate) fn track_name(&self) -> &str {
+    pub fn track_name(&self) -> &str {
         &self.track_name
     }
 
-    pub(crate) fn visible(&self) -> bool {
+    pub fn visible(&self) -> bool {
         self.visible
     }
 
-    pub(crate) fn muted(&self) -> bool {
+    pub fn muted(&self) -> bool {
         self.muted
     }
 
-    pub(crate) fn report(&self) -> TrackCopyReport {
+    pub fn report(&self) -> TrackCopyReport {
         self.report
     }
 
@@ -112,7 +112,7 @@ impl TrackClipboardPayload {
     }
 }
 
-pub(crate) enum Destination<'a> {
+pub enum Destination<'a> {
     NewTrack {
         insert_after: Option<&'a str>,
         requested_track_id: Option<&'a str>,
@@ -162,7 +162,7 @@ fn clip_ids_on_track(composition: &Composition, track_id: &str) -> Vec<String> {
 }
 
 /// Capture pure d'une piste : aucun état de l'éditeur n'est modifié.
-pub(crate) fn capture_track(
+pub fn capture_track(
     composition: &Composition,
     track_id: &str,
 ) -> Result<TrackClipboardPayload, String> {
@@ -299,7 +299,7 @@ fn remap_item(item: &mut ClipboardClipItem, remap: &HashMap<String, String>) {
 }
 
 /// Reconstruit la piste capturée dans `candidate` ; retourne la piste cible et les nouveaux clips.
-pub(crate) fn apply_track_payload(
+pub fn apply_track_payload(
     candidate: &mut Composition,
     payload: &TrackClipboardPayload,
     destination: Destination<'_>,

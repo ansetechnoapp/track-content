@@ -24,6 +24,68 @@ const SUBCLASS_ID: usize = 0x5443_4345;
 struct Binding {
     viewport: usize,
     phase: PresentationPhase,
+    detached: bool,
+}
+
+pub fn bind_detached(
+    window: HWND,
+    owner: HWND,
+    owner_pid: u32,
+    phase: PresentationPhase,
+) -> Result<(), String> {
+    let known = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else {
+            return false;
+        };
+        if state.owner != owner as usize || state.owner_pid != owner_pid {
+            return false;
+        }
+        let Some(binding) = state.windows.get_mut(&(window as usize)) else {
+            return false;
+        };
+        *binding = Binding {
+            viewport: 0,
+            phase,
+            detached: true,
+        };
+        true
+    });
+    if !known || !detached_owner_is_valid(window, owner, owner_pid) {
+        suspend(window);
+        return Err("La fenêtre CEF autonome n’est pas possédée par le Desktop.".into());
+    }
+    if phase == PresentationPhase::Visible && may_show(window) {
+        // SAFETY: The guard verified this CEF HWND is top-level and owned by
+        // the Desktop before allowing the autonomous browser window to show.
+        unsafe {
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
+    } else {
+        suspend(window);
+    }
+    Ok(())
+}
+
+pub fn set_detached_phase(window: HWND, phase: PresentationPhase) {
+    STATE.with(|state| {
+        if let Some(binding) = state
+            .borrow_mut()
+            .as_mut()
+            .and_then(|state| state.windows.get_mut(&(window as usize)))
+            && binding.detached
+        {
+            binding.phase = phase;
+        }
+    });
+    // SAFETY: The handle is an already registered CEF window.
+    unsafe {
+        if phase == PresentationPhase::Visible && may_show(window) {
+            ShowWindow(window, SW_SHOWNOACTIVATE);
+        } else {
+            ShowWindow(window, SW_HIDE);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +196,7 @@ pub fn bind(
         *binding = Binding {
             viewport: viewport as usize,
             phase,
+            detached: false,
         };
         true
     });
@@ -189,7 +252,7 @@ pub fn resume_transients(window: HWND) {
         {
             return Vec::new();
         }
-        let transients = state
+        state
             .transients
             .iter()
             .filter_map(|(handle, binding)| {
@@ -198,8 +261,7 @@ pub fn resume_transients(window: HWND) {
                     && root_for_handle(state, binding.owner) == Some(window as usize))
                 .then_some((*handle, transient_depth(state, *handle)))
             })
-            .collect::<Vec<_>>();
-        transients
+            .collect::<Vec<_>>()
     });
     transients.sort_by_key(|(_, depth)| *depth);
     // SAFETY: These are owned CEF transient HWNDs and the browser viewport has
@@ -241,14 +303,31 @@ fn attached(window: HWND) -> bool {
     // SAFETY: Only our current-thread Chrome HWND and its verified host chain
     // are queried. A detached or destroyed parent immediately fails closed.
     unsafe {
-        binding.viewport != 0
-            && valid_owner(owner as HWND, owner_pid)
-            && IsWindow(binding.viewport as HWND) != 0
+        if binding.detached {
+            detached_owner_is_valid(window, owner as HWND, owner_pid)
+        } else {
+            binding.viewport != 0
+                && valid_owner(owner as HWND, owner_pid)
+                && IsWindow(binding.viewport as HWND) != 0
+                && GetWindowThreadProcessId(window, &mut pid) != 0
+                && pid == std::process::id()
+                && GetParent(window) == binding.viewport as HWND
+                && GetParent(binding.viewport as HWND) == owner as HWND
+                && GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CHILD != 0
+        }
+    }
+}
+
+fn detached_owner_is_valid(window: HWND, owner: HWND, owner_pid: u32) -> bool {
+    let mut pid = 0;
+    // SAFETY: These checks read only the registered CEF and Desktop HWNDs.
+    unsafe {
+        IsWindow(window) != 0
+            && valid_owner(owner, owner_pid)
             && GetWindowThreadProcessId(window, &mut pid) != 0
             && pid == std::process::id()
-            && GetParent(window) == binding.viewport as HWND
-            && GetParent(binding.viewport as HWND) == owner as HWND
-            && GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CHILD != 0
+            && GetWindow(window, GW_OWNER) == owner
+            && GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CHILD == 0
     }
 }
 
@@ -334,28 +413,6 @@ fn may_show(window: HWND) -> bool {
         unsafe { IsWindow(owner) != 0 && IsWindowVisible(owner) != 0 }
     } else {
         true
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{parent_allows_child_show, phase_allows_root_show};
-    use crate::protocol::PresentationPhase;
-
-    #[test]
-    fn chrome_root_cannot_show_until_presentation_and_parent_are_visible() {
-        assert!(!phase_allows_root_show(PresentationPhase::Hidden, true));
-        assert!(!phase_allows_root_show(PresentationPhase::Preparing, true));
-        assert!(!phase_allows_root_show(PresentationPhase::Visible, false));
-        assert!(phase_allows_root_show(PresentationPhase::Visible, true));
-    }
-
-    #[test]
-    fn hidden_or_minimized_parent_blocks_chrome_and_transient_windows() {
-        assert!(!parent_allows_child_show(false, false, false));
-        assert!(!parent_allows_child_show(true, false, false));
-        assert!(!parent_allows_child_show(true, true, true));
-        assert!(parent_allows_child_show(true, true, false));
     }
 }
 
@@ -462,7 +519,7 @@ unsafe extern "system" fn before_window(code: i32, wparam: WPARAM, lparam: LPARA
                     // visibility instead of outliving its embedded surface.
                     && owner.is_some_and(|(owner, _)| spec.hwndParent.is_null() || spec.hwndParent == owner as HWND);
                 let transient_parent = (!chrome_root && spec.style as u32 & WS_CHILD == 0)
-                    .then(|| spec.hwndParent as usize)
+                    .then_some(spec.hwndParent as usize)
                     .filter(|parent| *parent != 0)
                     .filter(|parent| {
                         STATE.with(|state| {
@@ -497,6 +554,7 @@ unsafe extern "system" fn before_window(code: i32, wparam: WPARAM, lparam: LPARA
                                     Binding {
                                         viewport: 0,
                                         phase: PresentationPhase::Hidden,
+                                        detached: false,
                                     },
                                 );
                             }
@@ -710,5 +768,27 @@ unsafe extern "system" fn window_proc(
             _ => {}
         }
         DefSubclassProc(window, message, wparam, lparam)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parent_allows_child_show, phase_allows_root_show};
+    use crate::protocol::PresentationPhase;
+
+    #[test]
+    fn chrome_root_cannot_show_until_presentation_and_parent_are_visible() {
+        assert!(!phase_allows_root_show(PresentationPhase::Hidden, true));
+        assert!(!phase_allows_root_show(PresentationPhase::Preparing, true));
+        assert!(!phase_allows_root_show(PresentationPhase::Visible, false));
+        assert!(phase_allows_root_show(PresentationPhase::Visible, true));
+    }
+
+    #[test]
+    fn hidden_or_minimized_parent_blocks_chrome_and_transient_windows() {
+        assert!(!parent_allows_child_show(false, false, false));
+        assert!(!parent_allows_child_show(true, false, false));
+        assert!(!parent_allows_child_show(true, true, true));
+        assert!(parent_allows_child_show(true, true, false));
     }
 }

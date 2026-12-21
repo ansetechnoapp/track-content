@@ -22,19 +22,19 @@ static MOTION_VOCABULARY: BakeVocabulary = BakeVocabulary {
 
 /// A content-addressed motion bake; the shared runner machinery lives in `composition_bake`.
 #[derive(Clone)]
-pub(crate) struct MotionCacheEntry {
+pub struct MotionCacheEntry {
     job: BakeJob,
 }
 
 #[allow(clippy::large_enum_variant)]
-pub(crate) enum MotionCacheEvent {
+pub enum MotionCacheEvent {
     Prepared(MotionCacheEntry),
     Progress(String),
     Finished(Result<(), String>),
 }
 
 impl MotionCacheEntry {
-    pub(crate) fn for_composition(
+    pub fn for_composition(
         composition: &Composition,
         _edit_revision: u64,
         solo_track_id: Option<&str>,
@@ -70,19 +70,19 @@ impl MotionCacheEntry {
         Ok(Some(Self { job }))
     }
 
-    pub(crate) fn key(&self) -> &str {
+    pub fn key(&self) -> &str {
         self.job.key()
     }
 
-    pub(crate) fn output_path(&self) -> &std::path::Path {
+    pub fn output_path(&self) -> &std::path::Path {
         self.job.output_path()
     }
 
-    pub(crate) fn render_range(&self) -> (i64, i64) {
+    pub fn render_range(&self) -> (i64, i64) {
         self.job.render_range()
     }
 
-    pub(crate) fn start_for_composition(
+    pub fn start_for_composition(
         composition: Composition,
         edit_revision: u64,
         solo_track_id: Option<String>,
@@ -125,7 +125,7 @@ impl MotionCacheEntry {
     }
 }
 
-pub(crate) fn composition_needs_motion_cache(
+pub fn composition_needs_motion_cache(
     composition: &Composition,
     solo_track_id: Option<&str>,
 ) -> bool {

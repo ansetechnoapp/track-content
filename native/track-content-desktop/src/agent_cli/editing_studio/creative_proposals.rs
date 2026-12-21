@@ -125,7 +125,7 @@ pub fn propose(request_path: &str) -> Result<(), String> {
         contract::validate_id(&proposal.proposal_id, "proposal_id")?;
     }
     let mut store = StudioStore::open()?;
-    store.retry_deferred_preview_cleanups()?;
+    store.retry_deferred_preview_cleanups_pub()?;
     let composition = find_composition(&store, &request.project_id, &request.composition_id)?;
     if composition.revision != request.expected_revision {
         return Err(format!(
@@ -183,7 +183,7 @@ pub fn propose(request_path: &str) -> Result<(), String> {
 pub fn show(set_id: &str) -> Result<(), String> {
     contract::validate_id(set_id, "set-id")?;
     let mut store = StudioStore::open()?;
-    store.retry_deferred_preview_cleanups()?;
+    store.retry_deferred_preview_cleanups_pub()?;
     let Some(set) = store.load_proposal_set(set_id)? else {
         return Err(format!("Aucun lot de propositions « {set_id} »."));
     };
@@ -222,7 +222,7 @@ pub fn apply(set_id: &str, proposal_id: &str) -> Result<(), String> {
     contract::validate_id(set_id, "set-id")?;
     contract::validate_id(proposal_id, "proposal-id")?;
     let mut store = StudioStore::open()?;
-    store.retry_deferred_preview_cleanups()?;
+    store.retry_deferred_preview_cleanups_pub()?;
     let applied = store.apply_proposal(set_id, proposal_id)?;
     print_json(&json!({
         "schema_version": PROPOSALS_SCHEMA_VERSION,
@@ -240,7 +240,7 @@ pub fn retain(set_id: &str, proposal_id: &str) -> Result<(), String> {
     contract::validate_id(set_id, "set-id")?;
     contract::validate_id(proposal_id, "proposal-id")?;
     let mut store = StudioStore::open()?;
-    store.retry_deferred_preview_cleanups()?;
+    store.retry_deferred_preview_cleanups_pub()?;
     let previous_count = store
         .load_proposal_set(set_id)?
         .ok_or_else(|| format!("Aucun lot de propositions « {set_id} »."))?
@@ -261,7 +261,7 @@ pub fn retain(set_id: &str, proposal_id: &str) -> Result<(), String> {
 pub fn discard(set_id: &str) -> Result<(), String> {
     contract::validate_id(set_id, "set-id")?;
     let mut store = StudioStore::open()?;
-    store.retry_deferred_preview_cleanups()?;
+    store.retry_deferred_preview_cleanups_pub()?;
     let discarded = store.discard_proposal_set(set_id)?;
     print_json(&json!({
         "schema_version": PROPOSALS_SCHEMA_VERSION,
@@ -519,7 +519,7 @@ fn render_proposal_preview(
         }
         if started.elapsed() >= Duration::from_secs(15 * 60) {
             store
-                .defer_preview_cleanup(&set.project_id, &set.composition_id, &run_id)
+                .defer_preview_cleanup_pub(&set.project_id, &set.composition_id, &run_id)
                 .map_err(|error| {
                     format!(
                         "Le preview {run_id} a dépassé le délai; son dossier est conservé, mais le nettoyage différé n’a pas pu être suivi : {error}"

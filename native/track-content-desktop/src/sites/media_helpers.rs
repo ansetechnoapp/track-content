@@ -1100,6 +1100,21 @@ impl Workspace {
         }
     }
 
+    pub fn idle_timeout_override(&self) -> Option<std::time::Duration> {
+        #[cfg(windows)]
+        {
+            if self.restore_snapshot_requested {
+                None
+            } else {
+                self.flow_browser.idle_timeout_override()
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
     pub fn sleep_idle_browser(&mut self, host: &mut crate::webview_host::EmbeddedWebViewHost) -> bool {
         #[cfg(windows)]
         let closed_flow = self.flow_browser.sleep_idle_session();
@@ -1719,7 +1734,9 @@ impl Workspace {
                     "url": page.url,
                     "title": page.title,
                     "sessionId": page.session_id,
-                    "subtitle": page.url
+                    "subtitle": page.url,
+                    "discarded": page.discarded,
+                    "detached": page.detached
                 }))
                 .collect::<Vec<_>>();
             let flow = self.flow_browser.diagnostic_state();
@@ -1813,11 +1830,7 @@ impl Workspace {
         use crate::ui_bridge::browser::BrowserUiCommand;
         match command {
             BrowserUiCommand::ViewportSync => {}
-            BrowserUiCommand::SurfaceSelect(surface) => {
-                if surface == "hyperframes_studio" {
-                    self.sites_screen_requested = true;
-                }
-            }
+            BrowserUiCommand::SurfaceSelect(_surface) => {}
             BrowserUiCommand::RailToggle => self.toggle_browser_workspace_rail(),
             BrowserUiCommand::DockOverlaySet(open) => {
                 #[cfg(windows)]
@@ -1868,6 +1881,30 @@ impl Workspace {
                 #[cfg(windows)]
                 {
                     let _ = self.flow_browser.close_page(page_id);
+                }
+            }
+            BrowserUiCommand::PageDiscard(page_id) => {
+                #[cfg(windows)]
+                {
+                    if let Err(error) = self.flow_browser.discard_page(page_id) {
+                        self.flow_browser.set_error_feedback(error);
+                    }
+                }
+            }
+            BrowserUiCommand::PageDetach(page_id) => {
+                #[cfg(windows)]
+                {
+                    if let Err(error) = self.flow_browser.detach_page(page_id) {
+                        self.flow_browser.set_error_feedback(error);
+                    }
+                }
+            }
+            BrowserUiCommand::PageReattach(page_id) => {
+                #[cfg(windows)]
+                {
+                    if let Err(error) = self.flow_browser.reattach_page(page_id) {
+                        self.flow_browser.set_error_feedback(error);
+                    }
                 }
             }
             BrowserUiCommand::PageOpenInSession(url, session_id) => {

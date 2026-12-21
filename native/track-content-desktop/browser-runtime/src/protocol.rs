@@ -14,7 +14,7 @@ pub use offscreen_renderer_contract::{
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 9;
+pub const PROTOCOL_VERSION: u32 = 10;
 pub type PageId = i32;
 
 fn is_false(value: &bool) -> bool {
@@ -117,6 +117,8 @@ pub struct Config {
     pub controlled: bool,
     pub session_id: String,
     pub session_ids: Vec<String>,
+    #[serde(default)]
+    pub max_active_renderers: Option<usize>,
     #[serde(default)]
     pub startup_restore: Option<StartupRestore>,
     #[serde(default)]
@@ -269,7 +271,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 9);
+        assert_eq!(PROTOCOL_VERSION, 10);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -342,6 +344,63 @@ mod tests {
     }
 
     #[test]
+    fn discard_and_detach_commands_roundtrip() {
+        for (command, name) in [
+            (Command::DiscardPage { page_id: 17 }, "discard_page"),
+            (Command::DetachPage { page_id: 17 }, "detach_page"),
+            (Command::ReattachPage { page_id: 17 }, "reattach_page"),
+        ] {
+            let value = serde_json::to_value(&command).expect("serialize page lifecycle command");
+            assert_eq!(value["command"], name);
+            assert_eq!(value["page_id"], 17);
+            let decoded: Command =
+                serde_json::from_value(value).expect("deserialize page lifecycle command");
+            let roundtrip = serde_json::to_value(decoded).expect("serialize command again");
+            assert_eq!(roundtrip["command"], name);
+            assert_eq!(roundtrip["page_id"], 17);
+        }
+
+        let discarded = Event::PageDiscarded {
+            page_id: 17,
+            session_id: "default".to_owned(),
+            url: "https://example.com/".to_owned(),
+            title: "Example".to_owned(),
+        };
+        let value = serde_json::to_value(discarded).expect("serialize discard event");
+        assert_eq!(value["event"], "page_discarded");
+        assert_eq!(value["session_id"], "default");
+
+        let detached = Event::PageDetached {
+            page_id: 17,
+            session_id: "default".to_owned(),
+            detached: true,
+        };
+        let value = serde_json::to_value(detached).expect("serialize detach event");
+        assert_eq!(value["event"], "page_detached");
+        assert_eq!(value["detached"], true);
+    }
+
+    #[test]
+    fn legacy_config_defaults_max_active_renderers() {
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "schema_version": PROTOCOL_VERSION,
+            "parent_window": 1,
+            "parent_process_id": 2,
+            "bounds": {"x": 0, "y": 0, "width": 1, "height": 1},
+            "url": "http://127.0.0.1/",
+            "profile": "profile",
+            "log_file": "cef.log",
+            "port": 18999,
+            "token": "test-token",
+            "controlled": true,
+            "session_id": "default",
+            "session_ids": ["default"]
+        }))
+        .expect("deserialize config without renderer limit");
+        assert_eq!(config.max_active_renderers, None);
+    }
+
+    #[test]
     fn occlusion_rect_is_clipped_to_the_viewport() {
         assert_eq!(
             DipRect {
@@ -405,6 +464,15 @@ pub enum Command {
     },
     FocusAddress,
     ActivatePage {
+        page_id: PageId,
+    },
+    DiscardPage {
+        page_id: PageId,
+    },
+    DetachPage {
+        page_id: PageId,
+    },
+    ReattachPage {
         page_id: PageId,
     },
     ClosePage {
@@ -490,6 +558,17 @@ pub enum Event {
     Activated {
         page_id: PageId,
         session_id: String,
+    },
+    PageDiscarded {
+        page_id: PageId,
+        session_id: String,
+        url: String,
+        title: String,
+    },
+    PageDetached {
+        page_id: PageId,
+        session_id: String,
+        detached: bool,
     },
     PageClosed {
         page_id: PageId,

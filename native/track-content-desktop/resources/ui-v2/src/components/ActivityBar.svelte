@@ -86,7 +86,7 @@
       return null;
     }
     if (id === 'workspaces') {
-      if (app.isBrowser || app.screen === 'hyperframes_studio' || app.screen === 'motion') {
+      if (app.isBrowser || app.screen === 'motion') {
         return { kind: 'dot', tone: 'accent' };
       }
       return null;

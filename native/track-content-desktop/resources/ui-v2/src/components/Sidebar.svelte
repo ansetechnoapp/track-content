@@ -124,7 +124,6 @@
 
   const ENGINE_SCREENS = [
     { id: 'browser', label: 'Navigateur intégré', icon: 'browser' },
-    { id: 'hyperframes_studio', label: 'HyperFrames Studio', icon: 'flask' },
     { id: 'motion', label: 'Bibliothèque Motion', icon: 'layers' },
   ] as const;
 

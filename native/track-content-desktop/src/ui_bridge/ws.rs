@@ -1,52 +1,18 @@
 //! WebSocket transport loop for bidirectional UI v2 RPC and real-time push events.
 
 use super::handlers::{self, BridgeContext};
-use super::protocol::{PushEvent, RpcRequest, RpcResponse};
+use super::protocol::{RpcRequest, RpcResponse};
+pub use tc_core::events::EventHub;
 use std::net::TcpStream;
 use std::sync::{
-    Arc, Mutex,
+    Arc,
     atomic::{AtomicBool, Ordering},
-    mpsc::{self, Receiver, Sender, TryRecvError},
+    mpsc::{self, TryRecvError},
 };
 #[cfg(windows)]
 use std::thread;
 #[cfg(windows)]
 use std::time::Duration;
-
-#[derive(Default)]
-pub struct EventHub {
-    subscribers: Mutex<Vec<Sender<String>>>,
-}
-
-impl EventHub {
-    pub fn subscribe(&self) -> Receiver<String> {
-        let (tx, rx) = mpsc::channel();
-        let mut subscribers = self
-            .subscribers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        subscribers.push(tx);
-        rx
-    }
-
-    pub fn broadcast(&self, event: &PushEvent) {
-        let Ok(serialized) = serde_json::to_string(event) else {
-            return;
-        };
-        let mut subscribers = self
-            .subscribers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        subscribers.retain(|tx| tx.send(serialized.clone()).is_ok());
-    }
-
-    pub fn client_count(&self) -> usize {
-        self.subscribers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
-    }
-}
 
 #[cfg(windows)]
 pub fn serve_websocket(

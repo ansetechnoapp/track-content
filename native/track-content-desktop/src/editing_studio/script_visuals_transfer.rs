@@ -147,7 +147,7 @@ pub fn transfer_script_visual_placement_with_operation_id(
 /// Read-only validation shared by the CLI dry-run and the mutating transfer.
 /// The mutating path repeats these checks and verifies the snapshots again in
 /// its SQLite transaction to close the race between preview and commit.
-pub(crate) fn validate_script_visual_transfer_request(
+pub fn validate_script_visual_transfer_request(
     store: &StudioStore,
     request: &ScriptVisualTransferRequest,
 ) -> Result<(), String> {
@@ -311,7 +311,7 @@ pub(crate) fn validate_script_visual_transfer_request(
     Ok(())
 }
 
-pub(crate) fn transfer_script_visual_placement_with_store(
+pub fn transfer_script_visual_placement_with_store(
     store: &mut StudioStore,
     request: &ScriptVisualTransferRequest,
     requested_operation_id: Option<&str>,

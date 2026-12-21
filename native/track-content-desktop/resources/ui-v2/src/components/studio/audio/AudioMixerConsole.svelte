@@ -15,15 +15,14 @@
   interface StripSpec {
     id: AudioBusId;
     label: string;
-    accent: string;
     ducking?: boolean;
   }
 
   const STRIPS: StripSpec[] = [
-    { id: 'voice', label: 'Voix', accent: '#50c8b4' },
-    { id: 'music', label: 'Musique', accent: '#8c78dc', ducking: true },
-    { id: 'effects', label: 'Effets', accent: '#dca03c', ducking: true },
-    { id: 'master', label: 'Master', accent: '#93a4b8' },
+    { id: 'voice', label: 'Voix' },
+    { id: 'music', label: 'Musique', ducking: true },
+    { id: 'effects', label: 'Effets', ducking: true },
+    { id: 'master', label: 'Master' },
   ];
 
   const meter = $derived(audio.meter);
@@ -73,15 +72,21 @@
   <div class="mc-strips" class:compact={!audio.composition}>
     {#each STRIPS as strip (strip.id)}
       {@const gain = gainOf(strip.id)}
-      <div class="strip" style={`--accent:${strip.accent}`}>
+      <div class={`strip strip-${strip.id}`}>
         <div class="strip-label">{strip.label}</div>
         <button
           class="strip-db mono"
           title="Double-clic pour revenir à 0.0 dB"
           ondblclick={() => resetBus(strip.id)}
           onclick={() => resetBus(strip.id)}
-        >{formatGainShort(gain)}</button>
+        >{formatGainShort(gain)} dB</button>
         <div class="fader-zone">
+          <div class="db-markers mono" aria-hidden="true">
+            <span class="marker-top">+6</span>
+            <span style="top: 9.09%">0</span>
+            <span style="top: 27.27%">-12</span>
+            <span style="top: 63.64%">-36</span>
+          </div>
           <div class="vu">
             <div class="vu-fill" style={`height:${meterLevel(strip.id) * 100}%`}></div>
             <div class="vu-peak" style={`bottom:${meterLevel(strip.id) * 100}%`}></div>
@@ -127,23 +132,25 @@
             <span class="flag-spacer"></span>
           {/if}
         </div>
-        {#if strip.ducking}
-          <button
-            class="duck-pill"
-            class:on={(strip.id === 'music' && audio.ducking.music) ||
-              (strip.id === 'effects' && audio.ducking.effects)}
-            title="S’efface sous la voix — clic droit pour le palier"
-            onclick={() =>
-              void audio.duckTrack(
-                strip.id === 'music' ? 'music' : 'effects',
-                !(strip.id === 'music' ? audio.ducking.music : audio.ducking.effects),
-              )}
-            oncontextmenu={(event) => {
-              event.preventDefault();
-              duckMenuOpen = true;
-            }}
-          >{strip.id === 'music' && audio.ducking.music ? 'S’efface' : 'S’efface sous Voix'}</button>
-        {/if}
+        <div class="strip-foot">
+          {#if strip.ducking}
+            {@const duckEnabled = strip.id === 'music' ? audio.ducking.music : audio.ducking.effects}
+            <button
+              class="duck-pill"
+              class:on={duckEnabled}
+              title="S'efface sous la voix — clic droit pour le palier"
+              onclick={() =>
+                void audio.duckTrack(
+                  strip.id === 'music' ? 'music' : 'effects',
+                  !duckEnabled,
+                )}
+              oncontextmenu={(event) => {
+                event.preventDefault();
+                duckMenuOpen = true;
+              }}
+            >{duckEnabled ? 'Duck ON' : 'Duck'}</button>
+          {/if}
+        </div>
       </div>
     {/each}
 
@@ -215,11 +222,14 @@
       </div>
       <div class="phase">
         <span class="muted">Phase</span>
-        <div class="phase-track">
-          <div
-            class="phase-dot"
-            style={`left:${((meter?.available ? (meter.phaseCorrelation ?? 0) : 0) + 1) * 50}%`}
-          ></div>
+        <div class="phase-scale">
+          <div class="phase-labels mono"><span>-1</span><span>0</span><span>+1</span></div>
+          <div class="phase-track">
+            <div
+              class="phase-dot"
+              style={`left:${((meter?.available ? (meter.phaseCorrelation ?? 0) : 0) + 1) * 50}%`}
+            ></div>
+          </div>
         </div>
         <span class="mono">
           {meter?.available && meter.phaseCorrelation !== null && meter.phaseCorrelation !== undefined
@@ -265,52 +275,85 @@
 
 <style>
   .mc-wrap {
+    position: relative;
     padding: 8px;
   }
   .mc-strips {
-    display: flex;
-    align-items: stretch;
-    gap: 7px;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
   }
   .strip {
-    flex: 0 0 64px;
-    height: 170px;
+    min-width: 0;
+    height: 202px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
-    padding: 5px 3px;
-    border-radius: 7px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-    background: rgba(255, 255, 255, 0.02);
+    gap: 2px;
+    padding: 5px 2px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
   }
   .strip-label {
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.04em;
+    line-height: 13px;
+  }
+  .strip.strip-voice .strip-label {
+    color: var(--success);
+  }
+  .strip.strip-music .strip-label {
     color: var(--accent);
+  }
+  .strip.strip-effects .strip-label {
+    color: var(--warning);
+  }
+  .strip.strip-master .strip-label {
+    color: var(--text-secondary);
   }
   .strip-db {
     font-size: 9px;
+    line-height: 12px;
     background: none;
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
     padding: 0;
+    white-space: nowrap;
   }
   .fader-zone {
-    flex: 1 1 auto;
+    flex: 0 0 112px;
     display: flex;
-    gap: 4px;
+    width: 100%;
+    height: 112px;
+    gap: 2px;
     align-items: stretch;
-    min-height: 0;
+    justify-content: center;
+  }
+  .db-markers {
+    position: relative;
+    flex: 0 0 14px;
+    width: 14px;
+    color: var(--text-muted);
+    font-size: 6.5px;
+    line-height: 1;
+  }
+  .db-markers span {
+    position: absolute;
+    left: 0;
+    transform: translateY(-50%);
+  }
+  .db-markers .marker-top {
+    top: 0;
+    transform: none;
   }
   .vu {
     position: relative;
-    width: 7px;
+    flex: 0 0 6px;
     border-radius: 3px;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--bg-surface-hover);
     overflow: hidden;
   }
   .vu-fill {
@@ -318,7 +361,7 @@
     bottom: 0;
     left: 0;
     right: 0;
-    background: linear-gradient(to top, #4cc38a 60%, #e6c34a 85%, #e06c75);
+    background: linear-gradient(to top, var(--success) 60%, var(--warning) 85%, var(--error));
     transition: height 80ms linear;
   }
   .vu-peak {
@@ -326,25 +369,29 @@
     left: 0;
     right: 0;
     height: 2px;
-    background: #e6c34a;
+    background: var(--warning);
   }
   .vu-hold {
     position: absolute;
     left: 0;
     right: 0;
     height: 1px;
-    background: rgba(255, 255, 255, 0.7);
+    background: var(--text-primary);
   }
   .fader {
     writing-mode: vertical-lr;
     direction: rtl;
-    width: 18px;
+    width: 14px;
     height: 100%;
     accent-color: var(--accent);
+    margin: 0;
   }
   .strip-flags {
     display: flex;
+    flex: 0 0 20px;
+    align-items: center;
     gap: 3px;
+    height: 20px;
   }
   .flag,
   .mono-btn {
@@ -352,54 +399,64 @@
     width: 18px;
     height: 17px;
     border-radius: 4px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+    border: 1px solid var(--border-subtle);
     background: none;
     color: var(--text-secondary);
     cursor: pointer;
   }
   .flag.on,
   .mono-btn.on {
-    color: #0f1418;
-    background: var(--accent, #00c1cd);
+    color: var(--accent-fg);
+    background: var(--accent);
     border-color: transparent;
   }
   .flag-spacer {
     width: 39px;
   }
+  .strip-foot {
+    display: flex;
+    flex: 0 0 22px;
+    align-items: center;
+    width: 100%;
+    height: 22px;
+  }
   .duck-pill {
     font-size: 8px;
     line-height: 1.1;
-    padding: 2px 3px;
+    width: 100%;
+    min-width: 0;
+    padding: 3px 1px;
     border-radius: 4px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.18));
+    border: 1px solid var(--border-subtle);
     background: none;
     color: var(--text-secondary);
     cursor: pointer;
     text-align: center;
+    white-space: nowrap;
   }
   .duck-pill.on {
-    color: #0f1418;
+    color: var(--accent-fg);
     background: var(--accent);
     border-color: transparent;
   }
   .duck-menu {
     position: absolute;
     z-index: 40;
-    margin-top: 150px;
-    margin-left: 120px;
+    top: 150px;
+    left: 120px;
     padding: 5px;
     min-width: 168px;
     border-radius: 7px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
-    background: var(--bg-panel, #1b2026);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
+    box-shadow: var(--shadow-popup);
   }
   .duck-title {
     padding: 3px 7px;
     font-size: 9.5px;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--text-muted, #8b949e);
+    color: var(--text-muted);
   }
   .duck-item {
     display: block;
@@ -414,26 +471,26 @@
     cursor: pointer;
   }
   .duck-item:hover {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--bg-surface-hover);
   }
   .duck-item.danger {
-    color: var(--error, #e06c75);
+    color: var(--error);
   }
   .measures {
-    flex: 1 1 220px;
-    min-width: 190px;
+    grid-column: 1 / -1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;
     padding: 6px 7px;
-    border-radius: 7px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
   }
   .measures-head {
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.06em;
-    color: var(--text-muted, #8b949e);
+    color: var(--text-muted);
   }
   .target-row {
     display: flex;
@@ -444,14 +501,14 @@
     font-size: 9px;
     padding: 2px 5px;
     border-radius: 999px;
-    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
+    border: 1px solid var(--border-subtle);
     background: none;
     color: var(--text-secondary);
     cursor: pointer;
   }
   .target-chip.active {
     color: var(--text-primary);
-    border-color: var(--accent, #00c1cd);
+    border-color: var(--accent);
   }
   .measure-grid {
     display: grid;
@@ -460,7 +517,7 @@
     font-size: 10px;
   }
   .measure-grid .warn {
-    color: var(--warning, #e6b34a);
+    color: var(--warning);
   }
   .phase {
     display: flex;
@@ -468,12 +525,23 @@
     gap: 5px;
     font-size: 9.5px;
   }
+  .phase-scale {
+    flex: 1 1 auto;
+    min-width: 44px;
+  }
+  .phase-labels {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-muted);
+    font-size: 8px;
+    line-height: 1;
+    margin-bottom: 2px;
+  }
   .phase-track {
     position: relative;
-    flex: 1 1 auto;
     height: 5px;
     border-radius: 3px;
-    background: linear-gradient(to right, #e06c75, #4cc38a, #e06c75);
+    background: linear-gradient(to right, var(--error), var(--success), var(--error));
     opacity: 0.7;
   }
   .phase-dot {
@@ -481,7 +549,7 @@
     top: -2px;
     width: 3px;
     height: 9px;
-    background: #fff;
+    background: var(--text-primary);
     transform: translateX(-50%);
   }
   .monitor-row {
@@ -494,7 +562,7 @@
     padding: 0 6px;
     font-size: 9.5px;
     height: 19px;
-    accent-color: var(--accent, #00c1cd);
+    accent-color: var(--accent);
   }
   .listen {
     display: flex;

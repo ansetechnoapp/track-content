@@ -74,7 +74,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             let creators = CreatorsRadarStore::open()
                 .and_then(|radar| radar.summary_json(None))
                 .map_err(|error| error.to_string())?;
-            crate::ui_bridge::cli_notify::notify_event("creators.updated", creators);
+            crate::events::cli_notify::notify_event("creators.updated", creators);
             print(&report)
         }
         [section, action, rest @ ..] if section == "style" && action == "get" => {
@@ -140,12 +140,12 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             let summary = store
                 .summary_json(Some(&report.channel_id))
                 .map_err(display_error)?;
-            crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+            crate::events::cli_notify::notify_event("niche_forge.updated", summary);
             notify_workspace_changed()?;
             let creators = CreatorsRadarStore::open()
                 .and_then(|radar| radar.summary_json(Some(&report.channel_id)))
                 .map_err(|error| error.to_string())?;
-            crate::ui_bridge::cli_notify::notify_event("creators.updated", creators);
+            crate::events::cli_notify::notify_event("creators.updated", creators);
             print(&report)
         }
         [section, action, rest @ ..] if section == "pack" && action == "export" => {
@@ -157,7 +157,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             let report = store.sync_dna(None).map_err(display_error)?;
             notify_updated(&store)?;
             let workspace = crate::workspace_hub::bootstrap_summary_json()?;
-            crate::ui_bridge::cli_notify::notify_event("workspace.changed", workspace);
+            crate::events::cli_notify::notify_event("workspace.changed", workspace);
             print(&report)
         }
         _ => Err(USAGE.to_owned()),
@@ -215,13 +215,13 @@ fn read_request(args: &[String]) -> Result<(Option<String>, Value), String> {
 
 fn notify_updated(store: &NicheForgeStore) -> Result<(), String> {
     let summary = store.summary_json(None).map_err(display_error)?;
-    crate::ui_bridge::cli_notify::notify_event("niche_forge.updated", summary);
+    crate::events::cli_notify::notify_event("niche_forge.updated", summary);
     Ok(())
 }
 
 fn notify_workspace_changed() -> Result<(), String> {
     let workspace = crate::workspace_hub::bootstrap_summary_json()?;
-    crate::ui_bridge::cli_notify::notify_event("workspace.changed", workspace);
+    crate::events::cli_notify::notify_event("workspace.changed", workspace);
     Ok(())
 }
 

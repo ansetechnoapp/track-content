@@ -16,7 +16,7 @@ use super::{
     },
 };
 
-pub(crate) fn read_lifecycle_index(
+pub fn read_lifecycle_index(
     roots: &ProjectArtifactRoots,
 ) -> Result<ArtifactLifecycleIndex, String> {
     read_lifecycle_index_at(&roots.lifecycle_index_path)
@@ -70,7 +70,7 @@ pub fn classify_project_artifact(
     )
 }
 
-pub(crate) fn classify_project_artifact_at(
+pub fn classify_project_artifact_at(
     roots: &ProjectArtifactRoots,
     relative_path: &str,
     role: ArtifactCreativeRole,
@@ -112,9 +112,8 @@ pub(crate) fn classify_project_artifact_at(
     )
 }
 
-pub(crate) fn verify_live_project_quiet(project_id: &str) -> Result<(), String> {
-    let status = crate::agent_runtime::store::Store::open()
-        .and_then(|store| store.status())
+pub fn verify_live_project_quiet(project_id: &str) -> Result<(), String> {
+    let status = tc_core::agent_runtime_status::current_status()
         .map_err(|error| format!("État Desktop non vérifiable avant purge : {error}"))?;
     validate_live_purge_state(project_id, &status)
 }
@@ -224,7 +223,7 @@ pub fn delete_artifact_direct(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn delete_artifact_direct_at<F, G, H>(
+pub fn delete_artifact_direct_at<F, G, H>(
     roots: &ProjectArtifactRoots,
     relative_path: &str,
     project_title: &str,

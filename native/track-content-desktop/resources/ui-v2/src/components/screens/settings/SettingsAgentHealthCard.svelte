@@ -25,7 +25,6 @@
     agent_runtime?: Record<string, unknown> | null;
     native_audio?: Record<string, unknown> | null;
     browser?: Record<string, unknown> | null;
-    hyperframes?: Record<string, unknown> | null;
   }
 
   let snapshot = $state<DesktopInspectPayload | null>(null);
@@ -95,20 +94,14 @@
 
   const cefSummary = $derived.by(() => {
     if (!snapshot) return '—';
-    const br = snapshot.browser as { pages?: unknown[]; flow?: { presentationPhase?: string } } | null | undefined;
-    const hf = snapshot.hyperframes as { connected?: boolean; statusBadge?: string } | null | undefined;
+    const br = snapshot.browser as { pages?: unknown[]; flow?: { presentationPhase?: string }; cefLifecycle?: { state?: string } } | null | undefined;
     const brPages = Array.isArray(br?.pages)
       ? `${br.pages.length} onglet(s)`
       : br?.flow?.presentationPhase === 'error'
         ? 'erreur'
         : 'prêt';
-    const hfState =
-      hf && typeof hf.connected === 'boolean'
-        ? hf.connected
-          ? 'connecté'
-          : 'hors ligne'
-        : 'en attente';
-    return `Navigateur : ${brPages} · HyperFrames : ${hfState}`;
+    const lifecycle = br?.cefLifecycle?.state ? ` · CEF : ${br.cefLifecycle.state}` : '';
+    return `Navigateur : ${brPages}${lifecycle}`;
   });
 </script>
 

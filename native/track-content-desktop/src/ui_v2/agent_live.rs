@@ -63,7 +63,6 @@ impl AgentLiveBridge {
         &mut self,
         bridge: &UiBridgeServer,
         sites: &mut crate::sites::Workspace,
-        hyperframes: &mut crate::hyperframes_studio::Workspace,
         #[cfg(windows)] webview_host: &mut crate::webview_host::EmbeddedWebViewHost,
         #[cfg(windows)] window: &tao::window::Window,
         host_rect: HostRect,
@@ -125,7 +124,7 @@ impl AgentLiveBridge {
 
         if should_poll && let Some(actor) = self.workspace.actor.as_ref() {
                 let snapshot = cached_snapshot.get_or_insert_with(|| {
-                    build_live_state_snapshot(bridge, sites, hyperframes, host_rect, pixels_per_point)
+                    build_live_state_snapshot(bridge, sites, host_rect, pixels_per_point)
                 });
             let _ = actor.poll(
                 snapshot.clone(),
@@ -220,7 +219,6 @@ impl AgentLiveBridge {
                             build_live_state_snapshot(
                                 bridge,
                                 sites,
-                                hyperframes,
                                 host_rect,
                                 pixels_per_point,
                             )
@@ -300,7 +298,6 @@ pub(super) fn map_destination_to_screen(destination: &str) -> Option<&'static st
         "scripts" | "agent-scripts" | "agent_scripts" => Some("agent_scripts"),
         "settings" => Some("settings"),
         "editing-studio" | "editing_studio" => Some("editing_studio"),
-        "hyperframes-studio" | "hyperframes_studio" => Some("hyperframes_studio"),
         "motion" | "module:motion" => Some("motion"),
         "production" => Some("production"),
         "projects" | "project-media" => Some("projects"),
@@ -319,7 +316,6 @@ pub(crate) fn map_screen_to_destination(screen: &str) -> &'static str {
         "agent_scripts" => "scripts",
         "settings" => "settings",
         "editing_studio" => "editing-studio",
-        "hyperframes_studio" => "hyperframes-studio",
         "motion" => "motion",
         "production" => "production",
         "projects" => "projects",
@@ -354,14 +350,12 @@ pub(super) fn map_studio_view(view: &str) -> &'static str {
 pub(super) fn build_live_state_snapshot(
     bridge: &UiBridgeServer,
     sites: &mut crate::sites::Workspace,
-    hyperframes: &crate::hyperframes_studio::Workspace,
     host_rect: HostRect,
     pixels_per_point: f32,
 ) -> Value {
     crate::ui_bridge::inspect::build_live_heartbeat_state(
         bridge,
         sites,
-        hyperframes,
         host_rect,
         pixels_per_point,
     )

@@ -33,6 +33,7 @@ pub(in crate::sites) fn prewarm_runtime_validation() {
 }
 
 use super::browser_sessions::{self, BrowserSession, Catalog, DEFAULT_SESSION_ID};
+use super::tab_suspender::TabSuspender;
 use super::browser_tabs::PageState;
 use super::browser_tabs::{self, Snapshot};
 use crate::host_window::{HostRect, HostWakeup};
@@ -407,6 +408,7 @@ pub(super) struct FlowBrowser {
     controller: Option<controller::Controller>,
     requested_url: String,
     pages: Vec<PageInfo>,
+    tab_suspender: TabSuspender,
     last_page_by_session: std::collections::HashMap<String, PageId>,
     controller_page_binding: Option<(PageId, String)>,
     session_catalog: Option<Catalog>,
@@ -468,6 +470,7 @@ impl Default for FlowBrowser {
             controller: None,
             requested_url: String::new(),
             pages: Vec::new(),
+            tab_suspender: TabSuspender::new(),
             last_page_by_session: std::collections::HashMap::new(),
             controller_page_binding: None,
             session_catalog: None,
@@ -840,7 +843,7 @@ impl FlowBrowser {
         })))
     }
 
-    fn set_error_feedback(&mut self, error: impl Into<String>) {
+    pub(in crate::sites) fn set_error_feedback(&mut self, error: impl Into<String>) {
         let error = error.into();
         self.status = error.clone();
         self.error_feedback = Some(error);
@@ -1613,6 +1616,39 @@ impl FlowBrowser {
             .as_mut()
             .ok_or("Ouvre d’abord le navigateur intégré.")?;
         session.component.close_page(page_id)
+    }
+
+    pub fn discard_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.tab_actions_locked() || self.native_downloads.busy() {
+            return Err("Termine la sélection ou l’import Flow avant de mettre une page en veille.".into());
+        }
+        let session = self
+            .session
+            .as_mut()
+            .ok_or("Ouvre d’abord le navigateur intégré.")?;
+        session.component.discard_page(page_id)
+    }
+
+    pub fn detach_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.tab_actions_locked() || self.native_downloads.busy() {
+            return Err("Termine la sélection ou l’import Flow avant de détacher une page.".into());
+        }
+        let session = self
+            .session
+            .as_mut()
+            .ok_or("Ouvre d’abord le navigateur intégré.")?;
+        session.component.detach_page(page_id)
+    }
+
+    pub fn reattach_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.tab_actions_locked() || self.native_downloads.busy() {
+            return Err("Termine la sélection ou l’import Flow avant de ré-ancrer une page.".into());
+        }
+        let session = self
+            .session
+            .as_mut()
+            .ok_or("Ouvre d’abord le navigateur intégré.")?;
+        session.component.reattach_page(page_id)
     }
 
     fn persist_pages(&mut self, force: bool) -> Result<(), String> {
@@ -2528,6 +2564,43 @@ impl FlowBrowser {
                 presentation_error,
             )
         };
+        let now = Instant::now();
+        let page_ids = page_state.iter().map(|page| page.id).collect::<Vec<_>>();
+        let live_page_ids = page_ids.iter().copied().collect::<std::collections::HashSet<_>>();
+        self.tab_suspender
+            .last_active_at
+            .retain(|page_id, _| live_page_ids.contains(page_id));
+        self.tab_suspender
+            .discarded
+            .retain(|page_id| live_page_ids.contains(page_id));
+        for page in &page_state {
+            if page.discarded {
+                self.tab_suspender.mark_discarded(page.id);
+            } else if active_page_id == Some(page.id) {
+                self.tab_suspender.mark_active(page.id, now);
+            }
+        }
+        let protect_all = self.tab_actions_locked() || self.native_downloads.busy();
+        let protected_ids = page_state
+            .iter()
+            .filter_map(|page| (protect_all || page.detached).then_some(page.id))
+            .collect::<Vec<_>>();
+        let discard_pages = self.tab_suspender.select_pages_to_discard(
+            now,
+            active_page_id,
+            &page_ids,
+            protected_ids.as_slice(),
+        );
+        if !discard_pages.is_empty()
+            && let Some(session) = self.session.as_mut()
+        {
+            for page_id in discard_pages {
+                if let Err(error) = session.component.discard_page(page_id) {
+                    self.tab_suspender.cancel_discard(page_id);
+                    return Err(error);
+                }
+            }
+        }
         if let Some(error) = presentation_error {
             self.set_error_feedback(format!("La surface CEF reste masquée : {error}"));
         }

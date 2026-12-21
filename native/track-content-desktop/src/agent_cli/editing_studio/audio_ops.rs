@@ -5,7 +5,7 @@ pub mod voice_ops;
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::{StudioStore, build_track_ducking_edits, load_project_audio_results};
-use crate::ui_bridge::cli_notify::notify_composition_changed;
+use crate::events::cli_notify::notify_composition_changed;
 use serde_json::{Value, json};
 
 fn read_json_file(path: &str) -> Result<Value, String> {

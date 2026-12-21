@@ -311,7 +311,7 @@ pub fn build_index_payload() -> Value {
     })
 }
 
-fn enrich_context_with_composition(ctx: &mut RuntimeContext) {
+pub fn enrich_context_with_composition(ctx: &mut RuntimeContext) {
     if let Some(ref pid) = ctx.active_project_id
         && let Ok(studio) = crate::editing_studio::StudioStore::open()
         && let Ok(list) = studio.list_compositions(pid)
@@ -403,68 +403,6 @@ pub fn build_headless_context(project_id: Option<String>) -> RuntimeContext {
     ctx
 }
 
-pub fn runtime_context_from_bridge(
-    context: &crate::ui_bridge::handlers::BridgeContext,
-    project_override: Option<&str>,
-) -> RuntimeContext {
-    let (active_screen, active_studio_view, session_pid, session_draft_id) = {
-        let session = context
-            .session
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (
-            if session.active_screen.trim().is_empty() {
-                None
-            } else {
-                Some(session.active_screen.clone())
-            },
-            if session.active_studio_view.trim().is_empty() {
-                None
-            } else {
-                Some(session.active_studio_view.clone())
-            },
-            if session.active_project_id.trim().is_empty() {
-                None
-            } else {
-                Some(session.active_project_id.clone())
-            },
-            !session.active_draft_id.trim().is_empty(),
-        )
-    };
-    let live_comp_id = context
-        .ui_live_state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .pointer("/timeline/composition_id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(str::to_owned);
-    let active_project_id = project_override
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or(session_pid);
-
-    let mut ctx = RuntimeContext {
-        desktop_live: true,
-        active_screen,
-        active_studio_view,
-        active_project_id,
-        active_composition_id: live_comp_id,
-        linked_capcut_draft: project_override.is_none() && session_draft_id,
-        ..RuntimeContext::default()
-    };
-    let browser_snapshot = context
-        .browser_state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .snapshot
-        .clone();
-    enrich_context_with_composition(&mut ctx);
-    enrich_context_with_project_and_services(&mut ctx, Some(&browser_snapshot));
-    ctx
-}
-
 pub fn enrich_context_with_project_and_services(
     ctx: &mut RuntimeContext,
     browser_snapshot: Option<&Value>,
@@ -519,12 +457,7 @@ pub fn enrich_context_with_project_and_services(
             .unwrap_or(false);
         phase_visible || has_pages || controls_ready
     } else {
-        crate::browser_cdp::status().ok().is_some_and(|s| {
-            s.get("ready").and_then(Value::as_bool).unwrap_or(false)
-                || s.get("pages")
-                    .and_then(Value::as_array)
-                    .is_some_and(|p| !p.is_empty())
-        })
+        false
     };
 }
 

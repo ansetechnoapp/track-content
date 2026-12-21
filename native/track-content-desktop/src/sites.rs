@@ -31,9 +31,10 @@ use bookmarks::normalize_navigation_url;
 #[path = "sites/flow_browser.rs"]
 mod flow_browser;
 #[cfg(windows)]
-pub(crate) use flow_browser::embed::protocol::{
-    Event as CefSurfaceEvent, SurfacePolicy as CefSurfacePolicy,
-};
+#[path = "sites/tab_suspender.rs"]
+mod tab_suspender;
+#[cfg(windows)]
+pub(crate) use flow_browser::embed::protocol::SurfacePolicy as CefSurfacePolicy;
 #[cfg(windows)]
 pub(crate) use flow_browser::CefLocalSurface;
 
@@ -333,8 +334,8 @@ pub fn catalog() -> Value {
                 json!({"id": action, "ready": ready, "status": if ready {"available_with_api_key"} else {"unavailable_adapter_not_verified"}})
             }).collect::<Vec<_>>();
             json!({"id": provider.id, "title": provider.title, "url": provider.url,
-                   "authentication": match provider.id { "pexels" | "pixabay" => "windows_credential_manager_api_key", "google-flow" | "google-vids" => "user_google_sign_in_cef_manual_mode_live_unverified", _ => "user_sign_in_cef_component" },
-                   "actions": actions})
+                "authentication": match provider.id { "pexels" | "pixabay" => "windows_credential_manager_api_key", "google-flow" | "google-vids" => "user_google_sign_in_cef_manual_mode_live_unverified", _ => "user_sign_in_cef_component" },
+                "actions": actions})
         }).collect::<Vec<_>>(),
         "commands": ["browser cdp", "sites catalog", "sites runtime", "sites open <provider>", "sites preflight <request.json>", "sites submit <request.json>", "sites task <request_id>", "sites pause <request_id>", "sites resume <request_id>", "sites cancel <request_id>"],
         "request": {"schema_version": 1, "required": ["schema_version", "request_id", "project_id", "provider", "action", "params"]},

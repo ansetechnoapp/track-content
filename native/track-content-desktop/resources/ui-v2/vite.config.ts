@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -22,6 +22,19 @@ function verifyMultiChunkBuild(): Plugin {
       if (!assets.some((file) => file.endsWith('.js'))) {
         throw new Error('[ui-v2] build incomplet: aucun chunk JavaScript dans dist/assets/.');
       }
+      const html = readFileSync(indexPath, 'utf8');
+      const entryMatch = html.match(/<script\b[^>]*\bsrc=["']([^"']+\.js)["']/i);
+      if (!entryMatch) {
+        throw new Error('[ui-v2] build incomplet: chunk JavaScript d’entrée introuvable dans dist/index.html.');
+      }
+      const entryPath = resolve(outDir, entryMatch[1].replace(/^\.\//, ''));
+      if (!existsSync(entryPath)) {
+        throw new Error(`[ui-v2] build incomplet: chunk JavaScript d’entrée absent: ${entryMatch[1]}`);
+      }
+      const entryJsBytes = statSync(entryPath).size;
+      if (entryJsBytes > 205 * 1024) {
+        throw new Error(`[ui-v2] chunk d’entrée trop volumineux: ${entryJsBytes} octets (limite 205 KB).`);
+      }
       console.log(`[ui-v2] build multi-chunks: ${assets.length} fichiers dans dist/assets/`);
     },
   };
@@ -40,8 +53,23 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('/node_modules/svelte/') || id.includes('\\node_modules\\svelte\\')) {
+          const normalizedId = id.replaceAll('\\', '/');
+          if (normalizedId.includes('/node_modules/svelte/')) {
             return 'vendor-svelte';
+          }
+          if (
+            [
+              '/src/lib/studio.svelte.ts',
+              '/src/lib/autopilot.svelte.ts',
+              '/src/lib/workspaceHub.svelte.ts',
+              '/src/lib/workspaceLeases.svelte.ts',
+              '/src/lib/creatorsRadar.svelte.ts',
+              '/src/lib/skillsHub.svelte.ts',
+              '/src/lib/voiceStudio.svelte.ts',
+              '/src/lib/comparison.svelte.ts',
+            ].some((suffix) => normalizedId.endsWith(suffix))
+          ) {
+            return 'ui-shell-stores';
           }
         },
       },

@@ -1,7 +1,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
     Sites,
-    HyperframesStudio,
     /// Dedicated CEF process/profile kept warm for Canvas/WebCodecs and Studio renders.
     CanvasRenderer,
 }
@@ -20,7 +19,7 @@ pub(crate) fn browser_bounds(rect: crate::host_window::HostRect) -> wry::Rect {
 }
 
 /// Owns native WebView2 and CEF children for embedded desktop surfaces.
-/// HyperFrames uses an isolated CEF profile; CEF never borrows Sites sessions.
+/// CEF never borrows Sites sessions.
 #[cfg(windows)]
 #[derive(Default)]
 pub struct EmbeddedWebViewHost {
@@ -37,12 +36,6 @@ impl EmbeddedWebViewHost {
                 .cef_views
                 .get(&surface)
                 .is_some_and(crate::sites::CefLocalSurface::has_view)
-    }
-
-    pub fn cef_window_identity(&self, surface: Surface) -> Option<(usize, u32)> {
-        self.cef_views
-            .get(&surface)
-            .and_then(crate::sites::CefLocalSurface::window_identity)
     }
 
     pub fn view(&self, surface: Surface) -> Option<&wry::WebView> {
@@ -96,6 +89,7 @@ impl EmbeddedWebViewHost {
         Ok(None)
     }
 
+    #[cfg(test)]
     pub fn activate_cef(&mut self, surface: Surface) -> Result<Option<Surface>, String> {
         if !self
             .cef_views
@@ -114,111 +108,10 @@ impl EmbeddedWebViewHost {
         Ok(replaced)
     }
 
-    pub fn sync_cef(
-        &mut self,
-        surface: Surface,
-        wakeup: &crate::host_window::HostWakeup,
-        visible: bool,
-        rect: Option<crate::host_window::HostRect>,
-        pixels_per_point: f32,
-    ) -> Result<(), String> {
-        let active = self.active == Some(surface) && visible;
-        if let Some(local) = self.cef_views.get_mut(&surface) {
-            local.sync(wakeup, active, rect, pixels_per_point)?;
-        }
-        Ok(())
-    }
-
     pub fn poll_all_cef(&mut self, wakeup: &crate::host_window::HostWakeup) {
         for local in self.cef_views.values_mut() {
             let _ = local.poll(wakeup);
         }
-    }
-
-    pub fn cef_failure(&self, surface: Surface) -> Option<&str> {
-        self.cef_views.get(&surface)?.failure()
-    }
-
-    pub fn take_cef_events(&mut self, surface: Surface) -> Vec<crate::sites::CefSurfaceEvent> {
-        self.cef_views
-            .get_mut(&surface)
-            .map(crate::sites::CefLocalSurface::take_events)
-            .unwrap_or_default()
-    }
-
-    pub fn url(&self, surface: Surface) -> Option<String> {
-        self.wry_view(surface)
-            .and_then(|view| view.url().ok())
-            .or_else(|| {
-                self.cef_views
-                    .get(&surface)
-                    .and_then(crate::sites::CefLocalSurface::url)
-                    .map(str::to_owned)
-            })
-    }
-
-    pub fn reload(&mut self, surface: Surface) -> Result<(), String> {
-        if let Some(view) = self.wry_view(surface) {
-            return view.reload().map_err(|error| error.to_string());
-        }
-        self.cef_views
-            .get_mut(&surface)
-            .ok_or("La surface CEF n’est pas disponible.")?
-            .reload()
-    }
-
-    pub fn navigate_back(&mut self, surface: Surface) -> Result<(), String> {
-        if let Some(view) = self.wry_view(surface) {
-            if view.can_go_back().unwrap_or(false) {
-                view.go_back().map_err(|error| error.to_string())?;
-            }
-            return Ok(());
-        }
-        let local = self
-            .cef_views
-            .get_mut(&surface)
-            .ok_or("La surface CEF n’est pas disponible.")?;
-        if local.can_go_back() {
-            local.back()?;
-        }
-        Ok(())
-    }
-
-    pub fn navigate_forward(&mut self, surface: Surface) -> Result<(), String> {
-        if let Some(view) = self.wry_view(surface) {
-            if view.can_go_forward().unwrap_or(false) {
-                view.go_forward().map_err(|error| error.to_string())?;
-            }
-            return Ok(());
-        }
-        let local = self
-            .cef_views
-            .get_mut(&surface)
-            .ok_or("La surface CEF n’est pas disponible.")?;
-        if local.can_go_forward() {
-            local.forward()?;
-        }
-        Ok(())
-    }
-
-    pub fn can_go_back(&self, surface: Surface) -> bool {
-        self.wry_view(surface)
-            .and_then(|view| view.can_go_back().ok())
-            .unwrap_or_else(|| {
-                self.cef_views
-                    .get(&surface)
-                    .is_some_and(crate::sites::CefLocalSurface::can_go_back)
-            })
-    }
-
-    pub fn can_go_forward(&self, surface: Surface) -> bool {
-        self.wry_view(surface)
-            .and_then(|view| view.can_go_forward().ok())
-            .unwrap_or_else(|| {
-                self.cef_views
-                    .get(&surface)
-                    .is_some_and(crate::sites::CefLocalSurface::can_go_forward)
-            })
     }
 
     fn hide_active(&mut self) {
@@ -282,7 +175,7 @@ mod tests {
             ..Default::default()
         };
 
-        assert!(host.activate_cef(Surface::HyperframesStudio).is_err());
+        assert!(host.activate_cef(Surface::CanvasRenderer).is_err());
         assert_eq!(host.active, Some(Surface::Sites));
     }
 }

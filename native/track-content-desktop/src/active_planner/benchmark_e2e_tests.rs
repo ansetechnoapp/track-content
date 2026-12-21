@@ -553,7 +553,7 @@ fn contains_hardcoded_hex(text: &str) -> bool {
 
 #[test]
 fn planner_canvas_and_niche_forge_ui_enforce_zero_form_tokens_css_and_size_budgets() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ui-v2/src");
+    let root = crate::workspace_root().join("resources/ui-v2/src");
     let components = [
         "components/SidebarActivePlanTracker.svelte",
         "components/planner/plannerCanvasLayout.ts",

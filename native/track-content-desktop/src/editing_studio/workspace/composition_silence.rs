@@ -38,14 +38,14 @@ pub struct SilenceAnalysisReview {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SilenceAnalysisParams {
+pub struct SilenceAnalysisParams {
     pub threshold_db: f64,
     pub minimum_silence_seconds: f64,
     pub edge_padding_seconds: f64,
 }
 
 impl SilenceAnalysisParams {
-    pub(crate) fn validate(self) -> Result<(), String> {
+    pub fn validate(self) -> Result<(), String> {
         self.normalized().map(|_| ())
     }
 
@@ -159,7 +159,7 @@ fn silence_binding(
     })
 }
 
-pub(crate) fn run_clip_silence_analysis(
+pub fn run_clip_silence_analysis(
     composition: &Composition,
     project_id: &str,
     clip_id: &str,
@@ -174,13 +174,13 @@ pub(crate) fn run_clip_silence_analysis(
         composition.revision,
     )?;
     let ffmpeg_source_path =
-        crate::script_bridge::external_process_path(Path::new(&binding.source_path))
+        crate::runtime_paths::external_process_path(Path::new(&binding.source_path))
             .to_string_lossy()
             .into_owned();
     analyze_silence(&binding, &ffmpeg_source_path, cancelled)
 }
 
-pub(crate) fn validate_clip_silence_analysis(
+pub fn validate_clip_silence_analysis(
     composition: &Composition,
     project_id: &str,
     clip_id: &str,
@@ -196,7 +196,7 @@ pub(crate) fn validate_clip_silence_analysis(
     .map(|_| ())
 }
 
-pub(crate) fn verify_clip_silence_source(
+pub fn verify_clip_silence_source(
     composition: &Composition,
     project_id: &str,
     clip_id: &str,
@@ -220,7 +220,7 @@ pub(crate) fn verify_clip_silence_source(
 /// Returns the timeline positions immediately after detected voiceover pauses.
 /// This uses the same FFmpeg `silencedetect` thresholds and parser as the
 /// interactive silence review, so B-roll pacing shares its source of truth.
-pub(crate) fn detect_voice_pause_ends(
+pub fn detect_voice_pause_ends(
     composition: &Composition,
     start_us: i64,
     end_us: i64,
@@ -306,7 +306,7 @@ pub(crate) fn detect_voice_pause_ends(
         let source_path = Path::new(&asset.path);
         let cancelled = AtomicBool::new(false);
         verify_source_hash(source_path, &asset.sha256, &cancelled)?;
-        let source_path = crate::script_bridge::external_process_path(source_path)
+        let source_path = crate::runtime_paths::external_process_path(source_path)
             .to_string_lossy()
             .into_owned();
         let seconds = |time_us: i64| format!("{:.6}", time_us.max(0) as f64 / 1_000_000.0);

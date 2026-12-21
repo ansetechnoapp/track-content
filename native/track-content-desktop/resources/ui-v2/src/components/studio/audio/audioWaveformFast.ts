@@ -1,0 +1,73 @@
+function readTag(view: DataView, offset: number): string {
+  return String.fromCharCode(
+    view.getUint8(offset),
+    view.getUint8(offset + 1),
+    view.getUint8(offset + 2),
+    view.getUint8(offset + 3),
+  );
+}
+
+export function extractFastWaveformPeaks(
+  buffer: ArrayBuffer,
+  bins: number,
+): number[] | null {
+  if (bins < 1 || buffer.byteLength < 44) return null;
+  const view = new DataView(buffer);
+  if (readTag(view, 0) !== 'RIFF' || readTag(view, 8) !== 'WAVE') return null;
+
+  let offset = 12;
+  let format = 0;
+  let channels = 0;
+  let blockAlign = 0;
+  let bitsPerSample = 0;
+  let dataOffset = -1;
+  let dataSize = 0;
+  while (offset + 8 <= view.byteLength) {
+    const tag = readTag(view, offset);
+    const size = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const end = start + size;
+    if (end > view.byteLength) return null;
+    if (tag === 'fmt ' && size >= 16) {
+      format = view.getUint16(start, true);
+      channels = view.getUint16(start + 2, true);
+      blockAlign = view.getUint16(start + 12, true);
+      bitsPerSample = view.getUint16(start + 14, true);
+    } else if (tag === 'data') {
+      dataOffset = start;
+      dataSize = size;
+    }
+    offset = end + (size & 1);
+  }
+
+  const isPcm16 = format === 1 && bitsPerSample === 16;
+  const isFloat32 = format === 3 && bitsPerSample === 32;
+  if ((!isPcm16 && !isFloat32) || channels < 1 || dataOffset < 0) return null;
+  const bytesPerSample = bitsPerSample / 8;
+  if (blockAlign < channels * bytesPerSample) return null;
+
+  const frames = Math.floor(dataSize / blockAlign);
+  if (frames < 1) return null;
+  const peaks: number[] = [];
+  let maxPeak = 0;
+  for (let bin = 0; bin < bins; bin += 1) {
+    const first = Math.floor((bin * frames) / bins);
+    const last = Math.max(first + 1, Math.floor(((bin + 1) * frames) / bins));
+    const step = Math.max(1, Math.floor((last - first) / 256));
+    let peak = 0;
+    for (let frame = first; frame < last; frame += step) {
+      const frameOffset = dataOffset + frame * blockAlign;
+      for (let channel = 0; channel < channels; channel += 1) {
+        const sampleOffset = frameOffset + channel * bytesPerSample;
+        const sample = isPcm16
+          ? view.getInt16(sampleOffset, true) / 32768
+          : view.getFloat32(sampleOffset, true);
+        if (Number.isFinite(sample)) peak = Math.max(peak, Math.abs(sample));
+      }
+    }
+    peaks.push(peak);
+    maxPeak = Math.max(maxPeak, peak);
+  }
+
+  return peaks.map((peak) => Math.max(0.06, Math.min(1, peak / Math.max(maxPeak, 0.001))));
+}

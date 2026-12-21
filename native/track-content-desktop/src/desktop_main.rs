@@ -1,56 +1,27 @@
-pub mod active_planner;
-mod agent_cli;
-mod agent_contract;
-pub mod agent_registry;
-mod agent_runtime;
-mod artifact_access;
-pub mod autopilot;
+pub use tc_core::{
+    artifact_access, catalog, desktop_data, domain, events, media,
+    offscreen_renderer_contract, project_media_paths, project_root, runtime_paths, system_command,
+    worktree_runtime, worker, workspace_hub,
+};
+pub use tc_studio::{
+    active_planner, autopilot, capability_lab, channel_plan, creators_radar, dossiers,
+    editing_studio, google_drive, motion, motion_templates, niche_forge, planner,
+    project_coordinator, project_registry_sync, quiz_video, services, speech,
+};
+pub use tc_agent_cli::{
+    agent_cli, agent_contract, agent_registry, agent_runtime, dynamic_text_cli_support,
+    script_bridge, storage, tool_catalog, workspace_leases,
+};
 mod browser_cdp;
-pub mod capability_lab;
-mod catalog;
-pub mod channel_plan;
-pub mod creators_radar;
 mod demo_media;
-mod desktop_data;
-mod domain;
-mod dossiers;
-mod dynamic_text_cli_support;
-mod editing_studio;
-mod google_drive;
-mod host_window;
+mod desktop_cli_host;
 mod hyperframes_cli_resources;
-mod hyperframes_studio;
+mod host_window;
 mod layout;
-mod media;
-mod migration;
-#[cfg(test)]
-mod migration_tests;
-mod motion;
-mod motion_templates;
-pub mod niche_forge;
-#[allow(clippy::duplicate_mod)]
-mod offscreen_renderer_contract;
-mod planner;
-mod project_coordinator;
-mod project_media_paths;
-mod project_registry_sync;
-mod project_root;
-mod quiz_video;
-mod script_bridge;
-mod services;
 mod sites;
-mod speech;
-mod storage;
-pub(crate) mod system_command;
-mod terminal;
-mod tool_catalog;
 mod ui_bridge;
 mod ui_v2;
 mod webview_host;
-mod worker;
-pub mod workspace_hub;
-pub mod workspace_leases;
-mod worktree_runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AgentCliErrorKind {
@@ -160,6 +131,83 @@ fn resolve_launch_mode(args: &[String]) -> LaunchMode {
     }
 }
 
+struct DesktopCliHost;
+
+impl agent_cli::DesktopCommandHost for DesktopCliHost {
+    fn set_compact_output(&self, compact: bool) {
+        desktop_cli_host::set_compact_output(compact);
+    }
+
+    fn settings_show(&self) -> Result<serde_json::Value, String> {
+        ui_bridge::inspect::handle_settings_show().map_err(|(_, message)| message)
+    }
+
+    fn settings_update(&self, args: &[String]) -> Result<serde_json::Value, String> {
+        ui_bridge::inspect::handle_settings_update_cli(args)
+    }
+
+    fn dispatch_desktop_command(
+        &self,
+        args: &[String],
+    ) -> Result<agent_cli::HostCommandResult, String> {
+        if args.first().is_some_and(|command| command == "desktop") {
+            desktop_cli_host::dispatch(&args[1..])?;
+            return Ok(agent_cli::HostCommandResult::Handled);
+        }
+        let value = match args {
+            [command, action] if command == "sites" && action == "catalog" => {
+                Some(sites::catalog())
+            }
+            [command, action] if command == "sites" && action == "runtime" => {
+                Some(sites::runtime_status())
+            }
+            [command, action, provider] if command == "sites" && action == "open" => {
+                Some(sites::open_provider(provider)?)
+            }
+            [command, provider] if command == "sites" && provider != "catalog" => {
+                Some(sites::open_provider(provider)?)
+            }
+            [command, action, path] if command == "sites" && action == "preflight" => {
+                Some(sites::preflight_file(path)?)
+            }
+            [command, action, path] if command == "sites" && action == "submit" => {
+                Some(sites::submit_file(path)?)
+            }
+            [command, action, request_id] if command == "sites" && action == "task" => {
+                Some(sites::show_job(request_id)?)
+            }
+            [command, action, request_id]
+                if command == "sites"
+                    && matches!(action.as_str(), "pause" | "resume" | "cancel") =>
+            {
+                Some(sites::transition_job(request_id, action)?)
+            }
+            [command, action] if command == "browser" && action == "cdp" => {
+                Some(browser_cdp::status()?)
+            }
+            [command, action] if command == "hyperframes" && action == "resources" => {
+                Some(hyperframes_cli_resources::catalog())
+            }
+            [command, action, resource, destination]
+                if command == "hyperframes" && action == "export-reference" =>
+            {
+                Some(hyperframes_cli_resources::export(
+                    resource,
+                    std::path::Path::new(destination),
+                )?)
+            }
+            _ => None,
+        };
+        Ok(value
+            .map(agent_cli::HostCommandResult::Json)
+            .unwrap_or(agent_cli::HostCommandResult::NotHandled))
+    }
+
+    fn sites_catalog(&self) -> serde_json::Value {
+        sites::catalog()
+    }
+}
+
 fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
@@ -208,7 +256,7 @@ fn main() {
         }
         return;
     }
-    if let Err(error) = agent_cli::run(&args) {
+    if let Err(error) = agent_cli::run_with_host(&args, &DesktopCliHost) {
         let command = args
             .iter()
             .find(|argument| !argument.starts_with('-'))
