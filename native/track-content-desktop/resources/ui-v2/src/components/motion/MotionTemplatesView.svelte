@@ -334,13 +334,13 @@
       {#each localPreflight.blockers as blocker}<p class="validation-error">{blocker}</p>{/each}
       {#each localPreflight.warnings as warning}<p class="validation-warning">{warning}</p>{/each}
       <div class="preflight-actions">
-        <button class="btn primary" disabled={!localPreflight.ready || busy || localActionBusy || dirty} onclick={() => void runAction('motion.template.prepare_preflight', { quality })}>Créer la demande v1 et précontrôler HyperFrames</button>
+        <button class="btn primary" disabled={!localPreflight.ready || busy || localActionBusy || dirty} onclick={() => void runAction('motion.template.prepare_preflight', { quality })}>Créer la demande v1 et précontrôler le moteur</button>
         <span>{#if dirty}Enregistrez d’abord le brouillon pour lancer le précontrôle.{:else if !localPreflight.ready}Complétez les éléments bloquants du storyboard.{/if}</span>
       </div>
     </section>
 
     <section class="template-card engine-card">
-      <div class="section-title"><div><h2>Précontrôle moteur</h2><p>{actionStatus || 'Le précontrôle HyperFrames et le plan de rendu apparaîtront ici.'}</p></div>
+      <div class="section-title"><div><h2>Précontrôle moteur</h2><p>{actionStatus || 'Le précontrôle du moteur natif et le plan de rendu apparaîtront ici.'}</p></div>
         {#if engineStage === 'preflight'}<button class="btn sm" disabled={busy || localActionBusy || dirty} onclick={() => void runAction('motion.template.plan_render', { quality })}>Préparer le plan de rendu allowlisté…</button>{/if}
         {#if engineStage === 'plan'}<button class="btn sm primary" disabled={busy || localActionBusy || dirty} onclick={() => void runAction('motion.template.approve_and_render', { quality })}>Approuver le plan et lancer le rendu</button>{/if}
       </div>

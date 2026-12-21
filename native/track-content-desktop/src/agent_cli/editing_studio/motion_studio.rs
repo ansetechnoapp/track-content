@@ -244,7 +244,7 @@ pub fn preview_frames(request_path: &str) -> Result<(), String> {
     let distribution_root = crate::script_bridge::distribution_root(&executable)?;
     let runner = distribution_root.join("tools/studio-hyperframes-composition-render.mjs");
     if !runner.is_file() {
-        return Err(format!("Runner HyperFrames absent : {}", runner.display()));
+        return Err(format!("Runner de rendu natif absent : {}", runner.display()));
     }
     let runtime_dir = resolve_runtime_dir(&distribution_root)?;
     let node_exe = runtime_dir.join("node.exe");
@@ -381,7 +381,7 @@ fn resolve_runtime_dir(distribution_root: &Path) -> Result<PathBuf, String> {
                 .map_err(|error| format!("Impossible de résoudre le runtime Desktop : {error}"));
         }
     }
-    Err("Le dossier runtime (node.exe + hyperframes + ffmpeg) est introuvable.".into())
+    Err("Le dossier runtime local (node.exe + ffmpeg) est introuvable.".into())
 }
 
 fn resolve_staging_frames_dir(

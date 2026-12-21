@@ -93,7 +93,7 @@
   <div class="flat-row"><span class="k">Éléments timeline</span><span class="v">{timelineElementCount} éléments</span></div>
   <div class="flat-row"><span class="k">Rushs &amp; Médias</span><span class="v">{usedMediaCount} utilisés</span></div>
   <div class="flat-row"><span class="k">Durée totale</span><span class="v mono">{totalDuration}</span></div>
-  <div class="flat-row"><span class="k">Moteur de rendu</span><span class="v">HyperFrames (WebGL 2)</span></div>
+  <div class="flat-row"><span class="k">Moteur de rendu</span><span class="v">Moteur natif Studio (WebGL 2)</span></div>
   <div class="flat-row">
     <span class="k">Proxy vidéo</span>
     <span class="v proxy-badge">{proxyBadgeText}</span>

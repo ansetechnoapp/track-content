@@ -118,14 +118,14 @@ fn state_payload(project_id: &str, state: &Mutex<MotionUiState>) -> Result<Value
     if project_id.trim().is_empty() || project_id == "desktop-global" {
         return Ok(
             json!({"mode":mode,"quality":quality,"project":null,"sequenceCatalog":seq_catalog,
-                "templateCatalog":template_catalog,"snapshot":null,"templateDraft":null,
-                "worldCatalog":crate::editing_studio::stage_worlds::stage_world_catalog(),
-                "sequencePreflight":null,"templatePreflight":null,"artifacts":[],
-                "readOnly":true,"error":"Aucun projet Motion actif",
-                "sequenceRequest":sequence_request,"sequenceRun":sequence_run,
-                "templateRequest":template_request,"templateRun":template_run,
-                "pendingPlan":pending_plan,"lastExportPath":last_export_path,
-                "notice":notice,"ioError":io_error}),
+            "templateCatalog":template_catalog,"snapshot":null,"templateDraft":null,
+            "worldCatalog":crate::editing_studio::stage_worlds::stage_world_catalog(),
+            "sequencePreflight":null,"templatePreflight":null,"artifacts":[],
+            "readOnly":true,"error":"Aucun projet Motion actif",
+            "sequenceRequest":sequence_request,"sequenceRun":sequence_run,
+            "templateRequest":template_request,"templateRun":template_run,
+            "pendingPlan":pending_plan,"lastExportPath":last_export_path,
+            "notice":notice,"ioError":io_error}),
         );
     }
     let (project, snapshot) = motion::load_snapshot(project_id)?;
@@ -246,9 +246,9 @@ fn save_template(project_id: &str, params: &Value) -> Result<Value, String> {
         params
             .get("draft")
             .cloned()
-            .ok_or_else(|| "Brouillon Motion HyperFrames requis.".to_owned())?,
+            .ok_or_else(|| "Brouillon Motion requis.".to_owned())?,
     )
-    .map_err(|error| format!("Brouillon Motion HyperFrames invalide : {error}"))?;
+    .map_err(|error| format!("Brouillon Motion invalide : {error}"))?;
     let (project, _) = motion_templates::load_draft(project_id)?;
     check_revision(params, project.current_revision)?;
     draft.validate()?;
@@ -443,7 +443,7 @@ fn prepare_template_preflight(
         ui.template_request = Some(json!({"requestId":id,"requestPath":path,"requestSha256":sha,"expectedRevision":project.current_revision,"quality":quality}));
         ui.template_run = Some(run.clone());
         ui.error = None;
-        ui.notice = Some("Précontrôle HyperFrames en cours…".to_owned());
+        ui.notice = Some("Précontrôle moteur en cours…".to_owned());
         ui.pending_plan = None;
     }
     spawn_preflight_watcher(context.script_bridge().map_err(|(_, error)| error)?, context.hub.clone(), state_ptr(state), project_id.to_owned(), run, true);
@@ -499,7 +499,7 @@ fn spawn_preflight_watcher(
                 match validated {
                     Ok(receipt) => {
                         ui.error = None;
-                        ui.notice = Some("Précontrôle HyperFrames réussi; contexte, médias et admission vérifiés.".to_owned());
+                        ui.notice = Some("Précontrôle moteur réussi; contexte, médias et admission vérifiés.".to_owned());
                         if template { ui.pending_plan = None; }
                         if let Some(hub) = hub.as_ref() {
                             hub.broadcast(&super::protocol::PushEvent::new("motion.run_finished", json!({"projectId":project_id,"runId":run.get("runId"),"receipt":receipt,"template":template})));
@@ -559,22 +559,22 @@ fn validate_template_preflight_run(
     let marker = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).template_request.clone()
         .ok_or_else(|| "La demande de précontrôle Motion n’est plus active.".to_owned())?;
     if marker.get("requestPath").and_then(Value::as_str) != Some(path) {
-        return Err("Le reçu du précontrôle HyperFrames appartient à une autre demande.".to_owned());
+        return Err("Le reçu du précontrôle Motion appartient à une autre demande.".to_owned());
     }
     let bytes = std::fs::read(path).map_err(|error| format!("Demande Motion illisible : {error}"))?;
     let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
     if marker.get("requestSha256").and_then(Value::as_str) != Some(sha.as_str()) {
-        return Err("L’empreinte SHA-256 de la demande HyperFrames a changé.".to_owned());
+        return Err("L’empreinte SHA-256 de la demande Motion a changé.".to_owned());
     }
-    let request: Value = serde_json::from_slice(&bytes).map_err(|error| format!("Demande HyperFrames invalide : {error}"))?;
-    let receipt = stdout_receipt(run).ok_or_else(|| "Le précontrôle HyperFrames s’est terminé sans reçu JSON.".to_owned())?;
+    let request: Value = serde_json::from_slice(&bytes).map_err(|error| format!("Demande Motion invalide : {error}"))?;
+    let receipt = stdout_receipt(run).ok_or_else(|| "Le précontrôle moteur s’est terminé sans reçu JSON.".to_owned())?;
     let (project, draft) = motion_templates::load_draft(project_id)?;
     let valid = request.get("project_id").and_then(Value::as_str) == Some(project_id)
         && request.get("request_id").and_then(Value::as_str) == marker.get("requestId").and_then(Value::as_str)
         && request.get("expected_revision").and_then(Value::as_i64) == Some(project.current_revision)
         && request.get("quality").and_then(Value::as_str) == marker.get("quality").and_then(Value::as_str)
         && serde_json::to_value(&draft).ok() == request.get("draft").cloned();
-    if !valid { return Err("Le projet ou le brouillon a changé depuis le précontrôle HyperFrames.".to_owned()); }
+    if !valid { return Err("Le projet ou le brouillon a changé depuis le précontrôle Motion.".to_owned()); }
     if receipt.get("format").and_then(Value::as_str) != Some("track-content-motion-template-preflight-v1")
         || receipt.get("schemaVersion").and_then(Value::as_u64) != Some(1)
         || receipt.get("ready").and_then(Value::as_bool) != Some(true)
@@ -582,7 +582,7 @@ fn validate_template_preflight_run(
         || receipt.get("requestId").and_then(Value::as_str) != marker.get("requestId").and_then(Value::as_str)
         || receipt.get("expectedRevision").and_then(Value::as_i64) != Some(project.current_revision)
         || receipt.get("quality").and_then(Value::as_str) != marker.get("quality").and_then(Value::as_str)
-    { return Err("Le reçu HyperFrames ne correspond pas au projet, à la demande ou à la révision.".to_owned()); }
+    { return Err("Le reçu Motion ne correspond pas au projet, à la demande ou à la révision.".to_owned()); }
     Database::open()?.set_setting_text(&format!("motion-template-preflight:{project_id}:{}",marker["requestId"].as_str().unwrap_or_default()), &receipt.to_string())?;
     Database::open()?.set_setting_text(&format!("motion-template-active-request:{project_id}"), &json!({"requestId":marker["requestId"],"requestPath":path,"requestSha256":sha,"quality":marker["quality"],"preflight":receipt}).to_string())?;
     Ok(receipt)

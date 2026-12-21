@@ -150,7 +150,7 @@ pub fn catalogue() -> serde_json::Value {
             "anchored_effect": {"action":"set_audio_treatment","treatment":{"clip_id":"sfx-01","envelope":[{"time_us":2100000,"gain":0.7},{"time_us":2500000,"gain":1}],"anchor":{"kind":"token","passage_id":"passage-01","token_id":"word-detail","offset_us":70000},"ducking":null}},
             "preview_request": {"schema_version":TEXT_AUDIO_SCHEMA_VERSION,"project_id":"project-01","composition_id":"composition-01","expected_revision":12,"start_us":1000000,"end_us":5000000,"frame_times_us":[2100000,2400000]}
         },
-        "preview": {"range_max_us":30000000,"frame_targets_max":120,"status":"connected_to_desktop_studio_preview_queue","surface":"CanvasRenderer CEF","render":"PixiJS 8.19.0 / WebGL 2 / WebCodecs VP8 in IVF; CEF OSR or the legacy Tools iframe according to the selected render mode","unsupported_targets":["HyperFrames engine"],"motion_elements":"preview_supported; final_export_blocked_pending_visual_qualification","final_video":"bundled FFmpeg software H.264 plus AAC audio mix","output":"per-run preview.mp4, report.json, and requested PNG frames; never published to the Renders library"},
+        "preview": {"range_max_us":30000000,"frame_targets_max":120,"status":"connected_to_desktop_studio_preview_queue","surface":"Studio WebGL 2 / CanvasRenderer CEF","render":"Moteur natif Studio (WebGL 2 + HTML/CSS/GSAP/Three.js + FFmpeg)","unsupported_targets":[],"motion_elements":"preview_supported; native_export_wired","final_video":"bundled FFmpeg software H.264 plus AAC audio mix","output":"per-run preview.mp4, report.json, and requested PNG frames; never published to the Renders library"},
         "read_only_checks": ["missing_clip_links", "linked_clip_timing_drift", "timeline_dependency_changed", "invalid_passage_and_token_timing", "estimated_timing", "token_timing_overlaps", "estimated_text_frame_overflow", "estimated_text_area_overlaps", "stale_script_source", "passage_source_track_missing", "invalid_audio_envelope", "audio_envelope_outside_clip", "audio_anchor_missing", "audio_anchor_out_of_range", "missing_decoration_anchor"],
         "notes": [
             "Les commandes de mutation acceptent uniquement des opérations typées et sauvegardent un lot atomique.",
@@ -177,14 +177,14 @@ pub fn capabilities() -> Result<(), String> {
         "motion_template_catalog": motion_template_catalog,
         "motion_template_guide_markdown": motion_template_guide,
         "motion_rendering": {
-            "text_clips": "Use the selected composition renderer; styled text clips and their keyframe animations are distinct from generic motion elements.",
+            "text_clips": "Use the unified native Studio renderer; styled text clips and their keyframe animations are distinct from generic motion elements.",
             "engines": crate::editing_studio::CompositionRenderEngine::ALL
                 .iter()
                 .map(|engine| crate::editing_studio::engine_capabilities(*engine))
                 .collect::<Vec<_>>(),
             "qualification": {
-                "pixi_webcodecs": "Studio preview draws the five defined motion-element kinds; final video export rejects compositions containing generic motion elements.",
-                "hyperframes": "Preview and final-render runner paths are wired; full visual qualification of representative compositions remains pending."
+                "pixi_webcodecs": "Legacy alias mapped to the unified native Studio engine (WebGL 2 / HTML / GSAP / FFmpeg).",
+                "hyperframes": "Legacy alias mapped to the unified native Studio engine (HTML/CSS/GSAP/Three.js + FFmpeg headless runner; HyperFrames Studio CEF surface removed)."
             }
         },
         "operation_catalogue": catalogue(),
@@ -755,11 +755,11 @@ mod tests {
 
     #[test]
     fn script_pages_use_unicode_scalar_offsets_without_splitting_utf8() {
-        let (page, total, characters, has_more, _) = page_script("É🎬té", 1, 2);
-        assert_eq!(page, "🎬t");
+        let (page, total, characters, has_more, _) = page_script("É\u{1f3ac}té", 1, 2);
+        assert_eq!(page, "\u{1f3ac}t");
         assert_eq!((total, characters, has_more), (4, 2, true));
 
-        let (last_page, _, last_characters, has_more, _) = page_script("É🎬té", 3, 50_000);
+        let (last_page, _, last_characters, has_more, _) = page_script("É\u{1f3ac}té", 3, 50_000);
         assert_eq!(last_page, "é");
         assert_eq!(last_characters, 1);
         assert!(!has_more);
