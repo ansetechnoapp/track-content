@@ -199,17 +199,24 @@ pub fn parse_whisper_json_segments(
 }
 
 fn ensure_captions_track(comp: &mut Composition) -> String {
-    if let Some(t) = comp.tracks.iter().find(|t| t.name == "Légendes Auto") {
-        return t.track_id.clone();
+    if let Some(idx) = comp.tracks.iter().position(|t| t.name == "Légendes Auto") {
+        if idx > 0 {
+            let track = comp.tracks.remove(idx);
+            comp.tracks.insert(0, track);
+        }
+        return comp.tracks[0].track_id.clone();
     }
     let tid = format!("track_{}", uuid::Uuid::new_v4().simple());
-    comp.tracks.push(CompositionTrack {
-        track_id: tid.clone(),
-        name: "Légendes Auto".to_string(),
-        locked: false,
-        visible: true,
-        muted: false,
-    });
+    comp.tracks.insert(
+        0,
+        CompositionTrack {
+            track_id: tid.clone(),
+            name: "Légendes Auto".to_string(),
+            locked: false,
+            visible: true,
+            muted: false,
+        },
+    );
     tid
 }
 

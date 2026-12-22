@@ -11,5 +11,5 @@
     "ypp_retention_anti_slop_audit.json",
     "ypp_retention_anti_slop_audit.md"
   ],
-  "prompt_template_fr": "Exécuter l'audit rétention (Hook 0-30 s, contact-sheet, max_static_span_sec) et l'audit copyright (blocker_count == 0) avant livraison."
+  "prompt_template_fr": "Exécuter la capture ciblée du Hook 0–30 s (editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30), l'audit rétention en vérifiant l'absence des 3 hotspots anti-diaporama (SLIDESHOW_HOOK_NO_MOTION, CAPTIONS_OCCLUDED_BY_VISUAL, VISUAL_GAP_DETECTED) et de dépassement max_static_span_sec, puis l'audit copyright (blocker_count == 0) avant livraison."
 }

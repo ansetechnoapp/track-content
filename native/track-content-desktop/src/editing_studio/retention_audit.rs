@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,11 @@ pub const EARLY_HOOK_WINDOW_SEC: f64 = 5.0;
 /// Un visuel doit démarrer au plus tard à cet instant pour ouvrir le montage.
 const OPENING_VISUAL_START_LIMIT_US: i64 = 1_500_000;
 const SLOW_OPENING_HOOK_PENALTY: u8 = 10;
+const SLIDESHOW_HOOK_MIN_IMAGES: usize = 2;
+const SLIDESHOW_HOOK_PENALTY: u8 = 25;
+const CAPTIONS_OCCLUDED_PENALTY: u8 = 20;
+const MIN_VISUAL_GAP_US: i64 = 500_000;
+const VISUAL_GAP_PENALTY: u8 = 15;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -349,6 +354,53 @@ pub fn audit_composition_retention_with_config(
         detect_slow_opening(comp, &visible_tracks, &mut hotspots, &mut hook_score);
     }
 
+    // QG3.1 : SLIDESHOW_HOOK_NO_MOTION — diaporama d'images fixes sans vidéo ni motion graphic animé.
+    let hook_image_count = comp
+        .image_clips
+        .iter()
+        .filter(|c| {
+            visible_tracks.contains(c.track_id.as_str())
+                && !comp.disabled_clip_ids.contains(&c.clip_id)
+                && c.start_us < hook_window_us
+        })
+        .count();
+    let hook_video_count = comp
+        .video_clips
+        .iter()
+        .filter(|c| {
+            visible_tracks.contains(c.track_id.as_str())
+                && !comp.disabled_clip_ids.contains(&c.clip_id)
+                && c.start_us < hook_window_us
+        })
+        .count();
+    let hook_animated_graphic_count = comp
+        .graphic_clips
+        .iter()
+        .filter(|g| {
+            visible_tracks.contains(g.track_id.as_str())
+                && !comp.disabled_clip_ids.contains(&g.clip_id)
+                && g.start_us < hook_window_us
+                && (g.box_style.vector_rig.is_some()
+                    || g.box_style.code_motion.is_some()
+                    || comp.keyframes.iter().any(|k| k.clip_id == g.clip_id))
+        })
+        .count();
+    if hook_image_count >= SLIDESHOW_HOOK_MIN_IMAGES
+        && hook_video_count == 0
+        && hook_animated_graphic_count == 0
+        && hook_action_count == 0
+    {
+        hotspots.push(RetentionHotspot {
+            code: "SLIDESHOW_HOOK_NO_MOTION".to_string(),
+            severity: "warning".to_string(),
+            start_us: 0,
+            duration_us: hook_window_us,
+            message: "Hook 0-30 s composé uniquement d'images fixes (diaporama) sans vidéo ni animation 30 fps.".to_string(),
+            suggested_command: "editing-studio timeline insert-media <clip_30fps.mp4>".to_string(),
+        });
+        hook_score = hook_score.saturating_sub(SLIDESHOW_HOOK_PENALTY);
+    }
+
     let mut static_count = 0usize;
     for v in &comp.video_clips {
         if !visible_tracks.contains(v.track_id.as_str()) || comp.disabled_clip_ids.contains(&v.clip_id) {
@@ -385,7 +437,98 @@ pub fn audit_composition_retention_with_config(
             });
         }
     }
-    let pacing_score = (100usize.saturating_sub(static_count * 25)).max(20) as u8;
+    let mut pacing_score = (100usize.saturating_sub(static_count * 25)).max(20) as u8;
+
+    // QG3.3 : VISUAL_GAP_DETECTED — trou visuel >= 0,5 s pendant la narration du Hook.
+    let max_audio_end_us = comp
+        .audio_clips
+        .iter()
+        .filter(|a| {
+            visible_tracks.contains(a.track_id.as_str())
+                && !comp.disabled_clip_ids.contains(&a.clip_id)
+        })
+        .map(|a| a.start_us + a.duration_us)
+        .max()
+        .unwrap_or(0);
+    if has_audio_hook && has_visual_hook && max_audio_end_us > 0 {
+        let probe_end_us = hook_window_us.min(max_audio_end_us);
+        let mut intervals: Vec<(i64, i64)> = comp
+            .video_clips
+            .iter()
+            .filter(|c| {
+                visible_tracks.contains(c.track_id.as_str())
+                    && !comp.disabled_clip_ids.contains(&c.clip_id)
+            })
+            .map(|c| (c.start_us, c.start_us + c.duration_us))
+            .chain(
+                comp.image_clips
+                    .iter()
+                    .filter(|c| {
+                        visible_tracks.contains(c.track_id.as_str())
+                            && !comp.disabled_clip_ids.contains(&c.clip_id)
+                    })
+                    .map(|c| (c.start_us, c.start_us + c.duration_us)),
+            )
+            .chain(
+                comp.graphic_clips
+                    .iter()
+                    .filter(|c| {
+                        visible_tracks.contains(c.track_id.as_str())
+                            && !comp.disabled_clip_ids.contains(&c.clip_id)
+                    })
+                    .map(|c| (c.start_us, c.start_us + c.duration_us)),
+            )
+            .filter(|(s, e)| *s < probe_end_us && *e > 0)
+            .map(|(s, e)| (s.max(0), e.min(probe_end_us)))
+            .collect();
+        intervals.sort_by_key(|(s, _)| *s);
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (s, e) in intervals {
+            if let Some(last) = merged.last_mut()
+                && s <= last.1
+            {
+                last.1 = last.1.max(e);
+            } else {
+                merged.push((s, e));
+            }
+        }
+        let mut cursor = 0i64;
+        let mut best_gap: Option<(i64, i64)> = None;
+        for (s, e) in merged {
+            if s > cursor {
+                let len = s - cursor;
+                if best_gap.is_none_or(|(gs, ge)| len > ge - gs) {
+                    best_gap = Some((cursor, s));
+                }
+            }
+            cursor = cursor.max(e);
+        }
+        if probe_end_us > cursor {
+            let len = probe_end_us - cursor;
+            if best_gap.is_none_or(|(gs, ge)| len > ge - gs) {
+                best_gap = Some((cursor, probe_end_us));
+            }
+        }
+        if let Some((gap_start, gap_end)) = best_gap
+            && gap_end - gap_start >= MIN_VISUAL_GAP_US
+        {
+            let gap_dur = gap_end - gap_start;
+            hotspots.push(RetentionHotspot {
+                code: "VISUAL_GAP_DETECTED".to_string(),
+                severity: "warning".to_string(),
+                start_us: gap_start,
+                duration_us: gap_dur,
+                message: format!(
+                    "Trou visuel de {:.1} s détecté pendant la narration dans le Hook ({:.1}s–{:.1}s).",
+                    gap_dur as f64 / 1_000_000.0,
+                    gap_start as f64 / 1_000_000.0,
+                    gap_end as f64 / 1_000_000.0
+                ),
+                suggested_command: "editing-studio timeline insert-media <request.json>".to_string(),
+            });
+            pacing_score = pacing_score.saturating_sub(VISUAL_GAP_PENALTY).max(20);
+        }
+    }
 
     let audio_score = if total_duration_sec > 20.0 && comp.audio_clips.is_empty() {
         hotspots.push(RetentionHotspot {
@@ -403,7 +546,7 @@ pub fn audit_composition_retention_with_config(
         95
     };
 
-    let captions_score = if comp.text_clips.is_empty() {
+    let mut captions_score: u8 = if comp.text_clips.is_empty() {
         hotspots.push(RetentionHotspot {
             code: "MISSING_CAPTIONS".to_string(),
             severity: "info".to_string(),
@@ -416,6 +559,64 @@ pub fn audit_composition_retention_with_config(
     } else {
         92
     };
+
+    // QG3.2 : CAPTIONS_OCCLUDED_BY_VISUAL — index 0 est au premier plan (StudioPreviewStage.svelte).
+    let track_index: HashMap<&str, (usize, &str)> = comp
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(idx, t)| (t.track_id.as_str(), (idx, t.name.as_str())))
+        .collect();
+    let mut first_occlusion: Option<(i64, i64)> = None;
+    'outer: for t in &comp.text_clips {
+        if !visible_tracks.contains(t.track_id.as_str())
+            || comp.disabled_clip_ids.contains(&t.clip_id)
+        {
+            continue;
+        }
+        let Some(&(text_idx, text_name)) = track_index.get(t.track_id.as_str()) else {
+            continue;
+        };
+        if text_name.eq_ignore_ascii_case("Script") {
+            continue;
+        }
+        let t_start = t.start_us;
+        let t_end = t.start_us + t.duration_us;
+        for (v_track, v_clip, v_start, v_end) in comp
+            .image_clips
+            .iter()
+            .map(|c| (c.track_id.as_str(), c.clip_id.as_str(), c.start_us, c.start_us + c.duration_us))
+            .chain(
+                comp.video_clips
+                    .iter()
+                    .map(|c| (c.track_id.as_str(), c.clip_id.as_str(), c.start_us, c.start_us + c.duration_us)),
+            )
+        {
+            if !visible_tracks.contains(v_track) || comp.disabled_clip_ids.contains(v_clip) {
+                continue;
+            }
+            let Some(&(visual_idx, _)) = track_index.get(v_track) else {
+                continue;
+            };
+            if visual_idx < text_idx && v_start < t_end && t_start < v_end {
+                let ov_start = t_start.max(v_start);
+                let ov_end = t_end.min(v_end);
+                first_occlusion = Some((ov_start, ov_end - ov_start));
+                break 'outer;
+            }
+        }
+    }
+    if let Some((start_us, duration_us)) = first_occlusion {
+        hotspots.push(RetentionHotspot {
+            code: "CAPTIONS_OCCLUDED_BY_VISUAL".to_string(),
+            severity: "warning".to_string(),
+            start_us,
+            duration_us,
+            message: "Des visuels opaques recouvrent la piste de légendes/texte (placez la piste Légendes en index 0 de comp.tracks).".to_string(),
+            suggested_command: "editing-studio captions style-batch --style doc_clean".to_string(),
+        });
+        captions_score = captions_score.saturating_sub(CAPTIONS_OCCLUDED_PENALTY);
+    }
 
     let cr = audit_composition_copyright(comp);
     let monetization_score = cr.monetization_score as i32;
@@ -582,5 +783,162 @@ mod tests {
         let rep = audit_composition_retention(&comp);
         assert!(rep.hotspots.iter().any(|h| h.code == "WEAK_HOOK"));
         assert!(rep.hook_score < 80);
+    }
+
+    #[test]
+    fn retention_audit_flags_slideshow_hook_without_video_or_animated_graphics() {
+        let mut comp = Composition::blank("proj_slideshow", "Slideshow");
+        let track_id = comp.tracks[0].track_id.clone();
+        for i in 0..3 {
+            comp.image_clips.push(
+                serde_json::from_value(serde_json::json!({
+                    "clip_id": format!("im_{i}"),
+                    "track_id": track_id,
+                    "asset_id": format!("a_{i}"),
+                    "start_us": i * 10_000_000,
+                    "duration_us": 10_000_000
+                }))
+                .unwrap(),
+            );
+        }
+        let rep_before = audit_composition_retention(&comp);
+        assert!(rep_before.hotspots.iter().any(|h| h.code == "SLIDESHOW_HOOK_NO_MOTION"));
+
+        // Avec un VideoClip dans le Hook, le diaporama n'est plus signalé.
+        comp.video_clips.push(
+            serde_json::from_value(serde_json::json!({
+                "clip_id": "v_motion",
+                "track_id": track_id,
+                "asset_id": "a_vid",
+                "start_us": 0,
+                "duration_us": 5_000_000,
+                "source_in_us": 0
+            }))
+            .unwrap(),
+        );
+        let rep_after = audit_composition_retention(&comp);
+        assert!(!rep_after.hotspots.iter().any(|h| h.code == "SLIDESHOW_HOOK_NO_MOTION"));
+        assert!(rep_after.hook_score > rep_before.hook_score);
+    }
+
+    #[test]
+    fn retention_audit_flags_captions_occluded_by_visual_track_above() {
+        use crate::editing_studio::auto_captions::{
+            CaptionSegment, CaptionStylePreset, insert_caption_segments_into_composition,
+        };
+        use crate::editing_studio::composition::CompositionTrack;
+
+        let mut comp = Composition::blank("proj_zorder", "ZOrder");
+        let video_track = comp.tracks[0].track_id.clone();
+        let cap_track = "cap_track_low".to_string();
+        comp.tracks.push(CompositionTrack {
+            track_id: cap_track.clone(),
+            name: "Légendes Auto".to_string(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        comp.video_clips.push(
+            serde_json::from_value(serde_json::json!({
+                "clip_id": "v1",
+                "track_id": video_track,
+                "asset_id": "a_vid",
+                "start_us": 0,
+                "duration_us": 10_000_000,
+                "source_in_us": 0
+            }))
+            .unwrap(),
+        );
+        comp.text_clips.push(
+            serde_json::from_value(serde_json::json!({
+                "clip_id": "t1",
+                "track_id": cap_track,
+                "start_us": 1_000_000,
+                "duration_us": 4_000_000,
+                "text": "Sous-titre test",
+                "font_size_px": 42.0,
+                "color_hex": "#FFFFFF",
+                "x_percent": 50.0,
+                "y_percent": 85.0,
+                "alignment": "center",
+                "bold": true
+            }))
+            .unwrap(),
+        );
+        let rep_occluded = audit_composition_retention(&comp);
+        assert!(rep_occluded.hotspots.iter().any(|h| h.code == "CAPTIONS_OCCLUDED_BY_VISUAL"));
+
+        // L'insertion de légendes remonte "Légendes Auto" en index 0 (premier plan).
+        let _ = insert_caption_segments_into_composition(
+            &mut comp,
+            &[CaptionSegment {
+                start_us: 5_000_000,
+                end_us: 8_000_000,
+                text: "Nouveau sous-titre".to_string(),
+            }],
+            CaptionStylePreset::DocClean,
+            0,
+        )
+        .unwrap();
+        assert_eq!(comp.tracks[0].name, "Légendes Auto");
+        let rep_fixed = audit_composition_retention(&comp);
+        assert!(!rep_fixed.hotspots.iter().any(|h| h.code == "CAPTIONS_OCCLUDED_BY_VISUAL"));
+    }
+
+    #[test]
+    fn retention_audit_flags_visual_gap_during_audio_hook() {
+        use crate::editing_studio::composition::CompositionTrack;
+
+        let mut comp = Composition::blank("proj_gap", "Gap");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.tracks.push(CompositionTrack {
+            track_id: "voiceover".to_string(),
+            name: "Voix off".to_string(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        comp.audio_clips.push(
+            serde_json::from_value(serde_json::json!({
+                "clip_id": "vo1",
+                "asset_id": "a_vo",
+                "track_id": "voiceover",
+                "kind": "voiceover",
+                "start_us": 0,
+                "duration_us": 30_000_000,
+                "source_in_us": 0,
+                "gain": 1.0,
+                "fade_in_us": 0,
+                "fade_out_us": 0,
+                "muted": false,
+                "speed": 1.0,
+                "pan": 0.0
+            }))
+            .unwrap(),
+        );
+        comp.video_clips.push(
+            serde_json::from_value(serde_json::json!({
+                "clip_id": "v_short",
+                "track_id": track_id,
+                "asset_id": "a_vid",
+                "start_us": 0,
+                "duration_us": 27_000_000,
+                "source_in_us": 0
+            }))
+            .unwrap(),
+        );
+        let rep_gap = audit_composition_retention(&comp);
+        let gap = rep_gap
+            .hotspots
+            .iter()
+            .find(|h| h.code == "VISUAL_GAP_DETECTED")
+            .expect("VISUAL_GAP_DETECTED attendu");
+        assert_eq!(gap.start_us, 27_000_000);
+        assert_eq!(gap.duration_us, 3_000_000);
+
+        // Prolongé jusqu'à 30 s : plus aucun trou visuel.
+        comp.video_clips[0].duration_us = 30_000_000;
+        let rep_full = audit_composition_retention(&comp);
+        assert!(!rep_full.hotspots.iter().any(|h| h.code == "VISUAL_GAP_DETECTED"));
     }
 }

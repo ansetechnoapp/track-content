@@ -1,34 +1,23 @@
-# Plan Directeur — Verrous Anti-Contournement, Top 3 Références Récentes par Niche, Comparaison YouTube Sans Téléchargement & Skills Motion Paramétriques (Lots QG1 → QG2)
+# Plan Directeur — Verrous Anti-Contournement, Top 3 Références Faceless, Anti-Diaporama 30 fps & Skills Motion (Lots QG1 → QG3)
 
-Date : 2026-12-15  
-Statut global : **EN COURS — Lot QG1 prêt pour implémentation (`LOT-QG1-SPEC.md`)**  
-Socle consolidé : Lots RT1–RT3, UX1–UX5, VS1–VS2 clôturés (0 fichier Rust > 200 Ko · 0 UI v2 > 45 Ko · 0 fichier protégé touché).
+Date : 2026-12-22  
+Statut global : **Lots QG1 et QG3 clôturés (`LOT-QG3-REPORT.md`)**  
+Socle consolidé : Lots RT1–RT3, UX1–UX6, VS1–VS3, VD1–VD4, PK1, GOV3 et `video:scene-media` (`6fd6b673`, 2 134 tests PASS, 0 fichier Rust > 200 Ko, 0 UI v2 > 45 Ko).
 
 ---
 
 ## 1. Objectifs Stratégiques
 
-1. **Empêcher définitivement un agent local de contourner ou sauter les étapes (`active_planner`) :**
-   - Interdire le contournement de `max_static_span_sec` par simple découpe (`split`) d'une même image fixe sans mouvement réel, et ignorer les pistes masquées (`visible == false`).
-   - Interdire à un agent de sauter (`skip_step`) une étape obligatoire ou munie d'`auto_checks` sans validation humaine explicite, et verrouiller l'ordre strict (`step_id == plan.current_step_id`).
-   - Ajouter des `auto_checks` Rust infalsifiables mesurés directement sur la vraie `Composition` SQLite et le Hub Créateurs :
-     - `min_distinct_visual_assets` (interdit de recycler 2–3 images),
-     - `min_motion_animations` (exige de vrais keyframes ou `stage_actions` ou variations caméra — fin du mode diaporama statique),
-     - `min_audio_layers` (exige voix + habillage/SFX distincts),
-     - `preview_contact_sheet_clean` (exige une planche-contact `preview capture` récente avec `missing_asset_count == 0` et `visible_script_text_overlay_frames == 0`),
-     - `min_recent_niche_references` (garantit `>= 3` vidéos récentes performantes sélectionnées pour la niche).
-2. **Sélection automatique d'au moins 3 vidéos récentes de référence par niche (`creators_radar`) :**
-   - Algorithme déterministe multi-critères (`creators.references.top3` CLI + RPC + SSOT) :
-     - **Récence :** publiées dans les **90 derniers jours** (repli progressif signalé à **180 jours** uniquement si `< 3` vidéos disponibles),
-     - **Format long :** `is_short == false` et `duration_sec >= 240` (4 min minimum),
-     - **Preuve de succès :** score combiné `outlier_ratio`, `view_count`, fraîcheur et vélocité (`growth_velocity_score`),
-     - **Diversité Tri-Pôles (anti-clonage) :** 3 créateurs distincts en priorité répartis sur les 3 pôles (`1 × local_leaders` + `1 × us_vanguard` + `1 × rising_challengers`).
-3. **Lecture directe des 3 références YouTube dans `Vues du Studio → Comparaison` SANS téléchargement :**
-   - Extension de `studio.comparison.catalog` avec la catégorie `niche_youtube_references` (Top 3 auto-sélectionnées de la niche + vidéos `to_study` / `outliers`).
-   - Support natif du lecteur `youtube-nocookie.com/embed/{id}?enablejsapi=1` dans `ReferenceSlotCard.svelte` + bouton 1-clic **« Charger Top 3 Niche »** dans `StudioComparisonView.svelte` + pilotage Play/Pause/Mute/Seek par `postMessage` sans télécharger un seul mégaoctet.
-4. **Lot QG2 (Suite inspirée des meilleures pratiques Motion & Rétro-Ingénierie) :**
-   - Primitives Motion paramétriques 1-commande dans HyperFrames / `editing-studio motion` : `graph` (courbe/compteur auto-animé), `map_route` (carte avec itinéraire animé), `breakdown` (vue éclatée légendée), `minimal_graphics` (infographie épurée) ;
-   - Mode **Interview de Niche (« Grill Me »)** dans la Forge de Niche + extraction de planches de référence multi-frames sur les 3 vidéos gagnantes de la niche.
+1. **Lot QG1 (Livré & Validé) :**
+   - Verrous anti-contournement et anti-skip dans `active_planner` (`min_distinct_visual_assets`, `min_motion_animations`, `min_audio_layers`, `preview_contact_sheet_clean`, `min_recent_niche_references`).
+   - Sélecteur déterministe Top 3 références récentes par niche (`creators.references.top3`) + lecture YouTube sans téléchargement dans `Vues du Studio → Comparaison`.
+2. **Lot QG2 (Planifié — après validation EP01 BenchLab) :**
+   - Primitives Motion paramétriques 1-commande et mode « Interview de Niche ».
+3. **Lot QG3 (Priorité Immédiate — issu de l'audit terrain EP01 BenchLab) :**
+   - **Éliminer définitivement le « syndrome diaporama PNG » :** interdire qu'une suite d'images PNG fixes sur le Hook 0–30 s puisse obtenir `96/100` en rétention (`SLIDESHOW_HOOK_NO_MOTION`).
+   - **Corriger l'ordre Z des sous-titres :** dans `StudioPreviewStage.svelte`, l'index `0` de `comp.tracks` est au-dessus de tous les autres (`trackCount - idx + 2`). `auto_captions.rs::ensure_captions_track` doit insérer/remonter `"Légendes Auto"` à l'index `0` (et non `push`), et `retention_audit.rs` doit sanctionner toute occlusion de légendes (`CAPTIONS_OCCLUDED_BY_VISUAL`) ainsi que tout trou visuel >= 0,5 s pendant l'audio du Hook (`VISUAL_GAP_DETECTED`).
+   - **Inscrire les 5 lois du montage faceless 30 fps** (façon ByteByteGo / Fireship / CodeHead) dans la source de vérité Rust des Skills globaux (`visual_production_director` et `ypp_retention_anti_slop_audit`) puis synchroniser `.agents/skills/`.
+   - **Ancrer 3 vraies références 100 % faceless** (`ByteByteGo`, `Fireship`, `CodeHead`) dans la niche `BenchLab` (`ch_c79df4bc63454c628e44a7ad84c3f297`) pour que `creators references top3` ne renvoie plus uniquement des chaînes face-caméra.
 
 ---
 
@@ -36,5 +25,6 @@ Socle consolidé : Lots RT1–RT3, UX1–UX5, VS1–VS2 clôturés (0 fichier Ru
 
 | Lot | Contenu | Spécification | Rapport | Statut |
 | :--- | :--- | :--- | :--- | :--- |
-| **Lot QG1** | Verrous anti-contournement/anti-skip dans `active_planner`, sélecteur déterministe Top 3 références récentes par niche (`creators_radar`), et lecture YouTube sans téléchargement dans `Vues du Studio → Comparaison`. | `LOT-QG1-SPEC.md` | `LOT-QG1-REPORT.md` | **Prêt pour implémentation** |
-| **Lot QG2** | Primitives Motion paramétriques 1-commande (`graph`, `map_route`, `breakdown`, `minimal_graphics`), pack de frames de référence multi-vidéos et assistant interactif « Interview de Niche ». | `LOT-QG2-SPEC.md` *(après audit QG1)* | `LOT-QG2-REPORT.md` | Planifié |
+| **Lot QG1** | Verrous anti-contournement/anti-skip dans `active_planner`, Top 3 références récentes (`creators_radar`) et comparaison YouTube sans téléchargement. | `LOT-QG1-SPEC.md` | `LOT-QG1-REPORT.md` | **Validé** |
+| **Lot QG3** | Verrous `SLIDESHOW_HOOK_NO_MOTION`, `CAPTIONS_OCCLUDED_BY_VISUAL`, `VISUAL_GAP_DETECTED` dans `retention_audit.rs`, fix Z-order `ensure_captions_track`, Skills 30 fps (`visual_production_director` + `ypp_retention_anti_slop_audit`) et ajout des 3 références 100 % faceless dans BenchLab. | `LOT-QG3-SPEC.md` | `LOT-QG3-REPORT.md` | **Validé** |
+| **Lot QG2** | Primitives Motion paramétriques 1-commande et assistant interactif « Interview de Niche ». | `LOT-QG2-SPEC.md` *(après EP01)* | `LOT-QG2-REPORT.md` | Planifié |

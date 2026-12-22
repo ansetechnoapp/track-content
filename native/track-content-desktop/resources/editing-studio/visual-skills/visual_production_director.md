@@ -51,3 +51,11 @@ Ce fichier est vérifié automatiquement par `shot_list_format_diversity` et `sh
 Si un format émergent performant est observé dans `Creators Radar` et absent du catalogue built-in :
 - l'enregistrer à chaud via `editing-studio visual-formats upsert <request.json>`,
 - ou ouvrir un `software_gap` dans `Capability Lab` si un moteur/template manque encore.
+
+## Les 5 lois impératives de production faceless (anti-diaporama)
+
+1. **Loi Anti-Diaporama (30 fps obligatoire) :** interdiction stricte d'aplatir des graphiques, compteurs, cartes Bento ou schémas de workflow en suite de PNG fixes (`ImageClip`). Chaque scène data, comparaison ou schéma doit être rendue en **vrai clip vidéo MP4 animé à 30 fps** (HTML/SVG + `gsap-3.14.2` local ou rendu `code_motion` / `vector_rig`) avec mouvement interne continu (barres qui grandissent, compteurs qui roulent, flèches Trim Path tracées nœud par nœud, éléments révélés au mot exact — zéro frame gelée > 1,5 s).
+2. **Loi des 3 Références 100 % Faceless :** pour toute chaîne faceless, le Lookbook préalable (3 vidéos récentes) doit inclure des références **100 % faceless animées** (ex. ByteByteGo, Fireship, CodeHead en Tech/SaaS), jamais uniquement des créateurs face-caméra.
+3. **Loi Capture UI Réelle :** ne jamais fabriquer de fausse carte de remplacement si un site bloque le mode headless (Cloudflare) ; utiliser le navigateur intégré CEF du Studio (`browser` / `sites`) pour capturer la vraie page officielle et l'animer avec zoom/surlignage.
+4. **Loi Ordre Z & Couverture Continue :** la piste `Légendes Auto` doit toujours rester à l'index `0` de `comp.tracks` (au-dessus de tous les visuels), et la couverture visuelle doit être continue à 100 % sur toute la plage audio (0 trou >= 0,5 s).
+5. **Loi Mixage SFX Audible :** les SFX tactiles (`sfx:pop_badge`, `sfx:click_ui`, `sfx:whoosh_soft`, `sfx:hit_editorial`, `sfx:camera_shutter`, `sfx:chime_insight`) doivent rester audibles sous la voix (`gain` ~0,45 à 0,65 selon la source, jamais étouffés sans lit sonore) + léger tapis ambiant ou lit musical libre CC0 ducké sous la voix.
