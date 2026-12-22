@@ -16,6 +16,10 @@ impl Presentation {
     }
 }
 
+pub(super) const AGENT_CONTROLLED_IDLE_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(300);
+const AGENT_RECENT_ACTIVITY_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+
 impl FlowBrowser {
     pub(in crate::sites) fn is_process_running(&self) -> bool {
         self.session.is_some() || self.startup_task.is_some()
@@ -35,11 +39,14 @@ impl FlowBrowser {
                 .as_ref()
                 .is_some_and(|s| s.component.restore_pending())
             || (self.background_requested && !self.controlled)
+            || self
+                .last_agent_activity_at
+                .is_some_and(|at| at.elapsed() < AGENT_RECENT_ACTIVITY_HOLD)
     }
 
     pub(in crate::sites) fn idle_timeout_override(&self) -> Option<std::time::Duration> {
         (self.controlled && !self.is_busy_for_idle_reaper())
-            .then(|| std::time::Duration::from_secs(15))
+            .then_some(AGENT_CONTROLLED_IDLE_TIMEOUT)
     }
 
     pub(in crate::sites) fn sleep_idle_session(&mut self) -> bool {
@@ -280,8 +287,11 @@ mod idle_reaper_tests {
         assert!(!browser.is_busy_for_idle_reaper());
         assert_eq!(
             browser.idle_timeout_override(),
-            Some(std::time::Duration::from_secs(15))
+            Some(std::time::Duration::from_secs(300))
         );
+        browser.mark_agent_activity();
+        assert!(browser.is_busy_for_idle_reaper());
+        browser.last_agent_activity_at = None;
         browser.controlled = false;
         assert_eq!(browser.idle_timeout_override(), None);
 

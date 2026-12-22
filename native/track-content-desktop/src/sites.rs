@@ -29,7 +29,7 @@ mod jobs_poll;
 use bookmarks::normalize_navigation_url;
 #[cfg(windows)]
 #[path = "sites/flow_browser.rs"]
-mod flow_browser;
+pub(crate) mod flow_browser;
 #[cfg(windows)]
 #[path = "sites/tab_suspender.rs"]
 mod tab_suspender;

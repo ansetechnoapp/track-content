@@ -12,6 +12,7 @@ pub use tc_agent_cli::{
     agent_cli, agent_contract, agent_registry, agent_runtime, dynamic_text_cli_support,
     script_bridge, storage, tool_catalog, workspace_leases,
 };
+mod browser_agent_cli;
 mod browser_cdp;
 mod demo_media;
 mod desktop_cli_host;
@@ -192,8 +193,10 @@ impl agent_cli::DesktopCommandHost for DesktopCliHost {
             {
                 Some(sites::transition_job(request_id, action)?)
             }
-            [command, action] if command == "browser" && action == "cdp" => {
-                Some(browser_cdp::status()?)
+            [command, rest @ ..]
+                if command == "browser" && rest.first().is_some_and(|a| a != "page") =>
+            {
+                Some(browser_agent_cli::dispatch(rest)?)
             }
             [command, action] if command == "hyperframes" && action == "resources" => {
                 Some(hyperframes_cli_resources::catalog())

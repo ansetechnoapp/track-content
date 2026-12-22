@@ -76,6 +76,34 @@ pub fn build_live_heartbeat_state(
     let subrender_status = bridge.context_subrender_status(&pid);
     let silence_summary = bridge.context_silence_summary(&pid);
 
+    let browser_snap = sites.browser_snapshot();
+    let flow = &browser_snap["flow"];
+    let runtime_state = if flow["closing"] == true {
+        "closing"
+    } else if flow["has_session"] == true {
+        "running"
+    } else if flow["pending_open"] == true {
+        "starting"
+    } else {
+        "stopped"
+    };
+    let browser_profiles = json!({
+        "active_session_id": browser_snap["activeSessionId"],
+        "sessions": browser_snap["sessions"],
+        "runtime": {
+            "state": runtime_state,
+            "process_alive": flow["has_session"] == true,
+            "ipc_connected": flow["has_session"] == true,
+            "view_created": flow["nativeNavigationReady"] == true || flow["navigationReady"] == true || flow["has_session"] == true,
+            "controlled": flow["controlled"] == true,
+            "pending_open": flow["pending_open"] == true,
+            "requested_url": flow["requested_url"],
+            "error": flow["presentationError"],
+            "closing_error": Value::Null,
+            "presentation_error": flow["presentationError"],
+        }
+    });
+
     json!({
         "live_contract_revision": 1,
         "ui_host": "ui_v2_tao",
@@ -108,7 +136,8 @@ pub fn build_live_heartbeat_state(
                 "linked_draft_id": session.active_draft_id,
             },
         },
-        "browser": sites.browser_snapshot(),
+        "browser": browser_snap,
+        "browser_profiles": browser_profiles,
         "hyperframes": { "removed": true, "mode": "native_option_a" },
     })
 }

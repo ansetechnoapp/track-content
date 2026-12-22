@@ -2051,26 +2051,51 @@ impl Workspace {
             use serde_json::json;
             match command {
                 Command::BrowserNavigate { url } => {
-                    self.flow_browser.open(url, false)?;
-                    Ok(json!({ "disposition": "applied", "url": url }))
+                    self.flow_mode = true;
+                    self.flow_browser.ensure_controlled_for_agent(Some(url))?;
+                    Ok(json!({ "disposition": "applied", "url": url, "controlled": self.flow_browser.is_controlled() }))
                 }
                 Command::BrowserNavigateInSession {
                     url,
                     browser_session_id,
                 } => {
-                    self.flow_browser
-                        .open_page_in_session(url, browser_session_id)?;
+                    self.flow_mode = true;
+                    self.flow_browser.mark_agent_activity();
+                    if let Some(kind) = self.flow_browser.active_human_verification_kind() {
+                        return Err(format!(
+                            "BROWSER_HUMAN_VERIFICATION_ACTIVE:{kind}: Une vérification humaine ou connexion Google est active dans le navigateur. Terminez-la avant le pilotage agent."
+                        ));
+                    }
+                    if !self.flow_browser.is_controlled() {
+                        if !self.flow_browser.is_process_running() && !self.flow_browser.is_closing() {
+                            self.flow_browser.set_controlled_flag(true);
+                            self.flow_browser
+                                .open_page_in_session(url, browser_session_id)?;
+                        } else {
+                            self.flow_browser.switch_mode(true)?;
+                            self.flow_browser
+                                .open_page_in_session(url, browser_session_id)?;
+                        }
+                    } else {
+                        self.flow_browser
+                            .open_page_in_session(url, browser_session_id)?;
+                    }
                     Ok(json!({
                         "disposition": "applied",
                         "url": url,
-                        "browser_session_id": browser_session_id
+                        "browser_session_id": browser_session_id,
+                        "controlled": self.flow_browser.is_controlled()
                     }))
                 }
                 Command::BrowserMode { controlled } => {
+                    if *controlled {
+                        self.flow_browser.mark_agent_activity();
+                    }
                     self.flow_browser.switch_mode(*controlled)?;
                     Ok(json!({ "disposition": "applied", "controlled": controlled }))
                 }
                 Command::BrowserControl { operation } => {
+                    self.flow_browser.mark_agent_activity();
                     match operation {
                         BrowserControlOperation::NewTab {} => self.flow_browser.new_page()?,
                         BrowserControlOperation::ActivateTab { page_id } => {

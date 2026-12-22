@@ -174,6 +174,60 @@ export function resolveBrowserProfile(browserProfiles, requestedName) {
   return match;
 }
 
+export function detectActiveHumanGate(sessionState) {
+  const browser = sessionState?.browser;
+  const pages = Array.isArray(browser?.pages) ? browser.pages : [];
+  const activePage = pages.find((p) => p?.id === browser?.activePageId) || null;
+  const urlStr = activePage?.url || browser?.flow?.requested_url || '';
+  const titleStr = String(activePage?.title || '').trim().replace(/[.…!]+$/, '').trim().toLowerCase();
+  if (urlStr) {
+    try {
+      const parsed = new URL(urlStr);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        if (parsed.hostname === 'accounts.google.com') return 'google_login';
+        if (parsed.pathname.startsWith('/cdn-cgi/challenge-platform/')) return 'security_challenge';
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  if (
+    ['just a moment', 'un instant', 'checking your browser', 'performing security verification', 'attention required! | cloudflare'].includes(titleStr)
+  ) {
+    return 'security_challenge';
+  }
+  return null;
+}
+
+export function extractBrowserProfiles(sessionState) {
+  if (sessionState?.browser_profiles?.runtime) {
+    return sessionState.browser_profiles;
+  }
+  const browser = sessionState?.browser;
+  if (!browser) return null;
+  const flow = browser.flow || {};
+  const hasSession = flow.has_session === true;
+  const closing = flow.closing === true;
+  const pendingOpen = flow.pending_open === true;
+  const state = closing ? 'closing' : hasSession ? 'running' : pendingOpen ? 'starting' : 'stopped';
+  return {
+    active_session_id: browser.activeSessionId || null,
+    sessions: Array.isArray(browser.sessions) ? browser.sessions : [],
+    runtime: {
+      state,
+      process_alive: hasSession,
+      ipc_connected: hasSession,
+      view_created: flow.nativeNavigationReady === true || flow.navigationReady === true || hasSession,
+      controlled: flow.controlled === true,
+      pending_open: pendingOpen,
+      requested_url: flow.requested_url || '',
+      error: flow.presentationError || null,
+      closing_error: null,
+      presentation_error: flow.presentationError || null,
+    },
+  };
+}
+
 function isCefReady(browserProfiles, cdpSurface, cdpInventory) {
   const runtime = browserProfiles?.runtime;
   if (!runtime || runtime.process_alive !== true || runtime.state !== 'running') return false;
@@ -286,7 +340,8 @@ export async function ensureBrowser(executable, options = {}, dependencies = {})
       : activeSessions.length === 1
         ? activeSessions[0]
         : null;
-    const existingRuntime = chosenExisting?.state?.browser_profiles?.runtime;
+    const existingProfiles = extractBrowserProfiles(chosenExisting?.state);
+    const existingRuntime = existingProfiles?.runtime;
 
     const cefUnhealthyOrStuck =
       Boolean(chosenExisting) &&
@@ -336,22 +391,25 @@ export async function ensureBrowser(executable, options = {}, dependencies = {})
     }
 
     let session = await execSelectSession(executable, options.sessionId);
-    const profiles = session.state?.browser_profiles;
+    const profiles = extractBrowserProfiles(session.state);
     const targetProfile = resolveBrowserProfile(profiles, options.browserProfile);
     let runtime = profiles?.runtime;
 
-    if (runtime?.controlled === false || (await readCefInventorySafe(execNative, execTargets, executable)).surface?.connection_status === 'manual_browser') {
-      if (!force) {
+    const currentSurfaceCheck = await readCefInventorySafe(execNative, execTargets, executable);
+    if (runtime?.controlled === false || currentSurfaceCheck.surface?.connection_status === 'manual_browser') {
+      const humanGate = detectActiveHumanGate(session.state);
+      if (humanGate && !force) {
         return {
           schema_version: 1,
           ok: false,
           status: 'manual_handoff',
+          human_gate: humanGate,
           session_id: session.session_id,
           browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
-          message: 'Le navigateur est en mode manuel (vérification humaine ou connexion Google). Terminer l’étape ou relancer avec --force.',
+          message: 'Une vérification humaine ou connexion Google est active dans le navigateur. Terminez l’étape ou relancez avec --force.',
           human_action: {
             kind: 'manual_browser',
-            resume: ['node', 'native/track-content-desktop/agent-control.mjs', 'browser-ensure', ...(force ? ['--force'] : [])],
+            resume: ['node', 'native/track-content-desktop/agent-control.mjs', 'browser-ensure'],
           },
         };
       }
@@ -398,20 +456,24 @@ export async function ensureBrowser(executable, options = {}, dependencies = {})
     let lastInventory = null;
     while (Date.now() < deadline) {
       session = await execSelectSession(executable, session.session_id);
-      const latestProfiles = session.state?.browser_profiles;
+      const latestProfiles = extractBrowserProfiles(session.state);
       const cefState = await readCefInventorySafe(execNative, execTargets, executable);
       lastSurface = cefState.surface;
       lastInventory = cefState.inventory;
 
       if (lastSurface?.connection_status === 'manual_browser' && !force) {
-        return {
-          schema_version: 1,
-          ok: false,
-          status: 'manual_handoff',
-          session_id: session.session_id,
-          browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
-          message: 'Le navigateur est passé en mode manuel pendant le démarrage.',
-        };
+        const humanGate = detectActiveHumanGate(session.state);
+        if (humanGate) {
+          return {
+            schema_version: 1,
+            ok: false,
+            status: 'manual_handoff',
+            human_gate: humanGate,
+            session_id: session.session_id,
+            browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
+            message: 'Le navigateur a détecté une vérification humaine ou connexion Google pendant le démarrage.',
+          };
+        }
       }
 
       if (isCefReady(latestProfiles, lastSurface, lastInventory)) {

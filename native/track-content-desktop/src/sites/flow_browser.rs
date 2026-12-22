@@ -1,12 +1,12 @@
 //! Sites, Tools, and HyperFrames use isolated surfaces of the sandboxed CEF Chrome component.
 #[path = "flow_browser/cdp.rs"]
-mod cdp;
+pub(crate) mod cdp;
 #[path = "flow_browser/controller.rs"]
 mod controller;
 #[path = "flow_browser/embed.rs"]
 pub(super) mod embed;
 #[path = "flow_browser/human_verification.rs"]
-mod human_verification;
+pub(crate) mod human_verification;
 #[path = "flow_browser/lifecycle.rs"]
 mod lifecycle;
 #[path = "flow_browser/local_surface.rs"]
@@ -431,6 +431,7 @@ pub(super) struct FlowBrowser {
     pending_navigation_url: Option<String>,
     startup_retry_used: bool,
     controlled: bool,
+    last_agent_activity_at: Option<Instant>,
     closing_started: Option<Instant>,
     closing_error: Option<String>,
     project: Option<media_import::Project>,
@@ -495,6 +496,7 @@ impl Default for FlowBrowser {
             pending_navigation_url: None,
             startup_retry_used: false,
             controlled: false,
+            last_agent_activity_at: None,
             closing_started: None,
             closing_error: None,
             project: None,
@@ -1967,6 +1969,90 @@ impl FlowBrowser {
             .as_mut()
             .map(|session| session.component.take_bookmark_operation_results())
             .unwrap_or_default()
+    }
+
+    pub(in crate::sites) fn mark_agent_activity(&mut self) {
+        self.last_agent_activity_at = Some(Instant::now());
+    }
+
+    pub(in crate::sites) fn is_controlled(&self) -> bool {
+        self.controlled
+    }
+
+    pub(in crate::sites) fn is_closing(&self) -> bool {
+        self.closing_started.is_some()
+    }
+
+    pub(in crate::sites) fn set_controlled_flag(&mut self, controlled: bool) {
+        self.controlled = controlled;
+    }
+
+    pub(in crate::sites) fn ensure_controlled_for_agent(
+        &mut self,
+        target_url: Option<&str>,
+    ) -> Result<(), String> {
+        self.mark_agent_activity();
+        if let Some(kind) = self.active_human_verification_kind() {
+            let active_host = self
+                .session
+                .as_ref()
+                .map(|session| session.component.page.as_str())
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| {
+                    self.active_page_id
+                        .and_then(|id| self.pages.iter().find(|page| page.id == id))
+                        .map(|page| page.url.as_str())
+                })
+                .and_then(|raw| url::Url::parse(raw).ok())
+                .and_then(|parsed| parsed.host_str().map(str::to_owned));
+            let target_host = target_url
+                .and_then(destination)
+                .and_then(|norm| url::Url::parse(&norm).ok())
+                .and_then(|parsed| parsed.host_str().map(str::to_owned));
+            let same_or_unspecified = target_host.is_none() || target_host == active_host;
+            if same_or_unspecified {
+                return Err(format!(
+                    "BROWSER_HUMAN_VERIFICATION_ACTIVE:{kind}: Une vérification humaine ou connexion Google est active dans le navigateur. Terminez-la avant le pilotage agent."
+                ));
+            }
+        }
+        let normalized_url = match target_url {
+            Some(url) => Some(destination(url).ok_or("L’adresse doit être un site HTTP ou HTTPS valide.")?),
+            None => None,
+        };
+        if !self.controlled {
+            if !self.is_process_running() && self.closing_started.is_none() {
+                self.controlled = true;
+                self.open(
+                    normalized_url.as_deref().unwrap_or(BROWSER_HOME_URL),
+                    normalized_url.is_none(),
+                )?;
+            } else {
+                self.switch_mode(true)?;
+                if let Some(url) = normalized_url {
+                    if self.startup_pages.is_empty() {
+                        self.startup_pages = vec![PageState {
+                            url: url.clone(),
+                            session_id: DEFAULT_SESSION_ID.to_owned(),
+                        }];
+                        self.startup_active_index = 0;
+                    } else {
+                        let idx = self
+                            .startup_active_index
+                            .min(self.startup_pages.len().saturating_sub(1));
+                        self.startup_pages[idx].url = url.clone();
+                    }
+                    self.pending_navigation_url = Some(url.clone());
+                    self.requested_url = url;
+                    self.pending_open = true;
+                }
+            }
+        } else if let Some(url) = normalized_url {
+            self.open(&url, false)?;
+        } else if !self.is_process_running() && !self.pending_open {
+            self.open(BROWSER_HOME_URL, true)?;
+        }
+        Ok(())
     }
 
     pub(super) fn switch_mode(&mut self, controlled: bool) -> Result<(), String> {

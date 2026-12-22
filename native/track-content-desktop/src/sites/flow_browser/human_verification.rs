@@ -8,6 +8,13 @@ enum HumanVerification {
     SecurityChallenge,
 }
 
+pub(crate) fn classify_active_gate(address: &str, title: &str) -> Option<&'static str> {
+    classify(address, title).map(|kind| match kind {
+        HumanVerification::GoogleLogin => "google_login",
+        HumanVerification::SecurityChallenge => "security_challenge",
+    })
+}
+
 fn classify(address: &str, title: &str) -> Option<HumanVerification> {
     let url = url::Url::parse(address).ok()?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -23,7 +30,10 @@ fn classify(address: &str, title: &str) -> Option<HumanVerification> {
         .to_lowercase();
     if matches!(
         title.as_str(),
-        "just a moment" | "un instant" | "checking your browser"
+        "just a moment"
+            | "un instant"
+            | "checking your browser"
+            | "performing security verification"
     ) || title == "attention required! | cloudflare"
         || url.path().starts_with("/cdn-cgi/challenge-platform/")
     {
@@ -33,6 +43,22 @@ fn classify(address: &str, title: &str) -> Option<HumanVerification> {
 }
 
 impl FlowBrowser {
+    pub(in crate::sites) fn active_human_verification_kind(&self) -> Option<&'static str> {
+        let active_page = self
+            .active_page_id
+            .and_then(|id| self.pages.iter().find(|page| page.id == id));
+        let url = self
+            .session
+            .as_ref()
+            .map(|session| session.component.page.as_str())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| active_page.map(|page| page.url.as_str()))
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(self.requested_url.as_str());
+        let title = active_page.map(|page| page.title.as_str()).unwrap_or_default();
+        classify_active_gate(url, title)
+    }
+
     pub(super) fn suspend_for_human_verification(&mut self) -> Result<bool, String> {
         if !self.controlled || self.closing_started.is_some() {
             return Ok(false);

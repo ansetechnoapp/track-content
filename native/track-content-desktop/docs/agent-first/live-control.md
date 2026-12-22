@@ -43,6 +43,24 @@ Le harnais utilise un profil Desktop, un projet et des médias synthétiques jet
 
 Le binaire Desktop et `agent-control.mjs` offrent le même contrat à Codex, Claude Code et aux autres agents locaux. L’agent doit accéder au même profil Windows. Aucun compte de modèle ou API payante n’est nécessaire. Une nouvelle fonction Rust exige une reconstruction puis une relance; ensuite commandes, messages et scripts s’utilisent avec la fenêtre ouverte.
 
+### Accès CEF auto-réparateur (`browser ensure | open | targets | screenshot | eval`) — 22 décembre 2026
+
+Pour garantir un accès permanent au navigateur CEF intégré (`chrome_sites`) sans jamais bloquer un agent sur `browser_not_started`, `manual_browser` ou un redémarrage à froid :
+
+```powershell
+$Exe = 'native/track-content-desktop/target/debug/track-content-desktop.exe'
+& $Exe browser ensure --url https://n8n.io/pricing
+& $Exe browser open https://zapier.com/pricing --screenshot C:\chemin\zapier.png --wait-ms 1500
+& $Exe browser targets
+& $Exe browser screenshot C:\chemin\page.png --url https://n8n.io/pricing
+& $Exe browser eval "document.title"
+```
+
+- `browser ensure` / `browser open` démarrent Desktop automatiquement si fermé, basculent CEF en mode piloté (`controlled: true`) **dès qu’aucune vérification humaine Google/Cloudflare n’est active**, et gardent l’écran courant (ex. Studio) sans voler le focus sauf avec `--reveal`.
+- Un bail d’activité agent de **300 s** (hold de 60 s après chaque commande) remplace l’ancien reaper à 15 s.
+- Sur une vraie page `accounts.google.com` ou un challenge Cloudflare (`Just a moment`, `Un instant`, `Performing security verification`), aucune interaction ni capture de fausse page n’est effectuée : la commande retourne `ok: false, status: "human_verification_required"`.
+- Le heartbeat UI v2 expose aussi `state.browser_profiles` en miroir de `state.browser`, et `agent-control.mjs browser-ensure` fonctionne nativement sur UI v2.
+
 ## Démarrage commun
 
 ```powershell
@@ -85,7 +103,7 @@ node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --diagnostics
 node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --diagnostics --activate
 ```
 
-La commande valide d’abord `runtime.json` (schéma 2, protocole CEF attendu par les sources — **9** —, codecs H.264/AAC et empreintes SHA-256 du helper, de la DLL cliente et de `libcef.dll`), puis prend le bail Cargo partagé et construit la cible `track-content-desktop-agent-update` depuis le même `src/main.rs`. Elle publie un bundle immuable sous `target/agent-updates/<bundle-id>/` avec l’exécutable et tout le runtime CEF correspondant; les fichiers CEF sont copiés, jamais hard-linkés à l’arbre de développement. `bundle.json` et `latest.json` relient et vérifient ces deux parties. Le helper lit `latest.json` et refuse un bundle dont les manifestes ou empreintes ne concordent pas. Aucun second arbre source, arrêt de fenêtre ou remplacement d’un binaire ouvert. Fermer normalement l’ancienne version puis lancer le bundle publié pour charger le code.
+La commande valide d’abord `runtime.json` (schéma 2, protocole CEF attendu par les sources — **10** —, codecs H.264/AAC et empreintes SHA-256 du helper, de la DLL cliente et de `libcef.dll`), puis prend le bail Cargo partagé et construit la cible `track-content-desktop-agent-update` depuis le même `src/main.rs`. Elle publie un bundle immuable sous `target/agent-updates/<bundle-id>/` avec l’exécutable et tout le runtime CEF correspondant; les fichiers CEF sont copiés, jamais hard-linkés à l’arbre de développement. `bundle.json` et `latest.json` relient et vérifient ces deux parties. Le helper lit `latest.json` et refuse un bundle dont les manifestes ou empreintes ne concordent pas. Aucun second arbre source, arrêt de fenêtre ou remplacement d’un binaire ouvert. Fermer normalement l’ancienne version puis lancer le bundle publié pour charger le code.
 
 Après tout changement de `PROTOCOL_VERSION`, reconstruire le runtime CEF et vérifier que le runtime copié dans le bundle porte le même protocole et les empreintes attendues. Si Windows refuse de remplacer une DLL chargée, fermer normalement les sessions CEF puis relancer le constructeur. Le contrôle du 20 octobre 2026 a trouvé le runtime source au protocole 5 et `latest.json` encore au protocole 4; la publication du nouveau bundle attendait la réparation des erreurs de compilation Desktop consignées dans [l’audit Sites](../sites-integration.md). Le runtime reconstruit le 28 octobre est documenté plus haut.
 

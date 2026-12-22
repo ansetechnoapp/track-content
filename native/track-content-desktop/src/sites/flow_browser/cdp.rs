@@ -35,7 +35,7 @@ pub(super) fn endpoint(profile: &Path) -> Result<String, String> {
     Ok(format!("ws://127.0.0.1:{port}{path}"))
 }
 
-pub(super) struct Client {
+pub(crate) struct Client {
     socket: WebSocket<TcpStream>,
     next_id: u64,
     events: VecDeque<Value>,

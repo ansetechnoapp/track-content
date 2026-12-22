@@ -586,32 +586,18 @@ pub(super) fn execute_live_request(
             Ok(Value::Object(results))
         })(),
         Command::BrowserNavigate { url } => {
-            let _ = dispatch_bridge_rpc(
-                &context,
-                &hub,
-                "navigation.set_screen",
-                json!({ "screen": "browser" }),
-            );
             sites.execute_agent_browser_command(wakeup, &Command::BrowserNavigate { url })
         }
         Command::BrowserNavigateInSession {
             url,
             browser_session_id,
-        } => {
-            let _ = dispatch_bridge_rpc(
-                &context,
-                &hub,
-                "navigation.set_screen",
-                json!({ "screen": "browser" }),
-            );
-            sites.execute_agent_browser_command(
-                wakeup,
-                &Command::BrowserNavigateInSession {
-                    url,
-                    browser_session_id,
-                },
-            )
-        }
+        } => sites.execute_agent_browser_command(
+            wakeup,
+            &Command::BrowserNavigateInSession {
+                url,
+                browser_session_id,
+            },
+        ),
         Command::BrowserMode { controlled } => {
             sites.execute_agent_browser_command(wakeup, &Command::BrowserMode { controlled })
         }

@@ -491,6 +491,7 @@ impl UiV2HostApp {
         let browser_state_dirty = self.sites_workspace.take_browser_state_push_pending();
         if (browser_surface_active
             || active_screen == "browser"
+            || sites_running
             || had_browser_commands
             || sites_phase_changed
             || browser_state_dirty)

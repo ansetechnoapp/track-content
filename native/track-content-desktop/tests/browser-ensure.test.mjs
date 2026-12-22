@@ -151,8 +151,20 @@ test('browser-ensure cold-starts Desktop and wakes CEF until targets respond wit
   assert.deepEqual(submitOptsSeen, [{ agentId: 'tester' }]);
 });
 
-test('browser-ensure stops manual handoff without --force and forces clean recovery when --force is set', async () => {
-  const manualSession = makeSession({ controlled: false });
+test('browser-ensure blocks active human gate without --force, auto-resumes idle manual browser, and forces clean recovery when --force is set', async () => {
+  const gatedSession = {
+    session_id: 'win-gate',
+    state: {
+      project_id: 'projet-16',
+      browser: {
+        activeSessionId: 'default',
+        activePageId: 1,
+        sessions: [{ id: 'default', name: 'Personnel' }],
+        pages: [{ id: 1, url: 'https://accounts.google.com/v3/signin', title: 'Connexion' }],
+        flow: { controlled: false, has_session: true, pending_open: false, requested_url: 'https://accounts.google.com/v3/signin' },
+      },
+    },
+  };
   const manualRes = await ensureBrowser(
     'track-content-desktop.exe',
     {},
@@ -160,17 +172,73 @@ test('browser-ensure stops manual handoff without --force and forces clean recov
       delay: async () => {},
       native: async (_exe, args) => {
         if (args[0] === 'desktop') {
-          return { protocol: 'track-content-desktop-live', schema_version: 1, sessions: [manualSession] };
+          return { protocol: 'track-content-desktop-live', schema_version: 1, sessions: [gatedSession] };
         }
         return { surfaces: [{ id: 'chrome_sites', connection_status: 'manual_browser' }] };
       },
-      selectSession: async () => manualSession,
+      selectSession: async () => gatedSession,
       targets: async () => ({ surface: 'chrome_sites', targets: [] }),
       listProcesses: async () => [],
     },
   );
   assert.equal(manualRes.ok, false);
   assert.equal(manualRes.status, 'manual_handoff');
+  assert.equal(manualRes.human_gate, 'google_login');
+
+  // Idle manual browser (no login/challenge) auto-promotes to controlled WITHOUT --force
+  const idleSubmitted = [];
+  let promoted = false;
+  const idleManualSession = () => ({
+    session_id: 'win-idle',
+    state: {
+      project_id: 'projet-16',
+      browser: {
+        activeSessionId: 'default',
+        activePageId: 1,
+        sessions: [{ id: 'default', name: 'Personnel' }],
+        pages: [{ id: 1, url: 'https://n8n.io/pricing', title: 'Pricing - n8n' }],
+        flow: { controlled: promoted, has_session: true, pending_open: false, nativeNavigationReady: true, requested_url: 'https://n8n.io/pricing' },
+      },
+    },
+  });
+  const autoPromotedRes = await ensureBrowser(
+    'track-content-desktop.exe',
+    { url: 'https://n8n.io/pricing' },
+    {
+      delay: async () => {},
+      native: async (_exe, args) => {
+        if (args[0] === 'desktop') {
+          return { protocol: 'track-content-desktop-live', schema_version: 1, sessions: [idleManualSession()] };
+        }
+        return {
+          surfaces: [
+            {
+              id: 'chrome_sites',
+              connection_status: promoted ? 'recorded_endpoint_process_verified' : 'manual_browser',
+              endpoint: promoted ? 'http://127.0.0.1:9229' : null,
+            },
+          ],
+        };
+      },
+      selectSession: async () => idleManualSession(),
+      targets: async () => ({
+        surface: 'chrome_sites',
+        targets: promoted ? [{ id: 't-n8n', title: 'Pricing - n8n', url: 'https://n8n.io/pricing' }] : [],
+      }),
+      submit: async (_exe, payload) => {
+        idleSubmitted.push(payload.command);
+        if (payload.command.action === 'browser_mode' && payload.command.controlled === true) {
+          promoted = true;
+        }
+        return { status: 'completed' };
+      },
+      listProcesses: async () => [],
+    },
+  );
+  assert.equal(autoPromotedRes.ok, true);
+  assert.equal(autoPromotedRes.status, 'ready');
+  assert.equal(autoPromotedRes.action_taken, 'resumed_controlled');
+  assert.deepEqual(idleSubmitted[0], { action: 'browser_mode', controlled: true });
 
   // Hung desktop process without live session: fails clearly without --force
   await assert.rejects(

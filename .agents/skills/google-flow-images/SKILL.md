@@ -11,8 +11,9 @@ Appliquer la [règle propriétaire de génération d’images](../../../memory/a
 
 1. Reprendre le brief et les validations existantes. Pour une production, lire `project/AGENTS.md`, `project/Index.md` et auditer le registre avant d’utiliser son identité.
 2. L’orchestrateur réserve l’opération de la session Flow à un seul agent. Déléguer la rédaction ou la critique sans déléguer des clics concurrents.
-3. Si Desktop ou CEF est arrêté (`running: false` ou `browser_unavailable`), démarrer et attendre automatiquement CEF avec :
-   `node native/track-content-desktop/agent-control.mjs browser-ensure https://labs.google/fx/tools/flow --browser-profile Personnel --force`
+3. Si Desktop ou CEF est arrêté (`running: false` ou `manual_browser`), démarrer/basculer automatiquement CEF en mode piloté avec :
+   `track-content-desktop.exe browser ensure --url https://labs.google/fx/tools/flow --session Personnel`
+   (ou `node native/track-content-desktop/agent-control.mjs browser-ensure https://labs.google/fx/tools/flow --browser-profile Personnel`).
    Lire `agent-control.mjs status`; vérifier fenêtre, profil **Personnel** ou profil demandé, projet Track Content et état CEF. Réutiliser la session existante. Le compte connecté dans Chrome externe ou Codex ne qualifie pas celle du logiciel.
 4. Après une connexion terminée explicitement par l’utilisateur, reprendre le mode piloté puis redécouvrir `targets chrome_sites`. Exécuter `flow-inspect <target_id> --browser-profile Personnel --output <nouveau.json>`.
 5. Lire l’URL/titre du projet Flow et les commandes visibles. Une sélection Pompéi dans Track Content peut coexister avec un ancien projet Flow de forêt : écrire la correspondance exacte avant de générer.

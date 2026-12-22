@@ -1,0 +1,1007 @@
+//! Self-healing native agent CLI for the integrated CEF browser (`browser ensure|targets|open|screenshot|eval`).
+use crate::agent_runtime::{
+    contract::{Command, Request},
+    store::Store,
+};
+use serde_json::{Value, json};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+const DEFAULT_TIMEOUT_MS: u64 = 90_000;
+const MIN_TIMEOUT_MS: u64 = 15_000;
+const MAX_TIMEOUT_MS: u64 = 180_000;
+const DEFAULT_WAIT_MS: u64 = 1_200;
+const MAX_WAIT_MS: u64 = 30_000;
+const DEFAULT_WAKE_URL: &str = "https://www.google.com/";
+
+pub fn dispatch(args: &[String]) -> Result<Value, String> {
+    match args {
+        [action] if action == "cdp" => crate::browser_cdp::status(),
+        [action, rest @ ..] if action == "ensure" => cmd_ensure(rest),
+        [action, rest @ ..] if action == "targets" => cmd_targets(rest),
+        [action, rest @ ..] if action == "open" => cmd_open(rest),
+        [action, rest @ ..] if action == "screenshot" => cmd_screenshot(rest),
+        [action, rest @ ..] if action == "eval" => cmd_eval(rest),
+        _ => Err(
+            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>] | eval <js> [--url <url>] [--target-id <id>]"
+                .to_owned(),
+        ),
+    }
+}
+
+#[derive(Debug, Default)]
+struct EnsureOpts {
+    url: Option<String>,
+    session: Option<String>,
+    window_session_id: Option<String>,
+    reveal: bool,
+    force: bool,
+    timeout_ms: u64,
+}
+
+fn validate_http_url(raw: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(raw.trim())
+        .map_err(|e| format!("URL HTTP/HTTPS invalide ({raw}) : {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("Une URL HTTP/HTTPS valide sans identifiants intégrés est requise.".to_owned());
+    }
+    Ok(parsed.to_string())
+}
+
+fn parse_u64_range(raw: &str, label: &str, min: u64, max: u64) -> Result<u64, String> {
+    let val: u64 = raw
+        .parse()
+        .map_err(|_| format!("{label} invalide : {raw}"))?;
+    if val < min || val > max {
+        return Err(format!("{label} doit être compris entre {min} et {max}."));
+    }
+    Ok(val)
+}
+
+fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
+    let mut opts = EnsureOpts {
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        ..Default::default()
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--url" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --url.")?;
+                opts.url = Some(validate_http_url(raw)?);
+                i += 2;
+            }
+            "--session" | "--browser-profile" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --session.")?;
+                opts.session = Some(raw.clone());
+                i += 2;
+            }
+            "--window-session-id" | "--session-id" => {
+                let raw = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --window-session-id.")?;
+                opts.window_session_id = Some(raw.clone());
+                i += 2;
+            }
+            "--reveal" => {
+                opts.reveal = true;
+                i += 1;
+            }
+            "--force" => {
+                opts.force = true;
+                i += 1;
+            }
+            "--timeout-ms" => {
+                let raw = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --timeout-ms.")?;
+                opts.timeout_ms =
+                    parse_u64_range(raw, "--timeout-ms", MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)?;
+                i += 2;
+            }
+            other => return Err(format!("Option inconnue pour browser ensure : {other}")),
+        }
+    }
+    Ok(opts)
+}
+
+fn classify_gate(url: &str, title: &str) -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        crate::sites::flow_browser::human_verification::classify_active_gate(url, title)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (url, title);
+        None
+    }
+}
+
+fn active_human_gate_from_state(state: &Value) -> Option<&'static str> {
+    let browser = state.get("browser")?;
+    let pages = browser.get("pages").and_then(Value::as_array);
+    let active_id = browser.get("activePageId").and_then(Value::as_i64);
+    let active_page = pages
+        .zip(active_id)
+        .and_then(|(arr, id)| arr.iter().find(|p| p.get("id").and_then(Value::as_i64) == Some(id)));
+    let url = active_page
+        .and_then(|p| p.get("url"))
+        .and_then(Value::as_str)
+        .or_else(|| browser.pointer("/flow/requested_url").and_then(Value::as_str))
+        .unwrap_or_default();
+    let title = active_page
+        .and_then(|p| p.get("title"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    classify_gate(url, title)
+}
+
+fn resolve_profile_id(state: &Value, requested: Option<&str>) -> Option<String> {
+    let req = requested?.trim();
+    if req.is_empty() {
+        return None;
+    }
+    let sessions = state
+        .pointer("/browser/sessions")
+        .or_else(|| state.pointer("/browser_profiles/sessions"))
+        .and_then(Value::as_array)?;
+    let lower = req.to_lowercase();
+    sessions.iter().find_map(|s| {
+        let id = s.get("id").and_then(Value::as_str)?;
+        let name = s.get("name").and_then(Value::as_str).unwrap_or_default();
+        if id.eq_ignore_ascii_case(&lower) || name.trim().to_lowercase() == lower {
+            Some(id.to_owned())
+        } else {
+            None
+        }
+    })
+}
+
+fn enqueue_and_wait(
+    store: &mut Store,
+    session_id: &str,
+    command: Command,
+    timeout_ms: u64,
+) -> Result<Value, String> {
+    let request_id = format!("browser-cli-{}", uuid::Uuid::new_v4());
+    let req = Request {
+        schema_version: 1,
+        request_id: request_id.clone(),
+        session_id: session_id.to_owned(),
+        agent_id: "browser-cli".to_owned(),
+        expected_project_id: None,
+        timeout_ms: timeout_ms.min(60_000) as i64,
+        command,
+    };
+    store.enqueue(&req)?;
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.min(30_000));
+    while Instant::now() < deadline {
+        let res = store.result(&request_id)?;
+        match res.get("status").and_then(Value::as_str) {
+            Some("completed") => return Ok(res),
+            Some("failed" | "cancelled") => {
+                let msg = res
+                    .pointer("/result/error/message")
+                    .or_else(|| res.pointer("/error/message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("La commande navigateur Desktop a échoué.");
+                return Err(msg.to_owned());
+            }
+            _ => std::thread::sleep(Duration::from_millis(120)),
+        }
+    }
+    Err(format!(
+        "Délai dépassé en attendant l’exécution de {request_id}."
+    ))
+}
+
+fn start_desktop_if_needed(store: &Store, deadline: Instant) -> Result<bool, String> {
+    let status = store.status()?;
+    if status
+        .get("sessions")
+        .and_then(Value::as_array)
+        .is_some_and(|s| !s.is_empty())
+    {
+        return Ok(false);
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Impossible de résoudre le binaire courant : {e}"))?;
+    #[cfg(windows)]
+    let mut cmd = crate::system_command::background_command_with_creation_flags(&exe, 0x0000_0200);
+    #[cfg(not(windows))]
+    let mut cmd = crate::system_command::background_command(&exe);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Impossible de démarrer Track Content Desktop : {e}"))?;
+    let wait_until = deadline.min(Instant::now() + Duration::from_secs(35));
+    while Instant::now() < wait_until {
+        std::thread::sleep(Duration::from_millis(300));
+        if let Ok(st) = store.status()
+            && st
+                .get("sessions")
+                .and_then(Value::as_array)
+                .is_some_and(|s| !s.is_empty())
+        {
+            return Ok(true);
+        }
+    }
+    Err("Track Content Desktop s’est lancé mais aucune session live n’a répondu.".to_owned())
+}
+
+fn pick_live_session(store: &Store, wanted: Option<&str>) -> Result<Value, String> {
+    let status = store.status()?;
+    let sessions = status
+        .get("sessions")
+        .and_then(Value::as_array)
+        .ok_or("Statut Desktop invalide (champ sessions absent).")?;
+    if sessions.is_empty() {
+        return Err("Aucune session Desktop active.".to_owned());
+    }
+    if let Some(id) = wanted {
+        return sessions
+            .iter()
+            .find(|s| s.get("session_id").and_then(Value::as_str) == Some(id))
+            .cloned()
+            .ok_or_else(|| format!("Session Desktop introuvable : {id}"));
+    }
+    if sessions.len() > 1 {
+        return Err(
+            "Plusieurs fenêtres Desktop ouvertes : passer --window-session-id <id>.".to_owned(),
+        );
+    }
+    Ok(sessions[0].clone())
+}
+
+fn surface_entry(surface_id: &str) -> Result<Value, String> {
+    let status = crate::browser_cdp::status()?;
+    status
+        .get("surfaces")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .find(|item| item.get("id").and_then(Value::as_str) == Some(surface_id))
+                .cloned()
+        })
+        .ok_or_else(|| format!("Surface CDP inconnue : {surface_id}"))
+}
+
+fn fetch_cdp_pages(endpoint: &str) -> Result<Vec<Value>, String> {
+    let parsed = url::Url::parse(endpoint).map_err(|_| "Endpoint CDP invalide.".to_owned())?;
+    if parsed.scheme() != "http"
+        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("Endpoint CDP loopback requis.".to_owned());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_millis(500))
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|e| format!("Client HTTP CDP invalide : {e}"))?;
+    let resp = client
+        .get(format!("{}/json/list", endpoint.trim_end_matches('/')))
+        .send()
+        .map_err(|e| format!("Inventaire CDP inaccessible : {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Inventaire CDP HTTP {}.", resp.status()));
+    }
+    let mut bytes = Vec::new();
+    resp.take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Lecture inventaire CDP échouée : {e}"))?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("Inventaire CDP trop volumineux.".to_owned());
+    }
+    let list: Vec<Value> =
+        serde_json::from_slice(&bytes).map_err(|e| format!("JSON CDP invalide : {e}"))?;
+    Ok(list
+        .into_iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("page"))
+        .map(|item| {
+            json!({
+                "id": item.get("id").cloned().unwrap_or(Value::Null),
+                "title": item.get("title").cloned().unwrap_or(Value::Null),
+                "url": item.get("url").cloned().unwrap_or(Value::Null),
+                "webSocketDebuggerUrl": item.get("webSocketDebuggerUrl").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect())
+}
+
+fn target_matches_host(target: &Value, requested_url: &str) -> bool {
+    let Ok(wanted) = url::Url::parse(requested_url) else {
+        return false;
+    };
+    let Some(raw) = target.get("url").and_then(Value::as_str) else {
+        return false;
+    };
+    let Ok(actual) = url::Url::parse(raw) else {
+        return false;
+    };
+    actual.host_str() == wanted.host_str()
+}
+
+fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
+    let deadline = Instant::now() + Duration::from_millis(opts.timeout_ms);
+    let mut store = Store::open()?;
+    let started_desktop = start_desktop_if_needed(&store, deadline)?;
+    let mut session = pick_live_session(&store, opts.window_session_id.as_deref())?;
+    let session_id = session["session_id"]
+        .as_str()
+        .ok_or("Session Desktop sans identifiant.")?
+        .to_owned();
+    let mut action_taken = if started_desktop {
+        "started_desktop_and_browser"
+    } else {
+        "reused"
+    };
+
+    if !opts.force
+        && let Some(gate) = active_human_gate_from_state(&session["state"])
+    {
+        return Ok(json!({
+            "schema_version": 1,
+            "ok": false,
+            "status": "human_verification_required",
+            "gate": gate,
+            "session_id": session_id,
+            "message": "Une vérification humaine ou connexion Google est active dans le navigateur CEF. Terminez-la avant de reprendre le pilotage agent.",
+        }));
+    }
+
+    if opts.reveal {
+        let _ = enqueue_and_wait(
+            &mut store,
+            &session_id,
+            Command::Navigate {
+                destination: "browser".to_owned(),
+            },
+            10_000,
+        );
+    }
+
+    let initial_surface = surface_entry("chrome_sites")?;
+    let initial_conn = initial_surface
+        .get("connection_status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let initial_ready = matches!(
+        initial_conn,
+        "available" | "recorded_endpoint_process_verified"
+    );
+    let initial_pages = if initial_ready {
+        initial_surface
+            .get("endpoint")
+            .and_then(Value::as_str)
+            .and_then(|ep| fetch_cdp_pages(ep).ok())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let matched_initial = opts
+        .url
+        .as_deref()
+        .and_then(|u| initial_pages.iter().find(|t| target_matches_host(t, u)));
+    let needs_wake = !initial_ready
+        || initial_pages.is_empty()
+        || (opts.url.is_some() && matched_initial.is_none());
+
+    if needs_wake {
+        if action_taken == "reused" {
+            action_taken = if initial_conn == "manual_browser" {
+                "resumed_controlled"
+            } else {
+                "started_browser"
+            };
+        }
+        let wake_url = opts
+            .url
+            .clone()
+            .unwrap_or_else(|| DEFAULT_WAKE_URL.to_owned());
+        let profile_id = resolve_profile_id(&session["state"], opts.session.as_deref());
+        let nav_cmd = match (initial_ready, profile_id) {
+            (true, Some(browser_session_id)) => Command::BrowserNavigateInSession {
+                url: wake_url,
+                browser_session_id,
+            },
+            _ => Command::BrowserNavigate { url: wake_url },
+        };
+        if let Err(err) = enqueue_and_wait(&mut store, &session_id, nav_cmd, 25_000) {
+            if err.contains("BROWSER_HUMAN_VERIFICATION_ACTIVE") {
+                return Ok(json!({
+                    "schema_version": 1,
+                    "ok": false,
+                    "status": "human_verification_required",
+                    "session_id": session_id,
+                    "message": err,
+                }));
+            }
+            return Err(err);
+        }
+    }
+
+    while Instant::now() < deadline {
+        session = pick_live_session(&store, Some(&session_id))?;
+        let surface = surface_entry("chrome_sites")?;
+        let conn = surface
+            .get("connection_status")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if matches!(conn, "available" | "recorded_endpoint_process_verified")
+            && let Some(endpoint) = surface.get("endpoint").and_then(Value::as_str)
+            && let Ok(pages) = fetch_cdp_pages(endpoint)
+            && !pages.is_empty()
+        {
+            let matched = opts
+                .url
+                .as_deref()
+                .and_then(|u| pages.iter().find(|t| target_matches_host(t, u)))
+                .cloned();
+            let active_target = matched.clone().or_else(|| pages.first().cloned());
+            let gate = active_target.as_ref().and_then(|t| {
+                let u = t.get("url").and_then(Value::as_str).unwrap_or_default();
+                let title = t.get("title").and_then(Value::as_str).unwrap_or_default();
+                classify_gate(u, title)
+            });
+            if !opts.force
+                && let Some(g) = gate
+            {
+                return Ok(json!({
+                    "schema_version": 1,
+                    "ok": false,
+                    "status": "human_verification_required",
+                    "gate": g,
+                    "session_id": session_id,
+                    "endpoint": endpoint,
+                    "active_target": active_target,
+                    "message": "Une vérification humaine ou connexion Google est affichée dans la page CEF.",
+                }));
+            }
+            return Ok(json!({
+                "schema_version": 1,
+                "ok": true,
+                "status": "ready",
+                "action_taken": action_taken,
+                "session_id": session_id,
+                "endpoint": endpoint,
+                "websocket_endpoint": surface.get("websocket_endpoint").cloned().unwrap_or(Value::Null),
+                "active_target": active_target,
+                "targets_count": pages.len(),
+                "targets": pages,
+            }));
+        }
+        if conn == "manual_browser"
+            && !opts.force
+            && let Some(gate) = active_human_gate_from_state(&session["state"])
+        {
+            return Ok(json!({
+                "schema_version": 1,
+                "ok": false,
+                "status": "human_verification_required",
+                "gate": gate,
+                "session_id": session_id,
+                "message": "Le navigateur a rendu la main à l’utilisateur pour une vérification humaine ou connexion Google.",
+            }));
+        }
+        std::thread::sleep(Duration::from_millis(350));
+    }
+    Err(format!(
+        "Le navigateur CEF n’a pas atteint l’état CDP prêt en {} ms.",
+        opts.timeout_ms
+    ))
+}
+
+fn cmd_ensure(args: &[String]) -> Result<Value, String> {
+    let opts = parse_ensure_opts(args)?;
+    run_ensure(&opts)
+}
+
+fn cmd_targets(args: &[String]) -> Result<Value, String> {
+    let mut surface = "chrome_sites".to_owned();
+    let mut auto_ensure = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--surface" => {
+                surface = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --surface.")?
+                    .clone();
+                i += 2;
+            }
+            "--no-ensure" => {
+                auto_ensure = false;
+                i += 1;
+            }
+            other => return Err(format!("Option inconnue pour browser targets : {other}")),
+        }
+    }
+    if surface == "chrome_sites" && auto_ensure {
+        let ensured = run_ensure(&EnsureOpts {
+            timeout_ms: DEFAULT_TIMEOUT_MS,
+            ..Default::default()
+        })?;
+        if ensured.get("ok") != Some(&Value::Bool(true)) {
+            return Ok(ensured);
+        }
+    }
+    let entry = surface_entry(&surface)?;
+    let endpoint = entry
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("Surface {surface} sans endpoint CDP actif."))?;
+    let pages = fetch_cdp_pages(endpoint)?;
+    Ok(json!({
+        "schema_version": 1,
+        "ok": true,
+        "surface": surface,
+        "endpoint": endpoint,
+        "targets_count": pages.len(),
+        "targets": pages,
+    }))
+}
+
+#[cfg(windows)]
+fn connect_and_run_cdp(
+    ws_url: &str,
+    target_url: Option<&str>,
+    wait_ms: u64,
+    screenshot_out: Option<&Path>,
+    eval_expr: Option<&str>,
+    allow_gate_screenshot: bool,
+) -> Result<Value, String> {
+    use base64::Engine;
+    let mut client = crate::sites::flow_browser::cdp::Client::connect(ws_url)?;
+    let _ = client.call("Page.enable", json!({}));
+
+    if let Some(url) = target_url {
+        let cur = client
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": "location.href", "returnByValue": true }),
+            )
+            .ok()
+            .and_then(|r| r.pointer("/result/value").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_default();
+        let same_url = url::Url::parse(&cur)
+            .ok()
+            .zip(url::Url::parse(url).ok())
+            .is_some_and(|(a, b)| {
+                a.scheme() == b.scheme()
+                    && a.host_str() == b.host_str()
+                    && a.port() == b.port()
+                    && a.path().trim_end_matches('/') == b.path().trim_end_matches('/')
+                    && a.query() == b.query()
+            });
+        if !same_url {
+            let _ = client.call("Page.navigate", json!({ "url": url }))?;
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let load_deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < load_deadline {
+            let ready = client
+                .call(
+                    "Runtime.evaluate",
+                    json!({ "expression": "document.readyState", "returnByValue": true }),
+                )
+                .ok()
+                .and_then(|r| r.pointer("/result/value").and_then(Value::as_str).map(str::to_owned))
+                .unwrap_or_default();
+            if ready == "complete" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    if wait_ms > 0 {
+        std::thread::sleep(Duration::from_millis(wait_ms));
+    }
+
+    let meta = client
+        .call(
+            "Runtime.evaluate",
+            json!({
+                "expression": "({ title: document.title || '', url: location.href || '' })",
+                "returnByValue": true
+            }),
+        )
+        .ok()
+        .and_then(|r| r.pointer("/result/value").cloned())
+        .unwrap_or_else(|| json!({ "title": "", "url": "" }));
+    let final_url = meta.get("url").and_then(Value::as_str).unwrap_or_default();
+    let final_title = meta.get("title").and_then(Value::as_str).unwrap_or_default();
+
+    if let Some(gate) = classify_gate(final_url, final_title)
+        && !allow_gate_screenshot
+    {
+        return Ok(json!({
+            "schema_version": 1,
+            "ok": false,
+            "status": "human_verification_required",
+            "gate": gate,
+            "url": final_url,
+            "title": final_title,
+            "message": "Page de vérification humaine ou connexion Google détectée : aucune capture ni interaction automatisée n’a été effectuée.",
+        }));
+    }
+
+    let mut out = json!({
+        "schema_version": 1,
+        "ok": true,
+        "status": "ready",
+        "url": final_url,
+        "title": final_title,
+    });
+
+    if let Some(expr) = eval_expr {
+        let eval = client.call(
+            "Runtime.evaluate",
+            json!({
+                "expression": expr,
+                "returnByValue": true,
+                "awaitPromise": true
+            }),
+        )?;
+        out["value"] = eval
+            .pointer("/result/value")
+            .cloned()
+            .unwrap_or(Value::Null);
+    }
+
+    if let Some(dest) = screenshot_out {
+        let _ = client.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": false }),
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        let shot_res = client.call("Page.captureScreenshot", json!({ "format": "png" }));
+        let _ = client.call("Emulation.clearDeviceMetricsOverride", json!({}));
+        let shot = shot_res?;
+        let b64 = shot
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or("Réponse Page.captureScreenshot vide.")?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("Décodage PNG base64 échoué : {e}"))?;
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Création dossier {} échouée : {e}", parent.display()))?;
+        }
+        std::fs::write(dest, &bytes)
+            .map_err(|e| format!("Écriture PNG {} échouée : {e}", dest.display()))?;
+        out["screenshot"] = json!(dest.to_string_lossy());
+        out["bytes"] = json!(bytes.len());
+    }
+
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+fn connect_and_run_cdp(
+    _ws_url: &str,
+    _target_url: Option<&str>,
+    _wait_ms: u64,
+    _screenshot_out: Option<&Path>,
+    _eval_expr: Option<&str>,
+    _allow_gate_screenshot: bool,
+) -> Result<Value, String> {
+    Err("Le pilotage CDP direct du navigateur CEF n’est disponible que sous Windows.".to_owned())
+}
+
+fn pick_target_ws(ensured: &Value, wanted_id: Option<&str>) -> Result<(String, String), String> {
+    let targets = ensured
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or("Aucun onglet CEF disponible.")?;
+    let chosen = if let Some(id) = wanted_id {
+        targets
+            .iter()
+            .find(|t| t.get("id").and_then(Value::as_str) == Some(id))
+            .ok_or_else(|| format!("Onglet CEF introuvable : {id}"))?
+    } else {
+        ensured
+            .get("active_target")
+            .filter(|v| !v.is_null())
+            .or_else(|| targets.first())
+            .ok_or("Aucun onglet CEF actif.")?
+    };
+    let tid = chosen
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let ws = chosen
+        .get("webSocketDebuggerUrl")
+        .and_then(Value::as_str)
+        .ok_or("Onglet CEF sans webSocketDebuggerUrl.")?
+        .to_owned();
+    Ok((tid, ws))
+}
+
+fn is_transient_cdp_error(err: &str) -> bool {
+    err.contains("Connexion au navigateur refusée.")
+        || err.contains("Le navigateur ne répond pas au contrôle local.")
+        || err.contains("Le contrôle du navigateur a été fermé.")
+        || err.contains("Le navigateur a interrompu le contrôle local.")
+}
+
+fn execute_cdp_action(
+    initial_ensured: &Value,
+    wanted_target_id: Option<&str>,
+    target_url: Option<&str>,
+    wait_ms: u64,
+    screenshot_out: Option<&Path>,
+    eval_expr: Option<&str>,
+    allow_gate_screenshot: bool,
+) -> Result<Value, String> {
+    let retry_deadline = Instant::now() + Duration::from_secs(5);
+    let (mut tid, mut ws) = pick_target_ws(initial_ensured, wanted_target_id)?;
+    loop {
+        match connect_and_run_cdp(
+            &ws,
+            target_url,
+            wait_ms,
+            screenshot_out,
+            eval_expr,
+            allow_gate_screenshot,
+        ) {
+            Ok(mut res) => {
+                res["target_id"] = json!(tid);
+                return Ok(res);
+            }
+            Err(err) if is_transient_cdp_error(&err) && Instant::now() < retry_deadline => {
+                std::thread::sleep(Duration::from_millis(250));
+                if let Ok(surface) = surface_entry("chrome_sites")
+                    && let Some(ep) = surface.get("endpoint").and_then(Value::as_str)
+                    && let Ok(pages) = fetch_cdp_pages(ep)
+                    && !pages.is_empty()
+                {
+                    let matched = target_url
+                        .and_then(|u| pages.iter().find(|t| target_matches_host(t, u)))
+                        .cloned();
+                    let refreshed = json!({
+                        "targets": pages,
+                        "active_target": matched,
+                    });
+                    if let Ok((new_tid, new_ws)) = pick_target_ws(&refreshed, wanted_target_id) {
+                        tid = new_tid;
+                        ws = new_ws;
+                    }
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn cmd_open(args: &[String]) -> Result<Value, String> {
+    let Some(raw_url) = args.first() else {
+        return Err("Usage : browser open <url> [--session <profil>] [--wait-ms <ms>] [--screenshot <out.png>] [--reveal] [--allow-gate-screenshot] [--timeout-ms <ms>]".to_owned());
+    };
+    let url = validate_http_url(raw_url)?;
+    let mut opts = EnsureOpts {
+        url: Some(url.clone()),
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        ..Default::default()
+    };
+    let mut wait_ms = DEFAULT_WAIT_MS;
+    let mut screenshot_out: Option<PathBuf> = None;
+    let mut allow_gate = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--session" | "--browser-profile" => {
+                opts.session = Some(args.get(i + 1).ok_or("Valeur manquante après --session.")?.clone());
+                i += 2;
+            }
+            "--wait-ms" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --wait-ms.")?;
+                wait_ms = parse_u64_range(raw, "--wait-ms", 0, MAX_WAIT_MS)?;
+                i += 2;
+            }
+            "--screenshot" | "--out" => {
+                let raw = args.get(i + 1).ok_or("Chemin manquant après --screenshot.")?;
+                screenshot_out = Some(PathBuf::from(raw));
+                i += 2;
+            }
+            "--reveal" => {
+                opts.reveal = true;
+                i += 1;
+            }
+            "--allow-gate-screenshot" => {
+                allow_gate = true;
+                i += 1;
+            }
+            "--timeout-ms" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --timeout-ms.")?;
+                opts.timeout_ms = parse_u64_range(raw, "--timeout-ms", MIN_TIMEOUT_MS, MAX_TIMEOUT_MS)?;
+                i += 2;
+            }
+            other => return Err(format!("Option inconnue pour browser open : {other}")),
+        }
+    }
+    let ensured = run_ensure(&opts)?;
+    if ensured.get("ok") != Some(&Value::Bool(true)) {
+        return Ok(ensured);
+    }
+    let mut res = execute_cdp_action(
+        &ensured,
+        None,
+        Some(&url),
+        wait_ms,
+        screenshot_out.as_deref(),
+        None,
+        allow_gate,
+    )?;
+    res["action_taken"] = ensured.get("action_taken").cloned().unwrap_or(Value::Null);
+    Ok(res)
+}
+
+fn cmd_screenshot(args: &[String]) -> Result<Value, String> {
+    let Some(out_raw) = args.first() else {
+        return Err("Usage : browser screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>]".to_owned());
+    };
+    let out_path = PathBuf::from(out_raw);
+    let mut url: Option<String> = None;
+    let mut target_id: Option<String> = None;
+    let mut wait_ms = 500u64;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--url" => {
+                url = Some(validate_http_url(args.get(i + 1).ok_or("Valeur manquante après --url.")?)?);
+                i += 2;
+            }
+            "--target-id" => {
+                target_id = Some(args.get(i + 1).ok_or("Valeur manquante après --target-id.")?.clone());
+                i += 2;
+            }
+            "--wait-ms" => {
+                wait_ms = parse_u64_range(args.get(i + 1).ok_or("Valeur manquante après --wait-ms.")?, "--wait-ms", 0, MAX_WAIT_MS)?;
+                i += 2;
+            }
+            other => return Err(format!("Option inconnue pour browser screenshot : {other}")),
+        }
+    }
+    let ensured = run_ensure(&EnsureOpts {
+        url: url.clone(),
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        ..Default::default()
+    })?;
+    if ensured.get("ok") != Some(&Value::Bool(true)) {
+        return Ok(ensured);
+    }
+    execute_cdp_action(
+        &ensured,
+        target_id.as_deref(),
+        url.as_deref(),
+        wait_ms,
+        Some(&out_path),
+        None,
+        false,
+    )
+}
+
+fn cmd_eval(args: &[String]) -> Result<Value, String> {
+    let Some(expr) = args.first() else {
+        return Err("Usage : browser eval <expression> [--url <url>] [--target-id <id>]".to_owned());
+    };
+    let mut url: Option<String> = None;
+    let mut target_id: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--url" => {
+                url = Some(validate_http_url(args.get(i + 1).ok_or("Valeur manquante après --url.")?)?);
+                i += 2;
+            }
+            "--target-id" => {
+                target_id = Some(args.get(i + 1).ok_or("Valeur manquante après --target-id.")?.clone());
+                i += 2;
+            }
+            other => return Err(format!("Option inconnue pour browser eval : {other}")),
+        }
+    }
+    let ensured = run_ensure(&EnsureOpts {
+        url: url.clone(),
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        ..Default::default()
+    })?;
+    if ensured.get("ok") != Some(&Value::Bool(true)) {
+        return Ok(ensured);
+    }
+    execute_cdp_action(
+        &ensured,
+        target_id.as_deref(),
+        url.as_deref(),
+        200,
+        None,
+        Some(expr),
+        false,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_cli_validates_http_urls_and_rejects_file_or_credentials() {
+        assert_eq!(
+            validate_http_url("https://zapier.com/pricing").unwrap(),
+            "https://zapier.com/pricing"
+        );
+        assert!(validate_http_url("file:///C:/temp/a.html").is_err());
+        assert!(validate_http_url("https://user:pass@example.com/").is_err());
+        assert!(validate_http_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn browser_cli_parses_ensure_options_and_rejects_bad_timeout() {
+        let args = vec![
+            "--url".into(),
+            "https://n8n.io/pricing".into(),
+            "--session".into(),
+            "Personnel".into(),
+            "--reveal".into(),
+            "--timeout-ms".into(),
+            "45000".into(),
+        ];
+        let parsed = parse_ensure_opts(&args).unwrap();
+        assert_eq!(parsed.url.as_deref(), Some("https://n8n.io/pricing"));
+        assert_eq!(parsed.session.as_deref(), Some("Personnel"));
+        assert!(parsed.reveal);
+        assert_eq!(parsed.timeout_ms, 45_000);
+
+        let bad = vec!["--timeout-ms".into(), "500".into()];
+        assert!(parse_ensure_opts(&bad).is_err());
+    }
+
+    #[test]
+    fn browser_cli_detects_google_login_and_cloudflare_challenge_gates() {
+        let state = json!({
+            "browser": {
+                "activePageId": 2,
+                "pages": [
+                    { "id": 1, "url": "https://n8n.io/pricing", "title": "Pricing - n8n" },
+                    { "id": 2, "url": "https://www.make.com/en/pricing", "title": "Performing security verification" }
+                ]
+            }
+        });
+        assert_eq!(active_human_gate_from_state(&state), Some("security_challenge"));
+
+        let login_state = json!({
+            "browser": {
+                "activePageId": 1,
+                "pages": [
+                    { "id": 1, "url": "https://accounts.google.com/v3/signin", "title": "Connexion" }
+                ]
+            }
+        });
+        assert_eq!(active_human_gate_from_state(&login_state), Some("google_login"));
+
+        let clean_state = json!({
+            "browser": {
+                "activePageId": 1,
+                "pages": [
+                    { "id": 1, "url": "https://zapier.com/pricing", "title": "Plans and pricing" }
+                ]
+            }
+        });
+        assert_eq!(active_human_gate_from_state(&clean_state), None);
+    }
+}

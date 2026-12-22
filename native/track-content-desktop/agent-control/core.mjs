@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -96,6 +96,8 @@ export async function findExecutable(explicit) {
       const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
       const bundle = JSON.parse(bundleBytes.toString('utf8'));
       const runtime = JSON.parse(runtimeBytes.toString('utf8'));
+      const expectedCefProtocol = 10;
+      const staleCefProtocol = Number.isInteger(runtime.protocol_version) && runtime.protocol_version < expectedCefProtocol;
       if (bundle.schema_version !== 1 || bundle.protocol_version !== 5
           || bundle.bundle_id !== record.bundle_id
           || bundle.executable?.name !== 'track-content-desktop.exe'
@@ -104,7 +106,7 @@ export async function findExecutable(explicit) {
           || bundle.runtime?.sha256 !== record.runtime_manifest_sha256
           || hash(bundleBytes) !== record.bundle_manifest_sha256
           || hash(runtimeBytes) !== record.runtime_manifest_sha256
-          || runtime.schema_version !== 2 || runtime.protocol_version !== 9
+          || runtime.schema_version !== 2 || (!staleCefProtocol && runtime.protocol_version !== expectedCefProtocol)
           || runtime.cef !== '154.0.34' || runtime.chromium !== '154.0.8037.98'
           || runtime.proprietary_codecs !== true || runtime.ffmpeg_branding !== 'Chrome'
           || !String(runtime.cef_distribution || '').startsWith('cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal')
@@ -113,18 +115,30 @@ export async function findExecutable(explicit) {
           || !runtime.files?.['libcef.dll']) {
         throw new Error('Le manifeste Desktop et le manifeste CEF ne forment pas un bundle compatible.');
       }
-      await Promise.all([
-        access(record.executable),
-        access(path.join(bundleDirectory, 'runtime/cef/154.0.34/track-content-browser.exe')),
-        access(path.join(bundleDirectory, 'runtime/cef/154.0.34/track-content-browser.dll')),
-        access(path.join(bundleDirectory, 'runtime/cef/154.0.34/libcef.dll')),
-      ]);
-      update = record.executable;
+      if (!staleCefProtocol) {
+        await Promise.all([
+          access(record.executable),
+          access(path.join(bundleDirectory, 'runtime/cef/154.0.34/track-content-browser.exe')),
+          access(path.join(bundleDirectory, 'runtime/cef/154.0.34/track-content-browser.dll')),
+          access(path.join(bundleDirectory, 'runtime/cef/154.0.34/libcef.dll')),
+        ]);
+        update = record.executable;
+      }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  const debugExecutable = path.join(desktopRoot, 'target/debug/track-content-desktop.exe');
+  let orderedUpdateAndDebug = [update, debugExecutable].filter(Boolean);
+  if (update) {
+    try {
+      const [updateStat, debugStat] = await Promise.all([stat(update), stat(debugExecutable)]);
+      if (debugStat.mtimeMs > updateStat.mtimeMs) {
+        orderedUpdateAndDebug = [debugExecutable, update];
+      }
+    } catch { /* Keep default order when debug binary is absent. */ }
+  }
   const candidates = explicit ? [explicit] : [injected,
-    update,
-    path.join(desktopRoot, 'target/debug/track-content-desktop.exe'), path.join(desktopRoot, 'track-content-desktop.exe'),
+    ...orderedUpdateAndDebug,
+    path.join(desktopRoot, 'track-content-desktop.exe'),
     path.join(desktopRoot, '../../track-content-desktop.exe'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs/TrackContentDesktop/track-content-desktop.exe')].filter(Boolean);
   for (const candidate of candidates) {
