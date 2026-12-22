@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 const DECISION_COLUMNS: &str = "decision_id,run_id,account_id,channel_id,project_id,stage,\
     kind,title,prompt,options_json,target_screen,target_studio_view,target_timecode_sec,\
     expected_asset_kind,blocking,status,requested_by_agent,selected_option_id,response_text,\
-    provided_path,remembered_directive,created_at_ms,resolved_at_ms,updated_at_ms";
+    provided_path,remembered_directive,created_at_ms,resolved_at_ms,updated_at_ms,\
+    audio_session_ids_json";
 
 #[derive(Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +31,8 @@ struct DecisionRequest {
     blocking: bool,
     #[serde(alias = "requested_by_agent")]
     requested_by_agent: String,
+    #[serde(alias = "audio_session_ids")]
+    audio_session_ids: Vec<String>,
 }
 
 impl Default for DecisionRequest {
@@ -46,6 +49,7 @@ impl Default for DecisionRequest {
             expected_asset_kind: String::new(),
             blocking: true,
             requested_by_agent: String::new(),
+            audio_session_ids: Vec::new(),
         }
     }
 }
@@ -67,6 +71,7 @@ struct ResolveRequest {
     save_as_project_skill: bool,
     #[serde(alias = "project_skill_scope")]
     project_skill_scope: String,
+    outcome: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,6 +82,8 @@ pub struct DecisionResolution {
     pub project_skill_saved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_skill_candidate: Option<crate::autopilot::ProjectSkillCandidate>,
+    /// `""`, `"approved"` ou `"rejected"` : verdict transmis à la résolution.
+    pub resolved_outcome: String,
 }
 
 impl AutopilotStore {
@@ -154,6 +161,8 @@ impl AutopilotStore {
         }
         let options_json =
             serde_json::to_string(&request.options).map_err(serialization_error)?;
+        let audio_session_ids_json =
+            serde_json::to_string(&request.audio_session_ids).map_err(serialization_error)?;
         let decision_id = format!("decision_{}", Uuid::new_v4().simple());
         let now = now_ms();
         self.database
@@ -164,9 +173,9 @@ impl AutopilotStore {
                   options_json,target_screen,target_studio_view,target_timecode_sec,
                   expected_asset_kind,blocking,status,requested_by_agent,selected_option_id,
                   response_text,provided_path,remembered_directive,created_at_ms,resolved_at_ms,
-                  updated_at_ms)
+                  updated_at_ms,audio_session_ids_json)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,
-                        'pending',?16,'','','','',?17,NULL,?17)",
+                        'pending',?16,'','','','',?17,NULL,?17,?18)",
                 params![
                     decision_id,
                     run.run_id,
@@ -184,7 +193,8 @@ impl AutopilotStore {
                     request.expected_asset_kind,
                     i64::from(request.blocking),
                     request.requested_by_agent,
-                    now
+                    now,
+                    audio_session_ids_json
                 ],
             )
             .map_err(database_error)?;
@@ -304,6 +314,7 @@ impl AutopilotStore {
             directive_saved,
             project_skill_saved: false,
             project_skill_candidate,
+            resolved_outcome: request.outcome,
         })
     }
 
@@ -548,6 +559,22 @@ fn validate_decision_request(request: &DecisionRequest) -> AutopilotResult<()> {
         validate_optional_text("option.id", Some(&option.id), 128)?;
         validate_optional_text("option.label", Some(&option.label), 500)?;
         validate_optional_text("option.summary", option.summary.as_deref(), 2000)?;
+        validate_optional_text(
+            "option.voiceSessionId",
+            option.voice_session_id.as_deref(),
+            128,
+        )?;
+    }
+    if request.audio_session_ids.len() > 8
+        || request
+            .audio_session_ids
+            .iter()
+            .any(|id| id.trim().is_empty() || id.chars().count() > 128)
+    {
+        return Err(AutopilotError::new(
+            "invalid_payload",
+            "audioSessionIds accepte au plus 8 identifiants non vides de 128 caractères.",
+        ));
     }
     if request
         .target_timecode_sec
@@ -571,6 +598,12 @@ fn validate_resolve_request(request: &ResolveRequest) -> AutopilotResult<()> {
     ] {
         validate_optional_text(field, value, limit)?;
     }
+    if !matches!(request.outcome.as_str(), "" | "approved" | "rejected") {
+        return Err(AutopilotError::new(
+            "invalid_payload",
+            "outcome doit valoir approved ou rejected.",
+        ));
+    }
     let scope = request.project_skill_scope.trim();
     if !matches!(scope, "" | "phase" | "project") {
         return Err(AutopilotError::new(
@@ -586,6 +619,14 @@ fn decision_from_row(row: &Row<'_>) -> rusqlite::Result<HumanDecisionCard> {
     let options = serde_json::from_str(&options_json).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             9,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })?;
+    let audio_json: String = row.get(24)?;
+    let audio_session_ids = serde_json::from_str(&audio_json).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            24,
             rusqlite::types::Type::Text,
             Box::new(error),
         )
@@ -615,5 +656,6 @@ fn decision_from_row(row: &Row<'_>) -> rusqlite::Result<HumanDecisionCard> {
         created_at_ms: row.get(21)?,
         resolved_at_ms: row.get(22)?,
         updated_at_ms: row.get(23)?,
+        audio_session_ids,
     })
 }

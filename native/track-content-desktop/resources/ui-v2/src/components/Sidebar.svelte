@@ -81,6 +81,14 @@
     }
   }
 
+  function toggleGovernanceFromDrawer(): void {
+    if (!app.isBrowser && app.workPanelVisible && app.workPanelActiveTab === 'governance') {
+      app.closeWorkPanel();
+    } else {
+      app.openWorkPanelTab('governance');
+    }
+  }
+
   // Restaure la position de scroll propre à chaque tiroir (modèle VS Code)
   $effect(() => {
     const drawer: ActivityDrawerId = app.activityDrawer;
@@ -111,15 +119,6 @@
     { id: 'skills_hub', label: 'Hub Skills', icon: 'book' },
     { id: 'agent_scripts', label: 'Scripts agents', icon: 'scripts' },
     { id: 'production', label: 'Veille & Radar', icon: 'production' },
-  ] as const;
-
-  const COPILOT_TOOLS = [
-    { id: 'home', label: 'Copilote', icon: 'sparkles' },
-    { id: 'governance', label: 'Gouvernance', icon: 'bell' },
-    { id: 'dossier', label: 'Dossier & Prompts', icon: 'book' },
-    { id: 'terminal', label: 'Terminal', icon: 'terminal' },
-    { id: 'journal', label: 'Journal', icon: 'list' },
-    { id: 'ports', label: 'Ports', icon: 'node' },
   ] as const;
 
   const ENGINE_SCREENS = [
@@ -244,6 +243,21 @@
       <div class="sb-spacer"></div>
 
       <div class="sb-drawer-footer">
+        <button
+          type="button"
+          class="sb-row"
+          class:active={!app.isBrowser && app.workPanelVisible && app.workPanelActiveTab === 'governance'}
+          title={!app.isBrowser && app.workPanelVisible && app.workPanelActiveTab === 'governance'
+            ? 'Fermer le panneau Gouvernance'
+            : 'Ouvrir le panneau Gouvernance'}
+          onclick={toggleGovernanceFromDrawer}
+        >
+          <span class="sb-row-icon"><Icon name="bell" size={14} /></span>
+          <span class="sb-row-label">Gouvernance</span>
+          {#if autopilot.pendingCount > 0}
+            <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
+          {/if}
+        </button>
         <button
           type="button"
           class="sb-row"
@@ -442,30 +456,6 @@
       </div>
 
       <SidebarActivePlanTracker />
-
-      <div class="sb-sep"></div>
-
-      <div class="sb-section-head">
-        <span class="sb-section-title">Outils Copilote</span>
-      </div>
-      <div class="sb-views-list">
-        {#each COPILOT_TOOLS as tool (tool.id)}
-          <button
-            type="button"
-            class="sb-row"
-            class:active={!app.isBrowser && app.workPanelVisible && app.workPanelActiveTab === tool.id}
-            onclick={() => app.openWorkPanelTab(tool.id)}
-          >
-            <span class="sb-row-icon"><Icon name={tool.icon} size={14} /></span>
-            <span class="sb-row-label">{tool.label}</span>
-            {#if tool.id === 'home' && app.unresolvedIssueCount > 0}
-              <span class="sb-badge-inline warn">{app.unresolvedIssueCount}</span>
-            {:else if tool.id === 'governance' && autopilot.pendingCount > 0}
-              <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
-            {/if}
-          </button>
-        {/each}
-      </div>
 
     {:else if app.activityDrawer === 'workspaces'}
       <div class="sb-section-head">

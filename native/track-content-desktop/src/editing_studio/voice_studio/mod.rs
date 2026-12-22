@@ -7,6 +7,7 @@
 
 pub mod edge_runner;
 pub mod gemini_client;
+pub mod governance_sync;
 pub mod keyring_store;
 pub mod oralizer;
 pub mod pipeline;

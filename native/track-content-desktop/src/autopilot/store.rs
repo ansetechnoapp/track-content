@@ -126,7 +126,19 @@ impl AutopilotStore {
                 CREATE INDEX IF NOT EXISTS idx_autopilot_decisions_project
                     ON autopilot_decisions(project_id, status, created_at_ms DESC);",
             )
-            .map_err(database_error)
+            .map_err(database_error)?;
+        self.add_column_if_missing(
+            "ALTER TABLE autopilot_decisions
+             ADD COLUMN audio_session_ids_json TEXT NOT NULL DEFAULT '[]'",
+        )
+    }
+
+    fn add_column_if_missing(&self, statement: &str) -> AutopilotResult<()> {
+        match self.database.connection.execute(statement, []) {
+            Ok(_) => Ok(()),
+            Err(error) if error.to_string().contains("duplicate column name") => Ok(()),
+            Err(error) => Err(database_error(error)),
+        }
     }
 
     pub(crate) fn active_context(

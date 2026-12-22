@@ -70,6 +70,7 @@ export interface DecisionOption {
   id: string;
   label: string;
   summary?: string;
+  voiceSessionId?: string;
 }
 
 export interface HumanDecisionCard {
@@ -97,6 +98,7 @@ export interface HumanDecisionCard {
   createdAtMs: number;
   resolvedAtMs: number | null;
   updatedAtMs: number;
+  audioSessionIds?: string[];
 }
 
 export interface AutopilotSummary {
@@ -116,6 +118,7 @@ export interface DecisionResolvePayload {
   directiveText?: string;
   saveAsProjectSkill?: boolean;
   projectSkillScope?: 'phase' | 'project';
+  outcome?: '' | 'approved' | 'rejected';
 }
 
 interface ListResponse<T> {
@@ -339,6 +342,9 @@ class AutopilotStore {
       app.openStudioView(resolvedStudioView);
     } else if (card.targetScreen) {
       app.openScreen(card.targetScreen);
+    }
+    if (resolvedStudioView === 'audio_workshop' || card.stage === 'audio') {
+      void import('./audio.svelte').then(({ audio }) => audio.setLeftTab('voice'));
     }
 
     if (hasTimecode && studio.activeComp) {

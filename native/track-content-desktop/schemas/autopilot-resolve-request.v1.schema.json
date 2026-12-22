@@ -18,6 +18,7 @@
     "save_as_project_skill": { "type": "boolean" },
     "saveAsProjectSkill": { "type": "boolean" },
     "project_skill_scope": { "enum": ["", "phase", "project"] },
-    "projectSkillScope": { "enum": ["", "phase", "project"] }
+    "projectSkillScope": { "enum": ["", "phase", "project"] },
+    "outcome": { "enum": ["", "approved", "rejected"] }
   }
 }

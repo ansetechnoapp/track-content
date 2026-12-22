@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import GovernanceAudioProof from './GovernanceAudioProof.svelte';
   import {
     autopilot,
     type AutopilotStage,
@@ -71,15 +72,32 @@
     }
   });
 
+  // Les pushs temps réel recréent l'objet carte : seul un changement de décision
+  // réinitialise le brouillon.
+  let lastResetDecisionId = '';
+
   $effect(() => {
     const card = selectedCard;
-    if (!card) return;
+    if (!card || card.decisionId === lastResetDecisionId) return;
+    lastResetDecisionId = card.decisionId;
     selectedOptionId = card.options[0]?.id ?? '';
     responseText = '';
     providedPath = '';
     rememberDirective = false;
     saveAsProjectSkill = false;
   });
+
+  const proofSessionIds = $derived.by(() => {
+    const card = selectedCard;
+    if (!card) return [];
+    const linked = card.options.flatMap((option) => option.voiceSessionId ?? []);
+    return [...new Set([...linked, ...(card.audioSessionIds ?? [])])];
+  });
+
+  function selectOptionForSession(sessionId: string): void {
+    const option = selectedCard?.options.find((item) => item.voiceSessionId === sessionId);
+    if (option) selectedOptionId = option.id;
+  }
 
   const nextHumanGate = $derived(
     activePlanner.steps.find(
@@ -128,12 +146,17 @@
     return true;
   }
 
-  async function submitDecision(card: HumanDecisionCard, overrideText?: string): Promise<void> {
+  async function submitDecision(
+    card: HumanDecisionCard,
+    overrideText?: string,
+    outcome: 'approved' | 'rejected' = 'approved',
+  ): Promise<void> {
     if (autopilot.busy || workspaceHub.locked) return;
     const note = (overrideText ?? responseText).trim();
     await autopilot.resolveDecision(card.decisionId, {
       ...(card.kind === 'choice' && selectedOptionId ? { selectedOptionId } : {}),
       ...(note ? { responseText: note } : {}),
+      ...(card.kind === 'review_segment' ? { outcome } : {}),
       ...(card.kind === 'provide_asset' && providedPath.trim()
         ? { providedPath: providedPath.trim() }
         : {}),
@@ -402,6 +425,19 @@
           </div>
         {/if}
 
+        {#if proofSessionIds.length > 0}
+          {#key selectedCard.decisionId}
+            <GovernanceAudioProof
+              sessionIds={proofSessionIds}
+              selectedSessionId={selectedCard.kind === 'choice'
+                ? selectedCard.options.find((o) => o.id === selectedOptionId)?.voiceSessionId
+                : undefined}
+              {compact}
+              onSelectSession={selectOptionForSession}
+            />
+          {/key}
+        {/if}
+
         {#if selectedCard.kind === 'choice'}
           <div class="gov-options-grid">
             {#each selectedCard.options as opt, idx (opt.id)}
@@ -520,6 +556,7 @@
                   void submitDecision(
                     selectedCard,
                     responseText.trim() || 'Retouche demandée',
+                    'rejected',
                   )}
               >
                 Demander une retouche

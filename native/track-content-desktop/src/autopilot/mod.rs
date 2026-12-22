@@ -58,6 +58,12 @@ pub struct DecisionOption {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(
+        default,
+        alias = "voice_session_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub voice_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +93,8 @@ pub struct HumanDecisionCard {
     pub created_at_ms: i64,
     pub resolved_at_ms: Option<i64>,
     pub updated_at_ms: i64,
+    #[serde(default)]
+    pub audio_session_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

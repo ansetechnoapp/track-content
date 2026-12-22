@@ -1,4 +1,5 @@
 use crate::autopilot::{AutopilotError, store::AutopilotStore};
+use crate::editing_studio::voice_studio::governance_sync;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -89,6 +90,12 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             let mut resolution = store
                 .resolve_decision(decision_id, &request)
                 .map_err(display_error)?;
+            for session in governance_sync::sync_decision_to_voice(&resolution) {
+                crate::events::cli_notify::notify_event(
+                    governance_sync::SESSIONS_CHANGED_EVENT,
+                    governance_sync::session_event_payload(&session),
+                );
+            }
             if let Some(candidate) = resolution.project_skill_candidate.as_ref() {
                 let mut planner = crate::active_planner::store::ActivePlannerStore::open()
                     .map_err(|err| err.message)?;

@@ -384,6 +384,9 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
             let mut events = Vec::new();
             let res = studio_voice::handle_sessions_review(&payload, &mut events)
                 .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            for event in events {
+                notify_event(&event.event, event.payload);
+            }
             print_json(&res)
         }
         [sub, req_path] if sub == "delete" => {

@@ -4,6 +4,7 @@ use crate::editing_studio::voice_studio::{
     self, GEMINI_STUDIO_VOICES, STYLE_PRESETS, VoiceError, VoicePlanRequest, VoiceProvider,
     edge_runner,
     gemini_client::{self, GeminiVoiceDesignRequest},
+    governance_sync,
     keyring_store,
     pipeline::{self, VoiceBatchInsertRequest},
     queue, retention,
@@ -433,9 +434,12 @@ pub fn handle_sessions_review(params: &Value, events: &mut Vec<PushEvent>) -> Rp
         .set_session_review(session_id, status, note)
         .map_err(map_err)?;
     events.push(PushEvent::new(
-        "studio.audio.voice.sessions.changed",
-        json!({ "sessionId": session.session_id, "reviewStatus": session.review_status }),
+        governance_sync::SESSIONS_CHANGED_EVENT,
+        governance_sync::session_event_payload(&session),
     ));
+    if let Some(summary) = governance_sync::sync_review_to_decisions(&session, note) {
+        events.push(PushEvent::new("autopilot.updated", summary));
+    }
     Ok(json!({ "ok": true, "session": session_to_json(session) }))
 }
 

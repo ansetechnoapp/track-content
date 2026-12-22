@@ -1,6 +1,7 @@
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
 use crate::autopilot::{AutopilotError, store::AutopilotStore};
+use crate::editing_studio::voice_studio::governance_sync;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -98,6 +99,12 @@ pub fn dispatch(
                 let mut resolution_struct = store
                     .resolve_decision(&decision_id, &request_payload(params))
                     .map_err(rpc_error)?;
+                for session in governance_sync::sync_decision_to_voice(&resolution_struct) {
+                    events.push(PushEvent::new(
+                        governance_sync::SESSIONS_CHANGED_EVENT,
+                        governance_sync::session_event_payload(&session),
+                    ));
+                }
                 if let Some(candidate) = resolution_struct.project_skill_candidate.as_ref() {
                     let mut planner = crate::active_planner::store::ActivePlannerStore::open()
                         .map_err(|err| (err.code, err.message))?;
