@@ -10,6 +10,17 @@ Vise environ **150 mots par minute** comme repère de rédaction, pas comme mesu
 2. **Edge TTS — moteur n°2 (repli explicite uniquement)** : uniquement si aucune clé Gemini n'est configurée, si le quota Free Tier est épuisé (`HTTP 429` bloquant après `batch-resume`), ou sur demande explicite. Voix par défaut FR : `fr-FR-VivienneMultilingualNeural` (`female`, `isDefault: true`). Attention : `edge-tts-local` est un wrapper local gratuit sans clé API, **pas** une synthèse hors ligne (le texte transite par `speech.platform.bing.com`).
 - Le clonage `replicated` reste différé et bloqué. N'utilise jamais `texttospeech.googleapis.com`.
 
+## Top Voix par Niche (≤ 5 Gemini + Secours Edge)
+
+Chaque niche (chaîne) garde son propre casting : au plus **5 recettes Gemini** classées (`#1` = voix par défaut) et **1 secours Edge TTS**, hors plafond. Une recette fige moteur, modèle, mode, voix, style, mastering et traitement des silences.
+
+**Règle avant toute audition** : lire `editing-studio audio voice status` (`activeChannelId`, `channelVoicePrimary`, `channelVoiceFallback`) ou `editing-studio audio voice niche-voices list [--channel-id ID]`. Si `#1` existe, l'utiliser par défaut : **ne pas gaspiller 6 auditions**. Le casting à 6 voix ne sert qu'aux niches vides ou sur demande de l'utilisateur. Vérifie que la niche listée est bien celle du projet : la chaîne active est partagée entre sessions.
+
+- `niche-voices save <request.json>` : saisie directe (`role`, `provider`, `voiceId`, `secondaryVoiceId`, `mode`…) ou `fromSessionId`, avec `channelId`, `makeDefault`, `replacePresetId`.
+- `niche-voices rank <preset-id> --rank <1..5>` et `niche-voices delete <preset-id>`.
+- Top plein : `channel_voice_limit_reached` ; ne remplacer une entrée qu'avec l'accord de l'utilisateur.
+- Les voix Edge Henri, Éloïse, Fabrice et Gérard sont refusées.
+
 ## Protocole Gemini 3.8 sans dérive
 
 Commence par le style vide (**Naturel pur**). Si une direction est réellement nécessaire, ajoute une consigne courte et constante de 3 à 6 mots en anglais; évite les consignes longues et les mots comme `quiet`, `flat`, `monotone`, `careful` ou `no rush`. Le protocole du moteur filtre les anciennes didascalies entre crochets et les balises non prises en charge. Pour le Duo, écris les préfixes `Locuteur 1:` / `Locuteur 2:` sur des lignes dédiées : les préfixes sont retirés avant synthèse et les métadonnées identifient le locuteur.
@@ -17,8 +28,8 @@ Commence par le style vide (**Naturel pur**). Si une direction est réellement n
 ## Audition obligatoire avant narration complète (2 régimes)
 
 1. Vérifie d'abord `editing-studio audio voice status` (`geminiKeyConfigured`, `activeChannelVoiceId`) puis exécute **`plan`** sur un **Hook de 15 à 20 secondes (~40–45 mots parlés en français)** pour examiner `oralAudit` et `estimatedDurationSec`.
-2. **Nouvelle chaîne / voix absente (`activeChannelVoiceId == null`)** : lance **`generate-batch`** en **`gemini-3.8-flash-tts`**, `purpose: "audition"`, `masteringProfile: "documentary_warm"` (défaut), `style: ""`, `skipDuplicates: true`, avec **6 voix Gemini contrastées par défaut** (extensible jusqu'à **10 voix max** si demandé). Présente un tableau comparatif (voix, genre, registre, durée, `oralAudit`) pour écoute dans **Studio → Audio → Voix**, puis verrouille la voix retenue (`set-default`).
-3. **Chaîne avec voix déjà verrouillée (`activeChannelVoiceId != null`)** : génère **1 à 2 prises de calibration** sur la voix verrouillée (`Naturel pur` vs 1 consigne courte 3–6 mots en anglais si utile).
+2. **Niche sans `#1` (`channelVoicePrimary` vide et `activeChannelVoiceId == null`)** : lance **`generate-batch`** en **`gemini-3.8-flash-tts`**, `purpose: "audition"`, `masteringProfile: "documentary_warm"` (défaut), `style: ""`, `skipDuplicates: true`, avec **6 voix Gemini contrastées par défaut** (extensible jusqu'à **10 voix max** si demandé). Présente un tableau comparatif (voix, genre, registre, durée, `oralAudit`) pour écoute dans **Studio → Audio → Voix**, puis enregistre la prise retenue en `#1` de la niche (`niche-voices save` avec `fromSessionId` et `makeDefault: true`).
+3. **Niche avec `#1` (ou `activeChannelVoiceId != null`)** : génère **1 à 2 prises de calibration** sur la voix verrouillée (`Naturel pur` vs 1 consigne courte 3–6 mots en anglais si utile).
 4. Écoute / validation humaine obligatoire avant `purpose: "full_narration"` avec la même direction validée. Garde chaque prise candidate en attente d'une validation humaine avant insertion éditoriale.
 
 ## Mastering et retouche

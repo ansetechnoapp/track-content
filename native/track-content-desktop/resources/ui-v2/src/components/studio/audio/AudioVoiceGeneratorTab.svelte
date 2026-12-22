@@ -5,12 +5,14 @@
   import { app } from '../../../lib/state.svelte';
   import { voiceStudio } from '../../../lib/voiceStudio.svelte';
   import type {
+    ChannelVoicePreset,
     VoiceGenerationPlan,
     VoiceMasteringProfile,
     VoiceSessionSummary,
   } from '../../../lib/voiceStudioTypes';
   import VoiceLabModal from './VoiceLabModal.svelte';
   import VoiceMultiSelector from './VoiceMultiSelector.svelte';
+  import VoiceNicheRosterBar from './VoiceNicheRosterBar.svelte';
   import VoiceTakeBinPanel from './VoiceTakeBinPanel.svelte';
 
   let {
@@ -124,6 +126,50 @@
       if (next !== provider) applyProvider(next);
     });
   });
+
+  let nichePrefillDone = false;
+
+  /** Vrai tant que la recette du formulaire n'a pas été modifiée à la main. */
+  function isPristineRecipe(): boolean {
+    return (
+      voiceStudio.preferredProvider === null &&
+      mode === 'solo' &&
+      stylePrompt === '' &&
+      masteringProfile === 'documentary_warm' &&
+      voiceIds.join() === defaultVoiceIds(provider).join()
+    );
+  }
+
+  // Au premier casting reçu, part de la voix #1 de la niche active.
+  $effect(() => {
+    const top = voiceStudio.channelVoicePrimary[0];
+    if (!top || !voiceStudio.status.geminiKeyConfigured || nichePrefillDone) return;
+    nichePrefillDone = true;
+    untrack(() => {
+      if (isPristineRecipe()) applyRecipe(top);
+    });
+  });
+
+  function applyRecipe(preset: ChannelVoicePreset) {
+    provider = preset.provider;
+    if (preset.model === 'gemini-3.8-flash-tts' || preset.model === 'gemini-3.8-flash-lite-tts') {
+      geminiModel = preset.model;
+    }
+    mode = preset.mode;
+    voiceIds = [preset.voiceId];
+    secondaryVoiceId = preset.secondaryVoiceId ?? defaultSecondaryVoiceId(preset.provider);
+    stylePrompt = preset.defaultStyle;
+    masteringProfile = preset.masteringProfile;
+    trimSilences = preset.trimSilencesMs > 0;
+    if (preset.edgeProfile) edgeProfile = preset.edgeProfile;
+    if (preset.edgeRatePercent != null) edgeRatePercent = preset.edgeRatePercent;
+  }
+
+  function pickNicheRecipe(preset: ChannelVoicePreset) {
+    nichePrefillDone = true;
+    voiceStudio.preferredProvider = preset.provider;
+    applyRecipe(preset);
+  }
 
   $effect(() => {
     if (charCount === 0) {
@@ -297,6 +343,8 @@
   </div>
 
   <div class="vg-scroll" class:vg-off={voiceStudio.activeSubTab !== 'generate'}>
+    <VoiceNicheRosterBar onApply={pickNicheRecipe} />
+
     <div class="vg-engines">
       <div class="vg-engine-seg" role="tablist" aria-label="Moteur vocal">
         <button

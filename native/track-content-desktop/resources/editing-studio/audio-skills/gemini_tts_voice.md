@@ -11,6 +11,17 @@ Dès que `editing-studio audio voice status` renvoie `geminiKeyConfigured: true`
 Les anciens modèles `gemini-2.5-*` et `gemini-3.1-*` sont rejetés. Le clonage `replicated` reste
 bloqué (`FEATURE_DEFERRED_TIER1`). Aucun appel vers `texttospeech.googleapis.com`.
 
+## Top Voix par Niche (≤ 5 Gemini + Secours Edge)
+
+Chaque niche (chaîne) garde son propre casting : au plus **5 recettes Gemini** classées (`#1` = voix par défaut) et **1 secours Edge TTS**, hors plafond. Une recette fige moteur, modèle, mode, voix, style, mastering et traitement des silences.
+
+**Règle avant toute audition** : lire `editing-studio audio voice status` (`activeChannelId`, `channelVoicePrimary`, `channelVoiceFallback`) ou `editing-studio audio voice niche-voices list [--channel-id ID]`. Si `#1` existe, l'utiliser par défaut : **ne pas gaspiller 6 auditions**. Le casting à 6 voix ne sert qu'aux niches vides ou sur demande de l'utilisateur. Vérifie que la niche listée est bien celle du projet : la chaîne active est partagée entre sessions.
+
+- `niche-voices save <request.json>` : saisie directe (`role`, `provider`, `voiceId`, `secondaryVoiceId`, `mode`…) ou `fromSessionId`, avec `channelId`, `makeDefault`, `replacePresetId`.
+- `niche-voices rank <preset-id> --rank <1..5>` et `niche-voices delete <preset-id>`.
+- Top plein : `channel_voice_limit_reached` ; ne remplacer une entrée qu'avec l'accord de l'utilisateur.
+- Les voix Edge Henri, Éloïse, Fabrice et Gérard sont refusées.
+
 ## Fonctionnalités Lot V1
 - **Voice Design & Remix** (`POST /v1beta/voices`, `prompted` / `remixed`)
 - **Bibliothèque 2 000+ voix** (`GET /v1beta/voices`, cache SQLite 24h)
@@ -85,7 +96,7 @@ Cache permanent dans `voice-previews/`. Un fichier de plus de 1 024 octets est r
 ## Garde-fous
 - `userAuthorization` (`demande-explicite` / `permission-explicite`) requis pour Gemini.
 - Aucune commande externe non protégée : tout passe par `system_command::background_command`.
-- 22 routes RPC `studio.audio.voice.*` ont chacune une commande CLI 1:1 dans le registre SSOT.
+- 27 routes RPC `studio.audio.voice.*` ont chacune une commande CLI 1:1 dans le registre SSOT.
 
 ## Préparation expressive du script (lien `audio_expressive_tags`)
 

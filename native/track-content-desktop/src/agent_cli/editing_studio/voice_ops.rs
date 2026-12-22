@@ -1,4 +1,4 @@
-//! Sous-commandes CLI `editing-studio audio voice *` (23 routes 1:1 avec `studio.audio.voice.*`).
+//! Sous-commandes CLI `editing-studio audio voice *` (27 routes 1:1 avec `studio.audio.voice.*`).
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::voice_studio::{
@@ -8,7 +8,10 @@ use crate::editing_studio::voice_studio::{
     queue::{self, VoiceBatchGenerateRequest},
     split_into_quota_safe_chunks,
 };
-use crate::ui_bridge::{cli_notify::notify_composition_changed, studio_voice};
+use crate::ui_bridge::{
+    cli_notify::{notify_composition_changed, notify_event},
+    studio_voice,
+};
 use serde_json::{Value, json};
 
 const BATCH_GENERATE_SCHEMA: &str =
@@ -433,11 +436,48 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
                 .map_err(|(c, m)| format!("[{c}] {m}"))?;
             print_json(&res)
         }
+        [sub, action, rest @ ..] if sub == "niche-voices" => handle_niche_voices(action, rest),
         _ => Err(
-            "Sous-commande voice inconnue. Attendu : status | api-key-save | api-key-delete | catalog | design | set-default | profile-delete | generate | resume | insert-candidate | plan | generate-batch | batch-resume | cancel | sessions | pin | review | delete | insert-batch | preview | retention-get | retention-set | retention-cleanup"
+            "Sous-commande voice inconnue. Attendu : niche-voices <list|save|rank|delete> | status | api-key-save | api-key-delete | catalog | design | set-default | profile-delete | generate | resume | insert-candidate | plan | generate-batch | batch-resume | cancel | sessions | pin | review | delete | insert-batch | preview | retention-get | retention-set | retention-cleanup"
                 .to_owned(),
         ),
     }
+}
+
+fn handle_niche_voices(action: &str, rest: &[String]) -> Result<(), String> {
+    let fail = |(code, message): (&'static str, String)| format!("[{code}] {message}");
+    let mut events = Vec::new();
+    let res = match (action, rest) {
+        ("list", []) => studio_voice::handle_niche_voices_list(&json!({})),
+        ("list", [flag, channel_id]) if flag == "--channel-id" => {
+            studio_voice::handle_niche_voices_list(&json!({ "channelId": channel_id }))
+        }
+        ("save", [req_path]) => {
+            studio_voice::handle_niche_voices_save(&read_json_file(req_path)?, &mut events)
+        }
+        ("rank", [preset_id, flag, rank]) if flag == "--rank" => {
+            let rank: u32 = rank
+                .parse()
+                .map_err(|_| "--rank attend un entier de 1 à 5.".to_owned())?;
+            studio_voice::handle_niche_voices_set_rank(
+                &json!({ "presetId": preset_id, "rank": rank }),
+                &mut events,
+            )
+        }
+        ("delete", [preset_id]) => studio_voice::handle_niche_voices_delete(
+            &json!({ "presetId": preset_id }),
+            &mut events,
+        ),
+        _ => {
+            return Err("Usage : niche-voices list [--channel-id ID] | save <request.json> | rank <preset-id> --rank <1..5> | delete <preset-id>".to_owned());
+        }
+    }
+    .map_err(fail)?;
+    // Prévient l'application ouverte : le processus CLI n'a pas de canal d'événements propre.
+    for event in events {
+        notify_event(&event.event, event.payload);
+    }
+    print_json(&res)
 }
 
 fn parse_review_args(args: &[String]) -> Result<Value, String> {

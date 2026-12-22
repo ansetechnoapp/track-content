@@ -93,6 +93,7 @@ fn is_read_only(method: &str) -> bool {
         "studio.audio.voice.preview_sample",
         "studio.audio.voice.sessions.list",
         "studio.audio.voice.retention.get",
+        "studio.audio.voice.niche_voices.list",
         "studio.audio.project_results_refresh",
         "studio.catalog.search",
         "studio.subprojects.list",

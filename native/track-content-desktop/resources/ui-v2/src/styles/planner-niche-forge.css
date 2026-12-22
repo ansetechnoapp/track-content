@@ -26,6 +26,8 @@
 .pnf-badge.warn { color: var(--warning); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 40%, transparent); }
 .pnf-badge.idle { color: var(--text-muted); }
 
+.pnf-voice-cast { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+
 .pnf-input {
   width: 100%; resize: vertical; min-height: 58px; padding: 8px 9px; font: inherit;
   font-size: 11px; line-height: 1.5; color: var(--text-primary);

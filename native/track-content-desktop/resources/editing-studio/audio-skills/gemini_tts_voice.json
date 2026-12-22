@@ -5,7 +5,7 @@
   "summary_fr": "Générer des voix off multi-voix via Gemini 3.8 TTS Free Tier (file séquentielle 4 s) ou Edge TTS (parallèle ×2), avec chutier multi-sélection, insertion séquentielle ou pistes A/B et rétention manuelle par défaut.",
   "intent_fr": "Produire, comparer et insérer des prises de voix off en français dans le Voice Studio 0 € (Lot V1 + Lot V2).",
   "use_when_fr": "Lorsque le projet nécessite une voix off ou une audition multi-voix sans coût API, avec contrôle de rétention manuelle et insertion directe sur la timeline.",
-  "prompt_template_fr": "Moteur n°1 prioritaire si `geminiKeyConfigured: true` (`gemini-3.8-flash-tts`, Free Tier 0 €). Lancer `status`, puis `plan` (oralAudit, Hook 15-20 s). Si `activeChannelVoiceId` est null : `generate-batch` avec 6 voix Gemini contrastées par défaut (jusqu'à 10 sur demande), `purpose: audition`, `style: \"\"`, `masteringProfile: documentary_warm`, `skipDuplicates: true`. Si verrouillée : 1-2 prises de calibration avant `full_narration`.",
+  "prompt_template_fr": "Moteur n°1 prioritaire si `geminiKeyConfigured: true` (`gemini-3.8-flash-tts`, Free Tier 0 €). Lancer `status` (ou `niche-voices list`) : si la niche a un `#1`, l'utiliser sans nouveau casting. Puis `plan` (oralAudit, Hook 15-20 s). Si la niche n'a aucune voix : `generate-batch` avec 6 voix Gemini contrastées par défaut (jusqu'à 10 sur demande), `purpose: audition`, `style: \"\"`, `masteringProfile: documentary_warm`, `skipDuplicates: true`. Si verrouillée : 1-2 prises de calibration avant `full_narration`.",
   "title": "Voix Google Gemini 3.8 TTS (Free Tier 0 €)",
   "engine": "Studio → Audio → Voix / editing-studio audio voice",
   "models": [

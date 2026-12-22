@@ -10,10 +10,24 @@
     type ReferenceTier,
   } from '../../lib/referenceTiers';
   import { app } from '../../lib/state.svelte';
+  import { voiceStudio } from '../../lib/voiceStudio.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import '../../styles/planner-niche-forge.css';
 
   const activeChannelId = $derived(workspaceHub.activeChannel?.channelId ?? '');
+
+  const nicheVoice = $derived(
+    voiceStudio.channelVoiceChannelId === activeChannelId ? voiceStudio.channelVoicePrimary : [],
+  );
+  const nicheFallback = $derived(
+    voiceStudio.channelVoiceChannelId === activeChannelId ? voiceStudio.channelVoiceFallback : null,
+  );
+
+  $effect(() => {
+    if (!activeChannelId) return;
+    voiceStudio.initListeners();
+    void voiceStudio.loadChannelVoiceRoster(activeChannelId);
+  });
 
   let rawText = $state('');
   let syncAfter = $state(true);
@@ -83,6 +97,18 @@
 {/if}
 
 <div class="pnf">
+  {#if activeChannelId}
+    <div class="pnf-voice-cast" title="Casting vocal de la niche (réglable dans Studio → Audio → Voix)">
+      <span class="pnf-badge {nicheVoice.length > 0 ? 'ok' : 'idle'}">
+        {nicheVoice[0] ? `Voix #1 · ${nicheVoice[0].label}` : 'Voix de niche non castée'}
+      </span>
+      <span class="pnf-badge">Top {nicheVoice.length}/{voiceStudio.channelVoiceMaxPrimary}</span>
+      <span class="pnf-badge {nicheFallback ? '' : 'idle'}">
+        {nicheFallback ? `Secours Edge · ${nicheFallback.label}` : 'Sans secours Edge'}
+      </span>
+    </div>
+  {/if}
+
   <section class="pnf-island">
     <header class="pnf-head">
       <div class="pnf-head-main">

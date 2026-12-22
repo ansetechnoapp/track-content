@@ -1,4 +1,4 @@
-//! Enregistrement SSOT des 23 commandes `cli.editing_studio.audio.voice.*`.
+//! Enregistrement SSOT des 27 commandes `cli.editing_studio.audio.voice.*`.
 
 use super::catalog_cli::cli;
 use super::{Category, CommandDescriptor, Domain, HumanGate, RiskLevel};
@@ -14,6 +14,22 @@ pub fn entries() -> Vec<CommandDescriptor> {
             "État live : Edge TTS dispo, clé Gemini configurée, compteur RPD du jour.",
             "editing-studio audio voice status", &["voice status", "gemini tts status"], &["voice", "status", "gemini", "edge"],
             None, R::Read, H::None, true, false, &[], &[], &[], "track-content-desktop --compact editing-studio audio voice status"),
+        cli("cli.editing_studio.audio.voice.niche_voices_list", AudioTts, Inspect, "Top Voix par Niche",
+            "Liste le casting d'une niche : au plus 5 recettes Gemini classées et 1 secours Edge TTS.",
+            "editing-studio audio voice niche-voices list [--channel-id ID]", &["niche voices", "top voix niche"], &["voice", "niche", "casting", "top"],
+            None, R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.audio.voice.niche_voices_save"], "track-content-desktop --compact editing-studio audio voice niche-voices list"),
+        cli("cli.editing_studio.audio.voice.niche_voices_save", AudioTts, Manage, "Enregistrer une voix de niche",
+            "Ajoute une recette (saisie directe ou fromSessionId) ; makeDefault, replacePresetId, plafond 5 Gemini.",
+            "editing-studio audio voice niche-voices save <request.json>", &["niche voice save", "promote voice"], &["voice", "niche", "casting", "save"],
+            None, R::Write, H::None, true, false, &[], &["cli.editing_studio.audio.voice.niche_voices_list"], &[], "track-content-desktop --compact editing-studio audio voice niche-voices save req.json"),
+        cli("cli.editing_studio.audio.voice.niche_voices_set_rank", AudioTts, Manage, "Classer une voix de niche",
+            "Déplace une recette du Top Gemini ; le rang 1 devient la voix par défaut de la niche.",
+            "editing-studio audio voice niche-voices rank <preset-id> --rank <1..5>", &["niche voice rank"], &["voice", "niche", "rank"],
+            None, R::Write, H::None, true, false, &[], &["cli.editing_studio.audio.voice.niche_voices_list"], &[], "track-content-desktop --compact editing-studio audio voice niche-voices rank vcp_123 --rank 1"),
+        cli("cli.editing_studio.audio.voice.niche_voices_delete", AudioTts, Manage, "Retirer une voix de niche",
+            "Retire une recette du casting et resserre les rangs.",
+            "editing-studio audio voice niche-voices delete <preset-id>", &["niche voice delete"], &["voice", "niche", "delete"],
+            None, R::Write, H::None, false, false, &[], &["cli.editing_studio.audio.voice.niche_voices_list"], &[], "track-content-desktop --compact editing-studio audio voice niche-voices delete vcp_123"),
         cli("cli.editing_studio.audio.voice.api_key_save", AudioTts, Manage, "Enregistrer clé AI Studio",
             "Enregistre la clé gratuite Google AI Studio dans Windows Keyring.",
             "editing-studio audio voice api-key-save --key <KEY>", &["voice api key save"], &["voice", "api-key", "gemini"],

@@ -39,6 +39,10 @@ pub fn dispatch(
             handle_insert_candidates_batch(pid, params, events)
         }
         "studio.audio.voice.preview_sample" => handle_preview_sample(params),
+        "studio.audio.voice.niche_voices.list" => handle_niche_voices_list(params),
+        "studio.audio.voice.niche_voices.save" => handle_niche_voices_save(params, events),
+        "studio.audio.voice.niche_voices.set_rank" => handle_niche_voices_set_rank(params, events),
+        "studio.audio.voice.niche_voices.delete" => handle_niche_voices_delete(params, events),
         "studio.audio.voice.retention.get" => handle_retention_get(),
         "studio.audio.voice.retention.set" => handle_retention_set(params),
         "studio.audio.voice.retention.cleanup" => handle_retention_cleanup(params, events),

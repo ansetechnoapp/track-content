@@ -6,6 +6,8 @@
 import { bridge } from './ipc';
 import {
   ACTIVE_SESSION_STATUSES,
+  type ChannelVoicePreset,
+  type ChannelVoiceRoster,
   type EdgeVoiceItem,
   type GeminiStudioVoice,
   type StylePreset,
@@ -57,6 +59,12 @@ class VoiceStudioStore {
   customProfiles = $state<VoiceProfile[]>([]);
   extendedLibrary = $state<Record<string, unknown> | null>(null);
   stylePresets = $state<StylePreset[]>([]);
+
+  /* --- Top Voix de la niche active --------------------------------------- */
+  channelVoiceChannelId = $state('');
+  channelVoicePrimary = $state<ChannelVoicePreset[]>([]);
+  channelVoiceFallback = $state<ChannelVoicePreset | null>(null);
+  channelVoiceMaxPrimary = $state(5);
 
   /* --- Chutier multi-sélection ------------------------------------------- */
   sessions = $state<VoiceSessionSummary[]>([]);
@@ -144,6 +152,8 @@ class VoiceStudioStore {
       ) {
         void this.loadSessions();
         void this.refreshStatus();
+      } else if (event === 'studio.audio.voice.roster.changed') {
+        void this.loadChannelVoiceRoster();
       }
     });
   }
@@ -173,6 +183,14 @@ class VoiceStudioStore {
   async refreshStatus() {
     const res = await bridge.call<VoiceStudioStatus>('studio.audio.voice.status', {});
     this.status = res;
+    if (res.activeChannelId) {
+      this.applyRoster({
+        channelId: res.activeChannelId,
+        channelVoicePrimary: res.channelVoicePrimary ?? [],
+        channelVoiceFallback: res.channelVoiceFallback,
+        channelVoiceMaxPrimary: res.channelVoiceMaxPrimary ?? 5,
+      });
+    }
     this.batches = res.recentBatches ?? this.batches;
     this.storageStats = res.storageStats ?? this.storageStats;
     this.retentionPolicy = res.retentionPolicy ?? this.retentionPolicy;
@@ -264,6 +282,71 @@ class VoiceStudioStore {
   async deleteProfile(profileId: string, deleteRemote = false) {
     await bridge.call('studio.audio.voice.profile.delete', { profileId, deleteRemote });
     await this.loadCatalog(false);
+  }
+
+  /* --- Top Voix par niche ------------------------------------------------ */
+
+  private applyRoster(roster: ChannelVoiceRoster) {
+    this.channelVoiceChannelId = roster.channelId;
+    this.channelVoicePrimary = roster.channelVoicePrimary;
+    this.channelVoiceFallback = roster.channelVoiceFallback ?? null;
+    this.channelVoiceMaxPrimary = roster.channelVoiceMaxPrimary;
+  }
+
+  /** Appelle une route `niche_voices.*` et affiche le casting renvoyé. */
+  private async rosterCall(action: string, params: Record<string, unknown>): Promise<boolean> {
+    this.lastError = null;
+    try {
+      this.applyRoster(
+        await bridge.call<ChannelVoiceRoster>(`studio.audio.voice.niche_voices.${action}`, params),
+      );
+      return true;
+    } catch (error: unknown) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      return false;
+    }
+  }
+
+  loadChannelVoiceRoster(channelId?: string) {
+    return this.rosterCall('list', channelId ? { channelId } : {});
+  }
+
+  saveChannelVoicePreset(preset: Record<string, unknown>) {
+    return this.rosterCall('save', {
+      channelId: this.channelVoiceChannelId || undefined,
+      ...preset,
+    });
+  }
+
+  promoteSessionToNicheTop(
+    sessionId: string,
+    options: { makeDefault?: boolean; replacePresetId?: string } = {},
+  ) {
+    return this.saveChannelVoicePreset({ fromSessionId: sessionId, ...options });
+  }
+
+  setChannelVoiceRank(presetId: string, rank: number) {
+    return this.rosterCall('set_rank', { presetId, rank });
+  }
+
+  deleteChannelVoicePreset(presetId: string) {
+    return this.rosterCall('delete', { presetId });
+  }
+
+  /** Entrée du casting qui porte la même recette que cette prise. */
+  nichePresetFor(take: VoiceSessionSummary): ChannelVoicePreset | undefined {
+    const all = this.channelVoiceFallback
+      ? [...this.channelVoicePrimary, this.channelVoiceFallback]
+      : this.channelVoicePrimary;
+    const mode = take.mode === 'duo' ? 'duo' : 'solo';
+    return all.find(
+      (preset) =>
+        preset.provider === take.provider &&
+        preset.mode === mode &&
+        preset.voiceId === take.voiceId &&
+        (mode === 'solo' || preset.secondaryVoiceId === take.secondaryVoiceId) &&
+        preset.defaultStyle === (take.style?.trim() ?? ''),
+    );
   }
 
   /* --- Planification & génération ---------------------------------------- */

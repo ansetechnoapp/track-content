@@ -12,7 +12,8 @@ use super::pipeline::{
     VoiceSessionOptions, build_mastering_filter_chain, session_work_dir,
 };
 use super::store::{
-    VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms, voice_studio_media_root,
+    ChannelVoicePresetInput, VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms,
+    voice_studio_media_root,
 };
 use super::{
     AUDITION_RECOMMENDED_MAX_CHARS, GEMINI_MODEL_FLASH, GEMINI_MODEL_FLASH_LITE, GEMINI_STUDIO_VOICES,
@@ -1226,4 +1227,144 @@ fn insert_candidate_clip_creates_default_composition_and_refuses_rejected_take()
         VoiceoverCandidateStatus::Validated
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn gemini_recipe(channel: &str, voice: &str) -> ChannelVoicePresetInput {
+    ChannelVoicePresetInput {
+        account_id: "acc_test".to_owned(),
+        channel_id: channel.to_owned(),
+        role: Some("primary".to_owned()),
+        provider: "gemini".to_owned(),
+        voice_id: voice.to_owned(),
+        ..Default::default()
+    }
+}
+
+fn primary_voices(store: &VoiceStudioStore, channel: &str) -> Vec<(u32, String)> {
+    store
+        .list_channel_presets("acc_test", channel)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.role == "primary")
+        .map(|p| (p.rank, p.voice_id))
+        .collect()
+}
+
+#[test]
+fn channel_voices_are_isolated_per_niche_and_capped_at_five() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    for voice in ["Kore", "Leda", "Puck", "Charon", "Fenrir"] {
+        store.save_channel_preset(&gemini_recipe("ch_a", voice)).unwrap();
+    }
+    store.save_channel_preset(&gemini_recipe("ch_b", "Zephyr")).unwrap();
+    assert_eq!(primary_voices(&store, "ch_b"), vec![(1, "Zephyr".to_owned())]);
+
+    let full = store
+        .save_channel_preset(&gemini_recipe("ch_a", "Aoede"))
+        .unwrap_err();
+    assert_eq!(full.code, "channel_voice_limit_reached");
+    assert_eq!(primary_voices(&store, "ch_a").len(), 5);
+
+    let third = store.list_channel_presets("acc_test", "ch_a").unwrap()[2].clone();
+    let mut replacement = gemini_recipe("ch_a", "Aoede");
+    replacement.replace_preset_id = Some(third.preset_id.clone());
+    assert_eq!(store.save_channel_preset(&replacement).unwrap().rank, 3);
+    let voices: Vec<String> = primary_voices(&store, "ch_a").into_iter().map(|v| v.1).collect();
+    assert_eq!(voices, ["Kore", "Leda", "Aoede", "Charon", "Fenrir"]);
+
+    // Une entrée d'une autre niche ne peut pas servir de cible de remplacement.
+    let mut cross = gemini_recipe("ch_b", "Orus");
+    cross.replace_preset_id = Some(store.list_channel_presets("acc_test", "ch_a").unwrap()[0].preset_id.clone());
+    assert_eq!(
+        store.save_channel_preset(&cross).unwrap_err().code,
+        "channel_voice_preset_not_found"
+    );
+    assert_eq!(primary_voices(&store, "ch_a").len(), 5);
+}
+
+#[test]
+fn channel_voices_dedupe_and_reindex_after_promotion_and_delete() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    let kore = store.save_channel_preset(&gemini_recipe("ch_a", "Kore")).unwrap();
+    store.save_channel_preset(&gemini_recipe("ch_a", "Leda")).unwrap();
+    let puck = store.save_channel_preset(&gemini_recipe("ch_a", "Puck")).unwrap();
+    let again = store.save_channel_preset(&gemini_recipe("ch_a", "Kore")).unwrap();
+    assert_eq!(again.preset_id, kore.preset_id);
+    assert_eq!(primary_voices(&store, "ch_a").len(), 3);
+
+    store.set_preset_rank("acc_test", &puck.preset_id, 1).unwrap();
+    let ranked = |voices: [&str; 3]| {
+        voices
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (i as u32 + 1, (*v).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(primary_voices(&store, "ch_a"), ranked(["Puck", "Kore", "Leda"]));
+
+    store.delete_channel_preset("acc_test", &puck.preset_id).unwrap();
+    assert_eq!(
+        primary_voices(&store, "ch_a"),
+        vec![(1, "Kore".to_owned()), (2, "Leda".to_owned())]
+    );
+
+    // La recette d'une prise est recopiée telle quelle et promue en #1.
+    let mut session = sample_session("vs_duo", "completed", 0);
+    session.provider = "gemini".to_owned();
+    session.model = GEMINI_MODEL_FLASH.to_owned();
+    session.voice_id = "Kore".to_owned();
+    session.options_json = r#"{"mode":"duo","secondaryVoiceId":"Fenrir","pacingMs":4000,"trimSilencesMs":0,"normalizeLufs":true,"masteringProfile":"podcast_close"}"#.to_owned();
+    store.upsert_session(&session).unwrap();
+    let promoted = store
+        .save_channel_preset_from_session("acc_test", "ch_a", "vs_duo", true, None, None, None)
+        .unwrap();
+    assert_eq!(promoted.rank, 1);
+    assert_eq!(promoted.secondary_voice_id.as_deref(), Some("Fenrir"));
+    assert_eq!(promoted.mastering_profile, "podcast_close");
+    assert_eq!(promoted.source_session_id.as_deref(), Some("vs_duo"));
+    assert_eq!(primary_voices(&store, "ch_a").len(), 3);
+}
+
+#[test]
+fn edge_fallback_is_outside_the_cap_and_rejects_forbidden_voices() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    for voice in ["Kore", "Leda", "Puck", "Charon", "Fenrir"] {
+        store.save_channel_preset(&gemini_recipe("ch_a", voice)).unwrap();
+    }
+    let edge = |voice: &str, second: &str| ChannelVoicePresetInput {
+        account_id: "acc_test".to_owned(),
+        channel_id: "ch_a".to_owned(),
+        role: Some("fallback".to_owned()),
+        provider: "edge_tts".to_owned(),
+        mode: Some("duo".to_owned()),
+        voice_id: voice.to_owned(),
+        secondary_voice_id: Some(second.to_owned()),
+        ..Default::default()
+    };
+    let vivienne = "fr-FR-VivienneMultilingualNeural";
+    let remy = "fr-FR-RemyMultilingualNeural";
+    store.save_channel_preset(&edge(vivienne, remy)).unwrap();
+    store.save_channel_preset(&edge(remy, vivienne)).unwrap();
+    let casting = store.list_channel_presets("acc_test", "ch_a").unwrap();
+    assert_eq!(casting.len(), 6);
+    let fallbacks: Vec<_> = casting.iter().filter(|p| p.role == "fallback").collect();
+    assert_eq!(fallbacks.len(), 1);
+    assert_eq!(fallbacks[0].voice_id, remy);
+
+    for banned in [
+        "fr-FR-HenriNeural",
+        "fr-FR-EloiseNeural",
+        "fr-CH-FabriceNeural",
+        "fr-BE-GerardNeural",
+    ] {
+        for input in [edge(banned, remy), edge(vivienne, banned)] {
+            assert_eq!(
+                store.save_channel_preset(&input).unwrap_err().code,
+                "forbidden_edge_voice"
+            );
+        }
+    }
+    let mut wrong_engine = gemini_recipe("ch_a", "Kore");
+    wrong_engine.role = Some("fallback".to_owned());
+    assert!(store.save_channel_preset(&wrong_engine).is_err());
 }

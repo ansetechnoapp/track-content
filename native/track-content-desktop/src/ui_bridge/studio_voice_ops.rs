@@ -8,7 +8,7 @@ use crate::editing_studio::voice_studio::{
     pipeline::{self, VoiceBatchInsertRequest},
     queue, retention,
     store::{
-        SessionListFilter, VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms,
+        CHANNEL_VOICE_MAX_PRIMARY, ChannelVoicePresetInput, ROLE_PRIMARY, SessionListFilter, VoiceProfileRecord, VoiceSessionRecord, VoiceStudioStore, now_ms,
         voice_studio_media_root,
     },
 };
@@ -437,6 +437,124 @@ pub fn handle_sessions_review(params: &Value, events: &mut Vec<PushEvent>) -> Rp
         json!({ "sessionId": session.session_id, "reviewStatus": session.review_status }),
     ));
     Ok(json!({ "ok": true, "session": session_to_json(session) }))
+}
+
+const ROSTER_CHANGED_EVENT: &str = "studio.audio.voice.roster.changed";
+
+fn resolve_channel_id(requested: Option<&str>) -> Result<String, (&'static str, String)> {
+    requested
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .or_else(voice_studio::active_channel_id)
+        .ok_or((
+            "workspace_unavailable",
+            "Aucune niche active : précise channelId.".to_owned(),
+        ))
+}
+
+/// Casting complet d'une niche, forme commune à toutes les réponses `niche_voices.*`.
+fn roster_json(
+    store: &VoiceStudioStore,
+    account_id: &str,
+    channel_id: &str,
+) -> RpcResult {
+    let (primary, fallback): (Vec<_>, Vec<_>) = store
+        .list_channel_presets(account_id, channel_id)
+        .map_err(map_err)?
+        .into_iter()
+        .partition(|preset| preset.role == ROLE_PRIMARY);
+    Ok(json!({
+        "ok": true,
+        "channelId": channel_id,
+        "channelVoicePrimary": primary,
+        "channelVoiceFallback": fallback.into_iter().next(),
+        "channelVoiceMaxPrimary": CHANNEL_VOICE_MAX_PRIMARY,
+    }))
+}
+
+fn push_roster_event(events: &mut Vec<PushEvent>, channel_id: &str) {
+    events.push(PushEvent::new(
+        ROSTER_CHANGED_EVENT,
+        json!({ "channelId": channel_id }),
+    ));
+}
+
+pub fn handle_niche_voices_list(params: &Value) -> RpcResult {
+    let channel_id = resolve_channel_id(params.get("channelId").and_then(Value::as_str))?;
+    let account_id = voice_studio::active_account_id();
+    let store = VoiceStudioStore::open().map_err(map_err)?;
+    roster_json(&store, &account_id, &channel_id)
+}
+
+pub fn handle_niche_voices_save(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult {
+    let account_id = voice_studio::active_account_id();
+    let channel_id = resolve_channel_id(params.get("channelId").and_then(Value::as_str))?;
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let store = VoiceStudioStore::open().map_err(map_err)?;
+    let preset = match text("fromSessionId").filter(|id| !id.trim().is_empty()) {
+        Some(session_id) => store.save_channel_preset_from_session(
+            &account_id,
+            &channel_id,
+            session_id,
+            params
+                .get("makeDefault")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            text("replacePresetId"),
+            text("label"),
+            text("notes"),
+        ),
+        None => {
+            let mut input: ChannelVoicePresetInput = serde_json::from_value(params.clone())
+                .map_err(|e| ("invalid_params", format!("Voix de niche invalide : {e}")))?;
+            input.account_id = account_id.clone();
+            input.channel_id = channel_id.clone();
+            store.save_channel_preset(&input)
+        }
+    }
+    .map_err(map_err)?;
+    push_roster_event(events, &channel_id);
+    let mut res = roster_json(&store, &account_id, &channel_id)?;
+    res["preset"] = json!(preset);
+    Ok(res)
+}
+
+pub fn handle_niche_voices_set_rank(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult {
+    let preset_id = params
+        .get("presetId")
+        .and_then(Value::as_str)
+        .ok_or(("invalid_params", "Champ presetId requis.".to_owned()))?;
+    let rank = params
+        .get("rank")
+        .and_then(Value::as_u64)
+        .and_then(|rank| u32::try_from(rank).ok())
+        .ok_or(("invalid_params", "Champ rank (1 à 5) requis.".to_owned()))?;
+    let account_id = voice_studio::active_account_id();
+    let store = VoiceStudioStore::open().map_err(map_err)?;
+    let preset = store
+        .set_preset_rank(&account_id, preset_id, rank)
+        .map_err(map_err)?;
+    push_roster_event(events, &preset.channel_id);
+    let mut res = roster_json(&store, &account_id, &preset.channel_id)?;
+    res["preset"] = json!(preset);
+    Ok(res)
+}
+
+pub fn handle_niche_voices_delete(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult {
+    let preset_id = params
+        .get("presetId")
+        .and_then(Value::as_str)
+        .ok_or(("invalid_params", "Champ presetId requis.".to_owned()))?;
+    let account_id = voice_studio::active_account_id();
+    let store = VoiceStudioStore::open().map_err(map_err)?;
+    let removed = store
+        .delete_channel_preset(&account_id, preset_id)
+        .map_err(map_err)?;
+    push_roster_event(events, &removed.channel_id);
+    let mut res = roster_json(&store, &account_id, &removed.channel_id)?;
+    res["deletedPresetId"] = json!(removed.preset_id);
+    Ok(res)
 }
 
 /// La timeline UI attend la composition complète : `composition.changed` seul ne la rafraîchit pas.

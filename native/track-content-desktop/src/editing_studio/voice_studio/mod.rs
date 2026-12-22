@@ -778,6 +778,15 @@ pub fn active_account_id() -> String {
         .unwrap_or_else(|| "acc_default".to_owned())
 }
 
+/// Niche (chaîne) active du bureau, si le Workspace Hub est lisible.
+pub fn active_channel_id() -> Option<String> {
+    crate::workspace_hub::store::WorkspaceHubStore::open()
+        .ok()
+        .and_then(|hub| hub.bootstrap_summary().ok())
+        .map(|summary| summary.active_channel.channel_id)
+        .filter(|id| !id.trim().is_empty())
+}
+
 /// Résumé live pour `studio_audio::audio_state_json` et `studio.audio.voice.status`.
 pub fn status_summary_json() -> Value {
     let account_id = active_account_id();
@@ -787,10 +796,21 @@ pub fn status_summary_json() -> Value {
         .ok()
         .and_then(|s| s.today_gemini_request_count().ok())
         .unwrap_or(0);
-    let active_channel_voice_id = store::VoiceStudioStore::open()
+    let channel_id = active_channel_id();
+    let casting = store::VoiceStudioStore::open()
         .ok()
-        .and_then(|s| s.default_profile_for_account(&account_id).ok().flatten())
-        .map(|p| p.voice_id);
+        .zip(channel_id.as_deref())
+        .and_then(|(s, channel)| s.list_channel_presets(&account_id, channel).ok())
+        .unwrap_or_default();
+    let (primary, fallback): (Vec<_>, Vec<_>) = casting
+        .into_iter()
+        .partition(|preset| preset.role == store::ROLE_PRIMARY);
+    let active_channel_voice_id = primary.first().map(|p| p.voice_id.clone()).or_else(|| {
+        store::VoiceStudioStore::open()
+            .ok()
+            .and_then(|s| s.default_profile_for_account(&account_id).ok().flatten())
+            .map(|p| p.voice_id)
+    });
 
     let available = edge_available || key_status.configured;
     let notice = if available {
@@ -806,7 +826,11 @@ pub fn status_summary_json() -> Value {
         "geminiKeySource": key_status.source,
         "geminiKeyMaskedHint": key_status.masked_hint,
         "dailyGeminiRequests": daily_gemini_requests,
+        "activeChannelId": channel_id,
         "activeChannelVoiceId": active_channel_voice_id,
+        "channelVoicePrimary": primary,
+        "channelVoiceFallback": fallback.into_iter().next(),
+        "channelVoiceMaxPrimary": store::CHANNEL_VOICE_MAX_PRIMARY,
         "notice": notice,
     })
 }

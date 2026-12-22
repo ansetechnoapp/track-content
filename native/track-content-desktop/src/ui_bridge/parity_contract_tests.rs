@@ -396,6 +396,7 @@ mod tests {
             "src/editing_studio/voice_studio/mod.rs",
             "src/editing_studio/voice_studio/keyring_store.rs",
             "src/editing_studio/voice_studio/store.rs",
+            "src/editing_studio/voice_studio/store/channel_presets.rs",
             "src/editing_studio/voice_studio/gemini_client.rs",
             "src/editing_studio/voice_studio/edge_runner.rs",
             "src/editing_studio/voice_studio/pipeline.rs",

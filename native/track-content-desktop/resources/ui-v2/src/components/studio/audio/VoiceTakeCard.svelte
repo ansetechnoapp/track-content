@@ -57,7 +57,23 @@
     { id: 'rejected', label: '✕ Écarter', badge: '✕ Écartée' },
   ];
 
+  let replacing = $state(false);
+
   const review = $derived(reviewOf(take));
+  const nichePreset = $derived(voiceStudio.nichePresetFor(take));
+
+  function promoteToNiche() {
+    const full =
+      take.provider === 'gemini' &&
+      voiceStudio.channelVoicePrimary.length >= voiceStudio.channelVoiceMaxPrimary;
+    if (full) replacing = true;
+    else void voiceStudio.promoteSessionToNicheTop(take.sessionId);
+  }
+
+  function replaceNicheEntry(presetId: string) {
+    replacing = false;
+    void voiceStudio.promoteSessionToNicheTop(take.sessionId, { replacePresetId: presetId });
+  }
   const reviewBadge = $derived(REVIEW_ACTIONS.find((item) => item.id === review)?.badge);
   const active = $derived(playing && mediaState === 'ok');
   const duration = $derived(mediaDuration || take.durationSec || 0);
@@ -274,6 +290,32 @@
       {review === 'approved' ? '✓ Insérer (validée)' : 'Insérer'}
     </button>
     <button type="button" class="vb-reuse" onclick={onReuse}>Réutiliser</button>
+    {#if nichePreset}
+      <span class="vb-badge ok" title="Recette présente dans le casting de la niche active">
+        {nichePreset.role === 'fallback' ? 'Secours Edge' : `Top #${nichePreset.rank}`}
+      </span>
+    {:else if take.status === 'completed' && review !== 'rejected' && !replacing}
+      <button
+        type="button"
+        class="vb-reuse"
+        title="Ajouter cette recette au casting de la niche active"
+        onclick={promoteToNiche}
+      >+ Top Niche</button>
+    {/if}
+    {#if replacing}
+      <span class="vb-confirm" role="group" aria-label="Entrée du Top Voix à remplacer">
+        Top plein, remplacer :
+        {#each voiceStudio.channelVoicePrimary as preset (preset.presetId)}
+          <button
+            type="button"
+            class="vb-reuse"
+            title={preset.label}
+            onclick={() => replaceNicheEntry(preset.presetId)}
+          >#{preset.rank}</button>
+        {/each}
+        <button type="button" class="vb-reuse" onclick={() => (replacing = false)}>Annuler</button>
+      </span>
+    {/if}
     {#if confirmRemove}
       <span class="vb-confirm">
         Supprimer la prise validée ?

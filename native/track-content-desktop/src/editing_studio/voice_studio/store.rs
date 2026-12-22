@@ -4,6 +4,13 @@
 //! à l'ouverture (`voice_studio_profiles`, `voice_studio_library_cache`,
 //! `voice_studio_sessions`, `voice_studio_quota_log`).
 
+mod channel_presets;
+
+pub use channel_presets::{
+    CHANNEL_VOICE_MAX_PRIMARY, ChannelVoicePreset, ChannelVoicePresetInput, ROLE_FALLBACK,
+    ROLE_PRIMARY,
+};
+
 use super::retention::VoiceRetentionPolicy;
 use super::{VoiceError, VoiceErrorKind, VoiceResult};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -305,6 +312,15 @@ impl VoiceStudioStore {
                 VoiceError::new(
                     "store_schema_failed",
                     format!("Initialisation schéma Voice Studio impossible : {e}"),
+                    VoiceErrorKind::StoreError,
+                )
+            })?;
+        self.conn
+            .execute_batch(channel_presets::CHANNEL_PRESETS_SCHEMA)
+            .map_err(|e| {
+                VoiceError::new(
+                    "store_schema_failed",
+                    format!("Initialisation du Top Voix par Niche impossible : {e}"),
                     VoiceErrorKind::StoreError,
                 )
             })?;

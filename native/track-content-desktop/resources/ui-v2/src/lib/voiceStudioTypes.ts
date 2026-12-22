@@ -11,11 +11,43 @@ export interface VoiceStudioStatus {
   geminiKeyMaskedHint?: string | null;
   dailyGeminiRequests: number;
   activeChannelVoiceId?: string | null;
+  activeChannelId?: string | null;
+  channelVoicePrimary?: ChannelVoicePreset[];
+  channelVoiceFallback?: ChannelVoicePreset | null;
+  channelVoiceMaxPrimary?: number;
   notice: string;
   recentSessions?: VoiceSessionSummary[];
   recentBatches?: VoiceBatchSummary[];
   storageStats?: VoiceStorageStats | null;
   retentionPolicy?: VoiceRetentionPolicy | null;
+}
+
+/** Recette vocale d'une niche : Top Gemini (`primary`, rang 1..5) ou secours Edge. */
+export interface ChannelVoicePreset {
+  presetId: string;
+  channelId: string;
+  role: 'primary' | 'fallback';
+  rank: number;
+  label: string;
+  provider: 'gemini' | 'edge_tts';
+  model: string;
+  mode: 'solo' | 'duo';
+  voiceId: string;
+  secondaryVoiceId?: string | null;
+  defaultStyle: string;
+  masteringProfile: VoiceMasteringProfile;
+  trimSilencesMs: number;
+  edgeProfile?: 'standard' | 'narratif' | 'dynamique' | null;
+  edgeRatePercent?: number | null;
+  sourceSessionId?: string | null;
+  notes: string;
+}
+
+export interface ChannelVoiceRoster {
+  channelId: string;
+  channelVoicePrimary: ChannelVoicePreset[];
+  channelVoiceFallback?: ChannelVoicePreset | null;
+  channelVoiceMaxPrimary: number;
 }
 
 export interface EdgeVoiceItem {
