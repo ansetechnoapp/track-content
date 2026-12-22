@@ -11,7 +11,10 @@ pub mod store;
 pub mod telemetry;
 pub mod youtube;
 
-pub use reference_pack::{NicheReferencePack, NicheReferenceVideo, select_niche_reference_pack};
+pub use reference_pack::{
+    NicheReferencePack, NicheReferenceVideo, select_niche_reference_pack,
+    select_niche_reference_pack_with_options,
+};
 
 pub use telemetry::{CreatorHealthAlert, RadarHealthReport, TierHealthSummary};
 
@@ -66,6 +69,8 @@ pub struct CreatorRecord {
     pub uploads_last_90d: u32,
     pub freshness_status: String,
     pub growth_velocity_score: f64,
+    #[serde(default)]
+    pub is_faceless: bool,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }

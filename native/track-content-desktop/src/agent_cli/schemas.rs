@@ -85,6 +85,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("studio-retention-audit-request.v1.schema.json"),
     schema!("studio-packaging-audit-request.v1.schema.json"),
     schema!("studio-copyright-audit-request.v1.schema.json"),
+    schema!("studio-motion-craft-request.v1.schema.json"),
     schema!("studio-motion-preview-request.v1.schema.json"),
     schema!("studio-subprojects-request.v1.schema.json"),
     schema!("studio-transcript-edit-request.v1.schema.json"),

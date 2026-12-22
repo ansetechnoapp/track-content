@@ -117,7 +117,29 @@
         "motionRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
         "stage25dRatioPct": { "type": "integer", "minimum": 0, "maximum": 100 },
         "typographyNotes": { "type": "string", "maxLength": 500 },
-        "transitionRules": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 240 } }
+        "transitionRules": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 240 } },
+        "designTokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "canvasBgHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "surfaceBgHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "borderSubtleHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "textPrimaryHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "textMutedHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "accentPrimaryHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "accentSecondaryHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "accentDangerHex": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "allowNeonGlow": { "type": "boolean" },
+            "maxNestedBoxes": { "type": "integer", "minimum": 0, "maximum": 2 },
+            "whitespaceMinPct": { "type": "integer", "minimum": 20, "maximum": 80 },
+            "bottomSafeZonePx": { "type": "integer", "minimum": 0, "maximum": 240 },
+            "captionMode16x9": { "type": "string", "enum": ["srt_sidecar", "burned_kinetic"] },
+            "captionMode9x16": { "type": "string", "enum": ["burned_kinetic", "srt_sidecar"] },
+            "visualGrammarPreset": { "type": "string", "enum": ["bytebytego_codehead", "editorial_doc", "custom"] },
+            "preferFacelessReferences": { "type": "boolean" }
+          }
+        }
       }
     },
     "audioSignature": {

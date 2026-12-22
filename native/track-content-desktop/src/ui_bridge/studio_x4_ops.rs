@@ -1,9 +1,12 @@
-//! Handlers RPC Lot X4 (T14–T17) : SFX preview, Captions, Copyright Audit, Transcript Edit.
+//! Handlers RPC Lot X4 (T14–T17) : SFX preview, Captions, Copyright Audit, Transcript Edit + SRT export (MC1).
+
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use crate::editing_studio::auto_captions::{
-    CaptionStylePreset, apply_caption_style_batch, generate_auto_captions, probe_whisper_runtime,
+    CaptionStylePreset, apply_caption_style_batch, export_composition_srt,
+    generate_auto_captions_with_options, probe_whisper_runtime,
 };
 use crate::editing_studio::copyright_audit::run_copyright_audit;
 use crate::editing_studio::sfx_pack::{find_sfx_preset, materialize_sfx_file};
@@ -33,6 +36,7 @@ pub(super) fn dispatch(
         "studio.sfx.preview" => handle_sfx_preview(pid, params),
         "studio.captions.probe" => handle_captions_probe(),
         "studio.captions.generate" => handle_captions_generate(pid, params, events),
+        "studio.captions.export_srt" => handle_captions_export_srt(pid, params),
         "studio.captions.style_batch" => handle_captions_style_batch(pid, params, events),
         "studio.copyright.audit" => handle_copyright_audit(pid, params),
         "studio.transcript.list" => handle_transcript_list(pid, params),
@@ -79,14 +83,20 @@ fn handle_captions_generate(
         .and_then(Value::as_u64)
         .unwrap_or(36) as usize;
     let clip_id = opt_str(params, "clipId", "clip_id");
+    let sidecar_only = params
+        .get("sidecarOnly")
+        .or_else(|| params.get("sidecar_only"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
-    let val = generate_auto_captions(
+    let val = generate_auto_captions_with_options(
         &project_id,
         composition_id.as_deref(),
         &language,
         style,
         max_chars,
         clip_id.as_deref(),
+        sidecar_only,
     )?;
     if let Some(comp) = val.get("composition") {
         events.push(PushEvent::new(
@@ -95,6 +105,13 @@ fn handle_captions_generate(
         ));
     }
     Ok(val)
+}
+
+fn handle_captions_export_srt(pid: &str, params: &Value) -> Result<Value, String> {
+    let project_id = opt_str(params, "projectId", "project_id").unwrap_or_else(|| pid.to_string());
+    let composition_id = opt_str(params, "compositionId", "composition_id");
+    let output_path = opt_str(params, "outputPath", "output_path").map(PathBuf::from);
+    export_composition_srt(&project_id, composition_id.as_deref(), output_path.as_deref())
 }
 
 fn handle_captions_style_batch(

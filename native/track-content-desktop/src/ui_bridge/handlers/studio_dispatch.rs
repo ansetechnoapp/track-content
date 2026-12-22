@@ -1,5 +1,8 @@
 //! Dispatch des commandes RPC `studio.*` et `artifacts.*` du Studio de montage UI v2.
 
+#[path = "../studio_motion_craft.rs"]
+mod studio_motion_craft;
+
 use super::{BridgeContext, shell_handlers};
 use crate::ui_bridge::{
     motion,
@@ -25,6 +28,13 @@ pub(super) fn dispatch(
         return Some(Err((code, message)));
     }
     let result = match method {
+        m if m.starts_with("studio.motion.craft.") => {
+            if let Some(res) = studio_motion_craft::dispatch(m, pid, params, events) {
+                res
+            } else {
+                return None;
+            }
+        }
         m if m == "studio.sfx.preview"
             || m.starts_with("studio.captions.")
             || m.starts_with("studio.copyright.")

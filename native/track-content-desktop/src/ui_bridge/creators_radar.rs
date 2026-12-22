@@ -34,16 +34,48 @@ pub fn dispatch(
                     .and_then(Value::as_u64)
                     .map(|v| v as u32)
                     .unwrap_or(90);
-                crate::creators_radar::select_niche_reference_pack(
+                let explicit_faceless =
+                    optional_bool(params, &["preferFaceless", "prefer_faceless"])?;
+                let prefer_faceless = explicit_faceless.unwrap_or_else(|| {
+                    crate::niche_forge::store::NicheForgeStore::open()
+                        .ok()
+                        .and_then(|nf| nf.style_get(channel_id.as_deref()).ok().flatten())
+                        .map(|style| style.visual_grammar.design_tokens.prefer_faceless_references)
+                        .unwrap_or(false)
+                });
+                crate::creators_radar::select_niche_reference_pack_with_options(
                     &store,
                     channel_id.as_deref().unwrap_or(""),
                     count,
                     window_days,
                     240,
+                    prefer_faceless,
                 )
                 .map_err(rpc_error)
                 .and_then(to_json)
             }),
+        "creators.set_faceless" => optional_string(params, &["channelId", "channel_id"]).and_then(
+            |channel_id| {
+                required_string(params, &["creatorId", "creator_id"]).and_then(|creator_id| {
+                    optional_bool(params, &["isFaceless", "is_faceless", "faceless"]).and_then(
+                        |flag| {
+                            store
+                                .set_creator_faceless(
+                                    channel_id.as_deref(),
+                                    &creator_id,
+                                    flag.unwrap_or(true),
+                                )
+                                .map_err(rpc_error)
+                                .and_then(to_json)
+                                .and_then(|creator| {
+                                    emit_updated(&store, events)?;
+                                    Ok(creator)
+                                })
+                        },
+                    )
+                })
+            },
+        ),
         "creators.summary" => optional_string(params, &["channelId", "channel_id"])
             .and_then(|channel_id| {
                 store

@@ -28,7 +28,11 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             print(&summary)
         }
         ["references", "top3", rest @ ..] => {
-            let parsed = parse(rest, &["--channel-id", "--count", "--window-days"], &[])?;
+            let parsed = parse(
+                rest,
+                &["--channel-id", "--count", "--window-days"],
+                &["--prefer-faceless", "--all-formats"],
+            )?;
             require_positionals(&parsed, 0)?;
             let channel_id = parsed
                 .values
@@ -45,15 +49,47 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .get("--window-days")
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(90);
-            let pack = crate::creators_radar::select_niche_reference_pack(
+            let prefer_faceless = if parsed.flags.contains("--all-formats") {
+                false
+            } else if parsed.flags.contains("--prefer-faceless") {
+                true
+            } else {
+                let ch = if channel_id.trim().is_empty() {
+                    None
+                } else {
+                    Some(channel_id)
+                };
+                crate::niche_forge::store::NicheForgeStore::open()
+                    .ok()
+                    .and_then(|nf| nf.style_get(ch).ok().flatten())
+                    .map(|style| style.visual_grammar.design_tokens.prefer_faceless_references)
+                    .unwrap_or(false)
+            };
+            let pack = crate::creators_radar::select_niche_reference_pack_with_options(
                 &store,
                 channel_id,
                 count,
                 window_days,
                 240,
+                prefer_faceless,
             )
             .map_err(display_error)?;
             print(&pack)
+        }
+        ["set-faceless", creator_id, rest @ ..] => {
+            let parsed = parse(rest, &["--faceless", "--channel-id"], &[])?;
+            require_positionals(&parsed, 0)?;
+            let is_faceless = match parsed.values.get("--faceless").map(String::as_str) {
+                None | Some("true") => true,
+                Some("false") => false,
+                Some(_) => return Err("--faceless accepte uniquement true ou false.".to_owned()),
+            };
+            let channel_id = parsed.values.get("--channel-id").map(String::as_str);
+            let creator = store
+                .set_creator_faceless(channel_id, creator_id, is_faceless)
+                .map_err(display_error)?;
+            notify_updated(&store)?;
+            print(&creator)
         }
         [action, rest @ ..] if *action == "summary" || *action == "list" => {
             let parsed = parse(rest, &["--channel-id"], &[])?;
@@ -288,7 +324,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             print(&status)
         }
         _ => Err(
-            "Commande creators invalide. Consultez `creators summary`, `creators videos` ou `creators patterns`."
+            "Commande creators invalide. Consultez `creators summary`, `creators set-faceless`, `creators videos` ou `creators patterns`."
                 .to_owned(),
         ),
     }
@@ -370,4 +406,3 @@ fn print(value: &impl Serialize) -> Result<(), String> {
         .map_err(|error| format!("Impossible de sérialiser la réponse creators : {error}"))?;
     super::print_json(&value)
 }
-

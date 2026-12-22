@@ -25,7 +25,9 @@
     "market_lang": { "type": "string", "minLength": 2, "maxLength": 12 },
     "marketLang": { "type": "string", "minLength": 2, "maxLength": 12 },
     "cadence_target_days": { "type": "integer", "minimum": 1, "maximum": 90 },
-    "cadenceTargetDays": { "type": "integer", "minimum": 1, "maximum": 90 }
+    "cadenceTargetDays": { "type": "integer", "minimum": 1, "maximum": 90 },
+    "is_faceless": { "type": "boolean" },
+    "isFaceless": { "type": "boolean" }
   },
   "anyOf": [
     { "required": ["channel_input"] },

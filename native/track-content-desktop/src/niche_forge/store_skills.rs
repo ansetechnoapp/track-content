@@ -13,6 +13,125 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+pub const CAPTION_MODES: [&str; 2] = ["srt_sidecar", "burned_kinetic"];
+pub const VISUAL_GRAMMAR_PRESETS: [&str; 3] = ["bytebytego_codehead", "editorial_doc", "custom"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct DesignTokens {
+    pub canvas_bg_hex: String,
+    pub surface_bg_hex: String,
+    pub border_subtle_hex: String,
+    pub text_primary_hex: String,
+    pub text_muted_hex: String,
+    pub accent_primary_hex: String,
+    pub accent_secondary_hex: String,
+    pub accent_danger_hex: String,
+    pub allow_neon_glow: bool,
+    pub max_nested_boxes: u8,
+    pub whitespace_min_pct: u8,
+    pub bottom_safe_zone_px: u16,
+    #[serde(rename = "captionMode16x9")]
+    pub caption_mode_16x9: String,
+    #[serde(rename = "captionMode9x16")]
+    pub caption_mode_9x16: String,
+    pub visual_grammar_preset: String,
+    pub prefer_faceless_references: bool,
+}
+
+impl Default for DesignTokens {
+    fn default() -> Self {
+        Self {
+            canvas_bg_hex: "#111318".to_owned(),
+            surface_bg_hex: "#1A1D24".to_owned(),
+            border_subtle_hex: "#2A2F3A".to_owned(),
+            text_primary_hex: "#F8FAFC".to_owned(),
+            text_muted_hex: "#94A3B8".to_owned(),
+            accent_primary_hex: "#3B82F6".to_owned(),
+            accent_secondary_hex: "#22C55E".to_owned(),
+            accent_danger_hex: "#EF4444".to_owned(),
+            allow_neon_glow: false,
+            max_nested_boxes: 1,
+            whitespace_min_pct: 50,
+            bottom_safe_zone_px: 110,
+            caption_mode_16x9: "srt_sidecar".to_owned(),
+            caption_mode_9x16: "burned_kinetic".to_owned(),
+            visual_grammar_preset: "bytebytego_codehead".to_owned(),
+            prefer_faceless_references: true,
+        }
+    }
+}
+
+fn validate_hex_color(raw: &str, label: &str) -> ForgeResult<String> {
+    let trimmed = raw.trim();
+    let valid = trimmed.len() == 7
+        && trimmed.starts_with('#')
+        && trimmed[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    if valid {
+        Ok(trimmed.to_ascii_uppercase())
+    } else {
+        Err(ForgeError::invalid(format!(
+            "{label} doit être une couleur hexadécimale #RRGGBB (reçu : {trimmed})."
+        )))
+    }
+}
+
+impl DesignTokens {
+    pub fn normalize(mut self) -> ForgeResult<Self> {
+        self.canvas_bg_hex = validate_hex_color(&self.canvas_bg_hex, "designTokens.canvasBgHex")?;
+        self.surface_bg_hex =
+            validate_hex_color(&self.surface_bg_hex, "designTokens.surfaceBgHex")?;
+        self.border_subtle_hex =
+            validate_hex_color(&self.border_subtle_hex, "designTokens.borderSubtleHex")?;
+        self.text_primary_hex =
+            validate_hex_color(&self.text_primary_hex, "designTokens.textPrimaryHex")?;
+        self.text_muted_hex = validate_hex_color(&self.text_muted_hex, "designTokens.textMutedHex")?;
+        self.accent_primary_hex =
+            validate_hex_color(&self.accent_primary_hex, "designTokens.accentPrimaryHex")?;
+        self.accent_secondary_hex =
+            validate_hex_color(&self.accent_secondary_hex, "designTokens.accentSecondaryHex")?;
+        self.accent_danger_hex =
+            validate_hex_color(&self.accent_danger_hex, "designTokens.accentDangerHex")?;
+        in_range_u32(
+            u32::from(self.max_nested_boxes),
+            0,
+            2,
+            "designTokens.maxNestedBoxes",
+        )?;
+        in_range_u32(
+            u32::from(self.whitespace_min_pct),
+            20,
+            80,
+            "designTokens.whitespaceMinPct",
+        )?;
+        in_range_u32(
+            u32::from(self.bottom_safe_zone_px),
+            0,
+            240,
+            "designTokens.bottomSafeZonePx",
+        )?;
+        self.caption_mode_16x9 = self.caption_mode_16x9.trim().to_owned();
+        if !CAPTION_MODES.contains(&self.caption_mode_16x9.as_str()) {
+            return Err(ForgeError::invalid(
+                "designTokens.captionMode16x9 doit valoir srt_sidecar ou burned_kinetic.",
+            ));
+        }
+        self.caption_mode_9x16 = self.caption_mode_9x16.trim().to_owned();
+        if !CAPTION_MODES.contains(&self.caption_mode_9x16.as_str()) {
+            return Err(ForgeError::invalid(
+                "designTokens.captionMode9x16 doit valoir burned_kinetic ou srt_sidecar.",
+            ));
+        }
+        self.visual_grammar_preset = self.visual_grammar_preset.trim().to_owned();
+        if !VISUAL_GRAMMAR_PRESETS.contains(&self.visual_grammar_preset.as_str()) {
+            return Err(ForgeError::invalid(
+                "designTokens.visualGrammarPreset doit valoir bytebytego_codehead, editorial_doc ou custom.",
+            ));
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StyleSourceCreator {
@@ -137,6 +256,7 @@ pub struct VisualGrammar {
     pub stage25d_ratio_pct: u32,
     pub typography_notes: String,
     pub transition_rules: Vec<String>,
+    pub design_tokens: DesignTokens,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -249,6 +369,7 @@ impl VisualGrammar {
         }
         self.typography_notes = free_text(&self.typography_notes, 500, "visualGrammar.typographyNotes")?;
         self.transition_rules = text_list(&self.transition_rules, 12, 240, "visualGrammar.transitionRules")?;
+        self.design_tokens = self.design_tokens.normalize()?;
         Ok(self)
     }
 }
@@ -569,11 +690,11 @@ impl NicheForgeStore {
             .connection
             .execute(
                 "UPDATE niche_style_profiles SET version=version+1,status=?1,title=?2,
-                     editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
-                     pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
-                     narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
-                     synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14,
-                     domain_archetype=?15,style_variations_json=?16
+                    editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
+                    pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
+                    narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
+                    synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14,
+                    domain_archetype=?15,style_variations_json=?16
                  WHERE account_id=?17 AND channel_id=?18",
                 params![
                     status, title, identity, columns[0], columns[1], columns[2], columns[3],
@@ -712,9 +833,9 @@ impl NicheForgeStore {
                 .connection
                 .execute(
                     "UPDATE niche_skills SET phase=?1,title=?2,objective=?3,rules_json=?4,
-                         parameters_json=?5,allowed_commands_json=?6,auto_checks_json=?7,
-                         source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11,
-                         extends_global_skills_json=?12
+                        parameters_json=?5,allowed_commands_json=?6,auto_checks_json=?7,
+                        source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11,
+                        extends_global_skills_json=?12
                      WHERE skill_id=?13",
                     params![
                         request.phase, title, objective, values.0, values.1, values.2, values.3,
@@ -835,5 +956,34 @@ impl ReviewPolicy {
         }
         self.silent_self_audit_hook_30s = true;
         Ok(self)
+    }
+}
+
+#[cfg(test)]
+mod design_tokens_tests {
+    use super::{DesignTokens, VisualGrammar};
+
+    #[test]
+    fn visual_grammar_design_tokens_roundtrip_and_validation() {
+        let legacy: VisualGrammar =
+            serde_json::from_str(r#"{"defaultWorldId":"clean_studio"}"#).expect("legacy json");
+        assert!(!legacy.design_tokens.allow_neon_glow);
+        assert_eq!(legacy.design_tokens.caption_mode_16x9, "srt_sidecar");
+        assert_eq!(legacy.design_tokens.canvas_bg_hex, "#111318");
+        assert!(legacy.design_tokens.prefer_faceless_references);
+
+        let serialized = serde_json::to_string(&legacy).expect("serialize");
+        assert!(serialized.contains("\"captionMode16x9\":\"srt_sidecar\""));
+        assert!(serialized.contains("\"captionMode9x16\":\"burned_kinetic\""));
+        let decoded: VisualGrammar = serde_json::from_str(&serialized).expect("roundtrip");
+        assert_eq!(decoded, legacy);
+
+        let mut invalid = DesignTokens::default();
+        invalid.canvas_bg_hex = "not-a-hex".to_owned();
+        assert!(invalid.normalize().is_err());
+
+        let mut bad_boxes = DesignTokens::default();
+        bad_boxes.max_nested_boxes = 4;
+        assert!(bad_boxes.normalize().is_err());
     }
 }

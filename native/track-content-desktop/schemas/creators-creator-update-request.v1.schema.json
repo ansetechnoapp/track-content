@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "creators-creator-update-request.v1",
   "title": "Creators creator update request v1",
-  "description": "Mise à jour partielle d'un créateur de référence (pôle, langue, cadence cible, métadonnées).",
+  "description": "Mise à jour partielle d'un créateur de référence (pôle, langue, cadence cible, faceless, métadonnées).",
   "type": "object",
   "additionalProperties": false,
   "minProperties": 1,
@@ -57,6 +57,12 @@
     "notes": {
       "type": "string",
       "maxLength": 2000
+    },
+    "is_faceless": {
+      "type": "boolean"
+    },
+    "isFaceless": {
+      "type": "boolean"
     }
   }
 }

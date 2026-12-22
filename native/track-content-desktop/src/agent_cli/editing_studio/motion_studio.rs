@@ -20,6 +20,8 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio motion capabilities",
     "editing-studio motion validate <spec-or-request.json>",
     "editing-studio motion preview-frames <request.json>",
+    "editing-studio motion craft-catalog",
+    "editing-studio motion craft-render <request.json> [--dry-run]",
     "editing-studio motion scene-export <project-id> <composition-id>",
     "editing-studio motion scene-apply <request.json>",
     "editing-studio motion bake-audio-reactive <request.json>",
@@ -118,7 +120,7 @@ pub fn capabilities() -> Result<(), String> {
                 "level": 3,
                 "name": "Motion & compositing avancé (After Effects + Illustrator multicouche)",
                 "when": "SVG multicouche animé, Trim Paths, stagger, fausse interface UI animée, data-viz, morph/masques complexes ou scène 3D produit.",
-                "contract": "GraphicClip.box_style.code_motion (CodeMotionSpec déterministe) suivi dans Code & Artefacts",
+                "contract": "editing-studio motion craft-render <request.json> (5 composants 30 fps natifs) ou GraphicClip.box_style.code_motion",
                 "auto_resolved_runtime_fields": ["runtimeVersion", "runtimeSha256"],
                 "runtimes": code_motion_runtimes_summary()
             },
@@ -138,6 +140,8 @@ pub fn capabilities() -> Result<(), String> {
             "schema_version": "motion-scene-patch.v1",
             "schema_path": "schemas/motion-scene-patch.v1.schema.json",
             "rpc_methods": [
+                "studio.motion.craft.catalog",
+                "studio.motion.craft.render",
                 "studio.composition.import_svg_graphic",
                 "studio.composition.combine_graphics",
                 "studio.composition.bake_audio_reactive",
@@ -147,10 +151,10 @@ pub fn capabilities() -> Result<(), String> {
             ]
         },
         "recommended_agent_loop": [
-            "1. Choisir le niveau minimal adapté (Natif -> VectorRig -> CodeMotion/GSAP/Three -> Externe).",
-            "2. Valider la spec avant insertion : `editing-studio motion validate <spec.json>`.",
-            "3. Inspecter visuellement 3 à 5 instants clés : `editing-studio motion preview-frames <request.json>`.",
-            "4. Poser sur la timeline via `editing-studio timeline edit` (`add_graphic_clip` / `add_text_clip`)."
+            "1. Consulter les composants 30 fps natifs : `editing-studio motion craft-catalog`.",
+            "2. Rendre via `editing-studio motion craft-render <request.json> [--dry-run]` (avec DesignTokens + DomPreRenderAudit).",
+            "3. Valider une spec custom si nécessaire : `editing-studio motion validate <spec.json>`.",
+            "4. Poser sur la timeline via `insertOnTimeline: true` ou `editing-studio timeline edit`."
         ],
         "examples": {
             "gsap_svg_clip": {
@@ -626,6 +630,30 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
     };
 
     match args {
+        [sub] if sub == "craft-catalog" => {
+            print_json(&crate::editing_studio::motion_craft::motion_craft_catalog_json())
+        }
+        [sub, rest @ ..] if sub == "craft-render" => {
+            let dry_run = rest.iter().any(|flag| flag == "--dry-run");
+            let req_path = rest
+                .iter()
+                .find(|arg| !arg.starts_with("--"))
+                .ok_or_else(|| {
+                    "Usage: editing-studio motion craft-render <request.json> [--dry-run]"
+                        .to_owned()
+                })?;
+            let req: crate::editing_studio::motion_craft::MotionCraftRenderRequest =
+                read_json(req_path, MAX_REQUEST_BYTES)?;
+            let res = crate::editing_studio::motion_craft::render_motion_craft_clip(&req, dry_run)?;
+            if !dry_run
+                && let Some(pid) = req.project_id.as_deref().filter(|s| !s.trim().is_empty())
+                && let Some(cid) = res.get("compositionId").and_then(Value::as_str)
+                && let Some(rev) = res.get("revision").and_then(Value::as_u64)
+            {
+                crate::ui_bridge::cli_notify::notify_composition_changed(pid, cid, rev, false);
+            }
+            print_json(&res)
+        }
         [sub, pid, cid] if sub == "scene-export" => {
             let store = StudioStore::open()?;
             let comp = store
@@ -789,7 +817,7 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
             ops::apply_batch_update_keyframes(comp, &clip_id, &remove, &upsert)?;
             Ok(json!({ "updated": true }))
         }),
-        _ => Err("Usage: editing-studio motion <scene-export|scene-apply|bake-audio-reactive|camera-25d|import-svg|combine-graphics|align-clips|upsert-transform-group|batch-keyframes>".to_owned()),
+        _ => Err("Usage: editing-studio motion <craft-catalog|craft-render|scene-export|scene-apply|bake-audio-reactive|camera-25d|import-svg|combine-graphics|align-clips|upsert-transform-group|batch-keyframes>".to_owned()),
     }
 }
 

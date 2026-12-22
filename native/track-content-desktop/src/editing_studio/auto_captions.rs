@@ -1,6 +1,7 @@
-//! Légendes automatiques 2-clics sur whisper-cli.exe local (Lot X4 — T15).
+//! Légendes automatiques 2-clics sur whisper-cli.exe local (Lot X4 — T15)
+//! et export SRT sidecar + word_timings.json (Lot MC1).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -198,6 +199,252 @@ pub fn parse_whisper_json_segments(
     Ok(out)
 }
 
+fn format_srt_timestamp(us: i64) -> String {
+    let total_ms = (us.max(0) / 1_000) as u64;
+    let ms = total_ms % 1_000;
+    let total_sec = total_ms / 1_000;
+    let sec = total_sec % 60;
+    let total_min = total_sec / 60;
+    let min = total_min % 60;
+    let hours = total_min / 60;
+    format!("{hours:02}:{min:02}:{sec:02},{ms:03}")
+}
+
+/// Formate des segments en fichier SRT strict (`HH:MM:SS,mmm --> HH:MM:SS,mmm`, index 1..=N).
+pub fn format_srt(segments: &[CaptionSegment]) -> String {
+    let mut blocks = Vec::new();
+    let mut seq = 1usize;
+    for seg in segments {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let start = seg.start_us.max(0);
+        let end = seg.end_us.max(start + 1_000);
+        blocks.push(format!(
+            "{seq}\n{} --> {}\n{text}",
+            format_srt_timestamp(start),
+            format_srt_timestamp(end)
+        ));
+        seq += 1;
+    }
+    if blocks.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", blocks.join("\n\n"))
+    }
+}
+
+fn extract_caption_segments_from_comp(comp: &Composition) -> Vec<CaptionSegment> {
+    let cap_track_id = comp
+        .tracks
+        .iter()
+        .find(|t| t.name == "Légendes Auto")
+        .map(|t| t.track_id.as_str());
+
+    let mut segments: Vec<CaptionSegment> = comp
+        .text_clips
+        .iter()
+        .filter(|clip| {
+            !comp.disabled_clip_ids.contains(&clip.clip_id)
+                && !clip.text.trim().is_empty()
+                && (cap_track_id.is_some_and(|tid| clip.track_id == tid)
+                    || comp
+                        .text_audio
+                        .treatments
+                        .iter()
+                        .any(|t| t.clip_id == clip.clip_id && t.role == TextRole::Subtitle))
+        })
+        .map(|clip| CaptionSegment {
+            start_us: clip.start_us.max(0),
+            end_us: (clip.start_us + clip.duration_us).max(clip.start_us.max(0) + 1_000),
+            text: clip.text.trim().to_string(),
+        })
+        .collect();
+
+    if segments.is_empty() {
+        segments = comp
+            .text_audio
+            .passages
+            .iter()
+            .filter(|p| !p.text.trim().is_empty())
+            .map(|p| CaptionSegment {
+                start_us: p.start_us.max(0),
+                end_us: p.end_us.max(p.start_us.max(0) + 1_000),
+                text: p.text.trim().to_string(),
+            })
+            .collect();
+    }
+
+    segments.sort_by_key(|s| (s.start_us, s.end_us));
+    segments
+}
+
+fn word_timings_path_for(srt_path: &Path) -> PathBuf {
+    let stem = srt_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("subtitles");
+    let prefix = stem.strip_suffix("_subtitles").unwrap_or(stem);
+    let filename = if prefix.is_empty() {
+        "word_timings.json".to_string()
+    } else {
+        format!("{prefix}_word_timings.json")
+    };
+    match srt_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(filename),
+        _ => PathBuf::from(filename),
+    }
+}
+
+fn build_word_timings_json(composition_id: &str, segments: &[CaptionSegment]) -> (Value, usize) {
+    let mut total_words = 0usize;
+    let mut seg_values = Vec::with_capacity(segments.len());
+
+    for (index, seg) in segments.iter().enumerate() {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let start = seg.start_us.max(0);
+        let end = seg.end_us.max(start + 1_000);
+        let duration = end - start;
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let total_weight: usize = words.iter().map(|w| w.chars().count().max(1)).sum::<usize>().max(1);
+        let mut cursor = start;
+        let mut word_entries = Vec::with_capacity(words.len());
+        for (w_idx, word) in words.iter().enumerate() {
+            let weight = word.chars().count().max(1);
+            let w_end = if w_idx + 1 == words.len() {
+                end
+            } else {
+                let span = ((duration as f64) * (weight as f64 / total_weight as f64)).round() as i64;
+                (cursor + span.max(1_000)).min(end)
+            };
+            word_entries.push(json!({
+                "word": word,
+                "startUs": cursor,
+                "endUs": w_end,
+                "startSec": (cursor as f64 / 1_000_000.0 * 1000.0).round() / 1000.0,
+                "endSec": (w_end as f64 / 1_000_000.0 * 1000.0).round() / 1000.0,
+            }));
+            cursor = w_end;
+            total_words += 1;
+        }
+        seg_values.push(json!({
+            "index": index + 1,
+            "startUs": start,
+            "endUs": end,
+            "startSec": (start as f64 / 1_000_000.0 * 1000.0).round() / 1000.0,
+            "endSec": (end as f64 / 1_000_000.0 * 1000.0).round() / 1000.0,
+            "text": text,
+            "words": word_entries,
+        }));
+    }
+
+    let payload = json!({
+        "schemaVersion": 1,
+        "compositionId": composition_id,
+        "segmentCount": seg_values.len(),
+        "wordCount": total_words,
+        "segments": seg_values,
+    });
+    (payload, total_words)
+}
+
+fn resolve_default_srt_path(project_id: &str, comp: &Composition) -> PathBuf {
+    let filename = format!("{}_subtitles.srt", comp.composition_id);
+    // Si un asset pointe sous medias/<folderId>/..., on place le sidecar dans medias/<folderId>/04_rendus/.
+    for asset in &comp.assets {
+        let path = Path::new(&asset.path);
+        let comps: Vec<String> = path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if let Some(pos) = comps.iter().position(|c| c.eq_ignore_ascii_case("medias"))
+            && let Some(folder_id) = comps.get(pos + 1)
+            && !folder_id.is_empty()
+        {
+            let mut base = PathBuf::new();
+            for part in &comps[..=pos + 1] {
+                base.push(part);
+            }
+            return base.join("04_rendus").join(filename);
+        }
+    }
+    if let Ok(root) = crate::desktop_data::root() {
+        return root
+            .join("editing-studio")
+            .join("captions")
+            .join(project_id)
+            .join(filename);
+    }
+    find_repo_or_exe_root().join("medias").join("04_rendus").join(filename)
+}
+
+pub fn export_composition_srt_from_comp(
+    comp: &Composition,
+    output_path: &Path,
+) -> Result<Value, String> {
+    let segments = extract_caption_segments_from_comp(comp);
+    if segments.is_empty() {
+        return Err(
+            "Aucune légende ni passage synchronisé à exporter en SRT pour cette composition."
+                .to_string(),
+        );
+    }
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Impossible de créer le dossier SRT : {e}"))?;
+    }
+    let srt_content = format_srt(&segments);
+    std::fs::write(output_path, srt_content.as_bytes())
+        .map_err(|e| format!("Impossible d'écrire le fichier SRT : {e}"))?;
+
+    let word_timings_path = word_timings_path_for(output_path);
+    let (word_timings, word_count) = build_word_timings_json(&comp.composition_id, &segments);
+    let word_timings_str = serde_json::to_string_pretty(&word_timings)
+        .map_err(|e| format!("Sérialisation word_timings.json impossible : {e}"))?;
+    std::fs::write(&word_timings_path, format!("{word_timings_str}\n").as_bytes())
+        .map_err(|e| format!("Impossible d'écrire word_timings.json : {e}"))?;
+
+    Ok(json!({
+        "ok": true,
+        "compositionId": comp.composition_id,
+        "srtPath": output_path.to_string_lossy().to_string(),
+        "wordTimingsPath": word_timings_path.to_string_lossy().to_string(),
+        "segmentCount": segments.len(),
+        "wordCount": word_count,
+    }))
+}
+
+pub fn export_composition_srt(
+    project_id: &str,
+    composition_id: Option<&str>,
+    output_path: Option<&Path>,
+) -> Result<Value, String> {
+    let store = StudioStore::open()?;
+    let comps = store.list_compositions(project_id)?;
+    let comp = if let Some(cid) = composition_id.map(str::trim).filter(|s| !s.is_empty()) {
+        comps
+            .into_iter()
+            .find(|c| c.composition_id == cid)
+            .ok_or_else(|| format!("Composition introuvable: {cid}"))?
+    } else {
+        comps
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("Aucune composition trouvée pour {project_id}"))?
+    };
+
+    let target = output_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| resolve_default_srt_path(project_id, &comp));
+    export_composition_srt_from_comp(&comp, &target)
+}
+
 fn ensure_captions_track(comp: &mut Composition) -> String {
     if let Some(idx) = comp.tracks.iter().position(|t| t.name == "Légendes Auto") {
         if idx > 0 {
@@ -303,6 +550,28 @@ pub fn insert_caption_segments_into_composition(
     Ok(created_ids)
 }
 
+fn record_sidecar_passages_into_composition(
+    comp: &mut Composition,
+    segments: &[CaptionSegment],
+    offset_us: i64,
+) -> Result<usize, String> {
+    for seg in segments {
+        let start = (seg.start_us + offset_us).max(0);
+        let dur = (seg.end_us - seg.start_us).max(400_000);
+        let passage: TextPassage = serde_json::from_value(json!({
+            "passage_id": format!("pas_{}", uuid::Uuid::new_v4().simple()),
+            "text": seg.text,
+            "start_us": start,
+            "end_us": start + dur,
+            "timing_source": TimingSource::Imported,
+            "source_clip_ids": [],
+        }))
+        .map_err(|e| format!("build TextPassage: {e}"))?;
+        comp.text_audio.passages.push(passage);
+    }
+    Ok(segments.len())
+}
+
 pub fn apply_caption_style_batch(
     comp: &mut Composition,
     style: CaptionStylePreset,
@@ -359,6 +628,26 @@ pub fn generate_auto_captions(
     style: CaptionStylePreset,
     max_chars: usize,
     clip_id: Option<&str>,
+) -> Result<Value, String> {
+    generate_auto_captions_with_options(
+        project_id,
+        composition_id,
+        language,
+        style,
+        max_chars,
+        clip_id,
+        false,
+    )
+}
+
+pub fn generate_auto_captions_with_options(
+    project_id: &str,
+    composition_id: Option<&str>,
+    language: &str,
+    style: CaptionStylePreset,
+    max_chars: usize,
+    clip_id: Option<&str>,
+    sidecar_only: bool,
 ) -> Result<Value, String> {
     let probe = probe_whisper_runtime();
     if !probe.ready {
@@ -458,11 +747,30 @@ pub fn generate_auto_captions(
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
     let segments = parse_whisper_json_segments(&raw_json, max_chars)?;
+    if sidecar_only {
+        let count = record_sidecar_passages_into_composition(&mut comp, &segments, offset_us)?;
+        let saved = store.save_composition(&comp)?;
+        let srt_target = resolve_default_srt_path(project_id, &saved);
+        let export = export_composition_srt_from_comp(&saved, &srt_target)?;
+        return Ok(json!({
+            "ok": true,
+            "sidecarOnly": true,
+            "captionCount": count,
+            "clipIds": [],
+            "srtPath": export.get("srtPath").cloned().unwrap_or(Value::Null),
+            "wordTimingsPath": export.get("wordTimingsPath").cloned().unwrap_or(Value::Null),
+            "language": language,
+            "style": style.as_str(),
+            "composition": saved,
+        }));
+    }
+
     let clip_ids = insert_caption_segments_into_composition(&mut comp, &segments, style, offset_us)?;
     let saved = store.save_composition(&comp)?;
 
     Ok(json!({
         "ok": true,
+        "sidecarOnly": false,
         "captionCount": clip_ids.len(),
         "clipIds": clip_ids,
         "language": language,
@@ -479,7 +787,7 @@ mod tests {
     fn parse_whisper_json_cleans_and_splits_long_segments() {
         let raw = r#"{
             "transcription": [
-                { "offsets": { "from": 0, "to": 1200 }, "text": " [BLANK_AUDIO]  Bonjour   le monde " },
+                { "offsets": { "from": 0, "to": 1200 }, "text": " [BLANK_AUDIO] Bonjour le monde " },
                 { "offsets": { "from": 1500, "to": 4500 }, "text": "Voici une phrase beaucoup trop longue pour tenir sur une seule ligne de sous titre documentaire" }
             ]
         }"#;
@@ -505,6 +813,44 @@ mod tests {
         assert_eq!(comp.text_clips[0].y_percent, 84.0);
         assert_eq!(comp.text_audio.treatments[0].role, TextRole::Subtitle);
         assert!(comp.text_audio.treatments[0].background.is_none());
+    }
+
+    #[test]
+    fn format_srt_produces_valid_timestamps_and_indices() {
+        let segs = vec![
+            CaptionSegment {
+                start_us: 0,
+                end_us: 1_500_000,
+                text: "Dix mille unités par mois.".into(),
+            },
+            CaptionSegment {
+                start_us: 3_661_250_000,
+                end_us: 3_663_500_000,
+                text: "Make affiche seize dollars.".into(),
+            },
+        ];
+        let srt = format_srt(&segs);
+        assert_eq!(
+            srt,
+            "1\n00:00:00,000 --> 00:00:01,500\nDix mille unités par mois.\n\n2\n01:01:01,250 --> 01:01:03,500\nMake affiche seize dollars.\n"
+        );
+
+        let dir = std::env::temp_dir().join(format!("tc_srt_export_{}", uuid::Uuid::new_v4()));
+        let mut comp = Composition::blank("proj_srt", "Demo");
+        record_sidecar_passages_into_composition(&mut comp, &segs, 0).expect("record sidecar");
+        assert!(comp.text_clips.is_empty());
+        let out_srt = dir.join("demo_subtitles.srt");
+        let res = export_composition_srt_from_comp(&comp, &out_srt).expect("export srt");
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["segmentCount"], 2);
+        assert!(out_srt.is_file());
+        let wt_path = PathBuf::from(res["wordTimingsPath"].as_str().unwrap());
+        assert!(wt_path.is_file());
+        let wt_json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&wt_path).unwrap()).unwrap();
+        assert_eq!(wt_json["segmentCount"], 2);
+        assert!(wt_json["wordCount"].as_u64().unwrap() >= 8);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

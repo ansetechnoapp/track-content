@@ -72,6 +72,11 @@ mod tests {
     fn modularized_ui_bridge_and_ui_v2_submodules_remain_present() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let expected_paths = [
+            "src/editing_studio/motion_craft.rs",
+            "src/ui_bridge/studio_motion_craft.rs",
+            "schemas/studio-motion-craft-request.v1.schema.json",
+            "resources/motion-runtimes/motion-craft-stage.html",
+            "resources/motion-runtimes/studio-motion-craft-render.mjs",
             "src/ui_v2/webview_memory_guard.rs",
             "src/capability_lab/tech_watch.rs",
             "resources/ui-v2/src/components/screens/home/HomeTechWatchTab.svelte",

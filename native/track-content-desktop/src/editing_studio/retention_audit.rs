@@ -158,7 +158,6 @@ fn detect_slow_opening(
     let live = |track: &str, clip: &str| {
         visible_tracks.contains(track) && !comp.disabled_clip_ids.contains(clip)
     };
-    // (clip_id, début, fin, plan média simple : vidéo ou image)
     let mut visuals: Vec<(&str, i64, i64, bool)> = Vec::new();
     for c in &comp.video_clips {
         if live(c.track_id.as_str(), c.clip_id.as_str()) {
@@ -197,7 +196,6 @@ fn detect_slow_opening(
         return;
     }
 
-    // Un seul visuel qui chevauche la fenêtre : tout texte, graphisme ou second plan l'annule.
     let overlapping: Vec<_> = visuals
         .iter()
         .filter(|(_, start, end, _)| *start < window_us && *end > 0)
@@ -546,16 +544,24 @@ pub fn audit_composition_retention_with_config(
         95
     };
 
+    // MC1 : en 16:9 paysage, les sous-titres SRT natifs (passages synchronisés sans bandeau brûlé)
+    // sont le standard des chaînes Tech/SaaS (ByteByteGo / Fireship / CodeHead).
+    let is_landscape_16x9 = comp.width >= comp.height;
+    let has_synced_passages = !comp.text_audio.passages.is_empty();
     let mut captions_score: u8 = if comp.text_clips.is_empty() {
-        hotspots.push(RetentionHotspot {
-            code: "MISSING_CAPTIONS".to_string(),
-            severity: "info".to_string(),
-            start_us: 0,
-            duration_us: total_us.min(5_000_000),
-            message: "Aucune légende / sous-titre détecté.".to_string(),
-            suggested_command: "editing-studio captions generate --language fr --style doc_clean".to_string(),
-        });
-        40
+        if is_landscape_16x9 && has_synced_passages {
+            92
+        } else {
+            hotspots.push(RetentionHotspot {
+                code: "MISSING_CAPTIONS".to_string(),
+                severity: "info".to_string(),
+                start_us: 0,
+                duration_us: total_us.min(5_000_000),
+                message: "Aucune légende / sous-titre détecté.".to_string(),
+                suggested_command: "editing-studio captions generate --language fr --style doc_clean".to_string(),
+            });
+            40
+        }
     } else {
         92
     };
@@ -731,7 +737,6 @@ mod tests {
 
     #[test]
     fn retention_audit_flags_slow_opening_hook_in_first_5_seconds() {
-        // Cas 1 : premier visuel à 2 s, rien ne démarre dans les 1,5 s initiales.
         let mut late = Composition::blank("proj_late_open", "LateOpen");
         let track_id = late.tracks[0].track_id.clone();
         late.video_clips.push(serde_json::from_value(serde_json::json!({
@@ -741,7 +746,6 @@ mod tests {
         let rep = audit_composition_retention(&late);
         assert!(rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
 
-        // Cas 2 : un plan vidéo statique couvre 0–8 s sans keyframe ni effet.
         let mut frozen = Composition::blank("proj_static_open", "StaticOpen");
         let track_id = frozen.tracks[0].track_id.clone();
         frozen.video_clips.push(serde_json::from_value(serde_json::json!({
@@ -751,7 +755,6 @@ mod tests {
         let rep = audit_composition_retention(&frozen);
         assert!(rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
 
-        // Cas 3 : le même plan avec un keyframe dans la fenêtre n'est plus statique.
         frozen.keyframes.push(serde_json::from_value(serde_json::json!({
             "keyframe_id": "kf_open", "clip_id": "v_static", "property": "scale_x",
             "frame": 30, "value": 1.1, "interpolation": { "kind": "linear" }
@@ -804,7 +807,6 @@ mod tests {
         let rep_before = audit_composition_retention(&comp);
         assert!(rep_before.hotspots.iter().any(|h| h.code == "SLIDESHOW_HOOK_NO_MOTION"));
 
-        // Avec un VideoClip dans le Hook, le diaporama n'est plus signalé.
         comp.video_clips.push(
             serde_json::from_value(serde_json::json!({
                 "clip_id": "v_motion",
@@ -868,7 +870,6 @@ mod tests {
         let rep_occluded = audit_composition_retention(&comp);
         assert!(rep_occluded.hotspots.iter().any(|h| h.code == "CAPTIONS_OCCLUDED_BY_VISUAL"));
 
-        // L'insertion de légendes remonte "Légendes Auto" en index 0 (premier plan).
         let _ = insert_caption_segments_into_composition(
             &mut comp,
             &[CaptionSegment {
@@ -936,9 +937,37 @@ mod tests {
         assert_eq!(gap.start_us, 27_000_000);
         assert_eq!(gap.duration_us, 3_000_000);
 
-        // Prolongé jusqu'à 30 s : plus aucun trou visuel.
         comp.video_clips[0].duration_us = 30_000_000;
         let rep_full = audit_composition_retention(&comp);
         assert!(!rep_full.hotspots.iter().any(|h| h.code == "VISUAL_GAP_DETECTED"));
+    }
+
+    #[test]
+    fn landscape_16x9_with_passages_does_not_penalize_missing_burned_captions() {
+        let mut comp = Composition::blank("proj_16x9_srt", "Clean16x9");
+        comp.width = 1920;
+        comp.height = 1080;
+        comp.text_audio.passages.push(
+            serde_json::from_value(serde_json::json!({
+                "passage_id": "pas_1",
+                "text": "Dix mille unités par mois.",
+                "start_us": 0,
+                "end_us": 2_000_000,
+                "timing_source": "imported",
+                "source_clip_ids": []
+            }))
+            .unwrap(),
+        );
+        assert!(comp.text_clips.is_empty());
+        let rep_16x9 = audit_composition_retention(&comp);
+        assert_eq!(rep_16x9.captions_score, 92);
+        assert!(!rep_16x9.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
+
+        // En 9:16 vertical (Shorts), l'absence de sous-titres brûlés reste pénalisée.
+        comp.width = 1080;
+        comp.height = 1920;
+        let rep_9x16 = audit_composition_retention(&comp);
+        assert_eq!(rep_9x16.captions_score, 40);
+        assert!(rep_9x16.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
     }
 }

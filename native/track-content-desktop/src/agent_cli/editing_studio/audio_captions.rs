@@ -1,8 +1,11 @@
-//! CLI Lot X4 (T15–T17) : captions, copyright, transcript.
+//! CLI Lot X4 (T15–T17) : captions, copyright, transcript + SRT sidecar (MC1).
+
+use std::path::PathBuf;
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::auto_captions::{
-    CaptionStylePreset, apply_caption_style_batch, generate_auto_captions, probe_whisper_runtime,
+    CaptionStylePreset, apply_caption_style_batch, export_composition_srt,
+    generate_auto_captions_with_options, probe_whisper_runtime,
 };
 use crate::editing_studio::copyright_audit::run_copyright_audit;
 use crate::editing_studio::StudioStore;
@@ -20,6 +23,10 @@ fn take_flag(args: &[String], name: &str) -> Option<String> {
         i += 1;
     }
     None
+}
+
+fn has_flag(args: &[String], name: &str) -> bool {
+    args.iter().any(|arg| arg == name)
 }
 
 fn resolve_project_id(args: &[String]) -> Result<String, String> {
@@ -40,7 +47,7 @@ fn resolve_project_id(args: &[String]) -> Result<String, String> {
 
 pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
     let Some(sub) = args.first().map(String::as_str) else {
-        return Err("Usage: editing-studio captions <probe|generate|style-batch> ...".to_string());
+        return Err("Usage: editing-studio captions <probe|generate|style-batch|export-srt> ...".to_string());
     };
     let rest = &args[1..];
     match sub {
@@ -56,13 +63,15 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
             let style = CaptionStylePreset::from_str_opt(take_flag(rest, "--style").as_deref());
             let max_chars = take_flag(rest, "--max-chars").and_then(|s| s.parse().ok()).unwrap_or(36);
             let clip_id = take_flag(rest, "--clip-id");
-            let res = generate_auto_captions(
+            let sidecar_only = has_flag(rest, "--sidecar-only");
+            let res = generate_auto_captions_with_options(
                 &project_id,
                 composition_id.as_deref(),
                 &language,
                 style,
                 max_chars,
                 clip_id.as_deref(),
+                sidecar_only,
             )?;
             if let Some(composition) = res.get("composition")
                 && let Some(cid) = composition.get("composition_id").and_then(|v| v.as_str())
@@ -75,6 +84,18 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
                     false,
                 );
             }
+            print_json(&res)?;
+            Ok(())
+        }
+        "export-srt" => {
+            let project_id = resolve_project_id(rest)?;
+            let composition_id = take_flag(rest, "--composition");
+            let output_path = take_flag(rest, "--output").map(PathBuf::from);
+            let res = export_composition_srt(
+                &project_id,
+                composition_id.as_deref(),
+                output_path.as_deref(),
+            )?;
             print_json(&res)?;
             Ok(())
         }

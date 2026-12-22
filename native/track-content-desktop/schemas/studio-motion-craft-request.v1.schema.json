@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-motion-craft-request.v1.schema.json",
+  "title": "StudioMotionCraftRequestV1",
+  "description": "Rendu natif 30 fps d'un composant Motion Craft paramétrique avec DesignTokens de niche, DomPreRenderAudit bloquant, cache SHA-256 et sfxCues automatiques.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["component", "durationSec", "params"],
+  "properties": {
+    "component": {
+      "type": "string",
+      "enum": [
+        "kinetic_stat_hero",
+        "proportional_bar_duel",
+        "workflow_pipeline_flow",
+        "ui_zoom_spotlight",
+        "clean_typo_punch"
+      ]
+    },
+    "durationSec": { "type": "number", "minimum": 0.8, "maximum": 20.0 },
+    "fps": { "type": "integer", "enum": [24, 30, 60], "default": 30 },
+    "aspectRatio": { "type": "string", "enum": ["16:9", "9:16"], "default": "16:9" },
+    "width": { "type": "integer", "minimum": 320, "maximum": 3840 },
+    "height": { "type": "integer", "minimum": 320, "maximum": 3840 },
+    "channelId": { "type": "string", "maxLength": 128 },
+    "projectId": { "type": "string", "maxLength": 128 },
+    "compositionId": { "type": "string", "maxLength": 128 },
+    "trackId": { "type": "string", "maxLength": 128 },
+    "startUs": { "type": "integer", "minimum": 0 },
+    "insertOnTimeline": { "type": "boolean", "default": false },
+    "autoPlaceSfx": { "type": "boolean", "default": false },
+    "forceRerender": { "type": "boolean", "default": false },
+    "outputPath": { "type": "string", "maxLength": 1024 },
+    "params": { "type": "object" },
+    "designTokensOverride": { "type": "object" }
+  }
+}

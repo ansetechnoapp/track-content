@@ -80,6 +80,7 @@ fn is_read_only(method: &str) -> bool {
     ];
     const READ_METHODS: &[&str] = &[
         "studio.bootstrap",
+        "studio.motion.craft.catalog",
         "studio.visual_fx_ir.compile",
         "studio.transitions.list",
         "studio.adjustment_layer.list",
@@ -144,6 +145,18 @@ pub fn map_ui_rpc_to_write_scope(
         }
         "studio.composition.export" | "studio.work_area.subrender" => {
             return Some((LeaseScopeKind::Render, composition_id_or_star(params)));
+        }
+        "studio.motion.craft.render" => {
+            let insert = params
+                .get("insertOnTimeline")
+                .or_else(|| params.get("insert_on_timeline"))
+                .or_else(|| params.get("request").and_then(|r| r.get("insertOnTimeline")))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if insert {
+                return Some((LeaseScopeKind::TimelineAll, composition_id_or_star(params)));
+            }
+            return None;
         }
         "studio.audio.voice.generate"
         | "studio.audio.voice.generate_batch"

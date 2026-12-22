@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=__MC_WIDTH__, height=__MC_HEIGHT__, initial-scale=1" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: __MC_WIDTH__px; height: __MC_HEIGHT__px; overflow: hidden;
+    background-color: __MC_CANVAS_BG__;
+    background-image: __MC_BG_GLOW__;
+    color: __MC_TEXT_PRIMARY__;
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage {
+    position: relative; width: __MC_WIDTH__px; height: __MC_HEIGHT__px;
+    padding: 72px 96px __MC_BOTTOM_PAD__px 96px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .eyebrow {
+    font-size: 22px; font-weight: 700; letter-spacing: 0.14em;
+    text-transform: uppercase; color: __MC_TEXT_MUTED__; margin-bottom: 18px;
+  }
+  .title {
+    font-size: 46px; font-weight: 800; letter-spacing: -0.025em;
+    color: __MC_TEXT_PRIMARY__; margin-bottom: 12px; line-height: 1.12;
+  }
+  .subtitle {
+    font-size: 24px; color: __MC_TEXT_MUTED__; margin-bottom: 36px; line-height: 1.35;
+  }
+  .stat-wrap { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px; }
+  .stat-num {
+    font-size: 164px; font-weight: 900; letter-spacing: -0.04em;
+    line-height: 1; font-variant-numeric: tabular-nums; color: __MC_TEXT_PRIMARY__;
+  }
+  .stat-unit {
+    font-size: 32px; font-weight: 700; letter-spacing: 0.16em;
+    text-transform: uppercase; color: __MC_ACCENT_PRIMARY__;
+  }
+  .date-pill {
+    display: inline-block; padding: 8px 18px; border-radius: 999px;
+    border: 1px solid __MC_BORDER_SUBTLE__; background: __MC_SURFACE_BG__;
+    font-size: 18px; font-weight: 600; color: __MC_TEXT_MUTED__;
+  }
+  .brands-row {
+    display: flex; gap: 20px; justify-content: center; flex-wrap: wrap; margin-top: 26px;
+  }
+  .brand-chip {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 12px 22px; border-radius: 12px;
+    background: __MC_SURFACE_BG__; border: 1px solid __MC_BORDER_SUBTLE__;
+    font-size: 22px; font-weight: 700; color: __MC_TEXT_PRIMARY__;
+  }
+  .brand-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+  .bars-list { display: flex; flex-direction: column; gap: 28px; width: 100%; }
+  .bar-row { display: flex; flex-direction: column; gap: 10px; }
+  .bar-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .bar-name { font-size: 28px; font-weight: 700; color: __MC_TEXT_PRIMARY__; }
+  .bar-val { font-size: 36px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .bar-track {
+    width: 100%; height: 42px; border-radius: 10px;
+    background: __MC_SURFACE_BG__; border: 1px solid __MC_BORDER_SUBTLE__; overflow: hidden;
+  }
+  .bar-fill { height: 100%; border-radius: 9px; transform-origin: left center; transform: scaleX(0); }
+  .bar-note { font-size: 18px; color: __MC_TEXT_MUTED__; }
+  .wf-svg { width: 100%; height: 240px; overflow: visible; }
+  .wf-counters { display: flex; gap: 28px; justify-content: center; margin-top: 32px; }
+  .wf-counter-card {
+    flex: 1; max-width: 380px; padding: 22px 28px; border-radius: 14px;
+    background: __MC_SURFACE_BG__; border: 1px solid __MC_BORDER_SUBTLE__;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .wf-c-name { font-size: 20px; font-weight: 700; color: __MC_TEXT_MUTED__; }
+  .wf-c-num { font-size: 52px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.05; }
+  .wf-c-unit { font-size: 18px; color: __MC_TEXT_MUTED__; }
+  .wf-conclusion {
+    margin-top: 30px; align-self: center; padding: 14px 28px; border-radius: 10px;
+    background: __MC_SURFACE_BG__; border: 1px solid __MC_ACCENT_PRIMARY__;
+    font-size: 26px; font-weight: 800; letter-spacing: 0.04em; color: __MC_TEXT_PRIMARY__;
+  }
+  .ui-frame {
+    position: relative; width: 100%; height: 740px; border-radius: 16px;
+    overflow: hidden; background: __MC_SURFACE_BG__; border: 1px solid __MC_BORDER_SUBTLE__;
+    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+  }
+  .ui-slide { position: absolute; inset: 0; overflow: hidden; opacity: 0; }
+  .ui-canvas { position: absolute; inset: 0; transform-origin: 0 0; }
+  .ui-canvas img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .ui-highlight {
+    position: absolute; border: 4px solid __MC_ACCENT_PRIMARY__; border-radius: 8px;
+    background: __MC_ACCENT_PRIMARY__1A; pointer-events: none; opacity: 0;
+  }
+  .ui-meta-bar { margin-top: 20px; display: flex; justify-content: space-between; align-items: center; }
+  .typo-wrap { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px; }
+  .typo-line {
+    font-size: 92px; font-weight: 900; letter-spacing: -0.035em; line-height: 1.08;
+    color: __MC_TEXT_PRIMARY__;
+  }
+  .typo-accent {
+    color: __MC_ACCENT_PRIMARY__; text-decoration: underline; text-underline-offset: 12px;
+    text-decoration-thickness: 6px;
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+(() => {
+  const CFG = __MC_CONFIG_JSON__;
+  const stage = document.getElementById('stage');
+  const T = CFG.tokens;
+  const P = CFG.params || {};
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+  const easeInOut = (t) => {
+    const x = clamp01(t);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fmtFr = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202F');
+
+  let seekImpl = () => {};
+
+  if (CFG.component === 'kinetic_stat_hero') {
+    const target = Number(P.targetValue || 0);
+    const prefix = String(P.prefix || '');
+    const suffix = String(P.suffix || '');
+    const brands = Array.isArray(P.brands) ? P.brands.slice(0, 4) : [];
+    stage.innerHTML = `
+      <div class="stat-wrap">
+        ${P.eyebrow ? `<div class="eyebrow" data-mc-box="eyebrow" id="mc-eyebrow">${esc(P.eyebrow)}</div>` : ''}
+        <div class="stat-num" data-mc-box="stat_num" id="mc-num">${esc(prefix)}0${esc(suffix)}</div>
+        <div class="stat-unit" data-mc-box="stat_unit" id="mc-unit">${esc(P.unitLabel || '')}</div>
+        ${P.sourceDate ? `<div class="date-pill" data-mc-box="date_pill" id="mc-date">${esc(P.sourceDate)}</div>` : ''}
+        ${brands.length ? `<div class="brands-row">${brands.map((b, i) => `
+          <div class="brand-chip" data-mc-box="brand_${i}" id="mc-b-${i}">
+            <span class="brand-dot" style="background:${esc(b.colorHex || T.accentPrimaryHex)}"></span>
+            <span>${esc(b.name || '')}</span>
+          </div>`).join('')}</div>` : ''}
+      </div>`;
+    seekImpl = (t) => {
+      const pNum = easeOutCubic((t - 0.05) / 0.85);
+      const numEl = document.getElementById('mc-num');
+      if (numEl) {
+        numEl.textContent = prefix + fmtFr(target * pNum) + suffix;
+        numEl.style.opacity = String(clamp01(t / 0.2));
+        numEl.style.transform = `translateY(${(1 - pNum) * 18}px)`;
+      }
+      const unitEl = document.getElementById('mc-unit');
+      if (unitEl) {
+        const pU = easeOutCubic((t - 0.25) / 0.4);
+        unitEl.style.opacity = String(pU);
+        unitEl.style.transform = `translateY(${(1 - pU) * 14}px)`;
+      }
+      const dateEl = document.getElementById('mc-date');
+      if (dateEl) dateEl.style.opacity = String(easeOutCubic((t - 0.45) / 0.3));
+      brands.forEach((_, i) => {
+        const el = document.getElementById('mc-b-' + i);
+        if (el) {
+          const pB = easeOutCubic((t - (0.6 + i * 0.14)) / 0.3);
+          el.style.opacity = String(pB);
+          el.style.transform = `translateY(${(1 - pB) * 16}px)`;
+        }
+      });
+    };
+  } else if (CFG.component === 'proportional_bar_duel') {
+    const items = Array.isArray(P.items) ? P.items : [];
+    const maxVal = Math.max(1, ...items.map((it) => Number(it.value || 0)));
+    const step = Math.max(0.25, (CFG.durationSec * 0.65) / Math.max(1, items.length));
+    stage.innerHTML = `
+      ${P.sourceTag ? `<div class="eyebrow" data-mc-box="source_tag">${esc(P.sourceTag)}</div>` : ''}
+      ${P.title ? `<div class="title" data-mc-box="title">${esc(P.title)}</div>` : ''}
+      ${P.subtitle ? `<div class="subtitle" data-mc-box="subtitle">${esc(P.subtitle)}</div>` : ''}
+      <div class="bars-list">
+        ${items.map((it, i) => {
+          const pct = Math.max(10, Math.min(100, (Number(it.value || 0) / maxVal) * 100));
+          const col = esc(it.colorHex || T.accentPrimaryHex);
+          return `<div class="bar-row" data-mc-box="bar_${i}" id="mc-row-${i}">
+            <div class="bar-head">
+              <span class="bar-name">${esc(it.name || '')}</span>
+              <span class="bar-val" style="color:${col}">${esc(it.displayValue || String(it.value || ''))}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill" id="mc-fill-${i}" style="width:${pct.toFixed(1)}%;background:${col}"></div></div>
+            ${it.note ? `<div class="bar-note">${esc(it.note)}</div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>`;
+    seekImpl = (t) => {
+      items.forEach((it, i) => {
+        const start = typeof it.revealAtSec === 'number' ? it.revealAtSec : 0.25 + i * step;
+        const pRow = easeOutCubic((t - start) / 0.35);
+        const pBar = easeOutCubic((t - (start + 0.08)) / 0.55);
+        const row = document.getElementById('mc-row-' + i);
+        const fill = document.getElementById('mc-fill-' + i);
+        if (row) {
+          row.style.opacity = String(pRow);
+          row.style.transform = `translateY(${(1 - pRow) * 18}px)`;
+        }
+        if (fill) fill.style.transform = `scaleX(${pBar})`;
+      });
+    };
+  } else if (CFG.component === 'workflow_pipeline_flow') {
+    const nodes = Array.isArray(P.nodes) ? P.nodes : [];
+    const counters = Array.isArray(P.counters) ? P.counters : [];
+    const n = Math.max(1, nodes.length);
+    const step = Math.max(0.35, (CFG.durationSec * 0.68) / n);
+    const svgW = 1680;
+    const boxW = Math.min(240, Math.floor((svgW - (n - 1) * 70) / n));
+    const gap = n > 1 ? Math.floor((svgW - n * boxW) / (n - 1)) : 0;
+    const nodeTimes = nodes.map((nd, i) => typeof nd.stepTimeSec === 'number' ? nd.stepTimeSec : 0.25 + i * step);
+    const svgParts = [];
+    nodes.forEach((nd, i) => {
+      const x = i * (boxW + gap);
+      const col = esc(nd.colorHex || T.accentPrimaryHex);
+      if (i > 0) {
+        const x1 = x - gap + 6;
+        const x2 = x - 6;
+        const len = Math.max(10, x2 - x1);
+        svgParts.push(`<line id="wf-edge-${i}" x1="${x1}" y1="110" x2="${x2}" y2="110" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${len}" stroke-dashoffset="${len}" />`);
+      }
+      svgParts.push(`<g id="wf-node-${i}" opacity="0.22">
+        <rect x="${x}" y="44" width="${boxW}" height="132" rx="14" fill="${T.surfaceBgHex}" stroke="${col}" stroke-width="2.5" />
+        <text x="${x + boxW/2}" y="104" text-anchor="middle" fill="${T.textPrimaryHex}" font-size="24" font-weight="800">${esc(nd.label || '')}</text>
+        <text x="${x + boxW/2}" y="138" text-anchor="middle" fill="${T.textMutedHex}" font-size="16" font-weight="600">${esc(nd.sublabel || '')}</text>
+      </g>`);
+    });
+    stage.innerHTML = `
+      ${P.title ? `<div class="title" data-mc-box="title" style="text-align:center;margin-bottom:28px;">${esc(P.title)}</div>` : ''}
+      <svg class="wf-svg" data-mc-box="pipeline_svg" viewBox="0 0 ${svgW} 220">${svgParts.join('')}</svg>
+      <div class="wf-counters">
+        ${counters.map((c, i) => `<div class="wf-counter-card" data-mc-box="counter_${i}">
+          <span class="wf-c-name">${esc(c.name || '')}</span>
+          <span class="wf-c-num" id="wf-c-num-${i}" style="color:${esc(c.colorHex || T.accentSecondaryHex)}">0</span>
+          <span class="wf-c-unit">${esc(c.unit || '')}</span>
+        </div>`).join('')}
+      </div>
+      ${P.conclusionBanner ? `<div class="wf-conclusion" data-mc-box="conclusion" id="wf-conclusion">${esc(P.conclusionBanner)}</div>` : ''}`;
+    seekImpl = (t) => {
+      let activeCount = 0;
+      nodes.forEach((_, i) => {
+        const at = nodeTimes[i];
+        const p = easeOutCubic((t - at) / 0.35);
+        if (t >= at) activeCount += 1;
+        const g = document.getElementById('wf-node-' + i);
+        if (g) g.setAttribute('opacity', String(0.22 + 0.78 * p));
+        if (i > 0) {
+          const edge = document.getElementById('wf-edge-' + i);
+          if (edge) {
+            const len = Number(edge.getAttribute('stroke-dasharray') || 60);
+            const pe = easeOutCubic((t - (at - 0.22)) / 0.28);
+            edge.setAttribute('stroke-dashoffset', String(len * (1 - pe)));
+          }
+        }
+      });
+      counters.forEach((c, i) => {
+        const el = document.getElementById('wf-c-num-' + i);
+        if (!el) return;
+        const val = c.mode === 'fixed_one' ? (activeCount > 0 ? 1 : 0) : activeCount;
+        el.textContent = String(val);
+      });
+      const concl = document.getElementById('wf-conclusion');
+      if (concl) {
+        const cAt = typeof P.conclusionAtSec === 'number' ? P.conclusionAtSec : CFG.durationSec * 0.78;
+        const pc = easeOutCubic((t - cAt) / 0.35);
+        concl.style.opacity = String(pc);
+        concl.style.transform = `translateY(${(1 - pc) * 14}px)`;
+      }
+    };
+  } else if (CFG.component === 'ui_zoom_spotlight') {
+    const slides = Array.isArray(P.slides) ? P.slides : [];
+    stage.innerHTML = `
+      <div class="ui-frame" data-mc-box="ui_frame">
+        ${slides.map((s, i) => `<div class="ui-slide" id="ui-s-${i}">
+          <div class="ui-canvas" id="ui-c-${i}">
+            <img id="ui-img-${i}" src="${esc(s.imageUrl || '')}" alt="" />
+            <div class="ui-highlight" id="ui-hl-${i}"></div>
+          </div>
+        </div>`).join('')}
+      </div>
+      <div class="ui-meta-bar" data-mc-box="ui_meta">
+        <span class="bar-name" id="ui-label"></span>
+        <span class="date-pill" id="ui-date"></span>
+      </div>`;
+    seekImpl = (t) => {
+      const frameEl = document.querySelector('.ui-frame');
+      const fw = frameEl ? frameEl.clientWidth : 1728;
+      const fh = frameEl ? frameEl.clientHeight : 740;
+      let currentSlide = slides[0] || null;
+      slides.forEach((s, i) => {
+        const st = Number(s.startSec || 0);
+        const du = Math.max(0.2, Number(s.durationSec || 1));
+        const active = t >= st && (t < st + du || i === slides.length - 1);
+        const el = document.getElementById('ui-s-' + i);
+        if (!el) return;
+        el.style.opacity = active ? '1' : '0';
+        if (!active) return;
+        currentSlide = s;
+        const local = clamp01((t - st) / du);
+        const pZoom = easeInOut(local / 0.6);
+        const canvas = document.getElementById('ui-c-' + i);
+        const hl = document.getElementById('ui-hl-' + i);
+        const img = document.getElementById('ui-img-' + i);
+        const nw = (img && img.naturalWidth) || 1920;
+        const nh = (img && img.naturalHeight) || 1080;
+        const fit = Math.min(fw / nw, fh / nh);
+        const ox = (fw - nw * fit) / 2;
+        const oy = (fh - nh * fit) / 2;
+        const rect = s.targetRectPx;
+        if (rect && canvas && hl) {
+          const rx = ox + Number(rect.x || 0) * fit;
+          const ry = oy + Number(rect.y || 0) * fit;
+          const rw = Math.max(24, Number(rect.w || 180) * fit);
+          const rh = Math.max(24, Number(rect.h || 60) * fit);
+          hl.style.left = rx + 'px';
+          hl.style.top = ry + 'px';
+          hl.style.width = rw + 'px';
+          hl.style.height = rh + 'px';
+          hl.style.opacity = String(easeOutCubic((local - 0.25) / 0.25));
+          const z = 1 + (Number(s.zoomScale || 1.65) - 1) * pZoom;
+          const cx = rx + rw / 2;
+          const cy = ry + rh / 2;
+          const tx = (fw / 2 - cx * z) * pZoom;
+          const ty = (fh / 2 - cy * z) * pZoom;
+          canvas.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${z.toFixed(4)})`;
+        } else if (canvas) {
+          const z = 1 + 0.06 * pZoom;
+          canvas.style.transform = `scale(${z.toFixed(4)})`;
+        }
+      });
+      const lbl = document.getElementById('ui-label');
+      const dt = document.getElementById('ui-date');
+      if (lbl && currentSlide) lbl.textContent = currentSlide.label || '';
+      if (dt && currentSlide) dt.textContent = currentSlide.sourceDate || '';
+    };
+  } else if (CFG.component === 'clean_typo_punch') {
+    const lines = Array.isArray(P.lines) ? P.lines.slice(0, 3) : [];
+    const accent = String(P.accentWord || '').trim();
+    const accentCol = esc(P.accentColorHex || T.accentPrimaryHex);
+    const fmtLine = (line) => {
+      const safe = esc(line);
+      if (!accent) return safe;
+      const safeAcc = esc(accent);
+      return safe.replace(safeAcc, `<span class="typo-accent" style="color:${accentCol}">${safeAcc}</span>`);
+    };
+    stage.innerHTML = `
+      <div class="typo-wrap">
+        ${P.kicker ? `<div class="eyebrow" data-mc-box="kicker" id="tp-kicker">${esc(P.kicker)}</div>` : ''}
+        ${lines.map((l, i) => `<div class="typo-line" data-mc-box="line_${i}" id="tp-l-${i}">${fmtLine(l)}</div>`).join('')}
+      </div>`;
+    seekImpl = (t) => {
+      const k = document.getElementById('tp-kicker');
+      if (k) k.style.opacity = String(easeOutCubic(t / 0.25));
+      lines.forEach((_, i) => {
+        const el = document.getElementById('tp-l-' + i);
+        if (!el) return;
+        const p = easeOutCubic((t - (0.06 + i * 0.22)) / 0.35);
+        el.style.opacity = String(p);
+        el.style.transform = `translateY(${(1 - p) * 28}px)`;
+      });
+    };
+  }
+
+  window.__tcSeek = (timeSec) => {
+    seekImpl(Math.max(0, Number(timeSec) || 0));
+  };
+  window.__tcSeek(0);
+  window.__tcReady = true;
+})();
+</script>
+</body>
+</html>

@@ -14,6 +14,8 @@ pub struct NicheReferenceVideo {
     pub creator_id: Option<String>,
     pub creator_title: String,
     pub reference_tier: String,
+    #[serde(default)]
+    pub is_faceless: bool,
     pub published_at_ms: i64,
     pub age_days: u32,
     pub duration_sec: u32,
@@ -32,6 +34,8 @@ pub struct NicheReferencePack {
     pub target_count: usize,
     pub applied_window_days: u32,
     pub window_relaxed: bool,
+    #[serde(default)]
+    pub prefer_faceless: bool,
     pub ready: bool,
     pub warnings: Vec<String>,
     pub videos: Vec<NicheReferenceVideo>,
@@ -57,6 +61,7 @@ fn score_video(
     pattern_count: usize,
     age_days: u32,
     window_days: u32,
+    prefer_faceless: bool,
 ) -> f64 {
     let ratio = video.outlier_ratio.max(video.discovery_ratio).clamp(0.0, 5.0);
     let ratio_norm = ratio / 5.0;
@@ -83,8 +88,15 @@ fn score_video(
     if pattern_count > 0 || video.status == "to_study" {
         velocity_bonus += 6.0;
     }
+    let faceless_bonus = if prefer_faceless && creator.is_some_and(|c| c.is_faceless) {
+        35.0
+    } else {
+        0.0
+    };
 
-    ((performance_score + freshness_score + velocity_bonus.min(20.0)) * 100.0).round() / 100.0
+    ((performance_score + freshness_score + velocity_bonus.min(20.0) + faceless_bonus) * 100.0)
+        .round()
+        / 100.0
 }
 
 fn to_reference_video(
@@ -98,6 +110,7 @@ fn to_reference_video(
         .map(|c| c.reference_tier.clone())
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "local_leaders".to_owned());
+    let is_faceless = creator.is_some_and(|c| c.is_faceless);
     let yt_id = video.youtube_video_id.trim().to_owned();
     let video_url = if video.video_url.trim().is_empty() {
         format!("https://www.youtube.com/watch?v={yt_id}")
@@ -116,6 +129,7 @@ fn to_reference_video(
         creator_id: video.creator_id.clone(),
         creator_title: video.creator_title.clone(),
         reference_tier: tier,
+        is_faceless,
         published_at_ms: video.published_at_ms,
         age_days,
         duration_sec: video.duration_sec,
@@ -133,6 +147,24 @@ pub fn select_niche_reference_pack(
     min_count: usize,
     max_age_days: u32,
     min_duration_sec: u32,
+) -> RadarResult<NicheReferencePack> {
+    select_niche_reference_pack_with_options(
+        store,
+        channel_id,
+        min_count,
+        max_age_days,
+        min_duration_sec,
+        false,
+    )
+}
+
+pub fn select_niche_reference_pack_with_options(
+    store: &CreatorsRadarStore,
+    channel_id: &str,
+    min_count: usize,
+    max_age_days: u32,
+    min_duration_sec: u32,
+    prefer_faceless: bool,
 ) -> RadarResult<NicheReferencePack> {
     let target_count = min_count.clamp(1, 8);
     let context = store.active_context(Some(channel_id))?;
@@ -184,7 +216,7 @@ pub fn select_niche_reference_pack(
         .cloned()
         .collect();
 
-    let (pool, applied_window_days, window_relaxed) = if pass1.len() >= target_count {
+    let (mut pool, applied_window_days, window_relaxed) = if pass1.len() >= target_count {
         (pass1, max_age_days, false)
     } else {
         let pass2: Vec<(CreatorVideoRecord, u32)> = eligible_all
@@ -202,11 +234,32 @@ pub fn select_niche_reference_pack(
                 "Fenêtre élargie à tout l'historique non-Short disponible (moins de 3 vidéos récentes <= 180 j)."
                     .to_owned(),
             );
-            (eligible_all, 0, true)
+            (eligible_all.clone(), 0, true)
         }
     };
 
-    let mut scored: Vec<(CreatorVideoRecord, u32, f64, String)> = pool
+    if prefer_faceless {
+        let mut pool_ids: HashSet<String> = pool.iter().map(|(v, _)| v.video_id.clone()).collect();
+        let faceless_creators_in_pool: HashSet<&str> = pool
+            .iter()
+            .filter_map(|(v, _)| v.creator_id.as_deref())
+            .filter(|cid| creators_by_id.get(*cid).is_some_and(|c| c.is_faceless))
+            .collect();
+        if faceless_creators_in_pool.len() < target_count {
+            for (v, age) in &eligible_all {
+                let is_fl = v
+                    .creator_id
+                    .as_deref()
+                    .and_then(|id| creators_by_id.get(id))
+                    .is_some_and(|c| c.is_faceless);
+                if is_fl && pool_ids.insert(v.video_id.clone()) {
+                    pool.push((v.clone(), *age));
+                }
+            }
+        }
+    }
+
+    let mut scored: Vec<(CreatorVideoRecord, u32, f64, String, bool)> = pool
         .into_iter()
         .map(|(v, age)| {
             let creator = v.creator_id.as_deref().and_then(|id| creators_by_id.get(id));
@@ -214,11 +267,12 @@ pub fn select_niche_reference_pack(
                 .list_patterns(Some(&context.channel_id), &v.video_id)
                 .map(|p| p.len())
                 .unwrap_or(0);
-            let s = score_video(&v, creator, pcount, age, applied_window_days);
+            let s = score_video(&v, creator, pcount, age, applied_window_days, prefer_faceless);
             let tier = creator
                 .map(|c| c.reference_tier.clone())
                 .unwrap_or_else(|| "local_leaders".to_owned());
-            (v, age, s, tier)
+            let is_faceless = creator.is_some_and(|c| c.is_faceless);
+            (v, age, s, tier, is_faceless)
         })
         .collect();
 
@@ -233,12 +287,66 @@ pub fn select_niche_reference_pack(
     let mut used_videos: HashSet<String> = HashSet::new();
     let mut used_creators: HashSet<String> = HashSet::new();
 
-    // Tri-tier diversity pass: 1 from local_leaders, 1 from us_vanguard, 1 from rising_challengers
+    if prefer_faceless {
+        for target_tier in ["local_leaders", "us_vanguard", "rising_challengers"] {
+            if selected.len() >= target_count {
+                break;
+            }
+            if let Some((v, age, s, _, _)) = scored.iter().find(|(v, _, _, tier, is_fl)| {
+                *is_fl
+                    && tier == target_tier
+                    && !used_videos.contains(&v.video_id)
+                    && v.creator_id
+                        .as_deref()
+                        .is_none_or(|cid| !used_creators.contains(cid))
+            }) {
+                used_videos.insert(v.video_id.clone());
+                if let Some(cid) = v.creator_id.as_deref() {
+                    used_creators.insert(cid.to_owned());
+                }
+                let creator = v.creator_id.as_deref().and_then(|id| creators_by_id.get(id));
+                selected.push(to_reference_video(
+                    v,
+                    creator,
+                    *age,
+                    *s,
+                    format!("Faceless · Pôle {target_tier} · score {s:.1}"),
+                ));
+            }
+        }
+        for (v, age, s, tier, is_fl) in &scored {
+            if selected.len() >= target_count {
+                break;
+            }
+            if !*is_fl || used_videos.contains(&v.video_id) {
+                continue;
+            }
+            if v.creator_id
+                .as_deref()
+                .is_some_and(|cid| used_creators.contains(cid))
+            {
+                continue;
+            }
+            used_videos.insert(v.video_id.clone());
+            if let Some(cid) = v.creator_id.as_deref() {
+                used_creators.insert(cid.to_owned());
+            }
+            let creator = v.creator_id.as_deref().and_then(|id| creators_by_id.get(id));
+            selected.push(to_reference_video(
+                v,
+                creator,
+                *age,
+                *s,
+                format!("Faceless · {tier} · score {s:.1}"),
+            ));
+        }
+    }
+
     for target_tier in ["local_leaders", "us_vanguard", "rising_challengers"] {
         if selected.len() >= target_count {
             break;
         }
-        if let Some((v, age, s, _)) = scored.iter().find(|(v, _, _, tier)| {
+        if let Some((v, age, s, _, _)) = scored.iter().find(|(v, _, _, tier, _)| {
             tier == target_tier
                 && !used_videos.contains(&v.video_id)
                 && v.creator_id
@@ -260,8 +368,7 @@ pub fn select_niche_reference_pack(
         }
     }
 
-    // Fill remaining up to target_count with distinct creators first
-    for (v, age, s, tier) in &scored {
+    for (v, age, s, tier, _) in &scored {
         if selected.len() >= target_count {
             break;
         }
@@ -288,8 +395,7 @@ pub fn select_niche_reference_pack(
         ));
     }
 
-    // Final fallback if fewer than target_count distinct creators exist
-    for (v, age, s, tier) in &scored {
+    for (v, age, s, tier, _) in &scored {
         if selected.len() >= target_count {
             break;
         }
@@ -314,6 +420,7 @@ pub fn select_niche_reference_pack(
         target_count,
         applied_window_days,
         window_relaxed,
+        prefer_faceless,
         ready,
         warnings,
         videos: selected,
@@ -389,6 +496,72 @@ mod tests {
         assert_eq!(tiers_selected.len(), 3);
         assert!(pack.videos.iter().any(|v| v.duration_sec == 0));
         assert!(pack.videos.iter().all(|v| v.youtube_video_id != "ytv_c_short"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reference_pack_prioritizes_faceless_creators_when_enabled() {
+        let dir = std::env::temp_dir().join(format!(
+            "track_content_ref_pack_faceless_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let db = crate::storage::Database::open_at(&dir.join("app.db")).expect("open db");
+        let store = CreatorsRadarStore::from_database(db).expect("open radar");
+        let channel = store.active_context(None).expect("active context");
+        let now = now_ms();
+
+        let entries = [
+            ("c_face_1", "FaceCam 1", "local_leaders", 0, 4.8, now - 5 * 86_400_000),
+            ("c_face_2", "FaceCam 2", "us_vanguard", 0, 4.5, now - 6 * 86_400_000),
+            ("c_face_3", "FaceCam 3", "rising_challengers", 0, 4.2, now - 7 * 86_400_000),
+            ("c_fl_1", "ByteByteGo", "us_vanguard", 1, 1.2, now - 8 * 86_400_000),
+            ("c_fl_2", "Fireship", "us_vanguard", 1, 1.4, now - 12 * 86_400_000),
+            ("c_fl_3", "CodeHead", "rising_challengers", 1, 1.1, now - 100 * 86_400_000),
+        ];
+        {
+            let conn = &store.database.connection;
+            for (cid, title, tier, is_fl, outlier, pub_ms) in entries {
+                conn.execute(
+                    "INSERT INTO radar_creators (creator_id, account_id, channel_id, youtube_channel_id, handle, title, avatar_url, baseline_views, notes, reference_tier, market_lang, uploads_last_30d, uploads_last_90d, freshness_status, growth_velocity_score, is_faceless, created_at_ms, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', 10000.0, '', ?7, 'en', 2, 6, 'fresh', 1.2, ?8, ?9, ?9)",
+                    rusqlite::params![cid, channel.account_id, channel.channel_id, format!("yt_{cid}"), format!("@{cid}"), title, tier, is_fl, now],
+                )
+                .expect("insert creator");
+                conn.execute(
+                    "INSERT INTO radar_videos (video_id, account_id, channel_id, creator_id, youtube_video_id, creator_title, title, description, thumbnail_url, video_url, published_at_ms, duration_sec, is_short, view_count, like_count, comment_count, outlier_ratio, discovery_ratio, source_kind, status, watched, user_notes, sponsors_json, synced_at_ms, created_at_ms, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', '', ?8, ?9, 420, 0, 80000, 1000, 100, ?10, 1.0, 'channel_sync', 'inbox', 0, '', '[]', ?11, ?11, ?11)",
+                    rusqlite::params![
+                        format!("v_{cid}"),
+                        channel.account_id,
+                        channel.channel_id,
+                        cid,
+                        format!("ytv_{cid}"),
+                        title,
+                        format!("Video {title}"),
+                        format!("https://www.youtube.com/watch?v=ytv_{cid}"),
+                        pub_ms,
+                        outlier,
+                        now
+                    ],
+                )
+                .expect("insert video");
+            }
+        }
+
+        let pack = select_niche_reference_pack_with_options(
+            &store,
+            &channel.channel_id,
+            3,
+            90,
+            240,
+            true,
+        )
+        .expect("select faceless pack");
+        assert!(pack.ready);
+        assert!(pack.prefer_faceless);
+        assert_eq!(pack.videos.len(), 3);
+        assert!(pack.videos.iter().all(|v| v.is_faceless));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

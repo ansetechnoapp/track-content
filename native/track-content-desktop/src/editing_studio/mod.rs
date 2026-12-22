@@ -30,6 +30,7 @@ mod design;
 pub mod frame_studio;
 pub mod image_sequencer;
 mod media;
+pub mod motion_craft;
 pub mod motion_template_builder;
 #[path = "../../crates/tc-studio/src/editing_studio/native_motion_scene.rs"]
 pub mod native_motion_scene;
