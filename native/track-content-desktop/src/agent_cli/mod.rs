@@ -1446,7 +1446,7 @@ fn print_help() {
   editing-studio design corrections acknowledge|renew|release <project-id> <claim-id> <agent-id>\n\
   sites open <provider-id>\n\
   sites preflight <request.json>\n\
-  sites submit <request.json>\n\
+  sites submit <request.json> [--execute-now]\n\
   sites task <request-id>\n\
   sites pause|resume|cancel <request-id>\n\
   dynamic-text validate|export <request.json>\n\

@@ -99,7 +99,7 @@ const acquire = args.includes('--acquire') || (args.includes('--mode') && argume
 const acquireOnly = args.includes('--acquire-only');
 if (args.includes('--mode') && !['review', 'acquire'].includes(argument('--mode'))) throw new Error('Mode review ou acquire requis.');
 if (acquireOnly && !acquire) throw new Error('--acquire-only exige aussi --acquire.');
-if (manifest.format !== 'track-content-media-acquisition-v1' || manifest.schemaVersion !== 1 || !Array.isArray(manifest.assets) || manifest.assets.length > 20) throw new Error('Manifeste acquisition v1 requis, 20 médias maximum.');
+if (manifest.format !== 'track-content-media-acquisition-v1' || manifest.schemaVersion !== 1 || !Array.isArray(manifest.assets) || manifest.assets.length > 100) throw new Error('Manifeste acquisition v1 requis, 100 médias maximum.');
 const ids = new Set();
 // Validate every entry before any acquisition or output.
 for (const asset of manifest.assets) {

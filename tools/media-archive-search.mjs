@@ -11,11 +11,11 @@
  * - iconify : Iconify API (200 000+ icônes SVG open-source nettoyées via SVGO)
  * - wikipedia : Wikipedia Search & Summary (fr/en, repérage factuel)
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { confinedPath } from './media-research-core.mjs';
+import { confinedPath, inferMediaExtension } from './media-research-core.mjs';
 import { prepareSvgSource } from './svg-asset-prepare.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -57,15 +57,36 @@ function slugify(value) {
 }
 
 async function fetchJson(url, headers = {}) {
-  const response = await fetch(url, {
-    headers: { 'User-Agent': UA, Accept: 'application/json', ...headers },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`HTTP ${response.status} sur ${url}: ${body.slice(0, 180)}`);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { 'User-Agent': UA, Accept: 'application/json', ...headers },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (response.status === 429 || response.status >= 500) {
+        const body = await response.text().catch(() => '');
+        lastErr = new Error(`HTTP ${response.status} sur ${url}: ${body.slice(0, 180)}`);
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 750));
+          continue;
+        }
+        throw lastErr;
+      }
+      if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        throw new Error(`HTTP ${response.status} sur ${url}: ${body.slice(0, 180)}`);
+      }
+      return await response.json();
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+    }
   }
-  return response.json();
+  throw lastErr;
 }
 
 function isReusableLicense(licenseName) {
@@ -339,11 +360,79 @@ export async function searchWikipedia(query, { lang = 'fr', limit = 5 } = {}) {
   }));
 }
 
+export async function searchLibraryOfCongress(query, { kind = 'image', limit = 8 } = {}) {
+  const collectionPath = kind === 'video' ? 'film-and-videos' : 'photos';
+  const url = new URL(`https://www.loc.gov/${collectionPath}/`);
+  url.searchParams.set('q', query);
+  url.searchParams.set('fo', 'json');
+  url.searchParams.set('c', String(Math.min(limit * 3, 25)));
+  const payload = await fetchJson(url.href);
+  const results = Array.isArray(payload?.results) ? payload.results : [];
+  const checkedAt = todayDate();
+  const items = [];
+  for (const entry of results) {
+    if (entry?.access_restricted) continue;
+    const rightsText = [
+      ...(Array.isArray(entry?.rights) ? entry.rights : [entry?.rights || '']),
+      ...(Array.isArray(entry?.rights_advisory) ? entry.rights_advisory : [entry?.rights_advisory || '']),
+    ].join(' ');
+    const isFree = /no known restrictions|public domain|not restricted|cc0/iu.test(rightsText);
+    if (!isFree || FORBIDDEN_LICENSE.test(rightsText)) continue;
+    const rawId = String(entry?.id || '').replace(/\/+$/u, '').split('/').pop() || slugify(entry?.title);
+    const sourceUrl = String(entry?.url || entry?.id || '').replace(/^http:\/\//u, 'https://').split('?')[0];
+    if (!sourceUrl.startsWith('https://www.loc.gov/')) continue;
+    let downloadUrl = null;
+    if (kind === 'video') {
+      const resources = Array.isArray(entry?.resources) ? entry.resources : [];
+      for (const res of resources) {
+        const files = Array.isArray(res?.files) ? res.files.flat() : [];
+        const mp4 = files.find((f) => typeof f?.url === 'string' && /\.mp4$/iu.test(f.url));
+        if (mp4?.url) {
+          downloadUrl = mp4.url.replace(/^http:\/\//u, 'https://');
+          break;
+        }
+      }
+    } else {
+      const imgs = Array.isArray(entry?.image_url) ? entry.image_url : [];
+      const best = [...imgs]
+        .filter((u) => typeof u === 'string' && /\.(?:jpg|jpeg|png)$/iu.test(u.split('#')[0].split('?')[0]))
+        .pop();
+      if (best) {
+        downloadUrl = best.split('#')[0].split('?')[0].replace(/^http:\/\//u, 'https://');
+      }
+    }
+    if (!downloadUrl) continue;
+    const contributors = Array.isArray(entry?.contributor) ? entry.contributor.join(', ') : String(entry?.contributor || '');
+    items.push({
+      id: `loc-${slugify(rawId)}`,
+      mediaId: rawId,
+      provider: 'loc',
+      kind: kind === 'video' ? 'video' : 'image',
+      title: String(entry?.title || `Library of Congress ${rawId}`),
+      creator: contributors || 'Library of Congress',
+      sourceUrl,
+      downloadUrl,
+      mime: kind === 'video' ? 'video/mp4' : downloadUrl.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
+      licenseName: 'Public Domain / No known restrictions (LOC)',
+      licenseUrl: 'https://www.loc.gov/legal/',
+      licenseCheckedAt: checkedAt,
+      urlObservedAt: checkedAt,
+      usage: 'production_candidate',
+    });
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
 function parseArgs(argv) {
-  const opts = { limit: 8, kind: 'image', lang: 'fr', collection: '' };
+  const opts = { limit: 8, kind: 'image', lang: 'fr', collection: '', append: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === '--help' || flag === '-h') return { help: true };
+    if (flag === '--append') {
+      opts.append = true;
+      continue;
+    }
     if (!flag.startsWith('--') || !argv[i + 1] || argv[i + 1].startsWith('--')) {
       throw new Error(`Option invalide : ${flag}`);
     }
@@ -357,8 +446,8 @@ function parseArgs(argv) {
   return opts;
 }
 
-function toManifestAsset(item) {
-  const ext = item.kind === 'video' ? '.mp4' : '.jpg';
+export function toManifestAsset(item) {
+  const ext = inferMediaExtension(item);
   return {
     id: item.id,
     title: item.title,
@@ -372,6 +461,10 @@ function toManifestAsset(item) {
     kind: item.kind,
     provider: item.provider,
     usage: 'production_candidate',
+    ...(item.mime ? { mime: item.mime } : {}),
+    ...(item.width ? { width: item.width } : {}),
+    ...(item.height ? { height: item.height } : {}),
+    ...(item.durationSeconds ? { durationSeconds: item.durationSeconds } : {}),
     localPath: `assets/${item.id}${ext}`,
   };
 }
@@ -379,9 +472,9 @@ function toManifestAsset(item) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help || !opts.provider || !opts.query) {
-    console.log(
-      'Usage: node tools/media-archive-search.mjs --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|iconify|wikipedia> --query "..." [--kind image|video|svg] [--limit 8] [--pick <id>] [--manifest <path.json>] [--output-svg <file.svg>]',
-    );
+      console.log(
+        'Usage: node tools/media-archive-search.mjs --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|iconify|wikipedia|loc> --query "..." [--kind image|video|svg] [--limit 8] [--pick <id1,id2>] [--manifest <path.json>] [--append] [--output-svg <file.svg>]',
+      );
     if (!opts.help) process.exitCode = 1;
     return;
   }
@@ -409,17 +502,27 @@ async function main() {
     case 'wikipedia':
       items = await searchWikipedia(opts.query, { lang: opts.lang, limit: opts.limit });
       break;
+    case 'loc':
+      items = await searchLibraryOfCongress(opts.query, { kind: opts.kind, limit: opts.limit });
+      break;
     default:
       throw new Error(`Fournisseur inconnu : ${opts.provider}`);
   }
 
   let picked = null;
   if (opts.pick) {
-    picked = items.find((item) => item.id === opts.pick || item.mediaId === opts.pick) || items[Number(opts.pick)];
-    if (!picked) throw new Error(`Élément introuvable pour --pick ${opts.pick}`);
+    const tokens = opts.pick.split(',').map((t) => t.trim()).filter(Boolean);
+    const pickedItems = tokens.map((token) => {
+      const found = items.find((item) => item.id === token || item.mediaId === token)
+        || (/^\d+$/u.test(token) ? items[Number(token)] : null);
+      if (!found) throw new Error(`Élément introuvable pour --pick ${token}`);
+      return found;
+    });
+    picked = pickedItems.length === 1 ? pickedItems[0] : pickedItems;
 
     if (opts.provider === 'iconify' && opts['output-svg']) {
-      const res = await fetch(picked.downloadUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
+      const target = pickedItems[0];
+      const res = await fetch(target.downloadUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`Échec téléchargement SVG HTTP ${res.status}`);
       const rawSvg = await res.text();
       const prepared = prepareSvgSource(rawSvg);
@@ -427,18 +530,35 @@ async function main() {
       confinedPath(REPO_ROOT, opts['output-svg']);
       await mkdir(path.dirname(outSvg), { recursive: true });
       await writeFile(outSvg, `${prepared.svg}\n`, 'utf8');
-      picked = { ...picked, svgSavedTo: outSvg, sha256: prepared.sha256, viewBox: prepared.viewBox, layers: prepared.layers };
+      picked = { ...target, svgSavedTo: outSvg, sha256: prepared.sha256, viewBox: prepared.viewBox, layers: prepared.layers };
     } else if (opts.manifest) {
-      if (!picked.downloadUrl || !picked.licenseUrl) throw new Error('Ce fournisseur ne produit pas de manifeste média téléchargeable.');
+      for (const entry of pickedItems) {
+        if (!entry.downloadUrl || !entry.licenseUrl) {
+          throw new Error('Ce fournisseur ne produit pas de manifeste média téléchargeable.');
+        }
+      }
       const manifestAbs = confinedPath(REPO_ROOT, opts.manifest);
       await mkdir(path.dirname(manifestAbs), { recursive: true });
+      let existingAssets = [];
+      if (opts.append) {
+        try {
+          const prev = JSON.parse(await readFile(manifestAbs, 'utf8'));
+          if (Array.isArray(prev?.assets)) existingAssets = prev.assets;
+        } catch {
+          existingAssets = [];
+        }
+      }
+      const existingIds = new Set(existingAssets.map((a) => a.id));
+      const newAssets = pickedItems.map(toManifestAsset).filter((a) => !existingIds.has(a.id));
       const manifest = {
         format: 'track-content-media-acquisition-v1',
         schemaVersion: 1,
-        assets: [toManifestAsset(picked)],
+        assets: [...existingAssets, ...newAssets],
       };
       await writeFile(manifestAbs, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-      picked = { ...picked, manifestSavedTo: manifestAbs };
+      picked = Array.isArray(picked)
+        ? picked.map((entry) => ({ ...entry, manifestSavedTo: manifestAbs }))
+        : { ...picked, manifestSavedTo: manifestAbs };
     }
   }
 

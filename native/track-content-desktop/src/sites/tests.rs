@@ -1,7 +1,7 @@
 use super::{
     ProjectMediaCategory, SiteJobFailureCode, SiteRequest, SitesPollResult,
     SupervisorFailurePersist, ValidatedAction, Workspace, blocked_navigation_message,
-    claim_next_job, classify_supervisor_failure_row, cleanup_after_failure,
+    claim_next_job, claim_specific_job, classify_supervisor_failure_row, cleanup_after_failure,
     cleanup_partial_downloads, clear_recovered_flow_poll_error, combine_secondary_error,
     enqueue_validated, existing_request_response, get_job, hash_existing_download,
     host_allowed, normalize_navigation_url, read_search_result, recover_interrupted,
@@ -837,6 +837,29 @@ fn stale_search_cache_without_normalizer_version_is_refreshed() {
     let result = enqueue_validated(&mut database, retry).unwrap();
     assert_eq!(result["existing"], false);
     assert_ne!(result["job"]["request_id"], "req-1");
+    drop(database);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn claim_specific_job_is_atomic_and_prevents_double_claim() {
+    let root = test_root();
+    let mut database = Database::open_at(&root).unwrap();
+    add_project(&database, "project-1");
+    let req = request(
+        "pixabay",
+        "media.search",
+        json!({"media_type":"videos","query":"cleanroom","per_page":5,"page":1}),
+    );
+    let submitted = enqueue_validated(&mut database, req.clone()).unwrap();
+    let job_id = submitted["job"]["job_id"].as_str().unwrap().to_owned();
+
+    assert!(claim_specific_job(&mut database, &job_id).unwrap());
+    assert!(!claim_specific_job(&mut database, &job_id).unwrap());
+    assert!(claim_next_job(&mut database).unwrap().is_none());
+
+    let job = get_job(&database, &req.request_id).unwrap().unwrap();
+    assert_eq!(job.status, "running");
     drop(database);
     let _ = std::fs::remove_dir_all(root);
 }

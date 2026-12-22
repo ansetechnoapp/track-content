@@ -639,6 +639,62 @@ pub fn submit_file(path: &str) -> Result<Value, String> {
     submit_request(parse_request(path)?)
 }
 
+pub fn submit_and_execute_file(path: &str) -> Result<Value, String> {
+    let request = parse_request(path)?;
+    let request_id = request.request_id.clone();
+    let submitted = submit_request(request)?;
+    if submitted["cache_hit"].as_bool() == Some(true)
+        || submitted["job"]["status"].as_str() == Some("completed")
+    {
+        return Ok(submitted);
+    }
+    let job_id = submitted["job"]["job_id"]
+        .as_str()
+        .ok_or_else(|| "Réponse de soumission Sites sans job_id.".to_owned())?
+        .to_owned();
+    let claimed = {
+        let mut database = Database::open()?;
+        claim_specific_job(&mut database, &job_id)?
+    };
+    if claimed {
+        run_job(&job_id)?;
+    } else {
+        let deadline = std::time::Instant::now() + Duration::from_secs(95);
+        loop {
+            let database = Database::open()?;
+            let current = get_job(&database, &request_id)?
+                .ok_or_else(|| format!("Tâche Sites introuvable pendant l’attente : {request_id}."))?;
+            if !matches!(current.status.as_str(), "queued" | "running") {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(format!(
+                    "Délai dépassé en attendant l’exécution de la tâche Sites {request_id} ({}).",
+                    current.status
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+    let database = Database::open()?;
+    let final_job = get_job(&database, &request_id)?
+        .ok_or_else(|| format!("Tâche Sites disparue après exécution : {request_id}."))?;
+    if final_job.status != "completed" {
+        let detail = if final_job.status_message.trim().is_empty() {
+            format!("La tâche Sites {request_id} s’est terminée au statut {}.", final_job.status)
+        } else {
+            final_job.status_message.clone()
+        };
+        return Err(detail);
+    }
+    Ok(json!({
+        "schema_version": 1,
+        "existing": submitted["existing"],
+        "executed_now": true,
+        "job": final_job
+    }))
+}
+
 pub fn submit_request(request: SiteRequest) -> Result<Value, String> {
     let action = validate_action(&request)?;
     if matches!(action, ValidatedAction::Unsupported) {
@@ -1059,6 +1115,23 @@ pub fn take_open_request(database: &mut Database) -> Result<Option<String>, Stri
     tx.commit()
         .map_err(|error| format!("Lecture de la navigation Sites non validée : {error}"))?;
     Ok(None)
+}
+
+pub fn claim_specific_job(database: &mut Database, job_id: &str) -> Result<bool, String> {
+    let tx = database
+        .connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| format!("Impossible de réserver la tâche Sites {job_id} : {error}"))?;
+    let now = now_ms();
+    let changed = tx
+        .execute(
+            "UPDATE site_jobs SET status='running',status_message='Démarrage du parcours Sites (CLI directe).',started_at_ms=?2,updated_at_ms=?2 WHERE job_id=?1 AND status='queued'",
+            params![job_id, now],
+        )
+        .map_err(|error| format!("Impossible de réclamer la tâche Sites {job_id} : {error}"))?;
+    tx.commit()
+        .map_err(|error| format!("Réservation de la tâche Sites {job_id} non validée : {error}"))?;
+    Ok(changed == 1)
 }
 
 pub fn claim_next_job(database: &mut Database) -> Result<Option<SiteJob>, String> {

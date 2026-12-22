@@ -173,6 +173,16 @@ impl agent_cli::DesktopCommandHost for DesktopCliHost {
             [command, action, path] if command == "sites" && action == "submit" => {
                 Some(sites::submit_file(path)?)
             }
+            [command, action, path, flag]
+                if command == "sites" && action == "submit" && flag == "--execute-now" =>
+            {
+                Some(sites::submit_and_execute_file(path)?)
+            }
+            [command, action, flag, path]
+                if command == "sites" && action == "submit" && flag == "--execute-now" =>
+            {
+                Some(sites::submit_and_execute_file(path)?)
+            }
             [command, action, request_id] if command == "sites" && action == "task" => {
                 Some(sites::show_job(request_id)?)
             }

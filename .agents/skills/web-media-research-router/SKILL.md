@@ -32,6 +32,21 @@ Utiliser ce skill comme point d'entrée dès qu'un agent doit illustrer un scrip
 | Vérification d'un fait, date, article de presse, contexte avant de chercher un visuel | [`search-web-factcheck-press`](../search-web-factcheck-press/SKILL.md) | `web_research_py.py web-search / web-extract` (`ddgs` auto/bing + `trafilatura`) + Wikipedia API |
 | Scène impossible à filmer ou illustration stylisée sur mesure (Niveau 4) | [`google-flow-images`](../google-flow-images/SKILL.md) | Google Flow dans CEF intégré |
 
+## Commande rapide batch A-roll & B-roll (voie recommandée zéro script jetable)
+
+Ne **jamais** écrire un script Python jetable dans `%TEMP%` pour récupérer ou recadrer des images/vidéos. Utiliser le pipeline permanent unifié (`video.scene-media-acquire`) qui interroge Pixabay Vidéo/Photo API en CLI directe (`sites submit --execute-now`) + Wikimedia + NASA + Internet Archive + Library of Congress + Musées CC0, découpe les vidéos en `3–8 s` sans coupure interne (`PySceneDetect`), gère l'A-roll avec audio conservé (ou nettoyage de silences `clean-aroll`), vérifie le `pHash` / contraste et génère une planche-contact PNG :
+
+```powershell
+# Scène rapide (vidéo B-roll HD prioritaire, repli image libre automatique)
+pnpm run video:scene-media --project-id <folderId> --query "cleanroom engineer silicon wafer macro" --role b_roll --prefer video --duration-sec 5 --batch-name test-scene
+
+# Lot complet multi-scènes (1 à 100 scènes B-roll + A-roll) ou directement depuis plan-route
+pnpm run video:scene-media --project-id <folderId> --scenes-file project/<folderId>/production/media/scenes.json --batch-name acte-01
+pnpm run video:scene-media --project-id <folderId> --from-routing project/<folderId>/production/media/routing.json --batch-name acte-01
+```
+
+`--scenes-file` accepte aussi une `shot-list.v1.json` (plans `video_broll` et `reuse_archive` seulement). Une `sourceUrl` directe est refusée sans `licenseName` + `licenseUrl`, sauf `useYtdlp` sur une source CC BY.
+
 ## Pipeline obligatoire en 6 étapes
 
 1. **Analyser le script** : découper chaque passage en beats de 2 à 6 s (`start_us` → `end_us`, `act_id`, `visual_role`, `target_medium`, `visual_brief`) via [`script-to-video-pipeline`](../script-to-video-pipeline/SKILL.md) et vérifier d'abord si `medias/<folderId>/` contient déjà un média réutilisable.

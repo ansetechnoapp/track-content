@@ -16,7 +16,34 @@ const HOSTS = {
   nasa: ['images-assets.nasa.gov', 'images.nasa.gov'],
   'met-museum': ['images.metmuseum.org', 'collectionapi.metmuseum.org'],
   'art-institute-chicago': ['www.artic.edu', 'api.artic.edu'],
+  loc: ['tile.loc.gov', 'www.loc.gov', 'loc.gov', 'cdn.loc.gov'],
 };
+
+const MIME_TO_EXT = Object.freeze({
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/svg+xml': '.svg',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/ogg': '.ogv',
+  'application/ogg': '.ogv',
+  'video/quicktime': '.mov',
+});
+
+export function inferMediaExtension(item = {}) {
+  const mime = String(item.mime || item.mimeType || '').split(';')[0].trim().toLowerCase();
+  if (mime && MIME_TO_EXT[mime]) return MIME_TO_EXT[mime];
+  const rawUrl = String(item.downloadUrl || item.localPath || '').split('?')[0].split('#')[0];
+  const ext = path.extname(rawUrl).toLowerCase();
+  if (['.jpg', '.jpeg', '.png', '.webp', '.gif', '.svg', '.mp4', '.webm', '.ogv', '.mov'].includes(ext)) {
+    return ext === '.jpeg' ? '.jpg' : ext;
+  }
+  if (item.kind === 'svg') return '.svg';
+  return item.kind === 'video' ? '.mp4' : '.jpg';
+}
 
 function isAllowedHost(provider, hostname) {
   const allowed = HOSTS[provider] || [];

@@ -21,6 +21,7 @@
     "video:broll-assemble": "node tools/agent-script-manager.mjs",
     "video:openverse-search": "node tools/openverse-image-search.mjs",
     "video:archive-search": "node tools/media-archive-search.mjs",
+    "video:scene-media": "node tools/scene-media-runner.mjs",
     "video:visuals-orchestrate": "node tools/script-visuals-orchestrator.mjs",
     "video:web-research-setup": "powershell -ExecutionPolicy Bypass -File tools/setup-web-research.ps1",
     "video:media-gallery": "node tools/media-research-gallery.mjs",

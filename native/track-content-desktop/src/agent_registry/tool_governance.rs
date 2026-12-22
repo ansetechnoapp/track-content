@@ -72,6 +72,18 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Orchestrateur de rendu studio",
     },
+    GovernedToolEntry {
+        rel_path: "tools/scene-media-runner.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: None,
+        rationale: "Expose par agent-script-registry sous video.scene-media-acquire",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/scene_media_processor.py",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Worker FFmpeg/pHash appele par scene-media-runner.mjs",
+    },
 ];
 
 pub fn audit_governed_tools(repo_root: &Path) -> Result<ToolGovernanceAuditReport, String> {

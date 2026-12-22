@@ -10,7 +10,16 @@ Ce skill orchestre la recherche visuelle d'un script ou d'un passage vidéo. Il 
 track-content-desktop --compact editing-studio script-visuals check --project <id>
 track-content-desktop --compact editing-studio script-visuals import --project <id> --file <manifest_json>
 track-content-desktop --compact editing-studio script-visuals transfer --project <id> --composition <id>
+track-content-desktop --compact sites submit <request.json> --execute-now
+pnpm run video:scene-media --project-id <projet-... | folderId> --query "<action sujet cadrage>" [--role b_roll|a_roll] [--prefer video|image] [--duration-sec 5]
+pnpm run video:scene-media --project-id <projet-... | folderId> --scenes-file <scenes.json | shot-list.v1.json> [--batch-name <nom>]
 ```
+
+## Acquisition par lot (`video.scene-media-acquire`)
+
+`pnpm run video:scene-media` enchaîne Pixabay (via `sites submit --execute-now`, clé gardée dans le Keyring), les archives publiques, la découpe, le contrôle visuel et les crédits. Une `shot-list.v1.json` du Directeur Visuel est lue telle quelle : seuls les plans `video_broll` et `reuse_archive` sont acquis (2 à 12 s).
+
+Une URL externe directe (`sourceUrl`) est refusée sans licence vérifiée : fournir `licenseName` et `licenseUrl`, ou `useYtdlp` sur une source CC BY (NC, ND et SA refusées). Les scènes refusées figurent dans `unresolved` avec leur motif.
 
 ## Procédure étape par étape
 

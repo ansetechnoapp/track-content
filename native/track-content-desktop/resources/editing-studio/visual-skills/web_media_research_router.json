@@ -9,7 +9,7 @@
     "json": "web_media_research_router.json",
     "md": "web_media_research_router.md"
   },
-  "prompt_template_fr": "Applique le skill 'Routeur Recherche Multi-Sources' : lis d'abord .agents/skills/web-media-research-router/SKILL.md et memory/agents/10-recherche-medias-broll.md. Décompose le passage ou les passages non illustrés en beats concrets (action + sujet + cadrage + ambiance + orientation), choisis la source la mieux adaptée sans utiliser de navigateur externe, télécharge de vrais fichiers locaux dans medias/<folderId>/01_sources/ via pnpm run video:media-research --acquire (zéro fiche idea/reference vide), déduplique avec image-phash et crée les placements exacts dans Visuels et Montage vidéo.",
+  "prompt_template_fr": "Applique le skill 'Routeur Recherche Multi-Sources' : lis d'abord .agents/skills/web-media-research-router/SKILL.md et memory/agents/10-recherche-medias-broll.md. Décompose le passage ou les passages non illustrés en beats concrets (action + sujet + cadrage + ambiance + orientation), choisis la source la mieux adaptée sans utiliser de navigateur externe, télécharge de vrais fichiers locaux dans medias/<folderId>/01_sources/ via pnpm run video:scene-media (video.scene-media-acquire ; pour Pixabay seul, sites submit <request.json> --execute-now) (zéro fiche idea/reference vide), déduplique avec image-phash et crée les placements exacts dans Visuels et Montage vidéo.",
   "not_when_fr": "Ne pas utiliser si la source exacte est déjà connue (appeler directement le skill de recherche ciblé).",
   "entry_command": "editing-studio script-visuals check"
 }

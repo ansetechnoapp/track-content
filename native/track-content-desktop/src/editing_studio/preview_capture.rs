@@ -85,7 +85,7 @@ pub fn capture_composition_preview_from_store(
             let tw = ((total_w.saturating_sub(gutter * (cols as u32 + 1))) / cols as u32).max(80);
             let th = ((tw as f64 * (comp_h / comp_w)).round() as u32).max(45);
             let full_w = cols as u32 * tw + (cols as u32 + 1) * gutter;
-            let full_h = rows as u32 * th + (rows as u32 + 1) * gutter;
+            let full_h = rows as u32 * (th + CONTACT_LABEL_H) + (rows as u32 + 1) * gutter;
             let tcs = match range {
                 Some((start, end)) => compute_range_timecodes(start, end, frame_us, n),
                 None => compute_contact_sheet_timecodes(dur_us, n),
@@ -129,7 +129,7 @@ pub fn capture_composition_preview_from_store(
             let col = (idx % cols) as u32;
             let row = (idx / cols) as u32;
             let x0 = gutter + col * (tile_w + gutter);
-            let y0 = gutter + row * (tile_h + gutter);
+            let y0 = gutter + row * (tile_h + CONTACT_LABEL_H + gutter);
             image::imageops::overlay(&mut canvas, &tile_img, x0 as i64, y0 as i64);
             let label = format!(
                 "#{:02} · {} · {}",
@@ -140,7 +140,8 @@ pub fn capture_composition_preview_from_store(
                     .map(String::as_str)
                     .unwrap_or("-")
             );
-            overlay_caption_bar(&mut canvas, x0, y0 + tile_h.saturating_sub(24), tile_w, 24, &label);
+            // Sous la vignette : le bandeau ne doit jamais masquer les sous-titres.
+            overlay_caption_bar(&mut canvas, x0, y0 + tile_h, tile_w, CONTACT_LABEL_H, &label);
         } else {
             canvas = tile_img;
         }
@@ -169,6 +170,8 @@ pub fn capture_composition_preview_from_store(
         frames,
     })
 }
+
+const CONTACT_LABEL_H: u32 = 24;
 
 fn compute_contact_sheet_timecodes(dur_us: i64, n: usize) -> Vec<i64> {
     if dur_us <= 0 || n <= 1 {
@@ -898,6 +901,8 @@ mod tests {
         )
         .expect("sheet");
         assert_eq!(rep.frames.len(), 6);
+        // 2 rangées de (vignette 264 px + bandeau 24 px) et 3 gouttières de 8 px.
+        assert_eq!(rep.height, 600);
         assert!(rep.missing_asset_count >= 1);
         assert!(out.is_file() && rep.byte_len > 0);
         let _ = fs::remove_dir_all(&dir);
