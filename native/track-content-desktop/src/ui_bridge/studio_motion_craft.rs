@@ -1,7 +1,8 @@
-//! Pont RPC UI v2 pour le moteur natif Motion Craft 30 fps (`studio.motion.craft.*`, Lot MC1).
+//! Pont RPC UI v2 pour Motion Craft 30 fps & Fast Preview (`studio.motion.craft.*`, Lots MC1 + MC2).
 
 use serde_json::{Value, json};
 
+use crate::editing_studio::fast_preview::{FastPreviewRequest, run_fast_preview};
 use crate::editing_studio::motion_craft::{
     MotionCraftRenderRequest, motion_craft_catalog_json, render_motion_craft_clip,
 };
@@ -16,6 +17,7 @@ pub(super) fn dispatch(
     let res = match method {
         "studio.motion.craft.catalog" => Ok(motion_craft_catalog_json()),
         "studio.motion.craft.render" => handle_render(pid, params, events),
+        "studio.motion.craft.fast_preview" => handle_fast_preview(pid, params),
         _ => return None,
     };
     Some(res.map_err(|err| ("studio_motion_craft_error", err)))
@@ -50,4 +52,17 @@ fn handle_render(
         ));
     }
     Ok(result)
+}
+
+fn handle_fast_preview(pid: &str, params: &Value) -> Result<Value, String> {
+    let mut payload = params.get("request").cloned().unwrap_or_else(|| params.clone());
+    if let Some(obj) = payload.as_object_mut()
+        && !pid.trim().is_empty()
+        && !obj.contains_key("projectId")
+    {
+        obj.insert("projectId".to_owned(), json!(pid.trim()));
+    }
+    let req: FastPreviewRequest = serde_json::from_value(payload)
+        .map_err(|e| format!("Requête fast-preview invalide : {e}"))?;
+    run_fast_preview(&req)
 }

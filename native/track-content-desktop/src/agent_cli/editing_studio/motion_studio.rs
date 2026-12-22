@@ -22,6 +22,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio motion preview-frames <request.json>",
     "editing-studio motion craft-catalog",
     "editing-studio motion craft-render <request.json> [--dry-run]",
+    "editing-studio motion fast-preview [<request.json> | --project <id> --start-sec 0 --end-sec 30 --measure-audio-only]",
     "editing-studio motion scene-export <project-id> <composition-id>",
     "editing-studio motion scene-apply <request.json>",
     "editing-studio motion bake-audio-reactive <request.json>",
@@ -120,7 +121,7 @@ pub fn capabilities() -> Result<(), String> {
                 "level": 3,
                 "name": "Motion & compositing avancé (After Effects + Illustrator multicouche)",
                 "when": "SVG multicouche animé, Trim Paths, stagger, fausse interface UI animée, data-viz, morph/masques complexes ou scène 3D produit.",
-                "contract": "editing-studio motion craft-render <request.json> (5 composants 30 fps natifs) ou GraphicClip.box_style.code_motion",
+                "contract": "editing-studio motion craft-render <request.json> (8 composants 30 fps natifs + 20 logos SVG) ou GraphicClip.box_style.code_motion",
                 "auto_resolved_runtime_fields": ["runtimeVersion", "runtimeSha256"],
                 "runtimes": code_motion_runtimes_summary()
             },
@@ -142,6 +143,7 @@ pub fn capabilities() -> Result<(), String> {
             "rpc_methods": [
                 "studio.motion.craft.catalog",
                 "studio.motion.craft.render",
+                "studio.motion.craft.fast_preview",
                 "studio.composition.import_svg_graphic",
                 "studio.composition.combine_graphics",
                 "studio.composition.bake_audio_reactive",
@@ -654,6 +656,11 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
             }
             print_json(&res)
         }
+        [sub, rest @ ..] if sub == "fast-preview" => {
+            let req = parse_fast_preview_cli_args(rest)?;
+            let res = crate::editing_studio::fast_preview::run_fast_preview(&req)?;
+            print_json(&res)
+        }
         [sub, pid, cid] if sub == "scene-export" => {
             let store = StudioStore::open()?;
             let comp = store
@@ -819,6 +826,90 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
         }),
         _ => Err("Usage: editing-studio motion <craft-catalog|craft-render|scene-export|scene-apply|bake-audio-reactive|camera-25d|import-svg|combine-graphics|align-clips|upsert-transform-group|batch-keyframes>".to_owned()),
     }
+}
+
+
+fn parse_fast_preview_cli_args(
+    args: &[String],
+) -> Result<crate::editing_studio::fast_preview::FastPreviewRequest, String> {
+    if let Some(first) = args.first()
+        && !first.starts_with("--")
+    {
+        return read_json(first, MAX_REQUEST_BYTES);
+    }
+    let mut obj = serde_json::Map::new();
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--project" | "--project-id" => {
+                let v = args.get(i + 1).ok_or("Valeur manquante après --project.")?;
+                obj.insert("projectId".to_owned(), json!(v));
+                i += 2;
+            }
+            "--composition" | "--composition-id" => {
+                let v = args.get(i + 1).ok_or("Valeur manquante après --composition.")?;
+                obj.insert("compositionId".to_owned(), json!(v));
+                i += 2;
+            }
+            "--start-sec" => {
+                let v: f64 = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --start-sec.")?
+                    .parse()
+                    .map_err(|_| "--start-sec doit être un nombre.".to_owned())?;
+                obj.insert("startSec".to_owned(), json!(v));
+                i += 2;
+            }
+            "--end-sec" => {
+                let v: f64 = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --end-sec.")?
+                    .parse()
+                    .map_err(|_| "--end-sec doit être un nombre.".to_owned())?;
+                obj.insert("endSec".to_owned(), json!(v));
+                i += 2;
+            }
+            "--width" => {
+                let v: u32 = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --width.")?
+                    .parse()
+                    .map_err(|_| "--width doit être un entier.".to_owned())?;
+                obj.insert("width".to_owned(), json!(v));
+                i += 2;
+            }
+            "--height" => {
+                let v: u32 = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --height.")?
+                    .parse()
+                    .map_err(|_| "--height doit être un entier.".to_owned())?;
+                obj.insert("height".to_owned(), json!(v));
+                i += 2;
+            }
+            "--fps" => {
+                let v: u32 = args
+                    .get(i + 1)
+                    .ok_or("Valeur manquante après --fps.")?
+                    .parse()
+                    .map_err(|_| "--fps doit être un entier.".to_owned())?;
+                obj.insert("fps".to_owned(), json!(v));
+                i += 2;
+            }
+            "--out" | "--output" => {
+                let v = args.get(i + 1).ok_or("Valeur manquante après --out.")?;
+                obj.insert("outputPath".to_owned(), json!(v));
+                i += 2;
+            }
+            "--measure-audio-only" => {
+                obj.insert("measureAudioOnly".to_owned(), json!(true));
+                i += 1;
+            }
+            other => return Err(format!("Option inconnue pour motion fast-preview : {other}")),
+        }
+    }
+    serde_json::from_value(Value::Object(obj))
+        .map_err(|e| format!("Paramètres fast-preview invalides : {e}"))
 }
 
 fn parse_track_depths(req: &Value) -> std::collections::HashMap<String, f64> {

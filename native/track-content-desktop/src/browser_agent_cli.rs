@@ -1,4 +1,5 @@
-//! Self-healing native agent CLI for the integrated CEF browser (`browser ensure|targets|open|screenshot|eval`).
+//! Self-healing native agent CLI for the integrated CEF browser
+//! (`browser ensure|targets|open|screenshot|capture-target|eval`).
 use crate::agent_runtime::{
     contract::{Command, Request},
     store::Store,
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_TIMEOUT_MS: u64 = 90_000;
 const MIN_TIMEOUT_MS: u64 = 15_000;
@@ -15,6 +16,8 @@ const MAX_TIMEOUT_MS: u64 = 180_000;
 const DEFAULT_WAIT_MS: u64 = 1_200;
 const MAX_WAIT_MS: u64 = 30_000;
 const DEFAULT_WAKE_URL: &str = "https://www.google.com/";
+const CAPTURE_VIEWPORT_W: u32 = 1920;
+const CAPTURE_VIEWPORT_H: u32 = 1080;
 
 pub fn dispatch(args: &[String]) -> Result<Value, String> {
     match args {
@@ -23,9 +26,10 @@ pub fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, rest @ ..] if action == "targets" => cmd_targets(rest),
         [action, rest @ ..] if action == "open" => cmd_open(rest),
         [action, rest @ ..] if action == "screenshot" => cmd_screenshot(rest),
+        [action, rest @ ..] if action == "capture-target" => cmd_capture_target(rest),
         [action, rest @ ..] if action == "eval" => cmd_eval(rest),
         _ => Err(
-            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>] | eval <js> [--url <url>] [--target-id <id>]"
+            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--target-id <id>]"
                 .to_owned(),
         ),
     }
@@ -39,6 +43,29 @@ struct EnsureOpts {
     reveal: bool,
     force: bool,
     timeout_ms: u64,
+}
+
+#[derive(Debug, Default)]
+struct CaptureTargetOpts {
+    out_path: PathBuf,
+    url: Option<String>,
+    target_id: Option<String>,
+    selector: Option<String>,
+    text: Option<String>,
+    label: Option<String>,
+    wait_ms: u64,
+    pad_px: u32,
+    scroll: bool,
+    allow_gate: bool,
+}
+
+struct CdpActionSpec<'a> {
+    target_url: Option<&'a str>,
+    wait_ms: u64,
+    screenshot_out: Option<&'a Path>,
+    eval_expr: Option<&'a str>,
+    measure_target_js: Option<&'a str>,
+    allow_gate_screenshot: bool,
 }
 
 fn validate_http_url(raw: &str) -> Result<String, String> {
@@ -62,6 +89,102 @@ fn parse_u64_range(raw: &str, label: &str, min: u64, max: u64) -> Result<u64, St
         return Err(format!("{label} doit être compris entre {min} et {max}."));
     }
     Ok(val)
+}
+
+fn utc_date_strings(secs_since_epoch: u64) -> (String, String) {
+    let days = (secs_since_epoch / 86_400) as i64;
+    let rem = secs_since_epoch % 86_400;
+    let hh = rem / 3_600;
+    let mm = (rem % 3_600) / 60;
+    let ss = rem % 60;
+    // Howard Hinnant civil_from_days algorithm (Gregorian UTC)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (
+        format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z"),
+        format!("{d:02}.{m:02}.{year:04}"),
+    )
+}
+
+fn companion_meta_path_for(png_path: &Path) -> PathBuf {
+    let stem = png_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("capture");
+    png_path.with_file_name(format!("{stem}.meta.json"))
+}
+
+fn build_target_rect_js(
+    selector: Option<&str>,
+    text: Option<&str>,
+    pad_px: u32,
+    scroll: bool,
+) -> Result<String, String> {
+    let sel_json = serde_json::to_string(&selector).map_err(|e| e.to_string())?;
+    let txt_json = serde_json::to_string(&text).map_err(|e| e.to_string())?;
+    Ok(format!(
+        r#"(() => {{
+  const selector = {sel_json};
+  const textQuery = {txt_json};
+  const pad = {pad_px};
+  const shouldScroll = {scroll};
+  const vw = {vw};
+  const vh = {vh};
+  let target = null;
+  if (selector) {{
+    target = document.querySelector(selector);
+  }} else if (textQuery) {{
+    const needle = String(textQuery).trim().toLowerCase().replace(/\s+/g, ' ');
+    const candidates = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,p,span,div,strong,b,td,th,a,button,li'));
+    let best = null;
+    let bestScore = Infinity;
+    for (const el of candidates) {{
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) continue;
+      const raw = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+      if (!raw) continue;
+      const lower = raw.toLowerCase();
+      if (!lower.includes(needle)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 6 || r.height < 6) continue;
+      const area = r.width * r.height;
+      const exactBonus = lower === needle ? 0.01 : 1.0;
+      const score = area * exactBonus + raw.length * 40;
+      if (score < bestScore) {{
+        bestScore = score;
+        best = el;
+      }}
+    }}
+    target = best;
+  }}
+  if (!target) {{
+    return {{ found: false, matchedText: null, targetRectPx: null }};
+  }}
+  if (shouldScroll && typeof target.scrollIntoView === 'function') {{
+    target.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+  }}
+  const r = target.getBoundingClientRect();
+  const x = Math.max(0, Math.round(r.left - pad));
+  const y = Math.max(0, Math.round(r.top - pad));
+  const right = Math.min(vw, Math.round(r.right + pad));
+  const bottom = Math.min(vh, Math.round(r.bottom + pad));
+  const w = Math.max(16, right - x);
+  const h = Math.max(16, bottom - y);
+  const matched = (target.innerText || target.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 140);
+  return {{ found: true, matchedText: matched, targetRectPx: {{ x, y, w, h }} }};
+}})()"#,
+        vw = CAPTURE_VIEWPORT_W,
+        vh = CAPTURE_VIEWPORT_H,
+    ))
 }
 
 fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
@@ -106,6 +229,68 @@ fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
                 i += 2;
             }
             other => return Err(format!("Option inconnue pour browser ensure : {other}")),
+        }
+    }
+    Ok(opts)
+}
+
+fn parse_capture_target_opts(args: &[String]) -> Result<CaptureTargetOpts, String> {
+    let Some(out_raw) = args.first() else {
+        return Err("Usage : browser capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>]".to_owned());
+    };
+    if out_raw.contains("..") {
+        return Err("Le chemin de sortie ne peut pas contenir '..'.".to_owned());
+    }
+    let mut opts = CaptureTargetOpts {
+        out_path: PathBuf::from(out_raw),
+        wait_ms: DEFAULT_WAIT_MS,
+        pad_px: 14,
+        scroll: true,
+        ..Default::default()
+    };
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--url" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --url.")?;
+                opts.url = Some(validate_http_url(raw)?);
+                i += 2;
+            }
+            "--target-id" => {
+                opts.target_id = Some(args.get(i + 1).ok_or("Valeur manquante après --target-id.")?.clone());
+                i += 2;
+            }
+            "--selector" => {
+                opts.selector = Some(args.get(i + 1).ok_or("Valeur manquante après --selector.")?.clone());
+                i += 2;
+            }
+            "--text" => {
+                opts.text = Some(args.get(i + 1).ok_or("Valeur manquante après --text.")?.clone());
+                i += 2;
+            }
+            "--label" => {
+                opts.label = Some(args.get(i + 1).ok_or("Valeur manquante après --label.")?.clone());
+                i += 2;
+            }
+            "--wait-ms" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --wait-ms.")?;
+                opts.wait_ms = parse_u64_range(raw, "--wait-ms", 0, MAX_WAIT_MS)?;
+                i += 2;
+            }
+            "--pad-px" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --pad-px.")?;
+                opts.pad_px = parse_u64_range(raw, "--pad-px", 0, 120)? as u32;
+                i += 2;
+            }
+            "--no-scroll" => {
+                opts.scroll = false;
+                i += 1;
+            }
+            "--allow-gate-screenshot" => {
+                opts.allow_gate = true;
+                i += 1;
+            }
+            other => return Err(format!("Option inconnue pour browser capture-target : {other}")),
         }
     }
     Ok(opts)
@@ -553,19 +738,12 @@ fn cmd_targets(args: &[String]) -> Result<Value, String> {
 }
 
 #[cfg(windows)]
-fn connect_and_run_cdp(
-    ws_url: &str,
-    target_url: Option<&str>,
-    wait_ms: u64,
-    screenshot_out: Option<&Path>,
-    eval_expr: Option<&str>,
-    allow_gate_screenshot: bool,
-) -> Result<Value, String> {
+fn connect_and_run_cdp(ws_url: &str, spec: &CdpActionSpec<'_>) -> Result<Value, String> {
     use base64::Engine;
     let mut client = crate::sites::flow_browser::cdp::Client::connect(ws_url)?;
     let _ = client.call("Page.enable", json!({}));
 
-    if let Some(url) = target_url {
+    if let Some(url) = spec.target_url {
         let cur = client
             .call(
                 "Runtime.evaluate",
@@ -604,8 +782,8 @@ fn connect_and_run_cdp(
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    if wait_ms > 0 {
-        std::thread::sleep(Duration::from_millis(wait_ms));
+    if spec.wait_ms > 0 {
+        std::thread::sleep(Duration::from_millis(spec.wait_ms));
     }
 
     let meta = client
@@ -623,7 +801,7 @@ fn connect_and_run_cdp(
     let final_title = meta.get("title").and_then(Value::as_str).unwrap_or_default();
 
     if let Some(gate) = classify_gate(final_url, final_title)
-        && !allow_gate_screenshot
+        && !spec.allow_gate_screenshot
     {
         return Ok(json!({
             "schema_version": 1,
@@ -644,7 +822,7 @@ fn connect_and_run_cdp(
         "title": final_title,
     });
 
-    if let Some(expr) = eval_expr {
+    if let Some(expr) = spec.eval_expr {
         let eval = client.call(
             "Runtime.evaluate",
             json!({
@@ -659,12 +837,29 @@ fn connect_and_run_cdp(
             .unwrap_or(Value::Null);
     }
 
-    if let Some(dest) = screenshot_out {
+    if let Some(dest) = spec.screenshot_out {
         let _ = client.call(
             "Emulation.setDeviceMetricsOverride",
-            json!({ "width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": false }),
+            json!({
+                "width": CAPTURE_VIEWPORT_W,
+                "height": CAPTURE_VIEWPORT_H,
+                "deviceScaleFactor": 1,
+                "mobile": false
+            }),
         );
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(220));
+        if let Some(target_js) = spec.measure_target_js {
+            let measured = client
+                .call(
+                    "Runtime.evaluate",
+                    json!({ "expression": target_js, "returnByValue": true }),
+                )
+                .ok()
+                .and_then(|r| r.pointer("/result/value").cloned())
+                .unwrap_or(Value::Null);
+            out["targetMeasure"] = measured;
+            std::thread::sleep(Duration::from_millis(120));
+        }
         let shot_res = client.call("Page.captureScreenshot", json!({ "format": "png" }));
         let _ = client.call("Emulation.clearDeviceMetricsOverride", json!({}));
         let shot = shot_res?;
@@ -691,14 +886,7 @@ fn connect_and_run_cdp(
 }
 
 #[cfg(not(windows))]
-fn connect_and_run_cdp(
-    _ws_url: &str,
-    _target_url: Option<&str>,
-    _wait_ms: u64,
-    _screenshot_out: Option<&Path>,
-    _eval_expr: Option<&str>,
-    _allow_gate_screenshot: bool,
-) -> Result<Value, String> {
+fn connect_and_run_cdp(_ws_url: &str, _spec: &CdpActionSpec<'_>) -> Result<Value, String> {
     Err("Le pilotage CDP direct du navigateur CEF n’est disponible que sous Windows.".to_owned())
 }
 
@@ -742,23 +930,12 @@ fn is_transient_cdp_error(err: &str) -> bool {
 fn execute_cdp_action(
     initial_ensured: &Value,
     wanted_target_id: Option<&str>,
-    target_url: Option<&str>,
-    wait_ms: u64,
-    screenshot_out: Option<&Path>,
-    eval_expr: Option<&str>,
-    allow_gate_screenshot: bool,
+    spec: &CdpActionSpec<'_>,
 ) -> Result<Value, String> {
     let retry_deadline = Instant::now() + Duration::from_secs(5);
     let (mut tid, mut ws) = pick_target_ws(initial_ensured, wanted_target_id)?;
     loop {
-        match connect_and_run_cdp(
-            &ws,
-            target_url,
-            wait_ms,
-            screenshot_out,
-            eval_expr,
-            allow_gate_screenshot,
-        ) {
+        match connect_and_run_cdp(&ws, spec) {
             Ok(mut res) => {
                 res["target_id"] = json!(tid);
                 return Ok(res);
@@ -770,7 +947,8 @@ fn execute_cdp_action(
                     && let Ok(pages) = fetch_cdp_pages(ep)
                     && !pages.is_empty()
                 {
-                    let matched = target_url
+                    let matched = spec
+                        .target_url
                         .and_then(|u| pages.iter().find(|t| target_matches_host(t, u)))
                         .cloned();
                     let refreshed = json!({
@@ -838,15 +1016,15 @@ fn cmd_open(args: &[String]) -> Result<Value, String> {
     if ensured.get("ok") != Some(&Value::Bool(true)) {
         return Ok(ensured);
     }
-    let mut res = execute_cdp_action(
-        &ensured,
-        None,
-        Some(&url),
+    let spec = CdpActionSpec {
+        target_url: Some(&url),
         wait_ms,
-        screenshot_out.as_deref(),
-        None,
-        allow_gate,
-    )?;
+        screenshot_out: screenshot_out.as_deref(),
+        eval_expr: None,
+        measure_target_js: None,
+        allow_gate_screenshot: allow_gate,
+    };
+    let mut res = execute_cdp_action(&ensured, None, &spec)?;
     res["action_taken"] = ensured.get("action_taken").cloned().unwrap_or(Value::Null);
     Ok(res)
 }
@@ -885,15 +1063,102 @@ fn cmd_screenshot(args: &[String]) -> Result<Value, String> {
     if ensured.get("ok") != Some(&Value::Bool(true)) {
         return Ok(ensured);
     }
-    execute_cdp_action(
-        &ensured,
-        target_id.as_deref(),
-        url.as_deref(),
+    let spec = CdpActionSpec {
+        target_url: url.as_deref(),
         wait_ms,
-        Some(&out_path),
-        None,
-        false,
-    )
+        screenshot_out: Some(&out_path),
+        eval_expr: None,
+        measure_target_js: None,
+        allow_gate_screenshot: false,
+    };
+    execute_cdp_action(&ensured, target_id.as_deref(), &spec)
+}
+
+fn cmd_capture_target(args: &[String]) -> Result<Value, String> {
+    let opts = parse_capture_target_opts(args)?;
+    let ensured = run_ensure(&EnsureOpts {
+        url: opts.url.clone(),
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+        ..Default::default()
+    })?;
+    if ensured.get("ok") != Some(&Value::Bool(true)) {
+        return Ok(ensured);
+    }
+
+    let measure_js = if opts.selector.is_some() || opts.text.is_some() {
+        Some(build_target_rect_js(
+            opts.selector.as_deref(),
+            opts.text.as_deref(),
+            opts.pad_px,
+            opts.scroll,
+        )?)
+    } else {
+        None
+    };
+
+    let spec = CdpActionSpec {
+        target_url: opts.url.as_deref(),
+        wait_ms: opts.wait_ms,
+        screenshot_out: Some(&opts.out_path),
+        eval_expr: None,
+        measure_target_js: measure_js.as_deref(),
+        allow_gate_screenshot: opts.allow_gate,
+    };
+    let mut res = execute_cdp_action(&ensured, opts.target_id.as_deref(), &spec)?;
+    if res.get("ok") != Some(&Value::Bool(true)) {
+        return Ok(res);
+    }
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (captured_at, captured_date) = utc_date_strings(now_secs);
+    let target_rect = res
+        .pointer("/targetMeasure/targetRectPx")
+        .filter(|v| !v.is_null())
+        .cloned();
+    let matched_text = res
+        .pointer("/targetMeasure/matchedText")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let found = res
+        .pointer("/targetMeasure/found")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let label = opts.label.clone().unwrap_or_else(|| {
+        res.get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Capture UI")
+            .to_owned()
+    });
+
+    let meta_path = companion_meta_path_for(&opts.out_path);
+    let meta_payload = json!({
+        "schemaVersion": 1,
+        "imagePath": opts.out_path.to_string_lossy().to_string(),
+        "url": res.get("url").cloned().unwrap_or(Value::Null),
+        "title": res.get("title").cloned().unwrap_or(Value::Null),
+        "label": label,
+        "capturedAt": captured_at,
+        "capturedDate": captured_date,
+        "viewport": { "width": CAPTURE_VIEWPORT_W, "height": CAPTURE_VIEWPORT_H },
+        "selector": opts.selector,
+        "textQuery": opts.text,
+        "targetFound": found,
+        "matchedText": matched_text,
+        "targetRectPx": target_rect,
+    });
+    let serialized = serde_json::to_string_pretty(&meta_payload)
+        .map_err(|e| format!("Sérialisation meta.json impossible : {e}"))?;
+    std::fs::write(&meta_path, format!("{serialized}\n").as_bytes())
+        .map_err(|e| format!("Écriture {} échouée : {e}", meta_path.display()))?;
+
+    res["metaPath"] = json!(meta_path.to_string_lossy().to_string());
+    res["capturedDate"] = json!(captured_date);
+    res["targetFound"] = json!(found);
+    res["targetRectPx"] = meta_payload["targetRectPx"].clone();
+    Ok(res)
 }
 
 fn cmd_eval(args: &[String]) -> Result<Value, String> {
@@ -924,15 +1189,15 @@ fn cmd_eval(args: &[String]) -> Result<Value, String> {
     if ensured.get("ok") != Some(&Value::Bool(true)) {
         return Ok(ensured);
     }
-    execute_cdp_action(
-        &ensured,
-        target_id.as_deref(),
-        url.as_deref(),
-        200,
-        None,
-        Some(expr),
-        false,
-    )
+    let spec = CdpActionSpec {
+        target_url: url.as_deref(),
+        wait_ms: 200,
+        screenshot_out: None,
+        eval_expr: Some(expr),
+        measure_target_js: None,
+        allow_gate_screenshot: false,
+    };
+    execute_cdp_action(&ensured, target_id.as_deref(), &spec)
 }
 
 #[cfg(test)]
@@ -1003,5 +1268,38 @@ mod tests {
             }
         });
         assert_eq!(active_human_gate_from_state(&clean_state), None);
+    }
+
+    #[test]
+    fn browser_cli_parses_capture_target_options_and_builds_safe_meta_and_js() {
+        let args = vec![
+            "medias/00000020/01_sources/ui_captures/make_pricing.png".into(),
+            "--url".into(),
+            "https://www.make.com/en/pricing".into(),
+            "--text".into(),
+            "$16".into(),
+            "--label".into(),
+            "Make · 10 000 crédits".into(),
+            "--pad-px".into(),
+            "18".into(),
+        ];
+        let parsed = parse_capture_target_opts(&args).unwrap();
+        assert_eq!(parsed.text.as_deref(), Some("$16"));
+        assert_eq!(parsed.pad_px, 18);
+        assert!(parsed.scroll);
+
+        let meta = companion_meta_path_for(&parsed.out_path);
+        assert_eq!(
+            meta.to_string_lossy().replace('\\', "/"),
+            "medias/00000020/01_sources/ui_captures/make_pricing.meta.json"
+        );
+
+        let js = build_target_rect_js(None, Some("$16"), 18, true).unwrap();
+        assert!(js.contains("getBoundingClientRect"));
+        assert!(js.contains("\"$16\""));
+
+        let (iso, fr) = utc_date_strings(1_797_979_200);
+        assert!(iso.starts_with("2026-12-22T"));
+        assert_eq!(fr, "22.12.2026");
     }
 }

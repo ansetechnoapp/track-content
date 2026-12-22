@@ -81,6 +81,7 @@ fn is_read_only(method: &str) -> bool {
     const READ_METHODS: &[&str] = &[
         "studio.bootstrap",
         "studio.motion.craft.catalog",
+        "studio.motion.craft.fast_preview",
         "studio.visual_fx_ir.compile",
         "studio.transitions.list",
         "studio.adjustment_layer.list",

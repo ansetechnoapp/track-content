@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-fast-preview-request.v1.schema.json",
+  "title": "StudioFastPreviewRequestV1",
+  "description": "Mini-export test rapide FFmpeg sur une plage [startSec, endSec] avec mesure audio réelle par bus (voiceover, effect, music, mix).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "compositionId": { "type": "string", "maxLength": 128 },
+    "startSec": { "type": "number", "minimum": 0, "default": 0 },
+    "endSec": { "type": "number", "minimum": 0.5, "default": 30 },
+    "width": { "type": "integer", "minimum": 320, "maximum": 1920, "default": 1280 },
+    "height": { "type": "integer", "minimum": 320, "maximum": 1080, "default": 720 },
+    "fps": { "type": "integer", "enum": [24, 30, 60], "default": 30 },
+    "outputPath": { "type": "string", "maxLength": 1024 },
+    "measureAudioOnly": { "type": "boolean", "default": false }
+  }
+}

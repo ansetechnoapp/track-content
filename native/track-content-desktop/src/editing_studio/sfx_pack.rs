@@ -1,4 +1,4 @@
-//! Pack Local SFX Documentaire CC0 Procédural (Lot X4 — T14).
+//! Pack Local SFX Documentaire CC0 Procédural — v2 Tactile Multi-Couches (Lot X4 + Lot MC2).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,9 @@ use sha2::{Digest, Sha256};
 use super::composition::{
     AudioClip, Composition, CompositionAsset, CompositionAssetKind, CompositionTrack,
 };
+
+pub const SFX_PACK_VERSION: &str = "sfx-v2";
+const SFX_VERSION_MARKER: &str = ".sfx-version";
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,10 +50,60 @@ pub fn find_sfx_preset(slug: &str) -> Option<&'static SfxPresetInfo> {
     SFX_CATALOG.iter().find(|p| p.slug == slug.trim())
 }
 
+struct BiquadState {
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl BiquadState {
+    fn new() -> Self {
+        Self { x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 }
+    }
+
+    fn process_bandpass(&mut self, input: f64, freq_hz: f64, q: f64, sr: f64) -> f64 {
+        let w0 = std::f64::consts::TAU * (freq_hz.clamp(30.0, sr * 0.44) / sr);
+        let alpha = w0.sin() / (2.0 * q.max(0.25));
+        let cos_w0 = w0.cos();
+        let b0 = alpha;
+        let b1 = 0.0;
+        let b2 = -alpha;
+        let a0 = 1.0 + alpha;
+        let a1 = -2.0 * cos_w0;
+        let a2 = 1.0 - alpha;
+        let y = (b0 * input + b1 * self.x1 + b2 * self.x2 - a1 * self.y1 - a2 * self.y2) / a0;
+        self.x2 = self.x1;
+        self.x1 = input;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
+    }
+
+    fn process_highpass(&mut self, input: f64, freq_hz: f64, q: f64, sr: f64) -> f64 {
+        let w0 = std::f64::consts::TAU * (freq_hz.clamp(40.0, sr * 0.44) / sr);
+        let alpha = w0.sin() / (2.0 * q.max(0.3));
+        let cos_w0 = w0.cos();
+        let b0 = (1.0 + cos_w0) * 0.5;
+        let b1 = -(1.0 + cos_w0);
+        let b2 = (1.0 + cos_w0) * 0.5;
+        let a0 = 1.0 + alpha;
+        let a1 = -2.0 * cos_w0;
+        let a2 = 1.0 - alpha;
+        let y = (b0 * input + b1 * self.x1 + b2 * self.x2 - a1 * self.y1 - a2 * self.y2) / a0;
+        self.x2 = self.x1;
+        self.x1 = input;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
+    }
+}
+
 pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
     let preset = find_sfx_preset(slug).ok_or_else(|| format!("SFX inconnu: {slug}"))?;
     let sample_rate: u32 = 48_000;
-    let num_samples = ((preset.duration_sec * sample_rate as f64).round() as usize).max(480);
+    let sr = sample_rate as f64;
+    let num_samples = ((preset.duration_sec * sr).round() as usize).max(480);
     let data_bytes = (num_samples * 2) as u32;
     let mut buf = Vec::with_capacity(44 + data_bytes as usize);
 
@@ -68,63 +121,188 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
     buf.extend_from_slice(b"data");
     buf.extend_from_slice(&data_bytes.to_le_bytes());
 
-    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15 ^ (slug.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64)));
-    let mut lp = 0.0f64;
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15
+        ^ slug
+            .bytes()
+            .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
     let tau = std::f64::consts::TAU;
-    let max_amp = 0.707f64; // <= -3 dBFS
+    let mut samples = vec![0.0f64; num_samples];
 
-    for i in 0..num_samples {
-        let t = i as f64 / sample_rate as f64;
+    let mut bp1 = BiquadState::new();
+    let mut bp2 = BiquadState::new();
+    let mut hp1 = BiquadState::new();
+    let mut phase1 = 0.0f64;
+    let mut phase2 = 0.0f64;
+    let mut phase3 = 0.0f64;
+    // Pink noise Paul Kellet state (for warm room_tone_doc)
+    let mut pk = [0.0f64; 7];
+
+    for (i, slot_out) in samples.iter_mut().enumerate() {
+        let t = i as f64 / sr;
         let p = i as f64 / num_samples as f64;
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let noise = ((seed >> 33) as f64 / (u32::MAX as f64)) * 2.0 - 1.0;
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let white = ((seed >> 33) as f64 / (u32::MAX as f64)) * 2.0 - 1.0;
 
         let raw = match slug {
-            "whoosh_soft" | "whoosh_fast" | "paper_flip" => {
-                let env = (std::f64::consts::PI * p).sin().powf(1.4);
-                let cutoff = if slug == "paper_flip" { 0.25 } else { 0.08 + 0.15 * (1.0 - (p - 0.5).abs() * 2.0) };
-                lp += cutoff * (noise - lp);
-                lp * env * 0.85
+            "pop_badge" => {
+                // Crisp CodeHead-style organic wooden/bubble pop: fast upward pitch snap + tactile click
+                let f = 210.0 + 560.0 * (1.0 - (-t * 48.0).exp());
+                phase1 += tau * f / sr;
+                phase2 += tau * (f * 2.04) / sr;
+                let body = (phase1.sin() * 0.78 + phase2.sin() * 0.22) * (-t * 28.0).exp();
+                let click = hp1.process_highpass(white, 2400.0, 0.9, sr) * (-t * 190.0).exp() * 0.55;
+                (body * 1.15 + click).tanh()
+            }
+            "click_ui" => {
+                // Tight mechanical UI switch click: sharp 3.6 kHz transient + short 1.6 kHz wood resonance
+                let snap = hp1.process_highpass(white, 3400.0, 1.1, sr) * (-t * 260.0).exp();
+                let body = bp1.process_bandpass(white, 1650.0, 4.0, sr) * (-t * 95.0).exp() * 2.2;
+                phase1 += tau * (1850.0 * (-t * 35.0).exp() + 420.0) / sr;
+                let thump = phase1.sin() * (-t * 110.0).exp() * 0.45;
+                ((snap * 1.4 + body + thump) * 1.25).tanh()
+            }
+            "whoosh_soft" | "whoosh_fast" => {
+                let bell = (std::f64::consts::PI * p).sin().powf(1.35);
+                let sweep = if slug == "whoosh_fast" {
+                    320.0 + 2800.0 * (std::f64::consts::PI * p).sin().powf(1.5)
+                } else {
+                    220.0 + 1850.0 * (std::f64::consts::PI * p).sin().powf(1.8)
+                };
+                let air = bp1.process_bandpass(white, sweep, 1.6, sr) * 2.6;
+                let low = bp2.process_bandpass(white, 160.0 + 180.0 * bell, 1.1, sr) * 1.6;
+                ((air + low * 0.55) * bell).tanh()
+            }
+            "paper_flip" => {
+                let f1 = (std::f64::consts::PI * p).sin().powf(1.1);
+                let flutter = 0.65 + 0.35 * (tau * 26.0 * t).sin().abs();
+                let crisp = bp1.process_bandpass(white, 2400.0 + 900.0 * p, 1.4, sr) * 2.4;
+                let body = bp2.process_bandpass(white, 680.0, 1.2, sr) * 1.2;
+                ((crisp + body * 0.45) * f1 * flutter).tanh()
+            }
+            "hit_editorial" => {
+                let f_sub = 165.0 * (-t * 24.0).exp() + 52.0;
+                phase1 += tau * f_sub / sr;
+                phase2 += tau * (f_sub * 2.0) / sr;
+                let sub = (phase1.sin() * 0.8 + phase2.sin() * 0.25) * (-t * 7.5).exp();
+                let punch = bp1.process_bandpass(white, 1750.0, 1.2, sr) * (-t * 65.0).exp() * 2.4;
+                let crack = hp1.process_highpass(white, 3800.0, 0.8, sr) * (-t * 160.0).exp() * 0.8;
+                ((sub + punch + crack) * 1.3).tanh()
+            }
+            "boom_sub" => {
+                let f_sub = 98.0 * (-t * 5.2).exp() + 34.0;
+                phase1 += tau * f_sub / sr;
+                phase2 += tau * (f_sub * 2.0) / sr;
+                let sub = (phase1.sin() * 0.85 + phase2.sin() * 0.22) * (-t * 2.9).exp();
+                let impact = bp1.process_bandpass(white, 420.0, 0.9, sr) * (-t * 22.0).exp() * 1.8;
+                ((sub + impact) * 1.25).tanh()
+            }
+            "camera_shutter" => {
+                // Realistic 2-impulse mechanical shutter: mirror lift (0 ms) + curtain snap (52 ms)
+                let e1 = (-t * 150.0).exp();
+                let t2 = (t - 0.052).max(0.0);
+                let e2 = if t >= 0.052 { (-t2 * 130.0).exp() } else { 0.0 };
+                let s1 = bp1.process_bandpass(white, 2900.0, 1.8, sr) * e1 * 2.6;
+                let s2 = bp2.process_bandpass(white, 1950.0, 2.2, sr) * e2 * 2.2;
+                let metallic = (tau * 4100.0 * t).sin() * (e1 * 0.25 + e2 * 0.2);
+                ((s1 + s2 + metallic) * 1.2).tanh()
+            }
+            "typewriter_burst" => {
+                let hits = [0.005, 0.105, 0.195, 0.305, 0.410, 0.515];
+                let mut acc = 0.0;
+                for (k, &h_t) in hits.iter().enumerate() {
+                    if t >= h_t {
+                        let dt = t - h_t;
+                        let env = (-dt * 125.0).exp();
+                        let pitch = 1500.0 + (k as f64) * 140.0;
+                        acc += (white * 0.7 + (tau * pitch * dt).sin() * 0.3) * env;
+                    }
+                }
+                let shaped = bp1.process_bandpass(acc, 2300.0, 1.1, sr) * 2.2 + acc * 0.45;
+                (shaped * 1.15).tanh()
+            }
+            "glitch_micro" => {
+                let gate = if ((t * 42.0).floor() as i64) % 2 == 0 { 1.0 } else { 0.25 };
+                let fm = (tau * (420.0 + 1800.0 * (tau * 68.0 * t).sin()) * t).sin();
+                let grit = hp1.process_highpass(white, 2600.0, 1.2, sr);
+                let env = (-t * 14.0).exp();
+                ((fm * 0.55 + grit * 0.65) * gate * env * 1.3).tanh()
+            }
+            "chime_insight" => {
+                // Warm glassy triad (C6 + G6 + E7) with gentle shimmer
+                phase1 += tau * 1046.5 / sr;
+                phase2 += tau * 1567.98 / sr;
+                phase3 += tau * 2637.02 / sr;
+                let c1 = phase1.sin() * (-t * 4.2).exp();
+                let c2 = if t > 0.04 {
+                    phase2.sin() * (-(t - 0.04) * 5.2).exp()
+                } else {
+                    0.0
+                };
+                let c3 = if t > 0.08 {
+                    phase3.sin() * (-(t - 0.08) * 7.5).exp()
+                } else {
+                    0.0
+                };
+                (c1 * 0.55 + c2 * 0.35 + c3 * 0.18).tanh()
             }
             "riser_tension" => {
-                let freq = 65.0 + 380.0 * p * p;
-                (tau * freq * t).sin() * p.powf(1.3) * 0.65
-            }
-            "boom_sub" | "hit_editorial" => {
-                let freq = if slug == "boom_sub" { 110.0 * (-3.5 * t).exp() + 36.0 } else { 180.0 * (-12.0 * t).exp() + 55.0 };
-                let env = (-4.0 * p).exp();
-                ((tau * freq * t).sin() + 0.2 * noise * (-18.0 * p).exp()) * env * 0.9
-            }
-            "glitch_micro" | "click_ui" | "camera_shutter" | "typewriter_burst" => {
-                let burst = if slug == "typewriter_burst" {
-                    let slot = (t * 14.0).fract();
-                    if slot < 0.18 { (-25.0 * slot).exp() } else { 0.0 }
-                } else {
-                    (-16.0 * p).exp()
-                };
-                (noise * 0.6 + (tau * 1400.0 * t).sin() * 0.4) * burst * 0.8
-            }
-            "pop_badge" | "chime_insight" => {
-                let f1 = if slug == "pop_badge" { 520.0 + 260.0 * p } else { 660.0 };
-                let f2 = if slug == "chime_insight" { 990.0 } else { f1 * 1.5 };
-                let env = (-5.5 * p).exp();
-                ((tau * f1 * t).sin() * 0.7 + (tau * f2 * t).sin() * 0.3) * env * 0.75
+                let rise = p.powf(1.55);
+                let f = 75.0 + 460.0 * p * p;
+                phase1 += tau * f / sr;
+                phase2 += tau * (f * 1.5) / sr;
+                let air = bp1.process_bandpass(white, 300.0 + 3600.0 * rise, 2.2, sr) * 2.0;
+                let tone = phase1.sin() * 0.5 + phase2.sin() * 0.25;
+                ((tone * 0.55 + air * 0.65) * rise).tanh()
             }
             "room_tone_doc" => {
-                lp += 0.04 * (noise - lp);
-                lp * 0.0125 // ~ -38 dBFS
+                pk[0] = 0.99886 * pk[0] + white * 0.0555179;
+                pk[1] = 0.99332 * pk[1] + white * 0.0750759;
+                pk[2] = 0.96900 * pk[2] + white * 0.1538520;
+                pk[3] = 0.86650 * pk[3] + white * 0.3104856;
+                pk[4] = 0.55000 * pk[4] + white * 0.5329522;
+                pk[5] = -0.7616 * pk[5] - white * 0.0168980;
+                let pink = (pk[0] + pk[1] + pk[2] + pk[3] + pk[4] + pk[5] + pk[6] + white * 0.5362) * 0.11;
+                pk[6] = white * 0.115926;
+                pink * 0.032 // ~ -30 dBFS warm studio bed
             }
             "drone_pulse" => {
-                let pulse = 0.5 + 0.5 * (tau * 1.25 * t).sin();
-                ((tau * 55.0 * t).sin() * 0.6 + (tau * 110.0 * t).sin() * 0.25) * (0.35 + 0.45 * pulse) * 0.5
+                let lfo = 0.45 + 0.55 * (0.5 + 0.5 * (tau * 0.75 * t).sin());
+                phase1 += tau * 55.0 / sr;
+                phase2 += tau * 82.41 / sr;
+                phase3 += tau * 110.2 / sr;
+                (phase1.sin() * 0.55 + phase2.sin() * 0.28 + phase3.sin() * 0.18) * lfo * 0.22
             }
             _ => 0.0,
         };
 
-        let fade_in = (i as f64 / 240.0).min(1.0);
-        let fade_out = ((num_samples - 1 - i) as f64 / 240.0).min(1.0);
-        let sample = (raw * fade_in * fade_out * max_amp).clamp(-0.707, 0.707);
-        let pcm = (sample * i16::MAX as f64).round() as i16;
+        // Fast 0.3 ms attack on percussive/UI hits so transients stay crisp and audible
+        let fast_transient = matches!(
+            slug,
+            "pop_badge" | "click_ui" | "hit_editorial" | "camera_shutter" | "typewriter_burst" | "glitch_micro"
+        );
+        let fade_in_samples = if fast_transient { 14.0 } else { 240.0 };
+        let fade_out_samples = if fast_transient { 120.0 } else { 480.0 };
+        let fade_in = (i as f64 / fade_in_samples).min(1.0);
+        let fade_out = ((num_samples - 1 - i) as f64 / fade_out_samples).min(1.0);
+        *slot_out = raw * fade_in * fade_out;
+    }
+
+    // Peak-normalize transient/UI/impact/transition SFX to -1.5 dBFS (0.84) for consistent punch
+    let is_ambient = matches!(slug, "room_tone_doc" | "drone_pulse");
+    let peak = samples
+        .iter()
+        .fold(0.0f64, |m, &x| m.max(x.abs()));
+    let gain = if !is_ambient && peak > 1e-6 {
+        0.84 / peak
+    } else {
+        1.0
+    };
+
+    for s in samples {
+        let clamped = (s * gain).clamp(-0.95, 0.95);
+        let pcm = (clamped * i16::MAX as f64).round() as i16;
         buf.extend_from_slice(&pcm.to_le_bytes());
     }
 
@@ -133,6 +311,22 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
 
 pub fn materialize_sfx_in_dir(dir: &Path, slug: &str) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|e| format!("create sfx dir: {e}"))?;
+    let version_file = dir.join(SFX_VERSION_MARKER);
+    let version_matches = fs::read_to_string(&version_file)
+        .map(|s| s.trim() == SFX_PACK_VERSION)
+        .unwrap_or(false);
+    if !version_matches {
+        // Invalidate stale v1 sine WAVs so all presets upgrade cleanly to v2 tactile audio
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("wav") {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+        let _ = fs::write(&version_file, SFX_PACK_VERSION.as_bytes());
+    }
     let path = dir.join(format!("{slug}.wav"));
     let needs_write = fs::metadata(&path).map(|m| m.len() < 44).unwrap_or(true);
     if needs_write {
@@ -207,9 +401,9 @@ pub fn apply_sfx_to_composition_in_dir(
         "start_us": playhead_us.max(0),
         "duration_us": dur_us,
         "source_in_us": 0,
-        "gain": 0.85,
-        "fade_in_us": 10_000,
-        "fade_out_us": 30_000
+        "gain": 0.72,
+        "fade_in_us": 0,
+        "fade_out_us": 15_000
     }))
     .map_err(|e| format!("build sfx audio clip: {e}"))?;
     comp.audio_clips.push(audio);
@@ -244,6 +438,35 @@ mod tests {
         assert_eq!(comp.audio_clips.len(), 1);
         assert_eq!(comp.audio_clips[0].start_us, 2_000_000);
         assert!(comp.tracks.iter().any(|t| t.name == "SFX"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v2_tactile_sfx_has_audible_peak_and_upgrades_legacy_cache() {
+        for slug in ["pop_badge", "click_ui", "hit_editorial", "camera_shutter", "whoosh_soft"] {
+            let wav = synthesize_sfx_wav_bytes(slug).expect("synth v2");
+            let mut max_abs: i32 = 0;
+            for chunk in wav[44..].chunks_exact(2) {
+                let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as i32;
+                max_abs = max_abs.max(sample.abs());
+            }
+            // Normalized near -1.5 dBFS (~27500 / 32767)
+            assert!(
+                max_abs > 22_000,
+                "SFX {slug} should have crisp audible peak (>22000), got {max_abs}"
+            );
+        }
+
+        let dir = std::env::temp_dir().join(format!("tc_sfx_v2_mig_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let legacy_path = dir.join("pop_badge.wav");
+        fs::write(&legacy_path, vec![0u8; 100]).unwrap();
+        let upgraded = materialize_sfx_in_dir(&dir, "pop_badge").expect("upgrade v2");
+        assert!(fs::metadata(&upgraded).unwrap().len() > 10_000);
+        assert_eq!(
+            fs::read_to_string(dir.join(SFX_VERSION_MARKER)).unwrap().trim(),
+            SFX_PACK_VERSION
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

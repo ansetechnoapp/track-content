@@ -1,6 +1,6 @@
-//! Moteur natif Motion Craft 30 fps — 5 composants paramétriques niveau ByteByteGo / CodeHead,
-//! pilotés par les DesignTokens de la niche, audités pré-rendu (DomPreRenderAudit), mis en cache SHA-256
-//! et accompagnés de sfxCues déterministes (Lot MC1).
+//! Moteur natif Motion Craft 30 fps — 8 composants paramétriques niveau ByteByteGo / CodeHead,
+//! logos vectoriels SVG intégrés, pilotés par les DesignTokens de la niche, audités pré-rendu
+//! (DomPreRenderAudit), mis en cache SHA-256 et accompagnés de sfxCues déterministes (Lots MC1 + MC2).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::brand_logos::{brand_logos_catalog_json, enrich_brand_object, resolve_brand_logo};
 use super::composition::{
     AudioClip, Composition, CompositionAssetKind, CompositionTrack, VideoClip,
     import_composition_asset_with_id_from_store,
@@ -17,7 +18,7 @@ use super::sfx_pack::{find_sfx_preset, materialize_sfx_file};
 use super::store::StudioStore;
 use crate::niche_forge::store_skills::DesignTokens;
 
-const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc1-v1";
+const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc2-v1";
 const STAGE_TEMPLATE_HTML: &str =
     include_str!("../../resources/motion-runtimes/motion-craft-stage.html");
 
@@ -29,6 +30,9 @@ pub enum MotionCraftComponentId {
     WorkflowPipelineFlow,
     UiZoomSpotlight,
     CleanTypoPunch,
+    StackedUiCards,
+    SplitVerdictMatrix,
+    ChapterCardClean,
 }
 
 impl MotionCraftComponentId {
@@ -39,6 +43,9 @@ impl MotionCraftComponentId {
             Self::WorkflowPipelineFlow => "workflow_pipeline_flow",
             Self::UiZoomSpotlight => "ui_zoom_spotlight",
             Self::CleanTypoPunch => "clean_typo_punch",
+            Self::StackedUiCards => "stacked_ui_cards",
+            Self::SplitVerdictMatrix => "split_verdict_matrix",
+            Self::ChapterCardClean => "chapter_card_clean",
         }
     }
 }
@@ -108,38 +115,57 @@ pub struct BuiltMotionCraftScene {
 
 pub fn motion_craft_catalog_json() -> Value {
     json!({
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "generatorVersion": MOTION_CRAFT_GENERATOR_VERSION,
+        "availableBrandLogos": brand_logos_catalog_json(),
         "components": [
             {
                 "id": "kinetic_stat_hero",
                 "label": "Compteur Statistique Héro",
-                "when": "Ouverture ou chiffre choc : compteur roulant 0 -> N, date source et pastilles de marques.",
-                "params": ["eyebrow?", "targetValue", "prefix?", "suffix?", "unitLabel", "sourceDate?", "brands[]"]
+                "when": "Ouverture ou chiffre choc : compteur roulant 0 -> N, date source et pastilles/logos SVG de marques.",
+                "params": ["eyebrow?", "targetValue", "prefix?", "suffix?", "unitLabel", "sourceDate?", "brands[{name,logoSlug?,colorHex?}]"]
             },
             {
                 "id": "proportional_bar_duel",
                 "label": "Duel de Barres Proportionnelles",
-                "when": "Comparer 2 à 5 prix/scores avec barres qui poussent en direct au mot exact.",
-                "params": ["title?", "subtitle?", "sourceTag?", "items[{name,value,displayValue,colorHex?,note?,revealAtSec?}]"]
+                "when": "Comparer 2 à 5 prix/scores avec logos SVG et barres qui poussent en direct au mot exact.",
+                "params": ["title?", "subtitle?", "sourceTag?", "items[{name,logoSlug?,value,displayValue,colorHex?,note?,revealAtSec?}]"]
             },
             {
                 "id": "workflow_pipeline_flow",
                 "label": "Schéma Pipeline ByteByteGo (Trim Path)",
-                "when": "Expliquer un mécanisme étape par étape : nœuds + flèches tracées 1 par 1 + compteurs live.",
-                "params": ["title?", "nodes[{label,sublabel?,colorHex?,stepTimeSec?}]", "counters[{name,unit,colorHex?,mode}]", "conclusionBanner?", "conclusionAtSec?"]
+                "when": "Expliquer un mécanisme étape par étape : nœuds + flèches tracées 1 par 1 + compteurs live avec logos.",
+                "params": ["title?", "nodes[{label,sublabel?,colorHex?,stepTimeSec?}]", "counters[{name,logoSlug?,unit,colorHex?,mode}]", "conclusionBanner?", "conclusionAtSec?"]
             },
             {
                 "id": "ui_zoom_spotlight",
                 "label": "Zoom & Surligneur sur Capture UI Réelle",
-                "when": "Prouver un prix ou une interface officielle avec caméra zoomant sur targetRectPx.",
-                "params": ["slides[{imagePath,label,sourceDate?,targetRectPx?,zoomScale?,startSec?,durationSec?}]"]
+                "when": "Prouver un prix ou une interface officielle avec curseur animé et caméra zoomant sur targetRectPx (auto-lu depuis .meta.json).",
+                "params": ["slides[{imagePath,label?,sourceDate?,targetRectPx?,zoomScale?,startSec?,durationSec?}]"]
             },
             {
                 "id": "clean_typo_punch",
                 "label": "Respiration Typographique Pure (0 boîte)",
                 "when": "Punchline ou transition rythmique façon Fireship / CodeHead sur fond mat épuré.",
                 "params": ["kicker?", "lines[1..3]", "accentWord?", "accentColorHex?"]
+            },
+            {
+                "id": "stacked_ui_cards",
+                "label": "Cartes UI Inclinées en Cascade (CodeHead)",
+                "when": "Présenter 2 à 4 outils, fonctionnalités ou arguments qui claquent en cascade avec légère inclinaison et logos SVG.",
+                "params": ["eyebrow?", "title?", "cards[{name?,logoSlug?,title,badge?,metric?,detail?,colorHex?,revealAtSec?}]"]
+            },
+            {
+                "id": "split_verdict_matrix",
+                "label": "Matrice Verdict Comparatif (ByteByteGo)",
+                "when": "Comparer 2 à 4 outils sur 2 à 5 critères avec coches vertes, croix rouges ou valeurs révélées ligne par ligne.",
+                "params": ["title?", "featureHeader?", "columns[{name,logoSlug?,colorHex?}]", "rows[{feature,revealAtSec?,cells[{status,text?}]}]"]
+            },
+            {
+                "id": "chapter_card_clean",
+                "label": "Carte d'Ouverture de Chapitre Épurée",
+                "when": "Marquer une transition d'acte ou de chapitre avec numéro, logo optionnel, titre fort et barre de progression.",
+                "params": ["chapterLabel?", "chapterNumber", "title", "subtitle?", "logoSlug?", "accentColorHex?"]
             }
         ]
     })
@@ -204,26 +230,77 @@ fn hash_optional_file(path: &str) -> String {
     format!("{:x}", Sha256::digest(&bytes))
 }
 
+fn load_companion_ui_meta(image_path: &str) -> Option<(Value, String)> {
+    let p = Path::new(image_path);
+    let mut candidates = vec![PathBuf::from(format!("{image_path}.meta.json"))];
+    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+        candidates.push(p.with_file_name(format!("{stem}.meta.json")));
+    }
+    for cand in candidates {
+        if let Ok(raw) = fs::read_to_string(&cand)
+            && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
+        {
+            let hash = format!("{:x}", Sha256::digest(raw.as_bytes()));
+            return Some((parsed, hash));
+        }
+    }
+    None
+}
+
+fn enrich_array_field(params: &mut Value, field: &str) {
+    if let Some(arr) = params.get_mut(field).and_then(Value::as_array_mut) {
+        for item in arr {
+            if let Some(obj) = item.as_object_mut() {
+                enrich_brand_object(obj);
+            }
+        }
+    }
+}
+
+fn sanitize_user_svgs(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            if let Some(Value::String(svg)) = map.get("logoSvg") {
+                let lower = svg.to_ascii_lowercase();
+                if lower.contains("<script") || lower.contains("onload=") || lower.contains("onerror=") {
+                    map.remove("logoSvg");
+                }
+            }
+            for child in map.values_mut() {
+                sanitize_user_svgs(child);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                sanitize_user_svgs(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn build_sfx_cues(
     req: &MotionCraftRenderRequest,
 ) -> Result<(Value, Vec<MotionCraftSfxCue>, Vec<String>), String> {
     let mut cues = Vec::new();
     let mut image_hashes = Vec::new();
     let dur = req.duration_sec;
+    let mut params = req.params.clone();
+    sanitize_user_svgs(&mut params);
 
     match req.component {
         MotionCraftComponentId::KineticStatHero => {
-            if req.params.get("targetValue").and_then(Value::as_f64).is_none() {
+            if params.get("targetValue").and_then(Value::as_f64).is_none() {
                 return Err("kinetic_stat_hero exige params.targetValue (nombre).".to_owned());
             }
+            enrich_array_field(&mut params, "brands");
             cues.push(MotionCraftSfxCue {
                 offset_ms: 0,
                 sfx_id: "sfx:hit_editorial".to_owned(),
-                gain: 0.52,
+                gain: 0.62,
                 reason: "Ouverture compteur statistique".to_owned(),
             });
-            if req
-                .params
+            if params
                 .get("brands")
                 .and_then(Value::as_array)
                 .is_some_and(|arr| !arr.is_empty())
@@ -231,15 +308,15 @@ fn build_sfx_cues(
                 cues.push(MotionCraftSfxCue {
                     offset_ms: 650,
                     sfx_id: "sfx:pop_badge".to_owned(),
-                    gain: 0.50,
-                    reason: "Apparition des pastilles de marque".to_owned(),
+                    gain: 0.64,
+                    reason: "Apparition des logos de marque".to_owned(),
                 });
             }
-            Ok((req.params.clone(), cues, image_hashes))
+            Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::ProportionalBarDuel => {
-            let items = req
-                .params
+            enrich_array_field(&mut params, "items");
+            let items = params
                 .get("items")
                 .and_then(Value::as_array)
                 .ok_or_else(|| "proportional_bar_duel exige params.items (2..=5 éléments).".to_owned())?;
@@ -249,7 +326,7 @@ fn build_sfx_cues(
             cues.push(MotionCraftSfxCue {
                 offset_ms: 0,
                 sfx_id: "sfx:whoosh_soft".to_owned(),
-                gain: 0.48,
+                gain: 0.56,
                 reason: "Entrée du duel de barres".to_owned(),
             });
             let step = ((dur * 0.65) / items.len() as f64).max(0.25);
@@ -262,15 +339,16 @@ fn build_sfx_cues(
                 cues.push(MotionCraftSfxCue {
                     offset_ms: (reveal * 1000.0).round() as u64,
                     sfx_id: "sfx:pop_badge".to_owned(),
-                    gain: 0.54,
+                    gain: 0.65,
                     reason: format!("Révélation barre #{}", idx + 1),
                 });
             }
-            Ok((req.params.clone(), cues, image_hashes))
+            Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::WorkflowPipelineFlow => {
-            let nodes = req
-                .params
+            enrich_array_field(&mut params, "nodes");
+            enrich_array_field(&mut params, "counters");
+            let nodes = params
                 .get("nodes")
                 .and_then(Value::as_array)
                 .ok_or_else(|| "workflow_pipeline_flow exige params.nodes (2..=6 nœuds).".to_owned())?;
@@ -287,18 +365,16 @@ fn build_sfx_cues(
                 cues.push(MotionCraftSfxCue {
                     offset_ms: (at * 1000.0).round() as u64,
                     sfx_id: "sfx:click_ui".to_owned(),
-                    gain: 0.52,
+                    gain: 0.64,
                     reason: format!("Activation nœud #{}", idx + 1),
                 });
             }
-            if req
-                .params
+            if params
                 .get("conclusionBanner")
                 .and_then(Value::as_str)
                 .is_some_and(|s| !s.trim().is_empty())
             {
-                let at = req
-                    .params
+                let at = params
                     .get("conclusionAtSec")
                     .and_then(Value::as_f64)
                     .unwrap_or((dur * 0.78).max(0.4))
@@ -306,15 +382,14 @@ fn build_sfx_cues(
                 cues.push(MotionCraftSfxCue {
                     offset_ms: (at * 1000.0).round() as u64,
                     sfx_id: "sfx:chime_insight".to_owned(),
-                    gain: 0.50,
+                    gain: 0.58,
                     reason: "Apparition bandeau conclusion".to_owned(),
                 });
             }
-            Ok((req.params.clone(), cues, image_hashes))
+            Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::UiZoomSpotlight => {
-            let slides = req
-                .params
+            let slides = params
                 .get("slides")
                 .and_then(Value::as_array)
                 .ok_or_else(|| "ui_zoom_spotlight exige params.slides (1..=3 captures).".to_owned())?;
@@ -330,6 +405,10 @@ fn build_sfx_cues(
                     .ok_or_else(|| format!("slides[{idx}].imagePath requis."))?;
                 let safe_path = validate_safe_image_path(raw_path)?;
                 image_hashes.push(hash_optional_file(&safe_path));
+                let meta = load_companion_ui_meta(&safe_path);
+                if let Some((_, ref meta_hash)) = meta {
+                    image_hashes.push(meta_hash.clone());
+                }
                 let start = slide
                     .get("startSec")
                     .and_then(Value::as_f64)
@@ -342,31 +421,49 @@ fn build_sfx_cues(
                     if !obj.contains_key("durationSec") {
                         obj.insert("durationSec".to_owned(), json!(slot));
                     }
+                    if let Some((ref meta_val, _)) = meta {
+                        if !obj.contains_key("targetRectPx")
+                            && let Some(rect) = meta_val.get("targetRectPx")
+                        {
+                            obj.insert("targetRectPx".to_owned(), rect.clone());
+                        }
+                        if !obj.contains_key("sourceDate")
+                            && let Some(dt) = meta_val
+                                .get("capturedDate")
+                                .or_else(|| meta_val.get("capturedAt"))
+                                .and_then(Value::as_str)
+                        {
+                            obj.insert("sourceDate".to_owned(), json!(dt));
+                        }
+                        if !obj.contains_key("label")
+                            && let Some(lbl) = meta_val.get("label").and_then(Value::as_str)
+                        {
+                            obj.insert("label".to_owned(), json!(lbl));
+                        }
+                    }
                 }
                 normalized_slides.push(cloned);
                 cues.push(MotionCraftSfxCue {
                     offset_ms: (start * 1000.0).round() as u64,
                     sfx_id: "sfx:camera_shutter".to_owned(),
-                    gain: 0.52,
+                    gain: 0.62,
                     reason: format!("Capture UI #{}", idx + 1),
                 });
                 let lock_ms = ((start + slot * 0.35).min(dur) * 1000.0).round() as u64;
                 cues.push(MotionCraftSfxCue {
                     offset_ms: lock_ms,
                     sfx_id: "sfx:pop_badge".to_owned(),
-                    gain: 0.48,
+                    gain: 0.60,
                     reason: format!("Surlignage cible UI #{}", idx + 1),
                 });
             }
-            let mut params = req.params.clone();
             if let Some(obj) = params.as_object_mut() {
                 obj.insert("slides".to_owned(), Value::Array(normalized_slides));
             }
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::CleanTypoPunch => {
-            let lines = req
-                .params
+            let lines = params
                 .get("lines")
                 .and_then(Value::as_array)
                 .ok_or_else(|| "clean_typo_punch exige params.lines (1..=3 lignes).".to_owned())?;
@@ -376,10 +473,107 @@ fn build_sfx_cues(
             cues.push(MotionCraftSfxCue {
                 offset_ms: 50,
                 sfx_id: "sfx:hit_editorial".to_owned(),
-                gain: 0.54,
+                gain: 0.62,
                 reason: "Impact typographique plein écran".to_owned(),
             });
-            Ok((req.params.clone(), cues, image_hashes))
+            Ok((params, cues, image_hashes))
+        }
+        MotionCraftComponentId::StackedUiCards => {
+            enrich_array_field(&mut params, "cards");
+            let cards = params
+                .get("cards")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "stacked_ui_cards exige params.cards (2..=4 cartes).".to_owned())?;
+            if !(2..=4).contains(&cards.len()) {
+                return Err("stacked_ui_cards exige entre 2 et 4 cartes dans params.cards.".to_owned());
+            }
+            let step = ((dur * 0.62) / cards.len() as f64).max(0.25);
+            for (idx, card) in cards.iter().enumerate() {
+                let at = card
+                    .get("revealAtSec")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.2 + idx as f64 * step)
+                    .clamp(0.0, dur);
+                cues.push(MotionCraftSfxCue {
+                    offset_ms: (at * 1000.0).round() as u64,
+                    sfx_id: "sfx:pop_badge".to_owned(),
+                    gain: 0.66,
+                    reason: format!("Apparition carte UI #{}", idx + 1),
+                });
+            }
+            Ok((params, cues, image_hashes))
+        }
+        MotionCraftComponentId::SplitVerdictMatrix => {
+            enrich_array_field(&mut params, "columns");
+            let cols = params
+                .get("columns")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "split_verdict_matrix exige params.columns (2..=4 colonnes).".to_owned())?;
+            let rows = params
+                .get("rows")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "split_verdict_matrix exige params.rows (2..=5 lignes).".to_owned())?;
+            if !(2..=4).contains(&cols.len()) {
+                return Err("split_verdict_matrix exige entre 2 et 4 colonnes.".to_owned());
+            }
+            if !(2..=5).contains(&rows.len()) {
+                return Err("split_verdict_matrix exige entre 2 et 5 lignes.".to_owned());
+            }
+            let step = ((dur * 0.68) / rows.len() as f64).max(0.3);
+            for (idx, row) in rows.iter().enumerate() {
+                let at = row
+                    .get("revealAtSec")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.25 + idx as f64 * step)
+                    .clamp(0.0, dur);
+                cues.push(MotionCraftSfxCue {
+                    offset_ms: (at * 1000.0).round() as u64,
+                    sfx_id: "sfx:click_ui".to_owned(),
+                    gain: 0.62,
+                    reason: format!("Révélation ligne verdict #{}", idx + 1),
+                });
+            }
+            Ok((params, cues, image_hashes))
+        }
+        MotionCraftComponentId::ChapterCardClean => {
+            if params
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                return Err("chapter_card_clean exige params.title (non vide).".to_owned());
+            }
+            if let Some(obj) = params.as_object_mut()
+                && let Some(slug) = obj
+                    .get("logoSlug")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                && let Some(entry) = resolve_brand_logo(&slug)
+            {
+                if !obj.contains_key("logoSvg") {
+                    obj.insert("logoSvg".to_owned(), Value::String(entry.svg.to_owned()));
+                }
+                if !obj.contains_key("accentColorHex") {
+                    obj.insert(
+                        "accentColorHex".to_owned(),
+                        Value::String(entry.color_hex.to_owned()),
+                    );
+                }
+            }
+            cues.push(MotionCraftSfxCue {
+                offset_ms: 0,
+                sfx_id: "sfx:whoosh_soft".to_owned(),
+                gain: 0.58,
+                reason: "Ouverture de chapitre".to_owned(),
+            });
+            cues.push(MotionCraftSfxCue {
+                offset_ms: 220,
+                sfx_id: "sfx:chime_insight".to_owned(),
+                gain: 0.56,
+                reason: "Accent titre de chapitre".to_owned(),
+            });
+            Ok((params, cues, image_hashes))
         }
     }
 }
@@ -424,6 +618,8 @@ fn render_motion_craft_html(
         .replace("__MC_SURFACE_BG__", &tokens.surface_bg_hex)
         .replace("__MC_BORDER_SUBTLE__", &tokens.border_subtle_hex)
         .replace("__MC_ACCENT_PRIMARY__", &tokens.accent_primary_hex)
+        .replace("__MC_ACCENT_SECONDARY__", &tokens.accent_secondary_hex)
+        .replace("__MC_ACCENT_DANGER__", &tokens.accent_danger_hex)
         .replace("__MC_BOTTOM_PAD__", &bottom_pad)
         .replace("__MC_CONFIG_JSON__", &cfg_json))
 }
@@ -780,9 +976,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_five_components_build_deterministic_html_and_sfx_cues() {
+    fn all_eight_components_build_deterministic_html_logos_and_sfx_cues() {
         let tokens = DesignTokens::default();
         assert!(!tokens.allow_neon_glow);
+
+        let tmp = std::env::temp_dir().join(format!("tc_mc2_meta_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&tmp).unwrap();
+        let img_path = tmp.join("make_pricing.png");
+        fs::write(&img_path, b"PNG_DUMMY").unwrap();
+        let meta_path = tmp.join("make_pricing.meta.json");
+        fs::write(
+            &meta_path,
+            r#"{"label":"Make · 10 000 crédits","capturedDate":"22.12.2026","targetRectPx":{"x":412,"y":310,"w":190,"h":68}}"#,
+        )
+        .unwrap();
 
         let cases = [
             (
@@ -791,23 +998,19 @@ mod tests {
                     "eyebrow": "BENCHLAB",
                     "targetValue": 10000,
                     "unitLabel": "UNITÉS / MOIS",
-                    "sourceDate": "21.12.2026",
-                    "brands": [
-                        { "name": "Zapier", "colorHex": "#FF4F00" },
-                        { "name": "Make", "colorHex": "#7C3AED" },
-                        { "name": "n8n", "colorHex": "#EA4B71" }
-                    ]
+                    "sourceDate": "22.12.2026",
+                    "brands": [{ "name": "Zapier" }, { "name": "Make" }, { "name": "n8n" }]
                 }),
             ),
             (
                 MotionCraftComponentId::ProportionalBarDuel,
                 json!({
                     "title": "Coût affiché à 10 000 unités",
-                    "sourceTag": "AFFICHÉ · 21.12.2026",
+                    "sourceTag": "AFFICHÉ · 22.12.2026",
                     "items": [
-                        { "name": "Zapier", "value": 129, "displayValue": "129 $", "colorHex": "#FF4F00", "revealAtSec": 0.4 },
-                        { "name": "n8n", "value": 50, "displayValue": "50 €", "colorHex": "#EA4B71", "revealAtSec": 1.4 },
-                        { "name": "Make", "value": 16, "displayValue": "16 $", "colorHex": "#7C3AED", "revealAtSec": 2.4 }
+                        { "name": "Zapier", "value": 129, "displayValue": "129 $", "revealAtSec": 0.4 },
+                        { "name": "n8n", "value": 50, "displayValue": "50 €", "revealAtSec": 1.4 },
+                        { "name": "Make", "value": 16, "displayValue": "16 $", "revealAtSec": 2.4 }
                     ]
                 }),
             ),
@@ -833,12 +1036,7 @@ mod tests {
                 MotionCraftComponentId::UiZoomSpotlight,
                 json!({
                     "slides": [
-                        {
-                            "imagePath": "medias/00000020/01_sources/ui_captures/zapier.png",
-                            "label": "Zapier · 10 000 tâches",
-                            "sourceDate": "21.12.2026",
-                            "targetRectPx": { "x": 400, "y": 260, "w": 220, "h": 80 }
-                        }
+                        { "imagePath": img_path.to_string_lossy().to_string() }
                     ]
                 }),
             ),
@@ -848,6 +1046,45 @@ mod tests {
                     "kicker": "LE PIÈGE",
                     "lines": ["Même prix affiché.", "Pas le même compteur."],
                     "accentWord": "compteur"
+                }),
+            ),
+            (
+                MotionCraftComponentId::StackedUiCards,
+                json!({
+                    "eyebrow": "3 MODÈLES",
+                    "title": "Chaque plateforme compte autrement",
+                    "cards": [
+                        { "name": "Make", "title": "Make", "badge": "CRÉDITS", "metric": "16 $", "detail": "Facturé par opération/module" },
+                        { "name": "Zapier", "title": "Zapier", "badge": "TÂCHES", "metric": "129 $", "detail": "Facturé à chaque action réussie" },
+                        { "name": "n8n", "title": "n8n", "badge": "EXÉCUTIONS", "metric": "50 €", "detail": "1 exécution = tout le workflow" }
+                    ]
+                }),
+            ),
+            (
+                MotionCraftComponentId::SplitVerdictMatrix,
+                json!({
+                    "title": "Verdict à 5 étapes par run",
+                    "columns": [{ "name": "n8n" }, { "name": "Make" }, { "name": "Zapier" }],
+                    "rows": [
+                        {
+                            "feature": "Auto-hébergeable",
+                            "cells": [{ "status": "yes" }, { "status": "no" }, { "status": "no" }]
+                        },
+                        {
+                            "feature": "1 run = 1 unité",
+                            "cells": [{ "status": "yes" }, { "status": "no", "text": "5 crédits" }, { "status": "no", "text": "5 tâches" }]
+                        }
+                    ]
+                }),
+            ),
+            (
+                MotionCraftComponentId::ChapterCardClean,
+                json!({
+                    "chapterLabel": "CHAPITRE",
+                    "chapterNumber": "02",
+                    "title": "Le vrai coût à 10 000 runs",
+                    "subtitle": "Simulation sur 3 workflows réels",
+                    "logoSlug": "n8n"
                 }),
             ),
         ];
@@ -880,6 +1117,22 @@ mod tests {
             assert!(built1.html.contains(&tokens.canvas_bg_hex));
             assert!(built1.html.contains("background-image: none;"));
             assert!(!built1.sfx_cues.is_empty());
+            if comp_id == MotionCraftComponentId::KineticStatHero
+                || comp_id == MotionCraftComponentId::StackedUiCards
+                || comp_id == MotionCraftComponentId::ChapterCardClean
+            {
+                assert!(built1.html.contains("<svg viewBox=\\\"0 0 24 24\\\""));
+            }
+            if comp_id == MotionCraftComponentId::UiZoomSpotlight {
+                // Hydrated automatically from companion make_pricing.meta.json
+                assert!(built1.html.contains("Make · 10 000 crédits"));
+                assert!(built1.html.contains("\"x\":412"));
+            }
         }
+
+        let catalog = motion_craft_catalog_json();
+        assert_eq!(catalog["components"].as_array().unwrap().len(), 8);
+        assert_eq!(catalog["availableBrandLogos"].as_array().unwrap().len(), 20);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

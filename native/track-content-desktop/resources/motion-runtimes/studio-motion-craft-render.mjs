@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit (Lot MC1).
+ * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit (Lot MC1 + MC2).
  * Zero external dependencies: Node 22 built-ins + headless Edge/Chrome CDP + embedded ffmpeg.exe.
  */
 import fs from 'node:fs';
@@ -81,6 +81,48 @@ async function waitForWsUrl(port, timeoutMs = 12000) {
     await new Promise((r) => setTimeout(r, 150));
   }
   throw new Error('Délai dépassé en attendant le port CDP du navigateur headless.');
+}
+
+async function terminateProcessTree(proc) {
+  if (!proc || proc.exitCode !== null) return;
+  const exitPromise = new Promise((resolve) => {
+    proc.once('exit', () => resolve());
+    proc.once('close', () => resolve());
+  });
+  try {
+    proc.kill('SIGTERM');
+  } catch {
+    // ignore
+  }
+  await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 450))]);
+  if (proc.exitCode === null) {
+    if (process.platform === 'win32' && proc.pid) {
+      spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 4000,
+      });
+    } else {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+    await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 600))]);
+  }
+}
+
+async function removeDirWithRetries(dirPath, attempts = 6) {
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      fs.rmSync(dirPath, { recursive: true, force: true });
+      if (!fs.existsSync(dirPath)) return;
+    } catch {
+      // wait for Windows file handles to flush
+    }
+    await new Promise((r) => setTimeout(r, 150 * (i + 1)));
+  }
 }
 
 class CdpClient {
@@ -232,8 +274,8 @@ async function main() {
   const totalFrames = Math.max(1, Math.round(durationSec * fps));
   const auditTimesSec = Array.isArray(job.auditTimesSec) && job.auditTimesSec.length > 0
     ? job.auditTimesSec
-    : [0.25, durationSec * 0.5, durationSec * 0.75, Math.max(0.1, durationSec - 0.1)].map((v) =>
-        Math.min(durationSec, Math.max(0, v))
+    : [0.25, durationSec * 0.5, durationSec * 0.75, durationSec * 0.95].map((v) =>
+        Math.round(Math.min(durationSec, Math.max(0, v)) * 1000) / 1000
       );
 
   const browserExe = detectBrowserExe(job.browserPath);
@@ -366,19 +408,16 @@ async function main() {
       })
     );
   } finally {
-    if (cdp) cdp.close();
-    if (browserProc && !browserProc.killed) {
+    if (cdp) {
       try {
-        browserProc.kill('SIGKILL');
+        await Promise.race([cdp.send('Browser.close'), new Promise((r) => setTimeout(r, 400))]);
       } catch {
         // ignore
       }
+      cdp.close();
     }
-    try {
-      fs.rmSync(profileDir, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
+    await terminateProcessTree(browserProc);
+    await removeDirWithRetries(profileDir, 6);
   }
 }
 

@@ -72,7 +72,10 @@ mod tests {
     fn modularized_ui_bridge_and_ui_v2_submodules_remain_present() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let expected_paths = [
+            "src/editing_studio/brand_logos.rs",
+            "src/editing_studio/fast_preview.rs",
             "src/editing_studio/motion_craft.rs",
+            "schemas/studio-fast-preview-request.v1.schema.json",
             "src/ui_bridge/studio_motion_craft.rs",
             "schemas/studio-motion-craft-request.v1.schema.json",
             "resources/motion-runtimes/motion-craft-stage.html",
