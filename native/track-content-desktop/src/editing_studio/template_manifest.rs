@@ -469,6 +469,42 @@ const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
             "../../resources/editing-studio/template-manifests/epic-chronology-glow.v1.json"
         ),
     ),
+    (
+        "bento-spec-scorecard",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/bento-spec-scorecard.v1.json"
+        ),
+    ),
+    (
+        "data-chart-reveal",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/data-chart-reveal.v1.json"
+        ),
+    ),
+    (
+        "map-route-callout",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/map-route-callout.v1.json"
+        ),
+    ),
+    (
+        "press-clipping-highlight",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/press-clipping-highlight.v1.json"
+        ),
+    ),
+    (
+        "ranking-comic-panel-flow",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/ranking-comic-panel-flow.v1.json"
+        ),
+    ),
+    (
+        "ui-social-chat-mockup",
+        include_str!(
+            "../../resources/editing-studio/template-manifests/ui-social-chat-mockup.v1.json"
+        ),
+    ),
 ];
 
 pub fn bundled_manifests() -> Result<Vec<TemplateManifest>, String> {
@@ -849,9 +885,9 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
         || manifest
             .supported_aspect_ratios
             .iter()
-            .any(|ratio| !matches!(ratio.as_str(), "9:16" | "16:9"))
+            .any(|ratio| !is_supported_ratio(ratio))
     {
-        return Err("Le manifeste doit déclarer au moins un format 9:16 ou 16:9.".into());
+        return Err("Le manifeste doit déclarer au moins un format parmi 9:16, 16:9, 1:1 et 4:5.".into());
     }
 
     let mut parameter_keys = HashSet::new();
@@ -981,7 +1017,7 @@ pub fn validate_manifest(manifest: &TemplateManifest) -> Result<(), String> {
         }
         validate_recipe_style(manifest, clip, &clip.style)?;
         for (ratio, style) in &clip.aspect_ratio_styles {
-            if !matches!(ratio.as_str(), "9:16" | "16:9")
+            if !is_supported_ratio(ratio)
                 || !manifest
                     .supported_aspect_ratios
                     .iter()
@@ -1408,6 +1444,10 @@ pub fn validate_parameter_value(
     Ok(())
 }
 
+fn is_supported_ratio(ratio: &str) -> bool {
+    matches!(ratio, "9:16" | "16:9" | "1:1" | "4:5")
+}
+
 pub fn aspect_ratio_allowed(manifest: &TemplateManifest, ratio: CompositionAspectRatio) -> bool {
     let ratio = match ratio {
         CompositionAspectRatio::Landscape16x9 => "16:9",
@@ -1522,6 +1562,41 @@ mod tests {
                     .first()
                     .is_some_and(|track| track.name == "V_Fond"),
                 "{overlay_capable} doit ouvrir sa recette sur V_Fond pour l'overlay transparent"
+            );
+        }
+    }
+
+    #[test]
+    fn vd4_manifests_are_bundled_and_centered_blocks_stay_in_frame() {
+        let manifests = bundled_manifests().unwrap();
+        for id in [
+            "bento-spec-scorecard",
+            "data-chart-reveal",
+            "map-route-callout",
+            "press-clipping-highlight",
+            "ranking-comic-panel-flow",
+            "ui-social-chat-mockup",
+        ] {
+            let manifest = manifests
+                .iter()
+                .find(|manifest| manifest.id == id)
+                .unwrap_or_else(|| panic!("{id} absent du catalogue intégré"));
+            validate_manifest(manifest).unwrap_or_else(|error| panic!("{id} : {error}"));
+            assert!(manifest.supported_aspect_ratios.iter().any(|r| r == "1:1"));
+        }
+        let bento = find_manifest("bento-spec-scorecard").unwrap();
+        for clip in &bento.timeline_recipe.clips {
+            let x = clip.style.x_percent.unwrap_or(50.0);
+            let width = clip
+                .style
+                .box_style
+                .as_ref()
+                .and_then(|style| style.width_percent)
+                .unwrap_or(0.0);
+            assert!(
+                x - width / 2.0 >= 0.0 && x + width / 2.0 <= 100.0,
+                "{} déborde du cadre",
+                clip.role
             );
         }
     }

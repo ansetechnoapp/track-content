@@ -136,6 +136,10 @@
     }, 1500);
     app.init();
     studio.init();
+    // Monté dès le démarrage : la resynchro ne dépend pas de l'ouverture d'une vue Studio.
+    void import('./lib/studioLiveSync.svelte').catch((error: unknown) =>
+      console.error('Initialisation de la synchro live impossible.', error),
+    );
     let unlistenAgentControl = () => {};
     let disposed = false;
     void import('./lib/agentControlHandler')

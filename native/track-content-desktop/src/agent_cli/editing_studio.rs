@@ -169,7 +169,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio timeline import-asset <request.json>",
     "editing-studio timeline replace-asset <request.json>",
     "editing-studio timeline sync-assets <project-id> <composition-id> [--expected-revision <n>] [--match-by-name] [--dry-run]",
-    "editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--width <px>] [--out <path.png>]",
+    "editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]",
     "editing-studio timeline replace-missing-asset <request.json>",
     "editing-studio timeline remove-asset <request.json>",
     "editing-studio timeline transfer-track <request.json>",

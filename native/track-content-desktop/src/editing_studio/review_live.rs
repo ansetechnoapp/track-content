@@ -420,6 +420,8 @@ pub fn prepare_live_composition_proof(
         contact_sheet_count: None,
         width: Some(960),
         output_path: Some(out_path.clone()),
+        start_sec: None,
+        end_sec: None,
     };
     capture_composition_preview_from_store(store, &options)?;
     let proof_sha256 = hash_file(&out_path)?;

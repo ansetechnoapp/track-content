@@ -124,7 +124,7 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             None, R::Write, H::None, true, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.timeline.show"], &[], "track-content-desktop --compact editing-studio timeline sync-assets <project-id> <composition-id> --match-by-name"),
         cli("cli.editing_studio.preview.capture", Timeline, Inspect, "Capturer Aperçu Composition",
             "Rend une frame ou une planche-contact PNG déterministe depuis la vraie Composition SQLite.",
-            "editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--width <px>] [--out <path.png>]",
+            "editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]",
             &["preview capture"], &["preview", "capture", "contact-sheet", "frame", "audit", "visual"],
             None, R::Read, H::None, true, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.timeline.show"], &[], "track-content-desktop --compact editing-studio preview capture <project-id> <composition-id> --contact-sheet 6"),
         cli("cli.editing_studio.timeline.remove_asset", Timeline, Edit, "Retirer Asset Timeline",

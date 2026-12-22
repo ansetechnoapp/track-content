@@ -161,21 +161,34 @@ pub fn replace_asset(request_path: &str) -> Result<(), String> {
 }
 
 pub fn preview_capture(args: &[String]) -> Result<(), String> {
-    if args.len() < 2 {
-        return Err(
-            "Usage: editing-studio preview capture <project-id> <composition-id> [--timecode <sec> | --contact-sheet <N>] [--width <px>] [--out <path.png>]"
-                .into(),
-        );
-    }
-    let project_id = args[0].clone();
-    let composition_id = args[1].clone();
+    const USAGE: &str = "Usage: editing-studio preview capture <project-id> <composition-id> (ou --project-id <id> --composition-id <id>) [--timecode <sec> | --contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]";
+    let mut project_id: Option<String> = None;
+    let mut composition_id: Option<String> = None;
+    let mut start_sec: Option<f64> = None;
+    let mut end_sec: Option<f64> = None;
     let mut timecode_sec: Option<f64> = None;
     let mut contact_sheet_count: Option<usize> = None;
     let mut width: Option<u32> = None;
     let mut output_path: Option<PathBuf> = None;
-    let mut idx = 2;
+    let mut idx = 0;
     while idx < args.len() {
         match args[idx].as_str() {
+            flag @ ("--project-id" | "--composition-id" | "--start-sec" | "--end-sec") => {
+                let raw = args
+                    .get(idx + 1)
+                    .ok_or_else(|| format!("Valeur manquante après {flag}"))?;
+                let seconds = || {
+                    raw.parse::<f64>()
+                        .map_err(|_| format!("Instant invalide : {raw}"))
+                };
+                match flag {
+                    "--project-id" => project_id = Some(raw.clone()),
+                    "--composition-id" => composition_id = Some(raw.clone()),
+                    "--start-sec" => start_sec = Some(seconds()?),
+                    _ => end_sec = Some(seconds()?),
+                }
+                idx += 2;
+            }
             "--timecode" => {
                 let raw = args.get(idx + 1).ok_or("Valeur manquante après --timecode")?;
                 timecode_sec = Some(raw.parse::<f64>().map_err(|_| format!("Timecode invalide : {raw}"))?);
@@ -196,9 +209,20 @@ pub fn preview_capture(args: &[String]) -> Result<(), String> {
                 output_path = Some(PathBuf::from(raw));
                 idx += 2;
             }
+            value if !value.starts_with("--") && project_id.is_none() => {
+                project_id = Some(value.to_owned());
+                idx += 1;
+            }
+            value if !value.starts_with("--") && composition_id.is_none() => {
+                composition_id = Some(value.to_owned());
+                idx += 1;
+            }
             other => return Err(format!("Option inconnue pour preview capture : {other}")),
         }
     }
+    let (Some(project_id), Some(composition_id)) = (project_id, composition_id) else {
+        return Err(USAGE.into());
+    };
     let store = StudioStore::open()?;
     let report = crate::editing_studio::capture_composition_preview_from_store(
         &store,
@@ -209,6 +233,8 @@ pub fn preview_capture(args: &[String]) -> Result<(), String> {
             contact_sheet_count,
             width,
             output_path,
+            start_sec,
+            end_sec,
         },
     )?;
     print_json(&json!({

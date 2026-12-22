@@ -582,6 +582,8 @@ fn capture_real_frame_from_store(
         contact_sheet_count: None,
         width: Some(comp.width.clamp(320, 1920)),
         output_path: Some(frame_dest.to_path_buf()),
+        start_sec: None,
+        end_sec: None,
     };
     if crate::editing_studio::preview_capture::capture_composition_preview_from_store(&store, &opts)
         .is_ok()

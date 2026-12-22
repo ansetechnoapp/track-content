@@ -509,6 +509,12 @@ pub fn create(request_path: &str) -> Result<(), String> {
     }
 
     let saved = StudioStore::open()?.save_composition(&composition)?;
+    crate::events::cli_notify::notify_composition_changed(
+        &request.project_id,
+        &saved.composition_id,
+        saved.revision,
+        false,
+    );
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "created": true,
@@ -819,6 +825,12 @@ pub fn insert_media(request_path: &str) -> Result<(), String> {
         let saved = store.save_composition(&composition)?;
         #[cfg(not(test))]
         write_guard.finish(&saved);
+        crate::events::cli_notify::notify_composition_changed(
+            &request.project_id,
+            &request.composition_id,
+            saved.revision,
+            false,
+        );
         Ok(json!({
             "schema_version": SCHEMA_VERSION,
             "inserted": true,

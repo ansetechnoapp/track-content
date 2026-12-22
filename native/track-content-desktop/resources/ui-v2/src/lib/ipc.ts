@@ -25,6 +25,8 @@ type PendingCall = {
 const WS_CALL_TIMEOUT_MS = 25_000;
 const LONG_CALL_TIMEOUT_MS = 180_000;
 const OPEN_WAIT_TIMEOUT_MS = 3_000;
+const PING_INTERVAL_MS = 30_000;
+const PING_TIMEOUT_MS = 10_000;
 const RECONNECT_DELAY_MS = 1_200;
 
 const LONG_METHODS = new Set([
@@ -54,6 +56,9 @@ export class BridgeClient {
   private seq = 0;
   private status: BridgeConnection = 'connecting';
   private reconnectTimer: number | null = null;
+  private reconnectListeners = new Set<() => void>();
+  private hasBeenOnline = false;
+  private pingTimer: number | null = null;
 
   constructor() {
     const params = new URLSearchParams(window.location.search);
@@ -132,6 +137,12 @@ export class BridgeClient {
     for (const handler of this.statusListeners) handler(next);
   }
 
+  /** Appelé quand le WebSocket revient en ligne après une coupure (jamais à la première connexion). */
+  onReconnect(handler: () => void): () => void {
+    this.reconnectListeners.add(handler);
+    return () => this.reconnectListeners.delete(handler);
+  }
+
   connect(): void {
     if (this.socket && this.socket.readyState <= WebSocket.OPEN) return;
     this.setStatus('connecting');
@@ -143,10 +154,18 @@ export class BridgeClient {
       this.scheduleReconnect();
       return;
     }
-    socket.onopen = () => this.setStatus('online');
+    socket.onopen = () => {
+      const reconnected = this.hasBeenOnline;
+      this.hasBeenOnline = true;
+      this.setStatus('online');
+      this.startPing(socket);
+      if (reconnected) for (const handler of this.reconnectListeners) handler();
+    };
     socket.onmessage = (event) => this.handleFrame(String(event.data));
     socket.onclose = () => {
-      if (this.socket === socket) this.socket = null;
+      if (this.socket !== socket) return;
+      this.socket = null;
+      this.stopPing();
       this.failPending('Connexion au pont Rust interrompue.');
       this.setStatus('offline');
       this.scheduleReconnect();
@@ -155,6 +174,38 @@ export class BridgeClient {
       if (socket.readyState !== WebSocket.OPEN) this.setStatus('offline');
     };
     this.socket = socket;
+  }
+
+  /** Ping tant que ce socket est ouvert et la fenêtre visible ; sans réponse, on le remplace. */
+  private startPing(socket: WebSocket): void {
+    this.stopPing();
+    this.pingTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || socket.readyState !== WebSocket.OPEN) return;
+      const id = this.nextId();
+      const timer = window.setTimeout(() => {
+        this.pending.delete(id);
+        this.dropSocket(socket);
+      }, PING_TIMEOUT_MS);
+      this.pending.set(id, { resolve: () => undefined, reject: () => undefined, timer });
+      socket.send(JSON.stringify({ id, method: 'system.ping', params: {} }));
+    }, PING_INTERVAL_MS);
+  }
+
+  private stopPing(): void {
+    if (this.pingTimer === null) return;
+    window.clearInterval(this.pingTimer);
+    this.pingTimer = null;
+  }
+
+  /** Un socket mort peut ne jamais émettre `close` : on le détache sans l'attendre. */
+  private dropSocket(socket: WebSocket): void {
+    if (this.socket !== socket) return;
+    this.socket = null;
+    this.stopPing();
+    socket.close();
+    this.failPending('Connexion au pont Rust interrompue.');
+    this.setStatus('offline');
+    this.scheduleReconnect();
   }
 
   private scheduleReconnect(): void {

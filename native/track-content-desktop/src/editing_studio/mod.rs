@@ -39,6 +39,7 @@ pub mod passage_sync;
 pub use passage_sync::{derive_visual_passages, effective_passages};
 pub mod peak_profile;
 pub mod preview_capture;
+mod preview_text;
 #[allow(unused_imports)]
 pub use preview_capture::{
     PreviewCaptureFrameInfo, PreviewCaptureOptions, PreviewCaptureReport,

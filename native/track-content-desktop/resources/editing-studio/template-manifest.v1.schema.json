@@ -19,7 +19,7 @@
     "fontFallbacks": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "maxItems": 8 },
     "taxonomyVersion": { "type": "integer", "minimum": 1 },
     "maturity": { "enum": ["draft", "scaffold", "verified", "deprecated"] },
-    "supportedAspectRatios": { "type": "array", "items": { "enum": ["9:16", "16:9"] }, "minItems": 1 },
+    "supportedAspectRatios": { "type": "array", "items": { "enum": ["9:16", "16:9", "1:1", "4:5"] }, "minItems": 1 },
     "kind": { "enum": ["scene", "brick", "playbook"] },
     "skillId": { "type": "string", "minLength": 1, "maxLength": 120 },
     "skillVersion": { "type": "string", "minLength": 1, "maxLength": 64 },

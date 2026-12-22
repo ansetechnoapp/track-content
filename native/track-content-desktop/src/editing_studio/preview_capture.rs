@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::composition::{Composition, CompositionAsset};
 use super::media::hash_file;
+use super::preview_text::{HorizontalAlign, rasterize_text};
 use super::store::StudioStore;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -19,6 +20,12 @@ pub struct PreviewCaptureOptions {
     pub contact_sheet_count: Option<usize>,
     pub width: Option<u32>,
     pub output_path: Option<PathBuf>,
+    /// Début de la plage capturée, en secondes (défaut : 0).
+    #[serde(default)]
+    pub start_sec: Option<f64>,
+    /// Fin de la plage capturée, en secondes (défaut : durée de la composition).
+    #[serde(default)]
+    pub end_sec: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,6 +72,8 @@ pub fn capture_composition_preview_from_store(
     let dur_sec = dur_us as f64 / 1_000_000.0;
     let comp_w = comp.width.max(1) as f64;
     let comp_h = comp.height.max(1) as f64;
+    let range = capture_range_us(options, dur_us)?;
+    let frame_us = (1_000_000 * i64::from(comp.fps_den.max(1))) / i64::from(comp.fps_num.max(1));
 
     let (mode, timecodes_us, out_w, out_h, cols, tile_w, tile_h) =
         if let Some(count) = options.contact_sheet_count {
@@ -77,11 +86,17 @@ pub fn capture_composition_preview_from_store(
             let th = ((tw as f64 * (comp_h / comp_w)).round() as u32).max(45);
             let full_w = cols as u32 * tw + (cols as u32 + 1) * gutter;
             let full_h = rows as u32 * th + (rows as u32 + 1) * gutter;
-            let tcs = compute_contact_sheet_timecodes(dur_us, n);
+            let tcs = match range {
+                Some((start, end)) => compute_range_timecodes(start, end, frame_us, n),
+                None => compute_contact_sheet_timecodes(dur_us, n),
+            };
             ("contact_sheet", tcs, full_w, full_h, cols, tw, th)
         } else {
             let tc_sec = options.timecode_sec.unwrap_or(0.0).max(0.0);
-            let tc_us = ((tc_sec * 1_000_000.0).round() as i64).min(dur_us);
+            let mut tc_us = ((tc_sec * 1_000_000.0).round() as i64).min(dur_us);
+            if let Some((start, end)) = range {
+                tc_us = tc_us.clamp(start, (end - frame_us).max(start));
+            }
             let fw = options.width.unwrap_or(960).clamp(320, 1920);
             let fh = ((fw as f64 * (comp_h / comp_w)).round() as u32).max(180);
             ("single_frame", vec![tc_us], fw, fh, 1, fw, fh)
@@ -166,6 +181,42 @@ fn compute_contact_sheet_timecodes(dur_us: i64, n: usize) -> Vec<i64> {
             let t = i as f64 / (n - 1) as f64;
             (start + t * (end - start)).round() as i64
         })
+        .collect()
+}
+
+/// Plage demandée, bornée à la composition ; `None` sans `start_sec` ni `end_sec`.
+fn capture_range_us(
+    options: &PreviewCaptureOptions,
+    dur_us: i64,
+) -> Result<Option<(i64, i64)>, String> {
+    if options.start_sec.is_none() && options.end_sec.is_none() {
+        return Ok(None);
+    }
+    let to_us = |sec: f64| -> Result<i64, String> {
+        if !sec.is_finite() || sec < 0.0 {
+            return Err("start_sec et end_sec doivent être des nombres positifs.".into());
+        }
+        Ok((sec * 1_000_000.0).round() as i64)
+    };
+    let start = options.start_sec.map(to_us).transpose()?.unwrap_or(0);
+    let end = options
+        .end_sec
+        .map(to_us)
+        .transpose()?
+        .unwrap_or(dur_us)
+        .min(dur_us);
+    if start >= end {
+        return Err("La plage de capture est vide : start_sec doit précéder end_sec.".into());
+    }
+    Ok(Some((start, end)))
+}
+
+/// Instants répartis de `start` à la dernière frame avant `end` (borne exclue).
+fn compute_range_timecodes(start: i64, end: i64, frame_us: i64, n: usize) -> Vec<i64> {
+    let last = (end - frame_us).max(start);
+    let steps = n.saturating_sub(1).max(1) as f64;
+    (0..n)
+        .map(|i| start + ((last - start) as f64 * i as f64 / steps).round() as i64)
         .collect()
 }
 
@@ -275,7 +326,9 @@ fn render_frame_at(
 
     let mut active_text_clip_ids = Vec::new();
     let mut visible_script_text_overlay = false;
-    for clip in &comp.text_clips {
+    let mut texts: Vec<&super::composition::TextClip> = comp.text_clips.iter().collect();
+    texts.sort_by_key(|clip| track_order.get(clip.track_id.as_str()).map(|entry| entry.0));
+    for clip in texts {
         if disabled.contains(clip.clip_id.as_str()) {
             continue;
         }
@@ -377,23 +430,97 @@ fn render_svg_bytes(bytes: &[u8], w: u32, h: u32) -> Option<RgbaImage> {
     RgbaImage::from_raw(w, h, pixmap.take())
 }
 
-fn overlay_svg_text(
+/// Bandeau d'annotation de l'aperçu : fond plein et texte centré.
+fn overlay_banner(
     canvas: &mut RgbaImage,
     x: u32,
     y: u32,
     w: u32,
     h: u32,
-    bg: &str,
-    fg: &str,
+    bg: Rgba<u8>,
+    fg: Rgba<u8>,
     text: &str,
-    font_px: f64,
+    font_px: u32,
 ) {
-    let escaped = xml_escape(text);
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="{bg}" rx="4"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="{fg}" font-family="sans-serif" font-size="{font_px:.1}" font-weight="600">{escaped}</text></svg>"#
-    );
-    if let Some(overlay) = render_svg_bytes(svg.as_bytes(), w, h) {
-        image::imageops::overlay(canvas, &overlay, x as i64, y as i64);
+    let rect = BoxRect {
+        x: i64::from(x),
+        y: i64::from(y),
+        w: i64::from(w),
+        h: i64::from(h),
+    };
+    paint_box(canvas, rect, 4.0, Some(bg), None, 0.0);
+    if let Some(mask) = rasterize_text(text, font_px, false, HorizontalAlign::Center, w) {
+        let tx = rect.x + (rect.w - i64::from(mask.width)) / 2;
+        let ty = rect.y + (rect.h - i64::from(mask.height)) / 2;
+        for (index, coverage) in mask.coverage.iter().enumerate() {
+            let index = index as u32;
+            blend_pixel(
+                canvas,
+                tx + i64::from(index % mask.width),
+                ty + i64::from(index / mask.width),
+                fg,
+                *coverage,
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BoxRect {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+}
+
+fn blend_pixel(canvas: &mut RgbaImage, x: i64, y: i64, color: Rgba<u8>, coverage: u8) {
+    if x < 0 || y < 0 || x >= i64::from(canvas.width()) || y >= i64::from(canvas.height()) {
+        return;
+    }
+    let alpha = u32::from(coverage) * u32::from(color[3]) / 255;
+    if alpha == 0 {
+        return;
+    }
+    let pixel = canvas.get_pixel_mut(x as u32, y as u32);
+    for channel in 0..3 {
+        pixel[channel] = ((u32::from(color[channel]) * alpha
+            + u32::from(pixel[channel]) * (255 - alpha))
+            / 255) as u8;
+    }
+    pixel[3] = pixel[3].max(alpha as u8);
+}
+
+/// Rectangle arrondi, avec fond et bordure facultatifs.
+fn paint_box(
+    canvas: &mut RgbaImage,
+    rect: BoxRect,
+    radius: f64,
+    fill: Option<Rgba<u8>>,
+    border: Option<Rgba<u8>>,
+    border_width: f64,
+) {
+    let radius = radius.clamp(0.0, rect.w.min(rect.h) as f64 / 2.0);
+    for row in 0..rect.h {
+        for col in 0..rect.w {
+            let px = col as f64 + 0.5;
+            let py = row as f64 + 0.5;
+            let dx = (radius - px).max(px - (rect.w as f64 - radius)).max(0.0);
+            let dy = (radius - py).max(py - (rect.h as f64 - radius)).max(0.0);
+            let corner = dx.hypot(dy);
+            if corner > radius + 0.5 {
+                continue;
+            }
+            let edge = px
+                .min(py)
+                .min(rect.w as f64 - px)
+                .min(rect.h as f64 - py);
+            let on_border = border_width > 0.0
+                && (edge < border_width || (corner > 0.0 && corner > radius - border_width));
+            let color = if on_border { border.or(fill) } else { fill };
+            if let Some(color) = color {
+                blend_pixel(canvas, rect.x + col, rect.y + row, color, 255);
+            }
+        }
     }
 }
 
@@ -402,57 +529,125 @@ fn overlay_missing_banner(canvas: &mut RgbaImage, name: &str) {
     let h = 36;
     let x = (canvas.width().saturating_sub(w)) / 2;
     let y = (canvas.height().saturating_sub(h)) / 2;
-    overlay_svg_text(
+    overlay_banner(
         canvas,
         x,
         y,
         w,
         h,
-        "rgba(200,30,30,0.92)",
-        "#ffffff",
+        Rgba([200, 30, 30, 235]),
+        Rgba([255, 255, 255, 255]),
         &format!("ASSET MANQUANT : {name}"),
-        14.0,
+        14,
     );
 }
 
 fn overlay_video_placeholder(canvas: &mut RgbaImage, name: &str) {
     let w = canvas.width().min(360);
     let h = 32;
-    overlay_svg_text(
+    overlay_banner(
         canvas,
         12,
         12,
         w,
         h,
-        "rgba(20,26,38,0.85)",
-        "#d8e2f0",
+        Rgba([20, 26, 38, 217]),
+        Rgba([216, 226, 240, 255]),
         &format!("VIDEO: {name}"),
-        13.0,
+        13,
     );
 }
 
 fn overlay_caption_bar(canvas: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, label: &str) {
-    overlay_svg_text(canvas, x, y, w, h, "rgba(11,14,20,0.82)", "#f0f4fa", label, 12.0);
+    overlay_banner(
+        canvas,
+        x,
+        y,
+        w,
+        h,
+        Rgba([11, 14, 20, 209]),
+        Rgba([240, 244, 250, 255]),
+        label,
+        12,
+    );
 }
 
+/// Reproduit le placement du Studio : bloc centré sur `x_percent`/`y_percent`, taille
+/// issue de `box_style`, `alignment` appliqué au texte à l'intérieur du bloc.
 fn overlay_text_clip(canvas: &mut RgbaImage, clip: &super::composition::TextClip, comp_h: f64) {
-    let cw = canvas.width() as f64;
-    let ch = canvas.height() as f64;
-    let font_px = (clip.font_size_px as f64 * (ch / comp_h)).clamp(10.0, 96.0);
-    let box_w = (cw * 0.8).round() as u32;
-    let box_h = (font_px * 1.8).round() as u32;
-    let x = ((cw * (clip.x_percent as f64 / 100.0)) - box_w as f64 / 2.0)
-        .round()
-        .clamp(0.0, (cw - box_w as f64).max(0.0)) as u32;
-    let y = ((ch * (clip.y_percent as f64 / 100.0)) - box_h as f64 / 2.0)
-        .round()
-        .clamp(0.0, (ch - box_h as f64).max(0.0)) as u32;
-    let bg = if clip.box_style.is_some() {
-        "rgba(10,12,18,0.72)"
-    } else {
-        "rgba(0,0,0,0)"
+    let cw = f64::from(canvas.width());
+    let ch = f64::from(canvas.height());
+    let scale = ch / comp_h;
+    let style = clip.box_style.as_ref();
+    let font_px = (f64::from(clip.font_size_px) * scale).round().max(6.0) as u32;
+    let padding = |value: Option<f32>, plain: f64| {
+        let px = match style {
+            Some(_) => f64::from(value.unwrap_or(0.0)),
+            None => plain,
+        };
+        (px * scale).round().max(0.0)
     };
-    overlay_svg_text(canvas, x, y, box_w, box_h, bg, &clip.color_hex, &clip.text, font_px);
+    let pad_x = padding(style.and_then(|s| s.padding_x_px), 10.0);
+    let pad_y = padding(style.and_then(|s| s.padding_y_px), 4.0);
+    let fixed_width = style
+        .and_then(|s| s.width_percent)
+        .map(|percent| (cw * f64::from(percent) / 100.0).round().max(1.0));
+    let max_text = (fixed_width.unwrap_or(cw * 0.9) - 2.0 * pad_x).max(1.0) as u32;
+    let align = match clip.alignment {
+        super::TextAlignment::Left => HorizontalAlign::Left,
+        super::TextAlignment::Center => HorizontalAlign::Center,
+        super::TextAlignment::Right => HorizontalAlign::Right,
+    };
+    let mask = rasterize_text(&clip.text, font_px, clip.bold, align, max_text);
+    let (text_w, text_h) = mask
+        .as_ref()
+        .map_or((0.0, 0.0), |m| (f64::from(m.width), f64::from(m.height)));
+    let box_w = fixed_width.unwrap_or(text_w + 2.0 * pad_x);
+    let min_h = style
+        .and_then(|s| s.height_percent)
+        .map_or(0.0, |percent| ch * f64::from(percent) / 100.0);
+    let box_h = (text_h + 2.0 * pad_y).max(min_h).round();
+    let rect = BoxRect {
+        x: (cw * f64::from(clip.x_percent) / 100.0 - box_w / 2.0).round() as i64,
+        y: (ch * f64::from(clip.y_percent) / 100.0 - box_h / 2.0).round() as i64,
+        w: box_w as i64,
+        h: box_h as i64,
+    };
+
+    if let Some(style) = style {
+        paint_box(
+            canvas,
+            rect,
+            f64::from(style.corner_radius_px.unwrap_or(0.0)) * scale,
+            style.background_color_hex.as_deref().and_then(parse_hex_rgba),
+            style.border_color_hex.as_deref().and_then(parse_hex_rgba),
+            f64::from(style.border_width_px.unwrap_or(0.0)) * scale,
+        );
+    }
+
+    let Some(mask) = mask else {
+        return;
+    };
+    let color = parse_hex_rgba(&clip.color_hex).unwrap_or(Rgba([255, 255, 255, 255]));
+    let free = rect.w - 2 * pad_x as i64 - i64::from(mask.width);
+    let left = rect.x
+        + pad_x as i64
+        + match align {
+            HorizontalAlign::Left => 0,
+            HorizontalAlign::Center => free / 2,
+            HorizontalAlign::Right => free,
+        };
+    let top = rect.y + (rect.h - i64::from(mask.height)) / 2;
+    for (index, coverage) in mask.coverage.iter().enumerate() {
+        let index = index as u32;
+        blend_pixel(
+            canvas,
+            left + i64::from(index % mask.width),
+            top + i64::from(index / mask.width),
+            color,
+            *coverage,
+        );
+    }
 }
 
 fn apply_vignette(img: &mut RgbaImage, strength: f32) {
@@ -471,23 +666,15 @@ fn apply_vignette(img: &mut RgbaImage, strength: f32) {
     }
 }
 
+/// `#RRGGBB` ou `#RRGGBBAA`.
 fn parse_hex_rgba(hex: &str) -> Option<Rgba<u8>> {
     let h = hex.trim().trim_start_matches('#');
-    if h.len() == 6 {
-        let r = u8::from_str_radix(&h[0..2], 16).ok()?;
-        let g = u8::from_str_radix(&h[2..4], 16).ok()?;
-        let b = u8::from_str_radix(&h[4..6], 16).ok()?;
-        return Some(Rgba([r, g, b, 255]));
+    if !(h.len() == 6 || h.len() == 8) || !h.is_ascii() {
+        return None;
     }
-    None
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let channel = |index: usize| u8::from_str_radix(&h[index..index + 2], 16).ok();
+    let alpha = if h.len() == 8 { channel(6)? } else { 255 };
+    Some(Rgba([channel(0)?, channel(2)?, channel(4)?, alpha]))
 }
 
 fn format_tc(sec: f64) -> String {
@@ -588,6 +775,8 @@ mod tests {
                 contact_sheet_count: None,
                 width: Some(640),
                 output_path: Some(out1.clone()),
+                start_sec: None,
+                end_sec: None,
             },
         )
         .expect("capture 1");
@@ -611,6 +800,8 @@ mod tests {
                 contact_sheet_count: None,
                 width: Some(640),
                 output_path: Some(out2),
+                start_sec: None,
+                end_sec: None,
             },
         )
         .expect("capture 2");
@@ -701,12 +892,88 @@ mod tests {
                 contact_sheet_count: Some(6),
                 width: Some(1440),
                 output_path: Some(out.clone()),
+                start_sec: None,
+                end_sec: None,
             },
         )
         .expect("sheet");
         assert_eq!(rep.frames.len(), 6);
         assert!(rep.missing_asset_count >= 1);
         assert!(out.is_file() && rep.byte_len > 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preview_capture_draws_white_text_and_bounds_timecodes_to_range() {
+        let dir = std::env::temp_dir().join(format!("vs3_text_{}", uuid::Uuid::new_v4()));
+        let desktop_root = dir.join("app").join("desktop");
+        fs::create_dir_all(&desktop_root).expect("mkdir desktop");
+        let mut store = StudioStore::from_root(&desktop_root).expect("open store");
+        let project = crate::storage::ProjectRegistryProjection {
+            folder_id: "00000001".to_owned(),
+            project_id: format!("projet-{}", uuid::Uuid::new_v4()),
+            title: "Test Texte".to_owned(),
+            draft_id: None,
+            archived: false,
+            link_status: Default::default(),
+            observed_capcut_title: None,
+            link_issue: None,
+        };
+        store
+            .database
+            .ensure_local_quiz_test_project_registry(&project, &"0".repeat(64))
+            .expect("ensure project");
+
+        let mut comp = Composition::blank(&project.project_id, "Texte");
+        comp.text_clips.push(TextClip {
+            clip_id: "t1".into(),
+            track_id: comp.tracks[0].track_id.clone(),
+            start_us: 0,
+            duration_us: 60_000_000,
+            text: "BLANC SUR NOIR\nDEUX LIGNES".into(),
+            font_size_px: 96.0,
+            color_hex: "#ffffff".into(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            box_style: Some(crate::editing_studio::TextClipBoxStyle {
+                width_percent: Some(100.0),
+                height_percent: Some(100.0),
+                background_color_hex: Some("#000000".into()),
+                ..Default::default()
+            }),
+            alignment: crate::editing_studio::TextAlignment::Center,
+            bold: true,
+        });
+        let saved = store.save_composition(&comp).expect("save");
+
+        let out = dir.join("text.png");
+        let mut options = PreviewCaptureOptions {
+            project_id: project.project_id,
+            composition_id: saved.composition_id,
+            timecode_sec: None,
+            contact_sheet_count: None,
+            width: Some(640),
+            output_path: Some(out.clone()),
+            start_sec: None,
+            end_sec: None,
+        };
+        capture_composition_preview_from_store(&store, &options).expect("capture");
+        let decoded = image::open(&out).expect("open png").to_rgba8();
+        let bright = decoded.pixels().filter(|p| p[0] > 200 && p[1] > 200).count();
+        assert!(bright > 200, "texte absent : {bright} pixels clairs");
+
+        options.contact_sheet_count = Some(4);
+        options.start_sec = Some(10.0);
+        options.end_sec = Some(30.0);
+        let report = capture_composition_preview_from_store(&store, &options).expect("sheet");
+        let times: Vec<f64> = report.frames.iter().map(|f| f.timecode_sec).collect();
+        assert_eq!(times.len(), 4);
+        assert_eq!(times[0], 10.0);
+        assert!(times.iter().all(|t| (10.0..30.0).contains(t)), "{times:?}");
+
+        options.start_sec = Some(30.0);
+        assert!(capture_composition_preview_from_store(&store, &options).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -2518,8 +2518,19 @@ mod tests {
             "Le catalogue motion doit être enregistré dans BUILTIN_MANIFESTS."
         );
         for manifest in &manifests {
-            assert_eq!(manifest.duration_seconds_range, [5, 30]);
-            assert_eq!(manifest.supported_aspect_ratios, ["16:9", "9:16"]);
+            let [shortest, longest] = manifest.duration_seconds_range;
+            assert!(
+                shortest >= 2 && shortest <= longest && longest <= 30,
+                "{} sort des bornes motion.",
+                manifest.id
+            );
+            assert!(
+                ["16:9", "9:16"]
+                    .iter()
+                    .all(|ratio| manifest.supported_aspect_ratios.iter().any(|r| r == ratio)),
+                "{} doit couvrir les deux formats de composition.",
+                manifest.id
+            );
             assert!(
                 manifest.timeline_recipe.tracks.len() <= 5,
                 "{} dépasse les 5 pistes sémantiques.",
@@ -2559,8 +2570,17 @@ mod tests {
                     .iter()
                     .filter_map(|clip| clip.box_style.as_ref()?.procedural_pattern.clone())
                     .collect::<Vec<_>>();
+                // Les gabarits de données VD4 composent des cartes sans motif procédural.
+                const CARD_ONLY: [&str; 6] = [
+                    "bento-spec-scorecard",
+                    "data-chart-reveal",
+                    "map-route-callout",
+                    "press-clipping-highlight",
+                    "ranking-comic-panel-flow",
+                    "ui-social-chat-mockup",
+                ];
                 assert!(
-                    !patterned.is_empty(),
+                    !patterned.is_empty() || CARD_ONLY.contains(&manifest.id.as_str()),
                     "{} ne pose aucun motif procédural.",
                     manifest.id
                 );

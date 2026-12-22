@@ -378,6 +378,12 @@ pub fn apply(request_path: &str) -> Result<(), String> {
             &request.parameters,
         )?;
         let saved = store.save_composition(&composition)?;
+        crate::events::cli_notify::notify_composition_changed(
+            &request.project_id,
+            &request.composition_id,
+            saved.revision,
+            false,
+        );
         print_json(&json!({
             "schema_version": SCHEMA_VERSION,
             "project_id": request.project_id,
@@ -406,6 +412,12 @@ pub fn apply(request_path: &str) -> Result<(), String> {
         hide_backdrop_track(&mut composition, &instance)?;
     }
     let saved = store.save_composition(&composition)?;
+    crate::events::cli_notify::notify_composition_changed(
+        &request.project_id,
+        &request.composition_id,
+        saved.revision,
+        false,
+    );
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,

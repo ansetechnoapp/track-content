@@ -1639,6 +1639,8 @@ pub fn handle_preview_capture(
             contact_sheet_count,
             width,
             output_path,
+            start_sec: None,
+            end_sec: None,
         },
     )
     .map_err(|error| ("preview_capture_failed", error))?;

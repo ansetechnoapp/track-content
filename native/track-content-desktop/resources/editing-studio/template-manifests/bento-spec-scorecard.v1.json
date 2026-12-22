@@ -38,7 +38,7 @@
         "durationUs": 6000000,
         "parameterKey": "productTitle",
         "textTemplate": "{{productTitle}}",
-        "style": { "fontSizePx": 44, "fontWeight": "bold", "align": "left", "xPercent": 10, "yPercent": 28, "colorHex": "#F8FAFC", "boxStyle": { "widthPercent": 60 } }
+        "style": { "fontSizePx": 44, "fontWeight": "bold", "align": "left", "xPercent": 38, "yPercent": 28, "colorHex": "#F8FAFC", "boxStyle": { "widthPercent": 60 } }
       },
       {
         "role": "spec_summary",
@@ -48,7 +48,7 @@
         "durationUs": 5750000,
         "parameterKey": "specSummary",
         "textTemplate": "{{specSummary}}",
-        "style": { "fontSizePx": 24, "align": "left", "xPercent": 10, "yPercent": 52, "colorHex": "#CBD5E1", "boxStyle": { "widthPercent": 72 } }
+        "style": { "fontSizePx": 24, "align": "left", "xPercent": 44, "yPercent": 52, "colorHex": "#CBD5E1", "boxStyle": { "widthPercent": 72 } }
       },
       {
         "role": "verdict_score",
@@ -58,7 +58,7 @@
         "durationUs": 5400000,
         "parameterKey": "verdictScore",
         "textTemplate": "{{verdictScore}}",
-        "style": { "fontSizePx": 56, "fontWeight": "bold", "align": "right", "xPercent": 90, "yPercent": 72, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 38 } }
+        "style": { "fontSizePx": 56, "fontWeight": "bold", "align": "right", "xPercent": 75, "yPercent": 72, "colorParameter": "accentColor", "boxStyle": { "widthPercent": 34 } }
       }
     ]
   }

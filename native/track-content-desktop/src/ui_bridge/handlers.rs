@@ -346,6 +346,7 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                 shell_handlers::handle_settings_update(&request.params, &mut events)
             }
             "system.open_data_dir" => shell_handlers::handle_open_data_dir(),
+            "system.ping" => Ok(serde_json::json!({ "ok": true })),
             "desktop.inspect" => super::inspect::handle_desktop_inspect(&request.params, context),
             "desktop.screenshot" => handle_desktop_screenshot(context, &request.params),
             "desktop.ui_state.sync" => {

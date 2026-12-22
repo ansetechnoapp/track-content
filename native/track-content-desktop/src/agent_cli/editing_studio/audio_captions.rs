@@ -64,6 +64,17 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
                 max_chars,
                 clip_id.as_deref(),
             )?;
+            if let Some(composition) = res.get("composition")
+                && let Some(cid) = composition.get("composition_id").and_then(|v| v.as_str())
+                && let Some(revision) = composition.get("revision").and_then(|v| v.as_u64())
+            {
+                crate::events::cli_notify::notify_composition_changed(
+                    &project_id,
+                    cid,
+                    revision,
+                    false,
+                );
+            }
             print_json(&res)?;
             Ok(())
         }
@@ -81,6 +92,12 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
             };
             let updated = apply_caption_style_batch(&mut comp, style, track_id.as_deref())?;
             let saved = store.save_composition(&comp)?;
+            crate::events::cli_notify::notify_composition_changed(
+                &project_id,
+                &saved.composition_id,
+                saved.revision,
+                false,
+            );
             print_json(&json!({ "ok": true, "updatedCount": updated, "style": style.as_str(), "composition": saved }))?;
             Ok(())
         }

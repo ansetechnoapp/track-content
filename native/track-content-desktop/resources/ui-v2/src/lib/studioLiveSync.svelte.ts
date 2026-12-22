@@ -12,6 +12,8 @@ export interface StudioAgentActivity {
   atMs: number;
 }
 
+const RESYNC_THROTTLE_MS = 2000;
+
 class StudioLiveSyncStore {
   followAgent = $state(true);
   pausedByUser = $state(false);
@@ -20,6 +22,7 @@ class StudioLiveSyncStore {
   #hideTimer: ReturnType<typeof setTimeout> | null = null;
   #seekTimer: ReturnType<typeof setTimeout> | null = null;
   #initialized = false;
+  #lastResyncMs = 0;
 
   constructor() {
     this.#init();
@@ -39,6 +42,12 @@ class StudioLiveSyncStore {
   #init(): void {
     if (this.#initialized) return;
     this.#initialized = true;
+    bridge.onReconnect(() => this.#resync());
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') this.#resync();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
     bridge.onEvent((event, payload) => {
       if (event !== 'studio.composition.updated') return;
       const data = payload as Record<string, unknown> | null | undefined;
@@ -65,6 +74,8 @@ class StudioLiveSyncStore {
         (compositionId && activeCompId === compositionId) ||
         (projectId && activeProjectId === projectId);
       if (!matches) return;
+      // Première composition créée par la CLI : rien n'est encore chargé à remplacer.
+      if (!studio.activeComp) void studio.bootstrap();
 
       const rawFocus = data.focusTimecodeUs;
       const focusTimecodeUs =
@@ -107,6 +118,19 @@ class StudioLiveSyncStore {
         }, 80);
       }
     });
+  }
+
+  /** Relit l'état après une coupure ou un retour sur la fenêtre, sans écraser un geste en cours. */
+  #resync(): void {
+    const projectId = app.activeProject?.projectId ?? '';
+    const now = Date.now();
+    if (!projectId || now - this.#lastResyncMs < RESYNC_THROTTLE_MS) return;
+    if (studio.loading || studio.saving || studio.dirty || studio.timelineDragActive) return;
+    this.#lastResyncMs = now;
+    void studio.bootstrap();
+    void import('./activePlanner.svelte')
+      .then(({ activePlanner }) => activePlanner.loadForContext(projectId, { quiet: true }))
+      .catch((error: unknown) => console.error('Resynchronisation du planner impossible.', error));
   }
 
   toggleFollow(): void {
