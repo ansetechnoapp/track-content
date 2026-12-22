@@ -1,7 +1,7 @@
 # Maintenance & Quality Gate Report - Track Content Desktop
 
-- **Date :** 2026-12-21 18:31:50
-- **Duration :** 650,7s
+- **Date :** 2026-12-22 11:15:49
+- **Duration :** 1069,6s
 - **Cargo jobs :** 8 (all 8 logical CPUs (max-performance default)); targets: --workspace --bins --tests
 - **Overall Status :** **PASS** (FAIL: 0, WARN: 0)
 
@@ -9,12 +9,12 @@
 
 | Gate | Status | Duration | Summary |
 | :--- | :--- | ---: | :--- |
-| 1. Workspace Hygiene | **PASS** | 3,6s | No residual artifacts or non-ASCII .ps1 issues. |
-| 2. Modularity Budget | **PASS** | 0,3s | Rust >200KB: 0 \| Rust 100-200KB: 15 \| UI v2 >45KB: 0 |
+| 1. Workspace Hygiene | **PASS** | 4,0s | No residual artifacts or non-ASCII .ps1 issues. |
+| 2. Modularity Budget | **PASS** | 0,4s | Rust >200KB: 0 \| Rust 100-200KB: 15 \| UI v2 >45KB: 0 |
 | 3. Cargo Check | **PASS** | 0,0s | 0 compile errors (--workspace --bins --tests), proven by the clippy pass. |
-| 4. Cargo Clippy (-D warnings) | **PASS** | 61,9s | 0 Clippy warnings/errors (--workspace --bins --tests). |
-| 5. Cargo Test | **PASS** | 490,0s | test result: ok. 266 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.19s \| test result: ok. 121 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 31.23s \| test result: ok. 1040 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 260.11s \| test result: ok. 344 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 39.16s \| test result: ok. 344 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 30.20s \| test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.67s |
-| 6. UI v2 (pnpm check & build) | **PASS** | 94,8s | 0 svelte-check errors, dist built (entry: 77 KB (limit 205 KB), largest: 156,2 KB, total: 2425,1 KB, 125 assets). |
+| 4. Cargo Clippy (-D warnings) | **PASS** | 124,9s | 0 Clippy warnings/errors (--workspace --bins --tests). |
+| 5. Cargo Test | **PASS** | 822,1s | test result: ok. 267 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.23s \| test result: ok. 121 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 42.38s \| test result: ok. 1047 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 294.11s \| test result: ok. 344 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 42.73s \| test result: ok. 344 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 36.86s \| test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.65s |
+| 6. UI v2 (pnpm check & build) | **PASS** | 118,1s | 0 svelte-check errors, dist built (entry: 77 KB (limit 205 KB), largest: 159,2 KB, total: 2457,1 KB, 126 assets). |
 
 ## Details: 2. Modularity Budget
 
