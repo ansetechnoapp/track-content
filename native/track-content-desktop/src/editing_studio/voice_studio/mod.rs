@@ -192,6 +192,26 @@ impl Default for VoiceMode {
     }
 }
 
+/// Construit le libellé affiché dans le chutier et le panneau Jobs :
+/// en mode Solo, le nom de la voix ; en mode Duo, `Locuteur1 / Locuteur2`.
+pub fn format_voice_display_label(
+    mode: VoiceMode,
+    voice_id: &str,
+    secondary_voice_id: Option<&str>,
+) -> String {
+    let primary = voice_id.trim();
+    match mode {
+        VoiceMode::Solo => primary.to_owned(),
+        VoiceMode::Duo => {
+            let secondary = secondary_voice_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Charon");
+            format!("{primary} / {secondary}")
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GenerationPurpose {

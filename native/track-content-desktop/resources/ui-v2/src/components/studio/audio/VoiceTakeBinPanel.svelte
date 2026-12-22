@@ -3,9 +3,13 @@
   import { bridge } from '../../../lib/ipc';
   import { audio } from '../../../lib/audio.svelte';
   import { app } from '../../../lib/state.svelte';
-  import { voiceStudio } from '../../../lib/voiceStudio.svelte';
+  import { studio } from '../../../lib/studio.svelte';
+  import { reviewOf, voiceStudio } from '../../../lib/voiceStudio.svelte';
+  import VoiceTakeCard from './VoiceTakeCard.svelte';
   import {
     RESUMEABLE_SESSION_STATUSES,
+    type VoiceReviewFilter,
+    type VoiceReviewStatus,
     type VoiceSessionSummary,
   } from '../../../lib/voiceStudioTypes';
 
@@ -30,7 +34,9 @@
     Record<string, { path: string; state: 'missing' | 'inaccessible' | 'error' }>
   >({});
 
-  const effectiveProjectId = $derived(projectId || '');
+  const effectiveProjectId = $derived(
+    projectId || studio.data?.projectId || app.activeProject.projectId || '',
+  );
   const effectiveCompositionId = $derived(compositionId || '');
 
   const queueSessions = $derived.by(() =>
@@ -38,11 +44,75 @@
       ['queued', 'running', 'paused_quota', 'interrupted'].includes(session.status),
     ),
   );
-  const takes = $derived.by(() =>
-    voiceStudio.visibleSessions.filter(
-      (session) => session.status === 'completed' && Boolean(session.outputWavPath),
-    ),
-  );
+  const takes = $derived(voiceStudio.selectableTakes);
+  const reviewCounts = $derived.by(() => {
+    const counts: Record<VoiceReviewFilter, number> = {
+      active: 0,
+      approved: 0,
+      shortlist: 0,
+      inbox: 0,
+      rejected: 0,
+    };
+    for (const take of voiceStudio.scopedTakes) {
+      const status = reviewOf(take);
+      counts[status] += 1;
+      if (status !== 'rejected') counts.active += 1;
+    }
+    return counts;
+  });
+  const REVIEW_PILLS: { id: VoiceReviewFilter; label: string }[] = [
+    { id: 'active', label: 'Actives' },
+    { id: 'approved', label: '✓ Validées' },
+    { id: 'shortlist', label: '★ Top' },
+    { id: 'inbox', label: 'À trier' },
+    { id: 'rejected', label: '✕ Écartées' },
+  ];
+  const SECTION_LABELS: Record<VoiceReviewStatus, string> = {
+    approved: '✓ Validée pour le projet',
+    shortlist: '★ Top sélection',
+    inbox: 'À trier',
+    rejected: '✕ Écartées',
+  };
+  let confirmPurge = $state(false);
+
+  function pickReview(next: VoiceReviewFilter) {
+    voiceStudio.filterReview = next;
+    voiceStudio.clearSelection();
+    compareOpen = false;
+    confirmDelete = false;
+    confirmPurge = false;
+  }
+
+  function compareTop() {
+    voiceStudio.selectedSessionIds = takes
+      .filter((take) => reviewOf(take) === 'shortlist')
+      .map((take) => take.sessionId);
+    compareOpen = true;
+  }
+
+  async function purgeRejected() {
+    const ids = takes.map((take) => take.sessionId);
+    busy = 'delete';
+    try {
+      await voiceStudio.deleteSessions(ids);
+      notice = `${ids.length} prise(s) écartée(s) purgée(s).`;
+    } catch (error) {
+      notice = message(error);
+    } finally {
+      confirmPurge = false;
+      busy = null;
+    }
+  }
+
+  function report(kind: 'success' | 'error', text: string) {
+    notice = text;
+    app.notify(kind, text);
+  }
+
+  async function refreshTimeline() {
+    await studio.bootstrap(effectiveProjectId);
+    await audio.refresh();
+  }
   const selectedTakes = $derived.by(() =>
     voiceStudio.sessions.filter((session) =>
       voiceStudio.selectedSessionIds.includes(session.sessionId),
@@ -59,11 +129,34 @@
       : 'Nettoyage : Manuel';
   });
 
+  const AUTO_REFRESH_THROTTLE_MS = 2_000;
+  let lastRefreshMs = 0;
+
+  function refreshTakes() {
+    lastRefreshMs = Date.now();
+    void voiceStudio.loadSessions();
+    voiceStudio.refreshStatus().catch((error) => {
+      voiceStudio.lastError = message(error);
+    });
+  }
+
+  // Une prise générée par la CLI n'émet aucun événement : on relit au retour sur la fenêtre.
+  function refreshOnReturn() {
+    if (document.visibilityState !== 'visible') return;
+    if (Date.now() - lastRefreshMs < AUTO_REFRESH_THROTTLE_MS) return;
+    refreshTakes();
+  }
+
   onMount(() => {
     voiceStudio.initListeners();
-    void voiceStudio.refreshStatus();
-    void voiceStudio.loadSessions();
+    refreshTakes();
     void voiceStudio.loadRetention();
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+    };
   });
 
   $effect(() => {
@@ -161,37 +254,14 @@
     return Math.min(100, Math.round((session.completedChunks / session.totalChunks) * 100));
   }
 
-  function relativeTime(ms?: number): string {
-    if (!ms) return '';
-    const delta = Date.now() - ms;
-    if (delta < 60_000) return "à l'instant";
-    const minutes = Math.round(delta / 60_000);
-    if (minutes < 60) return `il y a ${minutes} min`;
-    const hours = Math.round(minutes / 60);
-    if (hours < 24) return `il y a ${hours} h`;
-    return `il y a ${Math.round(hours / 24)} j`;
-  }
-
-  function providerBadge(session: VoiceSessionSummary): string {
-    return session.provider === 'gemini'
-      ? session.model.includes('lite')
-        ? 'Gemini Flash-Lite'
-        : 'Gemini Flash'
-      : 'Edge TTS';
-  }
-
-  function formatDurationClock(durationSec?: number | null): string {
-    if (durationSec === null || durationSec === undefined || !Number.isFinite(durationSec) || durationSec < 0) {
-      return '–';
-    }
-    const total = Math.floor(durationSec);
-    const min = Math.floor(total / 60);
-    const sec = total % 60;
-    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-  }
-
   function excerpt(session: VoiceSessionSummary): string {
-    return session.displayLabel || session.voiceId;
+    const label = session.displayLabel?.trim();
+    if (session.mode === 'duo') {
+      if (label && label !== session.voiceId) return label;
+      const secondary = session.secondaryVoiceId?.trim() || 'Charon';
+      return `${session.voiceId} / ${secondary}`;
+    }
+    return label || session.voiceId;
   }
 
   function onCardClick(event: MouseEvent, sessionId: string) {
@@ -201,7 +271,11 @@
 
   async function insertSelected(layout: 'sequential' | 'stacked_tracks') {
     const ids = selectedTakes.map((session) => session.sessionId);
-    if (ids.length === 0 || !effectiveProjectId) return;
+    if (ids.length === 0) return;
+    if (!effectiveProjectId) {
+      report('error', 'Aucun projet actif : sélectionne un projet avant d’insérer une prise.');
+      return;
+    }
     busy = 'insert';
     notice = null;
     try {
@@ -213,21 +287,27 @@
         startUs: defaultStartUs,
         gapUs: 350_000,
       });
-      await audio.refresh();
-      notice = `${res.insertedCount ?? ids.length} prise(s) insérée(s) · ${
-        layout === 'sequential' ? 'à la suite' : 'pistes A/B empilées'
-      }.`;
+      await refreshTimeline();
+      report(
+        'success',
+        `${res.insertedCount ?? ids.length} prise(s) insérée(s) · ${
+          layout === 'sequential' ? 'à la suite' : 'pistes A/B empilées'
+        }.`,
+      );
       voiceStudio.clearSelection();
       compareOpen = false;
     } catch (error) {
-      notice = message(error);
+      report('error', message(error));
     } finally {
       busy = null;
     }
   }
 
   async function insertOne(session: VoiceSessionSummary) {
-    if (!effectiveProjectId) return;
+    if (!effectiveProjectId) {
+      report('error', 'Aucun projet actif : sélectionne un projet avant d’insérer une prise.');
+      return;
+    }
     busy = session.sessionId;
     notice = null;
     try {
@@ -237,10 +317,15 @@
         session.sessionId,
         defaultStartUs,
       );
-      await audio.refresh();
-      notice = 'Prise candidate ajoutée sur la piste Voix (À VALIDER).';
+      await refreshTimeline();
+      report(
+        'success',
+        reviewOf(session) === 'approved'
+          ? 'Prise validée ajoutée sur la piste Voix.'
+          : 'Prise candidate ajoutée sur la piste Voix (À VALIDER).',
+      );
     } catch (error) {
-      notice = message(error);
+      report('error', message(error));
     } finally {
       busy = null;
     }
@@ -270,6 +355,15 @@
     }
   }
 
+  async function deleteOne(sessionId: string) {
+    notice = null;
+    try {
+      await voiceStudio.deleteSessions([sessionId]);
+    } catch (error) {
+      notice = message(error);
+    }
+  }
+
   async function cancelAll() {
     for (const batch of voiceStudio.batches.filter((item) => item.status === 'running' || item.status === 'queued')) {
       await voiceStudio.cancelTarget(batch.batchId).catch(() => undefined);
@@ -280,7 +374,7 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (!compareOpen) return;
+    if (!compareOpen || !rootEl?.offsetParent) return;
     const el = event.target as HTMLElement | null;
     if (
       el &&
@@ -335,7 +429,26 @@
       <strong>Prises générées</strong>
       <span>{takes.length} prise{takes.length > 1 ? 's' : ''}</span>
       {#if voiceStudio.loadingSessions}<span class="vb-muted">Synchronisation…</span>{/if}
+      <button
+        type="button"
+        class="vb-ghost vb-refresh"
+        onclick={refreshTakes}
+        disabled={voiceStudio.loadingSessions}
+        title="Actualiser les prises"
+        aria-label="Actualiser les prises"
+      >↻</button>
     </header>
+
+    <div class="vb-review" role="group" aria-label="Filtre de curation">
+      {#each REVIEW_PILLS as pill (pill.id)}
+        <button
+          type="button"
+          class:active={voiceStudio.filterReview === pill.id}
+          aria-pressed={voiceStudio.filterReview === pill.id}
+          onclick={() => pickReview(pill.id)}
+        >{pill.label} <span>{reviewCounts[pill.id]}</span></button>
+      {/each}
+    </div>
 
     <div class="vb-filters">
       <div class="vb-scope">
@@ -351,7 +464,6 @@
         <option value="gemini">Gemini</option>
         <option value="edge_tts">Edge</option>
       </select>
-      <label class="vb-inline"><input type="checkbox" bind:checked={voiceStudio.filterPinned} /> ★ Épinglées</label>
       <label class="vb-inline"><input type="checkbox" bind:checked={voiceStudio.filterUninserted} /> Non insérées</label>
       {#if takes.length > 0}
         <label class="vb-inline">
@@ -371,10 +483,20 @@
         <button type="button" disabled={busy === 'insert'} onclick={() => insertSelected('sequential')}>
           Insérer à la suite
         </button>
-        <button type="button" disabled={busy === 'insert'} onclick={() => insertSelected('stacked_tracks')}>
+        <button
+          type="button"
+          disabled={busy === 'insert' || voiceStudio.selectedCount < 2}
+          title={voiceStudio.selectedCount < 2 ? 'Sélectionne au moins 2 prises pour les empiler en A/B' : undefined}
+          onclick={() => insertSelected('stacked_tracks')}
+        >
           Insérer pistes A/B
         </button>
-        <button type="button" onclick={() => (compareOpen = !compareOpen)}>
+        <button
+          type="button"
+          disabled={voiceStudio.selectedCount < 2}
+          title={voiceStudio.selectedCount < 2 ? 'Sélectionne au moins 2 prises pour les comparer' : undefined}
+          onclick={() => (compareOpen = !compareOpen)}
+        >
           {compareOpen ? 'Fermer A/B' : 'Comparer A/B'}
         </button>
         <button type="button" onclick={pinSelected}>Épingler ★ / Désépingler</button>
@@ -392,7 +514,7 @@
       </div>
     {/if}
 
-    {#if compareOpen && selectedTakes.length > 0}
+    {#if compareOpen && selectedTakes.length > 1}
       <div class="vb-compare">
         <span class="vb-muted">A/B — touches 1…9</span>
         {#each selectedTakes.slice(0, 9) as take, index (take.sessionId)}
@@ -407,78 +529,48 @@
       </div>
     {/if}
 
+    {#if voiceStudio.filterReview === 'rejected' && takes.length > 0}
+      <div class="vb-purge">
+        {#if confirmPurge}
+          <span class="vb-confirm">
+            Supprimer définitivement {takes.length} prise(s) écartée(s) ?
+            <button type="button" class="danger" disabled={busy === 'delete'} onclick={purgeRejected}>Confirmer</button>
+            <button type="button" class="vb-ghost" onclick={() => (confirmPurge = false)}>Annuler</button>
+          </span>
+        {:else}
+          <button type="button" class="danger" onclick={() => (confirmPurge = true)}>
+            Purger les écartées ({takes.length})
+          </button>
+        {/if}
+      </div>
+    {/if}
+
     <ul class="vb-takes">
-      {#each takes as take (take.sessionId)}
-        {@const mediaState = takeMediaState(take)}
-        <li class="vb-card" class:selected={voiceStudio.selectedSessionIds.includes(take.sessionId)}>
-          <header class="vb-card-head">
-            <input
-              type="checkbox"
-              checked={voiceStudio.selectedSessionIds.includes(take.sessionId)}
-              onclick={(event) => {
-                event.stopPropagation();
-                onCardClick(event, take.sessionId);
-              }}
-              aria-label="Sélectionner la prise"
-            />
-            <button
-              type="button"
-              class="vb-star"
-              class:on={take.pinned}
-              onclick={() => voiceStudio.togglePin(take.sessionId)}
-              aria-label="Épingler"
-            >
-              {take.pinned ? '★' : '☆'}
-            </button>
-            <span class="vb-voice">{excerpt(take)}</span>
-            <span class="vb-badge">{providerBadge(take)}</span>
-            {#if (take.insertedCount ?? 0) > 0}
-              <span class="vb-badge ok">Sur timeline (×{take.insertedCount})</span>
+      {#each takes as take, index (take.sessionId)}
+        {@const status = reviewOf(take)}
+        {#if voiceStudio.filterReview === 'active' && (index === 0 || reviewOf(takes[index - 1]) !== status)}
+          <li class="vb-group">
+            <span>{SECTION_LABELS[status]} ({reviewCounts[status]})</span>
+            {#if status === 'shortlist' && reviewCounts.shortlist >= 2}
+              <button type="button" class="vb-ghost" onclick={compareTop}>
+                Comparer Top ({reviewCounts.shortlist})
+              </button>
             {/if}
-            <span class="vb-time">{relativeTime(take.createdAtMs)}</span>
-          </header>
-          {#if take.style}
-            <p class="vb-style">{take.style}</p>
-          {/if}
-          {#if mediaState === 'missing'}
-            <p class="vb-missing" role="alert">Fichier audio introuvable</p>
-          {:else if mediaState === 'inaccessible'}
-            <p class="vb-missing" role="alert">Fichier audio inaccessible</p>
-          {:else if mediaState === 'error'}
-            <p class="vb-missing" role="alert">Lecture audio impossible</p>
-          {:else}
-            <audio
-              controls
-              preload="metadata"
-              data-session={take.sessionId}
-              src={take.outputWavPath ? bridge.mediaUrl(take.outputWavPath) : undefined}
-              onplay={() => playExclusive(take.sessionId)}
-              onerror={() => void onAudioError(take)}
-            ></audio>
-          {/if}
-          <div class="vb-metrics">
-            <span>Durée : {formatDurationClock(take.durationSec)}</span>
-            <span>LUFS : {take.measuredLufs?.toFixed(1) ?? '–'}</span>
-            <span>True Peak : {take.truePeakDb?.toFixed(1) ?? '–'} dBTP</span>
-          </div>
-          <div class="vb-card-actions">
-            <button
-              type="button"
-              disabled={busy === take.sessionId || mediaState === 'missing'}
-              onclick={() => insertOne(take)}
-            >
-              Insérer
-            </button>
-            <button type="button" onclick={() => onReuseParams(take)}>Réutiliser</button>
-            <button
-              type="button"
-              class="danger"
-              onclick={() => voiceStudio.deleteSessions([take.sessionId])}
-            >
-              Supprimer
-            </button>
-          </div>
-        </li>
+          </li>
+        {/if}
+        <VoiceTakeCard
+          {take}
+          label={excerpt(take)}
+          mediaState={takeMediaState(take)}
+          selected={voiceStudio.selectedSessionIds.includes(take.sessionId)}
+          busy={busy === take.sessionId}
+          onSelect={(event) => onCardClick(event, take.sessionId)}
+          onPlay={() => playExclusive(take.sessionId)}
+          onMediaError={() => void onAudioError(take)}
+          onInsert={() => insertOne(take)}
+          onReuse={() => onReuseParams(take)}
+          onDelete={() => deleteOne(take.sessionId)}
+        />
       {:else}
         <li class="vb-empty">
           Aucune prise pour ces filtres. Lance une génération : les prises apparaissent ici sans bloquer l'écoute.
@@ -507,6 +599,7 @@
   .vb-root {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: 12px;
     color: var(--text-primary);
   }
@@ -540,6 +633,7 @@
   .vb-bin {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: 8px;
     padding: 10px;
     border: 1px solid var(--separator);
@@ -592,8 +686,6 @@
   .vb-filters,
   .vb-actions,
   .vb-compare,
-  .vb-card-actions,
-  .vb-metrics,
   .vb-footer {
     display: flex;
     flex-wrap: wrap;
@@ -635,6 +727,7 @@
     gap: 5px;
   }
   .vb-actions {
+    min-width: 0;
     padding: 6px 8px;
     border-radius: var(--radius-sm);
     background: var(--bg-selection);
@@ -648,8 +741,13 @@
     font-size: 0.76rem;
     cursor: pointer;
   }
+  .vb-actions button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
   .vb-confirm {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     color: var(--warning);
@@ -660,76 +758,45 @@
     border-radius: var(--radius-sm);
     background: var(--bg-subtle);
   }
-  .vb-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--separator);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-  }
-  .vb-card.selected {
-    border-color: var(--accent);
-    background: var(--bg-surface-hover);
-  }
-  .vb-card-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.8rem;
-  }
-  .vb-voice {
-    font-weight: 600;
-  }
-  .vb-badge {
-    padding: 1px 7px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-pill);
-    color: var(--text-secondary);
-    font-size: 0.7rem;
-  }
-  .vb-badge.ok {
-    background: var(--success-soft);
-    color: var(--success);
-  }
-  .vb-time {
+  .vb-refresh {
     margin-left: auto;
-    color: var(--text-muted);
-    font-size: 0.72rem;
   }
-  .vb-star {
-    border: none;
-    background: transparent;
-    color: var(--text-muted);
-    cursor: pointer;
-    font-size: 0.95rem;
+  .vb-review {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
   }
-  .vb-star.on {
-    color: var(--warning);
-  }
-  .vb-style {
-    margin: 0;
+  .vb-review button {
+    flex: 0 0 auto;
+    border: 1px solid var(--separator);
+    border-radius: var(--radius-pill);
+    background: var(--bg-surface);
     color: var(--text-secondary);
-    font-size: 0.75rem;
+    padding: 3px 9px;
+    font-size: 0.73rem;
+    white-space: nowrap;
+    cursor: pointer;
   }
-  .vb-card audio {
-    width: 100%;
-    height: 30px;
+  .vb-review button.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text-primary);
   }
-  .vb-missing {
-    margin: 0;
-    padding: 6px 8px;
-    border: 1px solid var(--error);
-    border-radius: var(--radius-sm);
-    background: var(--error-soft);
-    color: var(--error);
-    font-size: 0.76rem;
-    font-weight: 500;
-  }
-  .vb-metrics {
+  .vb-review span {
     color: var(--text-muted);
-    font-size: 0.74rem;
+  }
+  .vb-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
   .vb-empty {
     padding: 10px;

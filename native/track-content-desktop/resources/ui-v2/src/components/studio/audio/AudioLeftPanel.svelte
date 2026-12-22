@@ -7,6 +7,7 @@
   import AudioVoiceGeneratorTab from './AudioVoiceGeneratorTab.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { audio } from '../../../lib/audio.svelte';
+  import { app } from '../../../lib/state.svelte';
   import type { AudioLeftTab } from '../../../lib/audioTypes';
 
   interface TabSpec {
@@ -59,7 +60,10 @@
   {:else if audio.leftTab === 'skills'}
     <TabSkills section="audio" />
   {:else if audio.leftTab === 'voice'}
-    <AudioVoiceGeneratorTab />
+    <AudioVoiceGeneratorTab
+      projectId={studio.data?.projectId || app.activeProject.projectId || ''}
+      compositionId={studio.activeCompId || ''}
+    />
   {/if}
 </div>
 

@@ -41,10 +41,42 @@ fn session_to_json(session: VoiceSessionRecord) -> Value {
                 .join("\n\n")
         })
         .filter(|s| !s.trim().is_empty());
+    let options = serde_json::from_str::<pipeline::VoiceSessionOptions>(&session.options_json)
+        .unwrap_or_default();
+    let mode_str = match options.mode {
+        voice_studio::VoiceMode::Solo => "solo",
+        voice_studio::VoiceMode::Duo => "duo",
+    };
+    let effective_display_label = match options.mode {
+        voice_studio::VoiceMode::Duo => {
+            let stored = session.display_label.as_deref().map(str::trim).unwrap_or("");
+            if stored.is_empty() || stored == session.voice_id.trim() {
+                voice_studio::format_voice_display_label(
+                    options.mode,
+                    &session.voice_id,
+                    options.secondary_voice_id.as_deref(),
+                )
+            } else {
+                stored.to_owned()
+            }
+        }
+        voice_studio::VoiceMode::Solo => session
+            .display_label
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| session.voice_id.clone()),
+    };
     let mut val = json!(session);
     if let Some(obj) = val.as_object_mut() {
         obj.insert("outputFileExists".to_owned(), json!(output_file_exists));
         obj.insert("sourceText".to_owned(), json!(source_text));
+        obj.insert("mode".to_owned(), json!(mode_str));
+        obj.insert(
+            "secondaryVoiceId".to_owned(),
+            json!(options.secondary_voice_id),
+        );
+        obj.insert("displayLabel".to_owned(), json!(effective_display_label));
+        obj.insert("masteringProfile".to_owned(), json!(options.mastering_profile.as_str()));
     }
     val
 }
@@ -359,6 +391,7 @@ pub fn handle_sessions_list(params: &Value) -> RpcResult {
         search: text("search"),
         limit: params.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize,
         sort: text("sort"),
+        review_status: text("reviewStatus"),
     };
     let store = VoiceStudioStore::open().map_err(map_err)?;
     let sessions = store.list_sessions_filtered(&filter).map_err(map_err)?;
@@ -383,6 +416,45 @@ pub fn handle_sessions_pin(params: &Value, events: &mut Vec<PushEvent>) -> RpcRe
         json!({ "sessionId": session.session_id, "pinned": session.pinned }),
     ));
     Ok(json!({ "ok": true, "session": session }))
+}
+
+pub fn handle_sessions_review(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult {
+    let session_id = params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or(("invalid_params", "Champ sessionId requis.".to_owned()))?;
+    let status = params
+        .get("reviewStatus")
+        .and_then(Value::as_str)
+        .ok_or(("invalid_params", "Champ reviewStatus requis.".to_owned()))?;
+    let note = params.get("reviewNote").and_then(Value::as_str);
+    let store = VoiceStudioStore::open().map_err(map_err)?;
+    let session = store
+        .set_session_review(session_id, status, note)
+        .map_err(map_err)?;
+    events.push(PushEvent::new(
+        "studio.audio.voice.sessions.changed",
+        json!({ "sessionId": session.session_id, "reviewStatus": session.review_status }),
+    ));
+    Ok(json!({ "ok": true, "session": session_to_json(session) }))
+}
+
+/// La timeline UI attend la composition complète : `composition.changed` seul ne la rafraîchit pas.
+fn push_composition_events(events: &mut Vec<PushEvent>, project_id: &str, composition_id: &Value) {
+    events.push(PushEvent::new(
+        "composition.changed",
+        json!({ "projectId": project_id, "compositionId": composition_id }),
+    ));
+    if let Some(id) = composition_id.as_str()
+        && let Ok(store) = crate::editing_studio::StudioStore::open()
+        && let Ok(list) = store.list_compositions(project_id)
+        && let Some(composition) = list.into_iter().find(|c| c.composition_id == id)
+    {
+        events.push(PushEvent::new(
+            "studio.composition.updated",
+            json!({ "projectId": project_id, "composition": composition }),
+        ));
+    }
 }
 
 pub fn handle_sessions_delete(params: &Value, events: &mut Vec<PushEvent>) -> RpcResult {
@@ -417,10 +489,7 @@ pub fn handle_insert_candidates_batch(
         req.project_id = pid.to_owned();
     }
     let res = pipeline::insert_candidates_batch(&req).map_err(map_err)?;
-    events.push(PushEvent::new(
-        "composition.changed",
-        json!({ "projectId": req.project_id, "compositionId": res["compositionId"] }),
-    ));
+    push_composition_events(events, &req.project_id, &res["compositionId"]);
     Ok(res)
 }
 
@@ -515,10 +584,7 @@ pub fn handle_insert_candidate(
 
     let res = pipeline::insert_candidate_clip(project_id, composition_id, session_id, start_us)
         .map_err(map_err)?;
-    events.push(PushEvent::new(
-        "composition.changed",
-        json!({ "projectId": project_id, "compositionId": res["compositionId"] }),
-    ));
+    push_composition_events(events, project_id, &res["compositionId"]);
     Ok(res)
 }
 
@@ -553,6 +619,8 @@ mod tests {
             inserted_count: 0,
             fingerprint: None,
             display_label: None,
+            review_status: "inbox".to_owned(),
+            review_note: String::new(),
         }
     }
 
@@ -575,6 +643,15 @@ mod tests {
 
         let empty_json = session_to_json(sample_record(None));
         assert_eq!(empty_json["outputFileExists"], json!(false));
+
+        let mut duo = sample_record(Some(existing.to_string_lossy().into_owned()));
+        duo.voice_id = "Charon".to_owned();
+        duo.display_label = Some("Charon".to_owned());
+        duo.options_json = r#"{"mode":"duo","secondaryVoiceId":"Puck","pacingMs":4000,"trimSilencesMs":0,"normalizeLufs":true}"#.to_owned();
+        let duo_json = session_to_json(duo);
+        assert_eq!(duo_json["mode"], json!("duo"));
+        assert_eq!(duo_json["secondaryVoiceId"], json!("Puck"));
+        assert_eq!(duo_json["displayLabel"], json!("Charon / Puck"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { audio } from '../../../lib/audio.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { app } from '../../../lib/state.svelte';
   import { voiceStudio } from '../../../lib/voiceStudio.svelte';
   import type {
     VoiceGenerationPlan,
@@ -24,12 +25,12 @@
 
   type Purpose = 'audition' | 'full_narration' | 'segment';
 
-  let provider = $state<'edge_tts' | 'gemini'>('edge_tts');
+  let provider = $state<'edge_tts' | 'gemini'>(voiceStudio.resolveDefaultProvider());
   let geminiModel = $state<'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts'>('gemini-3.8-flash-tts');
   let purpose = $state<Purpose>('audition');
   let mode = $state<'solo' | 'duo'>('solo');
-  let voiceIds = $state<string[]>(['fr-FR-RemyMultilingualNeural']);
-  let secondaryVoiceId = $state('fr-FR-VivienneMultilingualNeural');
+  let voiceIds = $state<string[]>(defaultVoiceIds(voiceStudio.resolveDefaultProvider()));
+  let secondaryVoiceId = $state(defaultSecondaryVoiceId(voiceStudio.resolveDefaultProvider()));
   let stylePrompt = $state('');
   let masteringProfile = $state<VoiceMasteringProfile>('documentary_warm');
   let edgeProfile = $state<'standard' | 'narratif' | 'dynamique'>('narratif');
@@ -44,7 +45,9 @@
   let submitError = $state<string | null>(null);
   let serverPlan = $state<VoiceGenerationPlan | null>(null);
 
-  let effectiveProjectId = $derived(projectId || studio.activeComp?.project_id || '');
+  let effectiveProjectId = $derived(
+    projectId || studio.data?.projectId || app.activeProject.projectId || '',
+  );
   let effectiveCompositionId = $derived(compositionId || studio.activeComp?.composition_id || '');
   let effectiveScriptText = $derived(
     scriptText || audio.passages.map((passage) => passage.text).join('\n\n'),
@@ -84,17 +87,42 @@
     return `Edge TTS · ${voiceCount} voix (parallèle ×2 · gratuit illimité · ~${seconds} s de voix)`;
   });
 
+  let projectTakesCount = $derived(
+    voiceStudio.sessions.filter(
+      (session) =>
+        session.status === 'completed' &&
+        Boolean(session.outputWavPath) &&
+        (!effectiveProjectId || session.projectId === effectiveProjectId),
+    ).length,
+  );
+  let defaultProvider = $derived(voiceStudio.resolveDefaultProvider());
+
   let auditionTooLong = $derived(purpose === 'audition' && charCount > 600);
 
   onMount(() => {
     voiceStudio.initListeners();
     void voiceStudio.refreshStatus();
     void voiceStudio.loadCatalog(false);
+    void voiceStudio.loadSessions().then(() => {
+      if (!voiceStudio.userPickedSubTab && projectTakesCount > 0) voiceStudio.activeSubTab = 'takes';
+    });
     const selected = audio.selectedClip;
     if (selected?.voiceover_generation?.status === 'candidate') {
       purpose = 'segment';
       text = selected.voiceover_generation.source_text ?? selected.narration_text ?? '';
     }
+  });
+
+  $effect(() => {
+    if (effectiveProjectId) voiceStudio.activeProjectId = effectiveProjectId;
+  });
+
+  // Le statut arrive après le montage : aligne le moteur tant que rien n'a été choisi.
+  $effect(() => {
+    const next = defaultProvider;
+    untrack(() => {
+      if (next !== provider) applyProvider(next);
+    });
   });
 
   $effect(() => {
@@ -148,14 +176,41 @@
     text = kept || text.slice(0, 240);
   }
 
-  function switchProvider(next: 'edge_tts' | 'gemini') {
+  function defaultVoiceIds(next: 'edge_tts' | 'gemini'): string[] {
+    return [next === 'gemini' ? voiceStudio.status.activeChannelVoiceId || 'Kore' : 'fr-FR-RemyMultilingualNeural'];
+  }
+
+  function defaultSecondaryVoiceId(next: 'edge_tts' | 'gemini'): string {
+    return next === 'gemini' ? 'Charon' : 'fr-FR-VivienneMultilingualNeural';
+  }
+
+  function applyProvider(next: 'edge_tts' | 'gemini') {
     provider = next;
-    voiceIds = [next === 'gemini' ? voiceStudio.status.activeChannelVoiceId || 'Kore' : 'fr-FR-RemyMultilingualNeural'];
-    secondaryVoiceId = next === 'gemini' ? 'Charon' : 'fr-FR-VivienneMultilingualNeural';
+    voiceIds = defaultVoiceIds(next);
+    secondaryVoiceId = defaultSecondaryVoiceId(next);
+  }
+
+  function switchProvider(next: 'edge_tts' | 'gemini') {
+    voiceStudio.preferredProvider = next;
+    applyProvider(next);
+  }
+
+  function pickSubTab(next: 'generate' | 'takes') {
+    voiceStudio.userPickedSubTab = true;
+    voiceStudio.activeSubTab = next;
   }
 
   function reuseParams(session: VoiceSessionSummary) {
-    if (session.style) stylePrompt = session.style;
+    stylePrompt = session.style ?? '';
+    const profile = session.masteringProfile;
+    if (
+      profile === 'documentary_warm' ||
+      profile === 'podcast_close' ||
+      profile === 'clean_broadcast' ||
+      profile === 'raw'
+    ) {
+      masteringProfile = profile;
+    }
     if (session.provider === 'gemini') {
       provider = 'gemini';
       if (
@@ -178,7 +233,16 @@
     if (session.sourceText && session.sourceText.trim().length > 0) {
       text = session.sourceText;
     }
-    mode = 'solo';
+    if (session.mode === 'duo') {
+      mode = 'duo';
+      if (session.secondaryVoiceId && session.secondaryVoiceId.trim().length > 0) {
+        secondaryVoiceId = session.secondaryVoiceId;
+      }
+    } else {
+      mode = 'solo';
+    }
+    voiceStudio.preferredProvider = provider;
+    pickSubTab('generate');
   }
 
   async function runBatch() {
@@ -205,6 +269,7 @@
         masteringProfile,
         userAuthorization: 'demande-explicite',
       });
+      pickSubTab('takes');
     } catch (error) {
       submitError = error instanceof Error ? error.message : String(error);
     } finally {
@@ -214,7 +279,24 @@
 </script>
 
 <div class="vg-root">
-  <div class="vg-scroll">
+  <div class="vg-subtabs" role="tablist" aria-label="Voix">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={voiceStudio.activeSubTab === 'generate'}
+      class:active={voiceStudio.activeSubTab === 'generate'}
+      onclick={() => pickSubTab('generate')}
+    >Générer</button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={voiceStudio.activeSubTab === 'takes'}
+      class:active={voiceStudio.activeSubTab === 'takes'}
+      onclick={() => pickSubTab('takes')}
+    >Prises ({projectTakesCount})</button>
+  </div>
+
+  <div class="vg-scroll" class:vg-off={voiceStudio.activeSubTab !== 'generate'}>
     <div class="vg-engines">
       <div class="vg-engine-seg" role="tablist" aria-label="Moteur vocal">
         <button
@@ -455,15 +537,19 @@
   </div>
 
   {#if submitError}<p class="vg-err">{submitError}</p>{/if}
-
-  <VoiceTakeBinPanel
-    projectId={effectiveProjectId}
-    compositionId={effectiveCompositionId}
-    defaultStartUs={selectedVoiceClip?.start_us ?? 0}
-    onReuseParams={reuseParams}
-  />
   </div>
 
+  <!-- Reste monté hors écran : écoute en cours et actualisation au retour de focus. -->
+  <div class="vg-scroll" class:vg-off={voiceStudio.activeSubTab !== 'takes'}>
+    <VoiceTakeBinPanel
+      projectId={effectiveProjectId}
+      compositionId={effectiveCompositionId}
+      defaultStartUs={selectedVoiceClip?.start_us ?? 0}
+      onReuseParams={reuseParams}
+    />
+  </div>
+
+  {#if voiceStudio.activeSubTab === 'generate'}
   <div class="vg-footer">
     <div class="vg-footer-counts">
       <span>{charCount} car.</span>
@@ -480,10 +566,12 @@
       {/if}
     </button>
   </div>
+  {/if}
 
   <VoiceLabModal
     bind:open={voiceStudio.labOpen}
     onSelectVoice={(id) => {
+      voiceStudio.preferredProvider = 'gemini';
       provider = 'gemini';
       voiceIds = [id];
     }}
@@ -507,6 +595,36 @@
     min-height: 0;
     overflow: auto;
     padding: 8px;
+  }
+  .vg-off {
+    display: none;
+  }
+  .vg-subtabs {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    margin: 8px 8px 0;
+    padding: 2px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+  }
+  .vg-subtabs button {
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .vg-subtabs button.active {
+    border-color: var(--separator);
+    background: var(--bg-panel);
+    color: var(--text-primary);
+    font-weight: 600;
   }
   .vg-footer {
     position: sticky;

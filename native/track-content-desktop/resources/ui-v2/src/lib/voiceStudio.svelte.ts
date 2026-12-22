@@ -16,6 +16,8 @@ import {
   type VoiceGenerationPlan,
   type VoiceProfile,
   type VoiceRetentionPolicy,
+  type VoiceReviewFilter,
+  type VoiceReviewStatus,
   type VoiceSamplePreview,
   type VoiceSessionSummary,
   type VoiceStorageStats,
@@ -25,6 +27,17 @@ import {
 export type * from './voiceStudioTypes';
 
 const POLL_INTERVAL_MS = 1_200;
+
+const REVIEW_RANK: Record<VoiceReviewStatus, number> = {
+  approved: 0,
+  shortlist: 1,
+  inbox: 2,
+  rejected: 3,
+};
+
+export function reviewOf(session: VoiceSessionSummary): VoiceReviewStatus {
+  return session.reviewStatus ?? 'inbox';
+}
 
 function isActive(session: VoiceSessionSummary): boolean {
   return ACTIVE_SESSION_STATUSES.includes(session.status);
@@ -54,6 +67,16 @@ class VoiceStudioStore {
   previewCachePaths = $state<Record<string, string>>({});
   previewLoadingKey = $state<string | null>(null);
 
+  /* --- Préférences d'interface (survivent au démontage de l'onglet) ------- */
+  activeSubTab = $state<'generate' | 'takes'>('generate');
+  userPickedSubTab = $state(false);
+  preferredProvider = $state<'edge_tts' | 'gemini' | null>(null);
+
+  resolveDefaultProvider(): 'edge_tts' | 'gemini' {
+    if (this.preferredProvider) return this.preferredProvider;
+    return this.status.geminiKeyConfigured ? 'gemini' : 'edge_tts';
+  }
+
   /* --- Rétention ---------------------------------------------------------- */
   retentionPolicy = $state<VoiceRetentionPolicy | null>(null);
   storageStats = $state<VoiceStorageStats | null>(null);
@@ -63,7 +86,7 @@ class VoiceStudioStore {
   activeProjectId = $state('');
   filterProjectScope = $state<'active' | 'all'>('active');
   filterProvider = $state<'all' | 'gemini' | 'edge_tts'>('all');
-  filterPinned = $state(false);
+  filterReview = $state<VoiceReviewFilter>('active');
   filterUninserted = $state(false);
 
   lastError = $state<string | null>(null);
@@ -82,14 +105,21 @@ class VoiceStudioStore {
     return this.sessions.filter((session) => {
       if (scope === 'active' && project && session.projectId !== project) return false;
       if (provider !== 'all' && session.provider !== provider) return false;
-      if (this.filterPinned && !session.pinned) return false;
       if (this.filterUninserted && (session.insertedCount ?? 0) > 0) return false;
       return true;
     });
   });
-  selectableTakes = $derived.by(() =>
+  /** Prises terminées dans la portée courante, avant le filtre de curation. */
+  scopedTakes = $derived.by(() =>
     this.visibleSessions.filter((s) => s.status === 'completed' && Boolean(s.outputWavPath)),
   );
+  /** Ordre d'affichage (validées, top, à trier) : la sélection par plage le suit. */
+  selectableTakes = $derived.by(() => {
+    const filter = this.filterReview;
+    return this.scopedTakes
+      .filter((s) => (filter === 'active' ? reviewOf(s) !== 'rejected' : reviewOf(s) === filter))
+      .sort((a, b) => REVIEW_RANK[reviewOf(a)] - REVIEW_RANK[reviewOf(b)]);
+  });
   selectedCount = $derived.by(() => this.selectedSessionIds.length);
 
   private unsubEvents: (() => void) | null = null;
@@ -295,6 +325,22 @@ class VoiceStudioStore {
       if (refresh) {
         await this.loadSessions();
       }
+    } catch (error: unknown) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  async setReviewStatus(sessionId: string, status: VoiceReviewStatus, note?: string): Promise<void> {
+    try {
+      await bridge.call('studio.audio.voice.sessions.review', {
+        sessionId,
+        reviewStatus: status,
+        reviewNote: note,
+      });
+      if (status === 'rejected') {
+        this.selectedSessionIds = this.selectedSessionIds.filter((id) => id !== sessionId);
+      }
+      await this.loadSessions();
     } catch (error: unknown) {
       this.lastError = error instanceof Error ? error.message : String(error);
     }

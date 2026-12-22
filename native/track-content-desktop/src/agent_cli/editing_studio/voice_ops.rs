@@ -1,4 +1,4 @@
-//! Sous-commandes CLI `editing-studio audio voice *` (22 routes 1:1 avec `studio.audio.voice.*`).
+//! Sous-commandes CLI `editing-studio audio voice *` (23 routes 1:1 avec `studio.audio.voice.*`).
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::voice_studio::{
@@ -346,6 +346,10 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
                         payload["limit"] = json!(rest[index + 1].parse::<u64>().unwrap_or(100));
                         index += 2;
                     }
+                    "--review-status" if index + 1 < rest.len() => {
+                        payload["reviewStatus"] = json!(rest[index + 1]);
+                        index += 2;
+                    }
                     "--pinned" => {
                         payload["pinned"] = json!(true);
                         index += 1;
@@ -370,6 +374,13 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
             let res =
                 studio_voice::handle_sessions_pin(&json!({ "sessionId": session_id, "pinned": pinned }), &mut events)
                     .map_err(|(c, m)| format!("[{c}] {m}"))?;
+            print_json(&res)
+        }
+        [sub, rest @ ..] if sub == "review" => {
+            let payload = parse_review_args(rest)?;
+            let mut events = Vec::new();
+            let res = studio_voice::handle_sessions_review(&payload, &mut events)
+                .map_err(|(c, m)| format!("[{c}] {m}"))?;
             print_json(&res)
         }
         [sub, req_path] if sub == "delete" => {
@@ -423,21 +434,59 @@ pub fn handle_voice_cli(args: &[String]) -> Result<(), String> {
             print_json(&res)
         }
         _ => Err(
-            "Sous-commande voice inconnue. Attendu : status | api-key-save | api-key-delete | catalog | design | set-default | profile-delete | generate | resume | insert-candidate | plan | generate-batch | batch-resume | cancel | sessions | pin | delete | insert-batch | preview | retention-get | retention-set | retention-cleanup"
+            "Sous-commande voice inconnue. Attendu : status | api-key-save | api-key-delete | catalog | design | set-default | profile-delete | generate | resume | insert-candidate | plan | generate-batch | batch-resume | cancel | sessions | pin | review | delete | insert-batch | preview | retention-get | retention-set | retention-cleanup"
                 .to_owned(),
         ),
     }
 }
 
+fn parse_review_args(args: &[String]) -> Result<Value, String> {
+    let Some((session_id, flags)) = args.split_first() else {
+        return Err("Identifiant de prise requis pour review.".to_owned());
+    };
+    let mut payload = json!({ "sessionId": session_id });
+    let mut index = 0;
+    while index < flags.len() {
+        let key = match flags[index].as_str() {
+            "--status" => "reviewStatus",
+            "--note" => "reviewNote",
+            other => return Err(format!("Option inconnue pour review : {other}")),
+        };
+        let value = flags
+            .get(index + 1)
+            .ok_or_else(|| format!("Valeur manquante après {}.", flags[index]))?;
+        payload[key] = json!(value);
+        index += 2;
+    }
+    if payload.get("reviewStatus").is_none() {
+        return Err("--status <inbox|shortlist|approved|rejected> est requis.".to_owned());
+    }
+    Ok(payload)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::validate_against_schema;
+    use super::{parse_review_args, validate_against_schema};
     use serde_json::json;
 
     const GENERATE_SCHEMA: &str =
         include_str!("../../../schemas/voice-studio-generate-request.v1.schema.json");
     const DESIGN_SCHEMA: &str =
         include_str!("../../../schemas/voice-studio-design-request.v1.schema.json");
+
+    #[test]
+    fn review_args_require_status_and_reject_unknown_flags() {
+        let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        let payload =
+            parse_review_args(&args(&["vs_1", "--status", "approved", "--note", "ok"])).unwrap();
+        assert_eq!(
+            payload,
+            json!({ "sessionId": "vs_1", "reviewStatus": "approved", "reviewNote": "ok" })
+        );
+        assert!(parse_review_args(&args(&["vs_1"])).is_err());
+        assert!(parse_review_args(&args(&["vs_1", "--status"])).is_err());
+        assert!(parse_review_args(&args(&["vs_1", "--state", "approved"])).is_err());
+    }
 
     #[test]
     fn runtime_schema_validator_accepts_valid_and_rejects_invalid_voice_payloads() {

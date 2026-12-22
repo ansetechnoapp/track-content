@@ -192,7 +192,8 @@ fn is_active(session: &VoiceSessionRecord) -> bool {
 }
 
 fn is_protected(session: &VoiceSessionRecord, policy: &VoiceRetentionPolicy) -> bool {
-    (policy.protect_pinned && session.pinned)
+    (policy.protect_pinned
+        && (session.pinned || matches!(session.review_status.as_str(), "approved" | "shortlist")))
         || (policy.protect_inserted && session.inserted_count > 0)
         || is_active(session)
 }

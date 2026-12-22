@@ -251,6 +251,8 @@ fn sqlite_store_persists_profiles_sessions_and_quota() {
         inserted_count: 0,
         fingerprint: None,
         display_label: None,
+        review_status: "inbox".to_owned(),
+        review_note: String::new(),
     };
     store.upsert_session(&session).unwrap();
     let loaded = store.get_session("vs_test").unwrap().unwrap();
@@ -336,6 +338,8 @@ fn sample_session(id: &str, status: &str, age_ms: i64) -> VoiceSessionRecord {
         inserted_count: 0,
         fingerprint: None,
         display_label: Some("Remy".to_owned()),
+        review_status: "inbox".to_owned(),
+        review_note: String::new(),
     }
 }
 
@@ -1069,4 +1073,157 @@ fn voice_session_options_defaults_mastering_for_legacy_json() {
         options.mastering_profile,
         VoiceMasteringProfile::DocumentaryWarm
     );
+}
+
+#[test]
+fn review_status_keeps_one_full_narration_master_and_protects_from_cleanup() {
+    let store = VoiceStudioStore::open_in_memory().unwrap();
+    let day = 86_400_000;
+    for (id, purpose) in [
+        ("vs_full_a", "full_narration"),
+        ("vs_full_b", "full_narration"),
+        ("vs_aud_a", "audition"),
+        ("vs_aud_b", "audition"),
+        ("vs_old", "audition"),
+    ] {
+        let mut session = sample_session(id, "completed", 90 * day);
+        session.purpose = purpose.to_owned();
+        store.upsert_session(&session).unwrap();
+    }
+
+    let review = |id: &str, status: &str| store.set_session_review(id, status, None).unwrap();
+    let status_of = |id: &str| store.get_session(id).unwrap().unwrap().review_status;
+
+    assert_eq!(status_of("vs_old"), "inbox");
+    store
+        .set_session_review("vs_full_a", "approved", Some(" bon débit "))
+        .unwrap();
+    review("vs_aud_a", "approved");
+    review("vs_aud_b", "approved");
+    review("vs_full_b", "approved");
+    assert_eq!(status_of("vs_full_a"), "shortlist");
+    assert_eq!(status_of("vs_full_b"), "approved");
+    assert_eq!(status_of("vs_aud_a"), "approved");
+    assert_eq!(status_of("vs_aud_b"), "approved");
+    let demoted = store.get_session("vs_full_a").unwrap().unwrap();
+    assert!(demoted.pinned);
+    assert_eq!(demoted.review_note, "bon débit");
+
+    assert!(!review("vs_aud_b", "rejected").pinned);
+    assert!(store.set_session_review("vs_aud_b", "maybe", None).is_err());
+    let approved = store
+        .list_sessions_filtered(&super::store::SessionListFilter {
+            review_status: Some("approved".to_owned()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(approved.len(), 2);
+
+    // Désépingler à la main ne retire pas la protection d'une prise curée.
+    store.set_session_pinned("vs_full_b", false).unwrap();
+    let root = std::env::temp_dir().join(format!("tc_voice_review_{}", uuid::Uuid::new_v4()));
+    let mut policy = super::retention::VoiceRetentionPolicy::default_for("acc_review");
+    policy.mode = "auto".to_owned();
+    policy.retention_days = 30;
+    let report = super::retention::run_cleanup_in_roots(
+        &store,
+        &policy,
+        true,
+        &root.join("work"),
+        &root.join("previews"),
+    )
+    .unwrap();
+    let mut eligible = report.eligible_session_ids;
+    eligible.sort();
+    assert_eq!(eligible, vec!["vs_aud_b".to_owned(), "vs_old".to_owned()]);
+}
+
+fn write_silent_wav(path: &std::path::Path) {
+    let rate = 8_000_u32;
+    let data_len = rate * 2;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2_u16.to_le_bytes());
+    bytes.extend_from_slice(&16_u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    bytes.resize(bytes.len() + data_len as usize, 0);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn insert_candidate_clip_creates_default_composition_and_refuses_rejected_take() {
+    use crate::editing_studio::{StudioStore, VoiceoverCandidateStatus};
+
+    let dir = std::env::temp_dir().join(format!("tc_voice_insert_{}", uuid::Uuid::new_v4()));
+    let desktop_root = dir.join("app").join("desktop");
+    std::fs::create_dir_all(&desktop_root).unwrap();
+    let mut studio = StudioStore::from_root(&desktop_root).unwrap();
+    let project = crate::storage::ProjectRegistryProjection {
+        folder_id: "00000001".to_owned(),
+        project_id: format!("projet-{}", uuid::Uuid::new_v4()),
+        title: "Test insertion voix".to_owned(),
+        draft_id: None,
+        archived: false,
+        link_status: Default::default(),
+        observed_capcut_title: None,
+        link_issue: None,
+    };
+    studio
+        .database
+        .ensure_local_quiz_test_project_registry(&project, &"0".repeat(64))
+        .unwrap();
+
+    let wav = dir.join("take.wav");
+    write_silent_wav(&wav);
+    let voice_store = VoiceStudioStore::open_in_memory().unwrap();
+    for id in ["vs_ok", "vs_no"] {
+        let mut session = sample_session(id, "completed", 0);
+        session.project_id = project.project_id.clone();
+        session.output_wav_path = Some(wav.to_string_lossy().into_owned());
+        voice_store.upsert_session(&session).unwrap();
+    }
+    voice_store.set_session_review("vs_ok", "approved", None).unwrap();
+    voice_store.set_session_review("vs_no", "rejected", None).unwrap();
+
+    let refused = super::pipeline::insert_candidate_clip_in(
+        &voice_store,
+        &mut studio,
+        &project.project_id,
+        None,
+        "vs_no",
+        0,
+    );
+    assert!(refused.is_err());
+    assert!(studio.list_compositions(&project.project_id).unwrap().is_empty());
+
+    let result = super::pipeline::insert_candidate_clip_in(
+        &voice_store,
+        &mut studio,
+        &project.project_id,
+        None,
+        "vs_ok",
+        0,
+    )
+    .unwrap();
+    assert_eq!(result["status"], serde_json::json!("validated"));
+    let compositions = studio.list_compositions(&project.project_id).unwrap();
+    assert_eq!(compositions.len(), 1);
+    let composition = &compositions[0];
+    assert_eq!(composition.name, "Montage principal");
+    assert_eq!((composition.width, composition.height), (1920, 1080));
+    let clip = &composition.audio_clips[0];
+    assert_eq!(clip.track_id, "voiceover");
+    assert_eq!(
+        clip.voiceover_generation.as_ref().unwrap().status,
+        VoiceoverCandidateStatus::Validated
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

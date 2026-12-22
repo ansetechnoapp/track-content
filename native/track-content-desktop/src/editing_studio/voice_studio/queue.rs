@@ -305,7 +305,13 @@ pub(crate) fn prepare_batch_generation_with_store(
             pinned: false,
             inserted_count: 0,
             fingerprint: Some(fingerprint),
-            display_label: Some(voice_id.clone()),
+            display_label: Some(super::format_voice_display_label(
+                mode,
+                voice_id,
+                req.secondary_voice_id.as_deref(),
+            )),
+            review_status: "inbox".to_owned(),
+            review_note: String::new(),
         };
         created_at += 1;
         store.upsert_session(&session)?;

@@ -34,6 +34,7 @@ pub fn dispatch(
         "studio.audio.voice.sessions.list" => handle_sessions_list(params),
         "studio.audio.voice.sessions.pin" => handle_sessions_pin(params, events),
         "studio.audio.voice.sessions.delete" => handle_sessions_delete(params, events),
+        "studio.audio.voice.sessions.review" => handle_sessions_review(params, events),
         "studio.audio.voice.insert_candidates_batch" => {
             handle_insert_candidates_batch(pid, params, events)
         }

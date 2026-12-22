@@ -17,7 +17,7 @@ const LIBRARY_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 const SESSION_COLUMNS: &str = "session_id, project_id, composition_id, provider, model, voice_id, \
      style, status, total_chunks, completed_chunks, chunks_json, options_json, output_wav_path, \
      duration_sec, measured_lufs, true_peak_db, last_error, created_at_ms, updated_at_ms, \
-     batch_id, purpose, pinned, inserted_count, fingerprint, display_label";
+     batch_id, purpose, pinned, inserted_count, fingerprint, display_label, review_status, review_note";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,7 +83,16 @@ pub struct VoiceSessionRecord {
     pub fingerprint: Option<String>,
     #[serde(default)]
     pub display_label: Option<String>,
+    /// Curation éditoriale : `inbox` | `shortlist` | `approved` | `rejected`.
+    /// Écrite uniquement par `set_session_review`, jamais par `upsert_session`.
+    #[serde(default)]
+    pub review_status: String,
+    #[serde(default)]
+    pub review_note: String,
 }
+
+pub const REVIEW_STATUSES: [&str; 4] = ["inbox", "shortlist", "approved", "rejected"];
+const MAX_REVIEW_NOTE_CHARS: usize = 280;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,6 +124,7 @@ pub struct SessionListFilter {
     pub search: Option<String>,
     pub limit: usize,
     pub sort: Option<String>,
+    pub review_status: Option<String>,
 }
 
 pub struct VoiceStudioStore {
@@ -321,6 +331,8 @@ impl VoiceStudioStore {
             "ALTER TABLE voice_studio_sessions ADD COLUMN inserted_count INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE voice_studio_sessions ADD COLUMN fingerprint TEXT",
             "ALTER TABLE voice_studio_sessions ADD COLUMN display_label TEXT",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN review_status TEXT NOT NULL DEFAULT 'inbox'",
+            "ALTER TABLE voice_studio_sessions ADD COLUMN review_note TEXT NOT NULL DEFAULT ''",
         ] {
             let _ = self.conn.execute(statement, []);
         }
@@ -602,6 +614,8 @@ impl VoiceStudioStore {
             inserted_count: row.get::<_, i64>(22)?.max(0) as usize,
             fingerprint: row.get(23)?,
             display_label: row.get(24)?,
+            review_status: row.get(25)?,
+            review_note: row.get(26)?,
         })
     }
 
@@ -745,6 +759,12 @@ impl VoiceStudioStore {
             if filter.uninserted_only && session.inserted_count > 0 {
                 return false;
             }
+            if let Some(status) = filter.review_status.as_deref()
+                && !status.is_empty()
+                && session.review_status != status
+            {
+                return false;
+            }
             if let Some(needle) = search.as_deref() {
                 let haystack = format!(
                     "{} {} {} {}",
@@ -820,6 +840,60 @@ impl VoiceStudioStore {
                 VoiceErrorKind::NotFound,
             )
         })
+    }
+
+    /// Change le statut de curation. `note = None` conserve la note existante.
+    ///
+    /// Une seule `full_narration` validée par projet : les précédentes repassent en
+    /// `shortlist`. `approved` / `shortlist` épinglent la prise ; la quitter la désépingle.
+    pub fn set_session_review(
+        &self,
+        session_id: &str,
+        status: &str,
+        note: Option<&str>,
+    ) -> VoiceResult<VoiceSessionRecord> {
+        if !REVIEW_STATUSES.contains(&status) {
+            return Err(VoiceError::invalid(format!(
+                "Statut de curation inconnu : {status}. Attendu : inbox, shortlist, approved ou rejected."
+            )));
+        }
+        let not_found = || {
+            VoiceError::new(
+                "session_not_found",
+                format!("Session vocale introuvable : {session_id}"),
+                VoiceErrorKind::NotFound,
+            )
+        };
+        let write_error = |e: rusqlite::Error| {
+            VoiceError::new("store_write_failed", e.to_string(), VoiceErrorKind::StoreError)
+        };
+        let tx = self.conn.unchecked_transaction().map_err(write_error)?;
+        let current = self.get_session(session_id)?.ok_or_else(not_found)?;
+        let curated = matches!(status, "approved" | "shortlist");
+        let was_curated = matches!(current.review_status.as_str(), "approved" | "shortlist");
+        let pinned = curated || (current.pinned && !was_curated && status != "rejected");
+        let note: String = note
+            .map(|value| value.trim().chars().take(MAX_REVIEW_NOTE_CHARS).collect())
+            .unwrap_or(current.review_note);
+        let now = now_ms();
+        if status == "approved" && current.purpose == "full_narration" {
+            tx.execute(
+                "UPDATE voice_studio_sessions SET review_status = 'shortlist', updated_at_ms = ?1
+                 WHERE project_id = ?2 AND purpose = 'full_narration'
+                   AND review_status = 'approved' AND session_id <> ?3",
+                params![now, current.project_id, session_id],
+            )
+            .map_err(write_error)?;
+        }
+        tx.execute(
+            "UPDATE voice_studio_sessions
+             SET review_status = ?1, review_note = ?2, pinned = ?3, updated_at_ms = ?4
+             WHERE session_id = ?5",
+            params![status, note, if pinned { 1 } else { 0 }, now, session_id],
+        )
+        .map_err(write_error)?;
+        tx.commit().map_err(write_error)?;
+        self.get_session(session_id)?.ok_or_else(not_found)
     }
 
     pub fn increment_session_inserted(&self, session_id: &str) -> VoiceResult<()> {

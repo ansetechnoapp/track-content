@@ -69,6 +69,9 @@ export interface VoiceOralAudit {
   warnings: string[];
 }
 
+export type VoiceReviewStatus = 'inbox' | 'shortlist' | 'approved' | 'rejected';
+export type VoiceReviewFilter = 'active' | VoiceReviewStatus;
+
 export interface VoiceSessionSummary {
   sessionId: string;
   projectId: string;
@@ -76,6 +79,9 @@ export interface VoiceSessionSummary {
   provider: string;
   model: string;
   voiceId: string;
+  mode?: 'solo' | 'duo' | string;
+  secondaryVoiceId?: string | null;
+  masteringProfile?: VoiceMasteringProfile | string | null;
   style?: string | null;
   status: string;
   totalChunks: number;
@@ -95,6 +101,8 @@ export interface VoiceSessionSummary {
   fingerprint?: string | null;
   displayLabel?: string | null;
   sourceText?: string | null;
+  reviewStatus?: VoiceReviewStatus;
+  reviewNote?: string;
 }
 
 export interface VoiceBatchSummary {

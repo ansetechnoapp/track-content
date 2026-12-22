@@ -656,7 +656,14 @@ pub fn handle_audio_candidate_action(
     let composition_id = required_str(params, "compositionId")?;
     let clip_id = required_str(params, "clipId")?.to_owned();
     let action = required_str(params, "action")?.to_owned();
+    let mut generation_id: Option<String> = None;
     let mut response = mutate_composition(project_id, composition_id, |composition| {
+        generation_id = composition
+            .audio_clips
+            .iter()
+            .find(|clip| clip.clip_id == clip_id)
+            .and_then(|clip| clip.voiceover_generation.as_ref())
+            .map(|metadata| metadata.generation_id.clone());
         match action.as_str() {
             "validate" => {
                 let clip = composition
@@ -698,8 +705,24 @@ pub fn handle_audio_candidate_action(
         }
         Ok(())
     })?;
+    sync_voice_review(&action, generation_id.as_deref());
     attach_state(context, &mut response);
     Ok(response)
+}
+
+/// Reporte la décision prise sur la timeline dans le chutier Voix (best-effort : un clip
+/// peut venir d'ailleurs que Voice Studio, ou sa prise avoir été supprimée).
+fn sync_voice_review(action: &str, generation_id: Option<&str>) {
+    let status = match action {
+        "validate" => "approved",
+        "reject" => "rejected",
+        _ => return,
+    };
+    if let Some(id) = generation_id
+        && let Ok(store) = crate::editing_studio::voice_studio::store::VoiceStudioStore::open()
+    {
+        let _ = store.set_session_review(id, status, None);
+    }
 }
 
 pub fn handle_audio_project_results_refresh(project_id: &str) -> RpcResult {

@@ -18,7 +18,10 @@ use super::{
     },
     validate_gemini_model,
 };
-use crate::editing_studio::composition::{CompositionAssetKind, CompositionTrack};
+use crate::editing_studio::composition::{
+    Composition, CompositionAsset, CompositionAssetKind, CompositionTrack,
+    import_composition_asset_with_id_from_store,
+};
 use crate::editing_studio::{
     AudioClip, AudioClipKind, StudioStore, VoiceoverCandidateStatus, VoiceoverGenerationMetadata,
     VoiceoverProvider,
@@ -664,7 +667,13 @@ pub fn prepare_generation_session(req: &VoiceGenerateRequest) -> VoiceResult<Voi
         pinned: false,
         inserted_count: 0,
         fingerprint: Some(fingerprint),
-        display_label: Some(req.voice_id.clone()),
+        display_label: Some(super::format_voice_display_label(
+            mode,
+            &req.voice_id,
+            req.secondary_voice_id.as_deref(),
+        )),
+        review_status: "inbox".to_owned(),
+        review_note: String::new(),
     };
 
     let store = VoiceStudioStore::open()?;
@@ -954,7 +963,74 @@ where
     })
 }
 
-/// Importe le WAV finalisé d'une session dans la composition active en **prise candidate**.
+/// Composition cible ; un projet sans montage en reçoit un 16:9 par défaut.
+fn load_or_create_composition(
+    studio: &mut StudioStore,
+    project_id: &str,
+    composition_id: Option<&str>,
+) -> VoiceResult<Composition> {
+    if project_id.trim().is_empty() {
+        return Err(VoiceError::invalid("Aucun projet actif pour insérer la prise."));
+    }
+    let compositions = studio.list_compositions(project_id).map_err(|e| {
+        VoiceError::new("compositions_load_failed", e, VoiceErrorKind::StoreError)
+    })?;
+    if compositions.is_empty() {
+        return studio
+            .save_composition(&Composition::blank(project_id, "Montage principal"))
+            .map_err(|e| {
+                VoiceError::new("composition_save_failed", e, VoiceErrorKind::StoreError)
+            });
+    }
+    match composition_id.filter(|id| !id.trim().is_empty()) {
+        Some(id) => compositions.into_iter().find(|c| c.composition_id == id),
+        None => compositions.into_iter().next(),
+    }
+    .ok_or_else(|| {
+        VoiceError::new(
+            "composition_not_found",
+            "Composition introuvable.",
+            VoiceErrorKind::NotFound,
+        )
+    })
+}
+
+fn ensure_not_rejected(session: &VoiceSessionRecord) -> VoiceResult<()> {
+    if session.review_status == "rejected" {
+        return Err(VoiceError::invalid(format!(
+            "La prise {} est écartée : retire ce statut avant de l'insérer.",
+            session.session_id
+        )));
+    }
+    Ok(())
+}
+
+fn candidate_status(session: &VoiceSessionRecord) -> VoiceoverCandidateStatus {
+    if session.review_status == "approved" {
+        VoiceoverCandidateStatus::Validated
+    } else {
+        VoiceoverCandidateStatus::Candidate
+    }
+}
+
+fn import_voice_asset(
+    studio: &StudioStore,
+    project_id: &str,
+    composition_id: &str,
+    wav_path: &str,
+) -> VoiceResult<CompositionAsset> {
+    import_composition_asset_with_id_from_store(
+        studio,
+        project_id,
+        composition_id,
+        Path::new(wav_path),
+        CompositionAssetKind::Audio,
+        &uuid::Uuid::new_v4().to_string(),
+    )
+    .map_err(|e| VoiceError::new("asset_import_failed", e, VoiceErrorKind::StoreError))
+}
+
+/// Importe le WAV finalisé d'une session : prise candidate, ou validée si déjà approuvée.
 pub fn insert_candidate_clip(
     project_id: &str,
     composition_id: Option<&str>,
@@ -962,6 +1038,27 @@ pub fn insert_candidate_clip(
     start_us: i64,
 ) -> VoiceResult<Value> {
     let voice_store = VoiceStudioStore::open()?;
+    let mut studio = StudioStore::open().map_err(|e| {
+        VoiceError::new("store_open_failed", e, VoiceErrorKind::StoreError)
+    })?;
+    insert_candidate_clip_in(
+        &voice_store,
+        &mut studio,
+        project_id,
+        composition_id,
+        session_id,
+        start_us,
+    )
+}
+
+pub(crate) fn insert_candidate_clip_in(
+    voice_store: &VoiceStudioStore,
+    studio: &mut StudioStore,
+    project_id: &str,
+    composition_id: Option<&str>,
+    session_id: &str,
+    start_us: i64,
+) -> VoiceResult<Value> {
     let session = voice_store.get_session(session_id)?.ok_or_else(|| {
         VoiceError::new(
             "session_not_found",
@@ -969,48 +1066,21 @@ pub fn insert_candidate_clip(
             VoiceErrorKind::NotFound,
         )
     })?;
+    ensure_not_rejected(&session)?;
     let wav_path = session.output_wav_path.as_deref().ok_or_else(|| {
         VoiceError::invalid("Cette session n'a pas encore de fichier WAV finalisé.")
     })?;
+    if !Path::new(wav_path).is_file() {
+        return Err(VoiceError::invalid("Fichier WAV manquant pour cette prise."));
+    }
 
-    let mut studio = StudioStore::open().map_err(|e| {
-        VoiceError::new("store_open_failed", e, VoiceErrorKind::StoreError)
-    })?;
-    let compositions = studio.list_compositions(project_id).map_err(|e| {
-        VoiceError::new("compositions_load_failed", e, VoiceErrorKind::StoreError)
-    })?;
-    let mut composition = match composition_id {
-        Some(id) => compositions
-            .into_iter()
-            .find(|c| c.composition_id == id)
-            .ok_or_else(|| VoiceError::new("composition_not_found", "Composition introuvable.", VoiceErrorKind::NotFound))?,
-        None => compositions
-            .into_iter()
-            .next()
-            .ok_or_else(|| VoiceError::new("composition_not_found", "Aucun montage pour ce projet.", VoiceErrorKind::NotFound))?,
-    };
-
-    let asset = crate::editing_studio::import_composition_asset(
-        project_id,
-        &composition.composition_id,
-        Path::new(wav_path),
-        CompositionAssetKind::Audio,
-    )
-    .map_err(|e| VoiceError::new("asset_import_failed", e, VoiceErrorKind::StoreError))?;
+    let mut composition = load_or_create_composition(studio, project_id, composition_id)?;
+    let asset = import_voice_asset(studio, project_id, &composition.composition_id, wav_path)?;
     let asset_id = asset.asset_id.clone();
     let duration_us = asset.duration_us.max(500_000);
     let dest_str = asset.path.clone();
     composition.assets.push(asset);
-
-    if !composition.tracks.iter().any(|t| t.track_id == "voiceover") {
-        composition.tracks.push(CompositionTrack {
-            track_id: "voiceover".to_owned(),
-            name: "Voix off".to_owned(),
-            visible: true,
-            muted: false,
-            locked: false,
-        });
-    }
+    ensure_voiceover_track(&mut composition);
 
     let clip = build_candidate_clip(
         &session,
@@ -1035,7 +1105,7 @@ pub fn insert_candidate_clip(
         "clipId": clip_id,
         "assetId": asset_id,
         "compositionId": composition.composition_id,
-        "status": "candidate",
+        "status": if session.review_status == "approved" { "validated" } else { "candidate" },
     }))
 }
 
@@ -1075,7 +1145,7 @@ fn build_candidate_clip(
         fade_out_us: 0,
         narration_text: source_text.clone(),
         voiceover_generation: Some(VoiceoverGenerationMetadata {
-            status: VoiceoverCandidateStatus::Candidate,
+            status: candidate_status(session),
             provider,
             source_text,
             voice: session.voice_id.clone(),
@@ -1116,7 +1186,7 @@ fn ensure_voiceover_track(composition: &mut crate::editing_studio::composition::
 }
 
 fn ensure_alt_track(
-    composition: &mut crate::editing_studio::composition::Composition,
+    composition: &mut Composition,
     track_id: &str,
     voice_id: &str,
 ) {
@@ -1181,33 +1251,14 @@ pub fn insert_candidates_batch(req: &VoiceBatchInsertRequest) -> VoiceResult<Val
                 "Fichier WAV manquant pour la prise {id}."
             )));
         }
+        ensure_not_rejected(&session)?;
         sessions.push(session);
     }
 
     let mut studio = StudioStore::open()
         .map_err(|e| VoiceError::new("store_open_failed", e, VoiceErrorKind::StoreError))?;
-    let compositions = studio
-        .list_compositions(&req.project_id)
-        .map_err(|e| VoiceError::new("compositions_load_failed", e, VoiceErrorKind::StoreError))?;
-    let mut composition = match req.composition_id.as_deref() {
-        Some(id) => compositions
-            .into_iter()
-            .find(|composition| composition.composition_id == id)
-            .ok_or_else(|| {
-                VoiceError::new(
-                    "composition_not_found",
-                    "Composition introuvable.",
-                    VoiceErrorKind::NotFound,
-                )
-            })?,
-        None => compositions.into_iter().next().ok_or_else(|| {
-            VoiceError::new(
-                "composition_not_found",
-                "Aucun montage pour ce projet.",
-                VoiceErrorKind::NotFound,
-            )
-        })?,
-    };
+    let mut composition =
+        load_or_create_composition(&mut studio, &req.project_id, req.composition_id.as_deref())?;
 
     let mut cursor_us = start_us;
     let mut inserted = Vec::new();
@@ -1221,13 +1272,8 @@ pub fn insert_candidates_batch(req: &VoiceBatchInsertRequest) -> VoiceResult<Val
             ensure_voiceover_track(&mut composition);
             "voiceover".to_owned()
         };
-        let asset = crate::editing_studio::import_composition_asset(
-            &req.project_id,
-            &composition.composition_id,
-            Path::new(&wav_path),
-            CompositionAssetKind::Audio,
-        )
-        .map_err(|e| VoiceError::new("asset_import_failed", e, VoiceErrorKind::StoreError))?;
+        let asset =
+            import_voice_asset(&studio, &req.project_id, &composition.composition_id, &wav_path)?;
         let asset_id = asset.asset_id.clone();
         let duration_us = asset.duration_us.max(500_000);
         let dest = asset.path.clone();

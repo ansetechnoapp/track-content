@@ -1,4 +1,4 @@
-//! Enregistrement SSOT des 22 commandes `cli.editing_studio.audio.voice.*`.
+//! Enregistrement SSOT des 23 commandes `cli.editing_studio.audio.voice.*`.
 
 use super::catalog_cli::cli;
 use super::{Category, CommandDescriptor, Domain, HumanGate, RiskLevel};
@@ -68,8 +68,12 @@ pub fn entries() -> Vec<CommandDescriptor> {
             None, R::Write, H::None, false, false, &[], &["cli.editing_studio.audio.voice.status"], &[], "track-content-desktop --compact editing-studio audio voice cancel vb_123"),
         cli("cli.editing_studio.audio.voice.sessions_list", AudioTts, Inspect, "Lister le chutier vocal",
             "Liste les prises filtrées par projet, moteur, lot, épinglage et insertion.",
-            "editing-studio audio voice sessions [--project-id ID] [--provider P] [--pinned] [--uninserted] [--limit N]", &["voice sessions", "voice take bin"], &["voice", "sessions", "chutier", "prises"],
+            "editing-studio audio voice sessions [--project-id ID] [--provider P] [--pinned] [--uninserted] [--review-status S] [--limit N]", &["voice sessions", "voice take bin"], &["voice", "sessions", "chutier", "prises"],
             None, R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.audio.voice.sessions_pin"], "track-content-desktop --compact editing-studio audio voice sessions --pinned --limit 5"),
+        cli("cli.editing_studio.audio.voice.sessions_review", AudioTts, Manage, "Curer une prise",
+            "Statut éditorial inbox / shortlist / approved / rejected et note ; une seule full_narration validée par projet.",
+            "editing-studio audio voice review <session-id> --status <inbox|shortlist|approved|rejected> [--note TEXTE]", &["voice review", "voice approve"], &["voice", "review", "valider", "curation"],
+            None, R::Write, H::None, true, false, &[], &["cli.editing_studio.audio.voice.sessions_list"], &[], "track-content-desktop --compact editing-studio audio voice review vs_123 --status approved"),
         cli("cli.editing_studio.audio.voice.sessions_pin", AudioTts, Manage, "Épingler une prise",
             "Épingle ou désépingle une prise du chutier pour la protéger du nettoyage.",
             "editing-studio audio voice pin <session-id> [--unpin]", &["voice pin"], &["voice", "pin", "epingle"],
