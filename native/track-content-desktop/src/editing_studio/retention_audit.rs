@@ -98,6 +98,7 @@ fn has_clip_motion_or_fx(comp: &Composition, clip_id: &str) -> bool {
     comp.keyframes.iter().any(|k| k.clip_id == clip_id)
         || comp.stage_actions.iter().any(|a| a.target_clip_id == clip_id)
         || comp.clip_effects.get(clip_id).is_some_and(|e| !e.is_empty())
+        || super::motion_craft_recipes::is_motion_craft_video_clip(comp, clip_id)
 }
 
 fn collect_effective_static_image_spans(
@@ -145,9 +146,6 @@ fn collect_effective_static_image_spans(
     spans
 }
 
-/// Détecte une ouverture lente dans `EARLY_HOOK_WINDOW_SEC` : aucun visuel ne démarre
-/// dans les 1,5 s initiales, ou un seul plan media couvre toute la fenêtre sans
-/// keyframe, effet ni texte. Chaque cas retire `SLOW_OPENING_HOOK_PENALTY` au hook.
 fn detect_slow_opening(
     comp: &Composition,
     visible_tracks: &HashSet<&str>,
@@ -265,6 +263,7 @@ pub fn audit_composition_retention_with_config(
 
     let mut hook_visual_ids: HashSet<&str> = HashSet::new();
     let mut has_visual_hook = false;
+    let mut hook_motion_craft_count = 0usize;
     for c in &comp.video_clips {
         if visible_tracks.contains(c.track_id.as_str())
             && !comp.disabled_clip_ids.contains(&c.clip_id)
@@ -272,6 +271,9 @@ pub fn audit_composition_retention_with_config(
         {
             has_visual_hook = true;
             hook_visual_ids.insert(c.clip_id.as_str());
+            if super::motion_craft_recipes::is_motion_craft_video_clip(comp, &c.clip_id) {
+                hook_motion_craft_count += 1;
+            }
         }
     }
     for c in &comp.image_clips {
@@ -326,7 +328,8 @@ pub fn audit_composition_retention_with_config(
                 || hook_visual_ids.contains(t.to_clip_id.as_str())
         })
         .count();
-    let hook_events = hook_text_count + hook_kf_count + hook_action_count + hook_trans_count;
+    let hook_events =
+        hook_text_count + hook_kf_count + hook_action_count + hook_trans_count + hook_motion_craft_count;
 
     let mut hook_score: u8 = 40;
     if has_visual_hook {
@@ -352,7 +355,6 @@ pub fn audit_composition_retention_with_config(
         detect_slow_opening(comp, &visible_tracks, &mut hotspots, &mut hook_score);
     }
 
-    // QG3.1 : SLIDESHOW_HOOK_NO_MOTION — diaporama d'images fixes sans vidéo ni motion graphic animé.
     let hook_image_count = comp
         .image_clips
         .iter()
@@ -437,7 +439,6 @@ pub fn audit_composition_retention_with_config(
     }
     let mut pacing_score = (100usize.saturating_sub(static_count * 25)).max(20) as u8;
 
-    // QG3.3 : VISUAL_GAP_DETECTED — trou visuel >= 0,5 s pendant la narration du Hook.
     let max_audio_end_us = comp
         .audio_clips
         .iter()
@@ -544,8 +545,6 @@ pub fn audit_composition_retention_with_config(
         95
     };
 
-    // MC1 : en 16:9 paysage, les sous-titres SRT natifs (passages synchronisés sans bandeau brûlé)
-    // sont le standard des chaînes Tech/SaaS (ByteByteGo / Fireship / CodeHead).
     let is_landscape_16x9 = comp.width >= comp.height;
     let has_synced_passages = !comp.text_audio.passages.is_empty();
     let mut captions_score: u8 = if comp.text_clips.is_empty() {
@@ -566,7 +565,6 @@ pub fn audit_composition_retention_with_config(
         92
     };
 
-    // QG3.2 : CAPTIONS_OCCLUDED_BY_VISUAL — index 0 est au premier plan (StudioPreviewStage.svelte).
     let track_index: HashMap<&str, (usize, &str)> = comp
         .tracks
         .iter()
@@ -660,7 +658,7 @@ pub fn audit_composition_retention_with_config(
 mod tests {
     use super::*;
     use crate::editing_studio::catalog::apply_catalog_item_to_composition;
-    use crate::editing_studio::composition::VideoClip;
+    use crate::editing_studio::composition::{CompositionAsset, CompositionAssetKind, VideoClip};
     use crate::editing_studio::timeline_diff::{compute_composition_diff, revert_single_clip_from_snapshot};
 
     #[test]
@@ -707,6 +705,66 @@ mod tests {
 
         let score_after = audit_composition_retention(&comp).retention_score;
         assert!(score_after > score_before);
+    }
+
+    #[test]
+    fn retention_audit_recognizes_motion_craft_clips_natively_without_fake_keyframes() {
+        let mut comp = Composition::blank("proj_mc_nat", "MC");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(CompositionAsset {
+            asset_id: "a_mc".to_owned(),
+            kind: CompositionAssetKind::Video,
+            name: "stacked_ui_cards_b9f8b4de3e52.mp4".to_owned(),
+            path: "medias/00000020/01_sources/motion_craft/stacked_ui_cards_b9f8b4de3e52.mp4".to_owned(),
+            sha256: String::new(),
+            duration_us: 7_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "mc_1".to_owned(),
+            asset_id: "a_mc".to_owned(),
+            track_id,
+            start_us: 0,
+            duration_us: 7_000_000,
+            source_in_us: 0,
+        });
+        assert!(comp.keyframes.is_empty());
+        let rep = audit_composition_retention(&comp);
+        assert!(!rep.hotspots.iter().any(|h| h.code == "STATIC_HOLD_TOO_LONG"));
+        assert!(!rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
+    }
+
+    #[test]
+    fn landscape_16x9_with_passages_does_not_penalize_missing_burned_captions() {
+        let mut comp = Composition::blank("proj_16x9_srt", "Clean16x9");
+        comp.width = 1920;
+        comp.height = 1080;
+        comp.text_audio.passages.push(
+            serde_json::from_value(serde_json::json!({
+                "passage_id": "pas_1",
+                "text": "Dix mille unités par mois.",
+                "start_us": 0,
+                "end_us": 2_000_000,
+                "timing_source": "imported",
+                "source_clip_ids": []
+            }))
+            .unwrap(),
+        );
+        assert!(comp.text_clips.is_empty());
+        let rep_16x9 = audit_composition_retention(&comp);
+        assert_eq!(rep_16x9.captions_score, 92);
+        assert!(!rep_16x9.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
+
+        comp.width = 1080;
+        comp.height = 1920;
+        let rep_9x16 = audit_composition_retention(&comp);
+        assert_eq!(rep_9x16.captions_score, 40);
+        assert!(rep_9x16.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
     }
 
     #[test]
@@ -940,34 +998,5 @@ mod tests {
         comp.video_clips[0].duration_us = 30_000_000;
         let rep_full = audit_composition_retention(&comp);
         assert!(!rep_full.hotspots.iter().any(|h| h.code == "VISUAL_GAP_DETECTED"));
-    }
-
-    #[test]
-    fn landscape_16x9_with_passages_does_not_penalize_missing_burned_captions() {
-        let mut comp = Composition::blank("proj_16x9_srt", "Clean16x9");
-        comp.width = 1920;
-        comp.height = 1080;
-        comp.text_audio.passages.push(
-            serde_json::from_value(serde_json::json!({
-                "passage_id": "pas_1",
-                "text": "Dix mille unités par mois.",
-                "start_us": 0,
-                "end_us": 2_000_000,
-                "timing_source": "imported",
-                "source_clip_ids": []
-            }))
-            .unwrap(),
-        );
-        assert!(comp.text_clips.is_empty());
-        let rep_16x9 = audit_composition_retention(&comp);
-        assert_eq!(rep_16x9.captions_score, 92);
-        assert!(!rep_16x9.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
-
-        // En 9:16 vertical (Shorts), l'absence de sous-titres brûlés reste pénalisée.
-        comp.width = 1080;
-        comp.height = 1920;
-        let rep_9x16 = audit_composition_retention(&comp);
-        assert_eq!(rep_9x16.captions_score, 40);
-        assert!(rep_9x16.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
     }
 }

@@ -13,11 +13,48 @@
     font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+  #mc-backdrop-wrap {
+    position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; display: none;
+  }
+  #mc-backdrop-media {
+    width: 100%; height: 100%; object-fit: cover; display: block; transform-origin: center center;
+  }
+  #mc-backdrop-scrim {
+    position: absolute; inset: 0; background: __MC_CANVAS_BG__;
+  }
+  #mc-grain {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
+    background-image: radial-gradient(rgba(255,255,255,0.06) 1px, transparent 0);
+    background-size: 3px 3px;
+  }
   #stage {
-    position: relative; width: __MC_WIDTH__px; height: __MC_HEIGHT__px;
+    position: relative; z-index: 2; width: __MC_WIDTH__px; height: __MC_HEIGHT__px;
     padding: 72px 96px __MC_BOTTOM_PAD__px 96px;
     display: flex; flex-direction: column; justify-content: center;
+    transform-origin: center center;
   }
+  #mc-speaker {
+    position: fixed; z-index: 5; bottom: __MC_SPEAKER_BOTTOM__px;
+    display: none; align-items: center; gap: 14px;
+    padding: 10px 18px 10px 12px; border-radius: 999px;
+    background: __MC_SURFACE_BG__E8; border: 1.5px solid __MC_BORDER_SUBTLE__;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+    backdrop-filter: blur(8px);
+  }
+  #mc-speaker.pos-left { left: 56px; }
+  #mc-speaker.pos-right { right: 56px; }
+  .sp-avatar {
+    width: 52px; height: 52px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; font-weight: 900; color: #FFFFFF;
+    border: 2px solid __MC_ACCENT_PRIMARY__;
+  }
+  .sp-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .sp-meta { display: flex; flex-direction: column; gap: 2px; }
+  .sp-name { font-size: 18px; font-weight: 800; color: __MC_TEXT_PRIMARY__; line-height: 1.1; }
+  .sp-role { font-size: 13px; font-weight: 600; color: __MC_TEXT_MUTED__; line-height: 1.15; }
+  .sp-wave { display: inline-flex; align-items: center; gap: 3px; height: 22px; margin-left: 6px; }
+  .sp-bar { width: 3.5px; border-radius: 3px; background: __MC_ACCENT_PRIMARY__; height: 8px; }
   .eyebrow {
     font-size: 22px; font-weight: 700; letter-spacing: 0.14em;
     text-transform: uppercase; color: __MC_TEXT_MUTED__; margin-bottom: 18px;
@@ -95,6 +132,17 @@
     position: absolute; border: 4px solid __MC_ACCENT_PRIMARY__; border-radius: 8px;
     background: __MC_ACCENT_PRIMARY__1F; pointer-events: none; opacity: 0;
   }
+  .ui-hand-svg {
+    position: absolute; pointer-events: none; overflow: visible; opacity: 0;
+  }
+  .ui-hand-note {
+    position: absolute; pointer-events: none; opacity: 0;
+    padding: 5px 12px; border-radius: 8px;
+    background: #F59E0B; color: #111318;
+    font-size: 15px; font-weight: 900; letter-spacing: 0.01em;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.42);
+    transform: rotate(-2.5deg); white-space: nowrap;
+  }
   .ui-cursor {
     position: absolute; width: 32px; height: 32px; pointer-events: none; opacity: 0;
     filter: drop-shadow(0 4px 8px rgba(0,0,0,0.55));
@@ -103,7 +151,7 @@
   .typo-wrap { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px; }
   .typo-line {
     font-size: 92px; font-weight: 900; letter-spacing: -0.035em; line-height: 1.08;
-    color: __MC_TEXT_PRIMARY__;
+    color: __MC_TEXT_PRIMARY__; text-shadow: 0 6px 24px rgba(0,0,0,0.45);
   }
   .typo-accent {
     color: __MC_ACCENT_PRIMARY__; text-decoration: underline; text-underline-offset: 12px;
@@ -136,9 +184,7 @@
     padding: 18px 24px; border-radius: 12px;
     background: __MC_SURFACE_BG__; border: 1px solid __MC_BORDER_SUBTLE__;
   }
-  .matrix-head {
-    background: transparent; border-color: transparent; padding-bottom: 6px;
-  }
+  .matrix-head { background: transparent; border-color: transparent; padding-bottom: 6px; }
   .matrix-col-head {
     display: flex; align-items: center; justify-content: center; gap: 10px;
     font-size: 24px; font-weight: 800; color: __MC_TEXT_PRIMARY__;
@@ -175,7 +221,13 @@
 </style>
 </head>
 <body>
+<div id="mc-backdrop-wrap">
+  <img id="mc-backdrop-media" alt="" />
+  <div id="mc-backdrop-scrim"></div>
+</div>
+<div id="mc-grain"></div>
 <div id="stage"></div>
+<div id="mc-speaker" data-mc-box="speaker_overlay"></div>
 <script>
 (() => {
   const CFG = __MC_CONFIG_JSON__;
@@ -206,6 +258,97 @@
     const col = esc((obj && obj.colorHex) || T.accentPrimaryHex);
     return `<span class="brand-dot" style="background:${col}"></span>`;
   };
+
+  // MC3: Optional human B-roll backdrop (image or video frame)
+  const backdrop = P.backdrop && typeof P.backdrop === 'object' ? P.backdrop : null;
+  let seekBackdrop = () => {};
+  if (backdrop && typeof backdrop.mediaUrl === 'string' && backdrop.mediaUrl.trim()) {
+    const wrap = document.getElementById('mc-backdrop-wrap');
+    const imgEl = document.getElementById('mc-backdrop-media');
+    const scrimEl = document.getElementById('mc-backdrop-scrim');
+    if (wrap && imgEl && scrimEl) {
+      wrap.style.display = 'block';
+      const dim = typeof backdrop.dimOpacity === 'number' ? Math.max(0.15, Math.min(0.95, backdrop.dimOpacity)) : 0.68;
+      const blur = typeof backdrop.blurPx === 'number' ? Math.max(0, Math.min(24, backdrop.blurPx)) : 4;
+      const kb = backdrop.kenBurns !== false;
+      scrimEl.style.opacity = String(dim);
+      if (backdrop.isVideo) {
+        const vid = document.createElement('video');
+        vid.id = 'mc-backdrop-media';
+        vid.src = backdrop.mediaUrl;
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'auto';
+        vid.style.cssText = `width:100%;height:100%;object-fit:cover;display:block;filter:blur(${blur}px);transform-origin:center center;`;
+        imgEl.replaceWith(vid);
+        seekBackdrop = (t) => {
+          if (Number.isFinite(vid.duration) && vid.duration > 0.1) {
+            try { vid.currentTime = t % vid.duration; } catch {}
+          }
+          if (kb) {
+            const p = clamp01(t / Math.max(0.5, CFG.durationSec));
+            const s = 1.03 + 0.05 * p;
+            vid.style.transform = `scale(${s.toFixed(4)})`;
+          }
+        };
+      } else {
+        imgEl.src = backdrop.mediaUrl;
+        imgEl.style.filter = `blur(${blur}px)`;
+        seekBackdrop = (t) => {
+          if (kb) {
+            const p = clamp01(t / Math.max(0.5, CFG.durationSec));
+            const s = 1.02 + 0.06 * p;
+            const tx = (p - 0.5) * -18;
+            imgEl.style.transform = `translateX(${tx.toFixed(1)}px) scale(${s.toFixed(4)})`;
+          }
+        };
+      }
+    }
+  }
+
+  // MC3: Subtle organic grain + gentle camera breathing (no neon slop)
+  const organic = P.organicMotion !== false;
+  const grainEl = document.getElementById('mc-grain');
+  if (grainEl && organic) grainEl.style.opacity = '0.45';
+
+  // MC3: Optional human duo/speaker editorial overlay
+  const speaker = P.speakerOverlay && typeof P.speakerOverlay === 'object' && P.speakerOverlay.enabled !== false && P.speakerOverlay.name
+    ? P.speakerOverlay
+    : null;
+  let seekSpeaker = () => {};
+  const speakerEl = document.getElementById('mc-speaker');
+  if (speaker && speakerEl) {
+    const posClass = speaker.position === 'bottom_right' ? 'pos-right' : 'pos-left';
+    const col = esc(speaker.accentColorHex || T.accentPrimaryHex);
+    const initials = String(speaker.name || 'B').trim().slice(0, 2).toUpperCase();
+    const showWave = speaker.showWaveform !== false;
+    speakerEl.classList.add(posClass);
+    speakerEl.style.display = 'inline-flex';
+    speakerEl.innerHTML = `
+      <div class="sp-avatar" style="border-color:${col};background:${col}33">
+        ${speaker.avatarUrl ? `<img src="${esc(speaker.avatarUrl)}" alt="" />` : `<span>${esc(initials)}</span>`}
+      </div>
+      <div class="sp-meta">
+        <span class="sp-name">${esc(speaker.name)}</span>
+        ${speaker.role ? `<span class="sp-role">${esc(speaker.role)}</span>` : ''}
+      </div>
+      ${showWave ? `<div class="sp-wave">${[0,1,2,3,4].map((bi) => `<span class="sp-bar" id="sp-wb-${bi}" style="background:${col}"></span>`).join('')}</div>` : ''}`;
+    seekSpeaker = (t) => {
+      const pIn = easeOutCubic((t - 0.08) / 0.28);
+      const breathe = Math.sin(t * 2.4) * 2.2;
+      speakerEl.style.opacity = String(pIn);
+      speakerEl.style.transform = `translateY(${((1 - pIn) * 18 + breathe).toFixed(1)}px)`;
+      if (showWave) {
+        for (let bi = 0; bi < 5; bi += 1) {
+          const bar = document.getElementById('sp-wb-' + bi);
+          if (bar) {
+            const h = 6 + 14 * (0.5 + 0.5 * Math.sin(t * (7.5 + bi * 2.1) + bi * 1.4));
+            bar.style.height = `${h.toFixed(1)}px`;
+          }
+        }
+      }
+    };
+  }
 
   let seekImpl = () => {};
 
@@ -363,6 +506,10 @@
           <div class="ui-canvas" id="ui-c-${i}">
             <img id="ui-img-${i}" src="${esc(s.imageUrl || '')}" alt="" />
             <div class="ui-highlight" id="ui-hl-${i}"></div>
+            <svg class="ui-hand-svg" id="ui-hand-${i}" viewBox="0 0 200 100" preserveAspectRatio="none">
+              <path id="ui-hand-p-${i}" d="M 14 22 C 58 6, 152 6, 188 26 C 198 46, 194 74, 178 84 C 134 96, 48 94, 14 80 C 4 64, 4 36, 22 18" fill="none" stroke="#F59E0B" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="620" stroke-dashoffset="620" />
+            </svg>
+            ${s.handNote ? `<div class="ui-hand-note" id="ui-note-${i}">${esc(s.handNote)}</div>` : ''}
             <div class="ui-cursor" id="ui-cur-${i}">${cursorSvg}</div>
           </div>
         </div>`).join('')}
@@ -389,6 +536,9 @@
         const pZoom = easeInOut(local / 0.6);
         const canvas = document.getElementById('ui-c-' + i);
         const hl = document.getElementById('ui-hl-' + i);
+        const handSvg = document.getElementById('ui-hand-' + i);
+        const handPath = document.getElementById('ui-hand-p-' + i);
+        const noteEl = document.getElementById('ui-note-' + i);
         const cur = document.getElementById('ui-cur-' + i);
         const img = document.getElementById('ui-img-' + i);
         const nw = (img && img.naturalWidth) || 1920;
@@ -397,16 +547,37 @@
         const ox = (fw - nw * fit) / 2;
         const oy = (fh - nh * fit) / 2;
         const rect = s.targetRectPx;
+        const styleMode = String(s.highlightStyle || P.highlightStyle || 'hand_drawn');
         if (rect && canvas && hl) {
           const rx = ox + Number(rect.x || 0) * fit;
           const ry = oy + Number(rect.y || 0) * fit;
           const rw = Math.max(24, Number(rect.w || 180) * fit);
           const rh = Math.max(24, Number(rect.h || 60) * fit);
-          hl.style.left = rx + 'px';
-          hl.style.top = ry + 'px';
-          hl.style.width = rw + 'px';
-          hl.style.height = rh + 'px';
-          hl.style.opacity = String(easeOutCubic((local - 0.25) / 0.25));
+          const pMark = easeOutCubic((local - 0.22) / 0.34);
+          if (styleMode === 'box') {
+            hl.style.left = rx + 'px';
+            hl.style.top = ry + 'px';
+            hl.style.width = rw + 'px';
+            hl.style.height = rh + 'px';
+            hl.style.opacity = String(pMark);
+            if (handSvg) handSvg.style.opacity = '0';
+          } else {
+            hl.style.opacity = '0';
+            if (handSvg && handPath) {
+              handSvg.style.left = (rx - 14) + 'px';
+              handSvg.style.top = (ry - 10) + 'px';
+              handSvg.style.width = (rw + 28) + 'px';
+              handSvg.style.height = (rh + 20) + 'px';
+              handSvg.style.opacity = pMark > 0.02 ? '1' : '0';
+              handPath.setAttribute('stroke-dashoffset', String((620 * (1 - pMark)).toFixed(1)));
+            }
+          }
+          if (noteEl) {
+            const pN = easeOutCubic((local - 0.35) / 0.25);
+            noteEl.style.left = (rx + rw + 14) + 'px';
+            noteEl.style.top = Math.max(8, ry - 12) + 'px';
+            noteEl.style.opacity = String(pN);
+          }
           const z = 1 + (Number(s.zoomScale || 1.65) - 1) * pZoom;
           const cx = rx + rw / 2;
           const cy = ry + rh / 2;
@@ -423,6 +594,7 @@
           const z = 1 + 0.06 * pZoom;
           canvas.style.transform = `scale(${z.toFixed(4)})`;
           if (cur) cur.style.opacity = '0';
+          if (handSvg) handSvg.style.opacity = '0';
         }
       });
       const lbl = document.getElementById('ui-label');
@@ -566,7 +738,15 @@
   }
 
   window.__tcSeek = (timeSec) => {
-    seekImpl(Math.max(0, Number(timeSec) || 0));
+    const t = Math.max(0, Number(timeSec) || 0);
+    seekBackdrop(t);
+    seekImpl(t);
+    seekSpeaker(t);
+    if (organic && CFG.component !== 'ui_zoom_spotlight') {
+      const p = clamp01(t / Math.max(0.5, CFG.durationSec));
+      const s = 1 + 0.014 * p;
+      stage.style.transform = `scale(${s.toFixed(4)})`;
+    }
   };
   window.__tcSeek(0);
   window.__tcReady = true;

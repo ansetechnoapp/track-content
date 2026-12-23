@@ -1,4 +1,4 @@
-//! Pack Local SFX Documentaire CC0 Procédural — v2 Tactile Multi-Couches (Lot X4 + Lot MC2).
+//! Pack Local SFX Documentaire CC0 Procédural — v2.1 Tactile Multi-Couches (Lots X4 + MC2 + MC3).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use super::composition::{
     AudioClip, Composition, CompositionAsset, CompositionAssetKind, CompositionTrack,
 };
 
-pub const SFX_PACK_VERSION: &str = "sfx-v2";
+pub const SFX_PACK_VERSION: &str = "sfx-v2.1";
 const SFX_VERSION_MARKER: &str = ".sfx-version";
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -33,7 +33,7 @@ const SFX_CATALOG: &[SfxPresetInfo] = &[
     SfxPresetInfo { slug: "hit_editorial", category: "Impacts & Tension", title: "Hit Éditorial", subtitle: "Accent sec sur titre clé", duration_sec: 0.45, tags: &["impact", "hit", "titre"], pill: "HIT" },
     SfxPresetInfo { slug: "glitch_micro", category: "Impacts & Tension", title: "Micro-Glitch Data", subtitle: "Artefact numérique court", duration_sec: 0.28, tags: &["glitch", "data", "tech"], pill: "GLITCH" },
     SfxPresetInfo { slug: "pop_badge", category: "UI & Data", title: "Pop Badge", subtitle: "Apparition pastille ou bulle", duration_sec: 0.18, tags: &["ui", "pop", "badge"], pill: "POP" },
-    SfxPresetInfo { slug: "click_ui", category: "UI & Data", title: "Clic Interface", subtitle: "Clic sec minimaliste", duration_sec: 0.09, tags: &["ui", "clic", "interface"], pill: "CLIC" },
+    SfxPresetInfo { slug: "click_ui", category: "UI & Data", title: "Clic Interface", subtitle: "Clic sec minimaliste", duration_sec: 0.12, tags: &["ui", "clic", "interface"], pill: "CLIC" },
     SfxPresetInfo { slug: "typewriter_burst", category: "UI & Data", title: "Frappe Terminal", subtitle: "Rafale clavier mécanique", duration_sec: 0.65, tags: &["ui", "clavier", "terminal"], pill: "TYPE" },
     SfxPresetInfo { slug: "paper_flip", category: "UI & Data", title: "Feuilletage Dossier", subtitle: "Page tournée ou archive", duration_sec: 0.42, tags: &["ui", "papier", "archive"], pill: "PAPER" },
     SfxPresetInfo { slug: "camera_shutter", category: "UI & Data", title: "Déclencheur Photo", subtitle: "Capture instantanée", duration_sec: 0.25, tags: &["ui", "photo", "capture"], pill: "SNAP" },
@@ -134,7 +134,6 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
     let mut phase1 = 0.0f64;
     let mut phase2 = 0.0f64;
     let mut phase3 = 0.0f64;
-    // Pink noise Paul Kellet state (for warm room_tone_doc)
     let mut pk = [0.0f64; 7];
 
     for (i, slot_out) in samples.iter_mut().enumerate() {
@@ -147,7 +146,6 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
 
         let raw = match slug {
             "pop_badge" => {
-                // Crisp CodeHead-style organic wooden/bubble pop: fast upward pitch snap + tactile click
                 let f = 210.0 + 560.0 * (1.0 - (-t * 48.0).exp());
                 phase1 += tau * f / sr;
                 phase2 += tau * (f * 2.04) / sr;
@@ -156,7 +154,6 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
                 (body * 1.15 + click).tanh()
             }
             "click_ui" => {
-                // Tight mechanical UI switch click: sharp 3.6 kHz transient + short 1.6 kHz wood resonance
                 let snap = hp1.process_highpass(white, 3400.0, 1.1, sr) * (-t * 260.0).exp();
                 let body = bp1.process_bandpass(white, 1650.0, 4.0, sr) * (-t * 95.0).exp() * 2.2;
                 phase1 += tau * (1850.0 * (-t * 35.0).exp() + 420.0) / sr;
@@ -199,7 +196,6 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
                 ((sub + impact) * 1.25).tanh()
             }
             "camera_shutter" => {
-                // Realistic 2-impulse mechanical shutter: mirror lift (0 ms) + curtain snap (52 ms)
                 let e1 = (-t * 150.0).exp();
                 let t2 = (t - 0.052).max(0.0);
                 let e2 = if t >= 0.052 { (-t2 * 130.0).exp() } else { 0.0 };
@@ -230,7 +226,6 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
                 ((fm * 0.55 + grit * 0.65) * gate * env * 1.3).tanh()
             }
             "chime_insight" => {
-                // Warm glassy triad (C6 + G6 + E7) with gentle shimmer
                 phase1 += tau * 1046.5 / sr;
                 phase2 += tau * 1567.98 / sr;
                 phase3 += tau * 2637.02 / sr;
@@ -265,7 +260,7 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
                 pk[5] = -0.7616 * pk[5] - white * 0.0168980;
                 let pink = (pk[0] + pk[1] + pk[2] + pk[3] + pk[4] + pk[5] + pk[6] + white * 0.5362) * 0.11;
                 pk[6] = white * 0.115926;
-                pink * 0.032 // ~ -30 dBFS warm studio bed
+                pink * 0.032
             }
             "drone_pulse" => {
                 let lfo = 0.45 + 0.55 * (0.5 + 0.5 * (tau * 0.75 * t).sin());
@@ -277,7 +272,6 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
             _ => 0.0,
         };
 
-        // Fast 0.3 ms attack on percussive/UI hits so transients stay crisp and audible
         let fast_transient = matches!(
             slug,
             "pop_badge" | "click_ui" | "hit_editorial" | "camera_shutter" | "typewriter_burst" | "glitch_micro"
@@ -289,11 +283,8 @@ pub fn synthesize_sfx_wav_bytes(slug: &str) -> Result<Vec<u8>, String> {
         *slot_out = raw * fade_in * fade_out;
     }
 
-    // Peak-normalize transient/UI/impact/transition SFX to -1.5 dBFS (0.84) for consistent punch
     let is_ambient = matches!(slug, "room_tone_doc" | "drone_pulse");
-    let peak = samples
-        .iter()
-        .fold(0.0f64, |m, &x| m.max(x.abs()));
+    let peak = samples.iter().fold(0.0f64, |m, &x| m.max(x.abs()));
     let gain = if !is_ambient && peak > 1e-6 {
         0.84 / peak
     } else {
@@ -316,13 +307,14 @@ pub fn materialize_sfx_in_dir(dir: &Path, slug: &str) -> Result<PathBuf, String>
         .map(|s| s.trim() == SFX_PACK_VERSION)
         .unwrap_or(false);
     if !version_matches {
-        // Invalidate stale v1 sine WAVs so all presets upgrade cleanly to v2 tactile audio
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("wav") {
-                    let _ = fs::remove_file(p);
-                }
+        // MC3 non-destructive upgrade: overwrite existing catalog WAVs IN PLACE
+        // without deleting any file referenced by an active timeline (e.g. room_tone_doc.wav).
+        for preset in SFX_CATALOG {
+            let existing = dir.join(format!("{}.wav", preset.slug));
+            if existing.is_file()
+                && let Ok(bytes) = synthesize_sfx_wav_bytes(preset.slug)
+            {
+                let _ = fs::write(&existing, bytes);
             }
         }
         let _ = fs::write(&version_file, SFX_PACK_VERSION.as_bytes());
@@ -417,6 +409,8 @@ mod tests {
     #[test]
     fn catalog_has_14_entries_and_wav_header_is_valid() {
         assert_eq!(sfx_catalog().len(), 14);
+        let click = find_sfx_preset("click_ui").expect("click_ui");
+        assert!(click.duration_sec >= 0.12);
         let wav = synthesize_sfx_wav_bytes("whoosh_soft").expect("wav");
         assert!(wav.len() > 44);
         assert_eq!(&wav[0..4], b"RIFF");
@@ -442,27 +436,35 @@ mod tests {
     }
 
     #[test]
-    fn v2_tactile_sfx_has_audible_peak_and_upgrades_legacy_cache() {
+    fn v2_1_tactile_sfx_upgrades_in_place_without_deleting_sibling_wavs() {
         for slug in ["pop_badge", "click_ui", "hit_editorial", "camera_shutter", "whoosh_soft"] {
-            let wav = synthesize_sfx_wav_bytes(slug).expect("synth v2");
+            let wav = synthesize_sfx_wav_bytes(slug).expect("synth v2.1");
             let mut max_abs: i32 = 0;
             for chunk in wav[44..].chunks_exact(2) {
                 let sample = i16::from_le_bytes([chunk[0], chunk[1]]) as i32;
                 max_abs = max_abs.max(sample.abs());
             }
-            // Normalized near -1.5 dBFS (~27500 / 32767)
             assert!(
                 max_abs > 22_000,
                 "SFX {slug} should have crisp audible peak (>22000), got {max_abs}"
             );
         }
 
-        let dir = std::env::temp_dir().join(format!("tc_sfx_v2_mig_{}", uuid::Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("tc_sfx_v21_mig_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
-        let legacy_path = dir.join("pop_badge.wav");
-        fs::write(&legacy_path, vec![0u8; 100]).unwrap();
-        let upgraded = materialize_sfx_in_dir(&dir, "pop_badge").expect("upgrade v2");
+        let legacy_pop = dir.join("pop_badge.wav");
+        let existing_room = dir.join("room_tone_doc.wav");
+        let custom_wav = dir.join("user_custom.wav");
+        fs::write(&legacy_pop, vec![0u8; 100]).unwrap();
+        fs::write(&existing_room, vec![0u8; 100]).unwrap();
+        fs::write(&custom_wav, b"CUSTOM_KEEP").unwrap();
+
+        let upgraded = materialize_sfx_in_dir(&dir, "pop_badge").expect("upgrade v2.1");
         assert!(fs::metadata(&upgraded).unwrap().len() > 10_000);
+        // Sibling room_tone_doc.wav upgraded IN PLACE (never deleted!) and custom WAV untouched
+        assert!(existing_room.is_file());
+        assert!(fs::metadata(&existing_room).unwrap().len() > 100_000);
+        assert_eq!(fs::read(&custom_wav).unwrap(), b"CUSTOM_KEEP");
         assert_eq!(
             fs::read_to_string(dir.join(SFX_VERSION_MARKER)).unwrap().trim(),
             SFX_PACK_VERSION

@@ -4,11 +4,23 @@
   import InspectorProjectDetails from './inspector/InspectorProjectDetails.svelte';
   import InspectorAnimationTab from './inspector/InspectorAnimationTab.svelte';
   import InspectorMediaTab from './inspector/InspectorMediaTab.svelte';
+  import InspectorMotionCraftTab from './inspector/InspectorMotionCraftTab.svelte';
   import InspectorTextTab from './inspector/InspectorTextTab.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { app } from '../../lib/state.svelte';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
+
+  const MC_PREFIXES = [
+    'kinetic_stat_hero_',
+    'proportional_bar_duel_',
+    'workflow_pipeline_flow_',
+    'ui_zoom_spotlight_',
+    'clean_typo_punch_',
+    'stacked_ui_cards_',
+    'split_verdict_matrix_',
+    'chapter_card_clean_',
+  ];
 
   const comp = $derived(studio.activeComp);
   const fps = $derived(comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30);
@@ -23,6 +35,19 @@
   const selectedQuiz = $derived(comp?.quiz_clips.find((c) => c.clip_id === selectedId) ?? null);
   const isAudioOnlyClip = $derived(selectedRef?.kind === 'audio');
 
+  const isMotionCraftVideo = $derived.by(() => {
+    if (!comp || !selectedVideo) return false;
+    const asset = comp.assets.find((a) => a.asset_id === selectedVideo.asset_id);
+    const haystack = `${asset?.path ?? ''} ${asset?.name ?? ''} ${selectedRef?.label ?? ''}`
+      .replace(/\\/g, '/')
+      .toLowerCase();
+    return (
+      haystack.includes('/motion_craft/') ||
+      haystack.includes('/motion-craft-cache/') ||
+      MC_PREFIXES.some((p) => haystack.includes(p))
+    );
+  });
+
   const selectedTrackLocked = $derived.by(() => {
     if (!comp || !selectedRef) return false;
     return comp.tracks.find((t) => t.track_id === selectedRef.trackId)?.locked ?? false;
@@ -33,12 +58,14 @@
   const isDisabled = $derived(selectedId ? Boolean(comp?.disabled_clip_ids?.includes(selectedId)) : false);
   const blendModes = $derived(studio.data?.blendModes ?? []);
 
-  /** Onglets de domaine parité `editing_studio_composition_ui.rs` (`domain_tabs`). */
+  /** Onglets de domaine parité `editing_studio_composition_ui.rs` (`domain_tabs`) + `Scène` MC3. */
   const domainTabs = $derived.by<string[]>(() => {
     if (!selectedRef) return [];
     switch (selectedRef.kind) {
       case 'video':
-        return ['Vidéo', 'Audio', 'Vitesse', 'Animation'];
+        return isMotionCraftVideo
+          ? ['Scène', 'Vidéo', 'Audio', 'Vitesse', 'Animation']
+          : ['Vidéo', 'Audio', 'Vitesse', 'Animation'];
       case 'audio':
         return ['Audio', 'Vitesse'];
       case 'image':
@@ -61,7 +88,7 @@
   const playheadInsideClip = $derived(
     selectedRef
       ? studio.playheadUs >= selectedRef.startUs &&
-        studio.playheadUs < selectedRef.startUs + selectedRef.durationUs
+          studio.playheadUs < selectedRef.startUs + selectedRef.durationUs
       : false,
   );
   const currentFrame = $derived(Math.max(0, Math.round((localTimeUs / 1_000_000) * fps)));
@@ -155,7 +182,7 @@
     <!-- En-tête du clip sélectionné -->
     <div class="insp-clip-banner">
       <span class="insp-clip-title">{selectedRef.label}</span>
-      <span class="badge">{selectedRef.kind}</span>
+      <span class="badge">{isMotionCraftVideo ? 'motion craft' : selectedRef.kind}</span>
     </div>
     {#if app.studioView === 'montage_video' && selectedRef.kind !== 'audio'}
       <button
@@ -171,7 +198,12 @@
       <div class="insp-warn">Piste verrouillée : déverrouille-la pour modifier ce clip.</div>
     {/if}
 
-    {#if activeTabLabel === 'Animation'}
+    {#if activeTabLabel === 'Scène' && isMotionCraftVideo}
+      <InspectorMotionCraftTab
+        {selectedId}
+        {selectedTrackLocked}
+      />
+    {:else if activeTabLabel === 'Animation'}
       <InspectorAnimationTab
         {selectedId}
         {selectedTrackLocked}

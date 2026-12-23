@@ -29,7 +29,7 @@ pub fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, rest @ ..] if action == "capture-target" => cmd_capture_target(rest),
         [action, rest @ ..] if action == "eval" => cmd_eval(rest),
         _ => Err(
-            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--target-id <id>]"
+            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--target-id <id>]"
                 .to_owned(),
         ),
     }
@@ -52,6 +52,8 @@ struct CaptureTargetOpts {
     target_id: Option<String>,
     selector: Option<String>,
     text: Option<String>,
+    exact: bool,
+    index: usize,
     label: Option<String>,
     wait_ms: u64,
     pad_px: u32,
@@ -97,7 +99,6 @@ fn utc_date_strings(secs_since_epoch: u64) -> (String, String) {
     let hh = rem / 3_600;
     let mm = (rem % 3_600) / 60;
     let ss = rem % 60;
-    // Howard Hinnant civil_from_days algorithm (Gregorian UTC)
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -126,6 +127,8 @@ fn companion_meta_path_for(png_path: &Path) -> PathBuf {
 fn build_target_rect_js(
     selector: Option<&str>,
     text: Option<&str>,
+    exact: bool,
+    match_index: usize,
     pad_px: u32,
     scroll: bool,
 ) -> Result<String, String> {
@@ -135,36 +138,43 @@ fn build_target_rect_js(
         r#"(() => {{
   const selector = {sel_json};
   const textQuery = {txt_json};
+  const exactOnly = {exact};
+  const wantedIndex = {match_index};
   const pad = {pad_px};
   const shouldScroll = {scroll};
   const vw = {vw};
   const vh = {vh};
+  const escapeRe = (s) => s.replace(/[.*+?^${{}}()|[\]\\]/g, '\\$&');
   let target = null;
   if (selector) {{
-    target = document.querySelector(selector);
+    const all = Array.from(document.querySelectorAll(selector));
+    target = all[wantedIndex] || all[0] || null;
   }} else if (textQuery) {{
     const needle = String(textQuery).trim().toLowerCase().replace(/\s+/g, ' ');
+    const boundaryRe = new RegExp('(^|[^a-z0-9])' + escapeRe(needle) + '($|[^a-z0-9])', 'i');
     const candidates = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,p,span,div,strong,b,td,th,a,button,li'));
-    let best = null;
-    let bestScore = Infinity;
+    const scored = [];
     for (const el of candidates) {{
       const st = window.getComputedStyle(el);
       if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.05) continue;
       const raw = (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
       if (!raw) continue;
       const lower = raw.toLowerCase();
-      if (!lower.includes(needle)) continue;
+      const isExact = lower === needle;
+      if (exactOnly && !isExact) continue;
+      if (!isExact && !lower.includes(needle)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 6 || r.height < 6) continue;
+      const hasBoundary = boundaryRe.test(lower);
+      // Prefer exact match, then word/currency boundary ("$50", "50 €") over partial ("50K", "500")
+      const tierPenalty = isExact ? 0 : (hasBoundary ? 5000 : 250000);
       const area = r.width * r.height;
-      const exactBonus = lower === needle ? 0.01 : 1.0;
-      const score = area * exactBonus + raw.length * 40;
-      if (score < bestScore) {{
-        bestScore = score;
-        best = el;
-      }}
+      const score = tierPenalty + area + raw.length * 40;
+      scored.push({{ el, score }});
     }}
-    target = best;
+    scored.sort((a, b) => a.score - b.score);
+    const chosen = scored[wantedIndex] || scored[0] || null;
+    target = chosen ? chosen.el : null;
   }}
   if (!target) {{
     return {{ found: false, matchedText: null, targetRectPx: null }};
@@ -236,7 +246,7 @@ fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
 
 fn parse_capture_target_opts(args: &[String]) -> Result<CaptureTargetOpts, String> {
     let Some(out_raw) = args.first() else {
-        return Err("Usage : browser capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>]".to_owned());
+        return Err("Usage : browser capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>]".to_owned());
     };
     if out_raw.contains("..") {
         return Err("Le chemin de sortie ne peut pas contenir '..'.".to_owned());
@@ -266,6 +276,15 @@ fn parse_capture_target_opts(args: &[String]) -> Result<CaptureTargetOpts, Strin
             }
             "--text" => {
                 opts.text = Some(args.get(i + 1).ok_or("Valeur manquante après --text.")?.clone());
+                i += 2;
+            }
+            "--exact" => {
+                opts.exact = true;
+                i += 1;
+            }
+            "--index" => {
+                let raw = args.get(i + 1).ok_or("Valeur manquante après --index.")?;
+                opts.index = parse_u64_range(raw, "--index", 0, 50)? as usize;
                 i += 2;
             }
             "--label" => {
@@ -1089,6 +1108,8 @@ fn cmd_capture_target(args: &[String]) -> Result<Value, String> {
         Some(build_target_rect_js(
             opts.selector.as_deref(),
             opts.text.as_deref(),
+            opts.exact,
+            opts.index,
             opts.pad_px,
             opts.scroll,
         )?)
@@ -1145,6 +1166,8 @@ fn cmd_capture_target(args: &[String]) -> Result<Value, String> {
         "viewport": { "width": CAPTURE_VIEWPORT_W, "height": CAPTURE_VIEWPORT_H },
         "selector": opts.selector,
         "textQuery": opts.text,
+        "exact": opts.exact,
+        "index": opts.index,
         "targetFound": found,
         "matchedText": matched_text,
         "targetRectPx": target_rect,
@@ -1271,32 +1294,38 @@ mod tests {
     }
 
     #[test]
-    fn browser_cli_parses_capture_target_options_and_builds_safe_meta_and_js() {
+    fn browser_cli_parses_capture_target_options_including_exact_and_index() {
         let args = vec![
-            "medias/00000020/01_sources/ui_captures/make_pricing.png".into(),
+            "medias/00000020/01_sources/ui_captures/n8n_pricing.png".into(),
             "--url".into(),
-            "https://www.make.com/en/pricing".into(),
+            "https://n8n.io/pricing".into(),
             "--text".into(),
-            "$16".into(),
+            "50".into(),
+            "--exact".into(),
+            "--index".into(),
+            "1".into(),
             "--label".into(),
-            "Make · 10 000 crédits".into(),
+            "n8n Pro · 50 €".into(),
             "--pad-px".into(),
             "18".into(),
         ];
         let parsed = parse_capture_target_opts(&args).unwrap();
-        assert_eq!(parsed.text.as_deref(), Some("$16"));
+        assert_eq!(parsed.text.as_deref(), Some("50"));
+        assert!(parsed.exact);
+        assert_eq!(parsed.index, 1);
         assert_eq!(parsed.pad_px, 18);
         assert!(parsed.scroll);
 
         let meta = companion_meta_path_for(&parsed.out_path);
         assert_eq!(
             meta.to_string_lossy().replace('\\', "/"),
-            "medias/00000020/01_sources/ui_captures/make_pricing.meta.json"
+            "medias/00000020/01_sources/ui_captures/n8n_pricing.meta.json"
         );
 
-        let js = build_target_rect_js(None, Some("$16"), 18, true).unwrap();
-        assert!(js.contains("getBoundingClientRect"));
-        assert!(js.contains("\"$16\""));
+        let js = build_target_rect_js(None, Some("50"), true, 1, 18, true).unwrap();
+        assert!(js.contains("boundaryRe"));
+        assert!(js.contains("exactOnly = true"));
+        assert!(js.contains("wantedIndex = 1"));
 
         let (iso, fr) = utc_date_strings(1_797_979_200);
         assert!(iso.starts_with("2026-12-22T"));

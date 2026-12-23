@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit (Lot MC1 + MC2).
+ * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit (Lots MC1 + MC2 + MC3).
  * Zero external dependencies: Node 22 built-ins + headless Edge/Chrome CDP + embedded ffmpeg.exe.
  */
 import fs from 'node:fs';
@@ -184,8 +184,51 @@ class CdpClient {
   }
 }
 
+async function waitForAssetsLoaded(cdp, timeoutMs = 4000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const res = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        const imgs = Array.from(document.querySelectorAll('img'));
+        const pendingImg = imgs.some((img) => img.getAttribute('src') && !img.complete);
+        const vids = Array.from(document.querySelectorAll('video'));
+        const pendingVid = vids.some((v) => v.getAttribute('src') && v.readyState < 2 && !v.error);
+        return !pendingImg && !pendingVid;
+      })()`,
+      returnByValue: true,
+    });
+    if (res?.result?.value === true) return;
+    await new Promise((r) => setTimeout(r, 80));
+  }
+}
+
 async function runDomPreRenderAudit(cdp, auditTimesSec, width, height, bottomSafeZonePx) {
   const issues = [];
+
+  // MC3: blocking check that every image with a src actually decoded (no silent empty panels)
+  const imgCheck = await cdp.send('Runtime.evaluate', {
+    expression: `(() => {
+      return Array.from(document.querySelectorAll('img')).map((img, idx) => ({
+        id: img.id || ('img_' + idx),
+        src: img.getAttribute('src') || '',
+        complete: img.complete,
+        naturalWidth: img.naturalWidth || 0,
+        naturalHeight: img.naturalHeight || 0
+      }));
+    })()`,
+    returnByValue: true,
+  });
+  for (const im of imgCheck?.result?.value || []) {
+    if (im.src && (!im.complete || im.naturalWidth === 0 || im.naturalHeight === 0)) {
+      issues.push({
+        timeSec: 0,
+        code: 'BROKEN_IMAGE',
+        box: im.id,
+        detail: `Image non chargée (${im.src}) : naturalWidth=${im.naturalWidth}`,
+      });
+    }
+  }
+
   const evalScript = (t) => `(() => {
     if (typeof window.__tcSeek === 'function') window.__tcSeek(${Number(t).toFixed(4)});
     const nodes = Array.from(document.querySelectorAll('[data-mc-box]'));
@@ -335,6 +378,8 @@ async function main() {
     if (!ready) {
       throw new Error('Scène Motion Craft non prête (__tcReady absent après 10 s).');
     }
+
+    await waitForAssetsLoaded(cdp, 4000);
 
     const audit = await runDomPreRenderAudit(cdp, auditTimesSec, width, height, bottomSafeZonePx);
     if (!audit.passed) {
