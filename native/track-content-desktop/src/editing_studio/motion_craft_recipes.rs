@@ -118,8 +118,14 @@ pub fn is_motion_craft_video_clip(comp: &Composition, clip_id: &str) -> bool {
     let Some(asset) = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id) else {
         return false;
     };
-    is_motion_craft_asset_path(&asset.path)
-        || companion_recipe_path_for_mp4(Path::new(&asset.path)).is_file()
+    // L'import copie le MP4 sous `assets/<uuid>.mp4` : seul `source_path` garde
+    // le dossier `motion_craft/`, le préfixe du composant et le sidecar.
+    std::iter::once(asset.path.as_str())
+        .chain(asset.source_path.as_deref())
+        .any(|path| {
+            is_motion_craft_asset_path(path)
+                || companion_recipe_path_for_mp4(Path::new(path)).is_file()
+        })
 }
 
 pub struct MotionCraftRecipeStore {
@@ -248,6 +254,32 @@ pub fn resolve_recipe_for_clip(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn imported_motion_craft_clip_is_recognized_through_its_source_path() {
+        let mut comp = Composition::blank("proj_import", "Import");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(
+            serde_json::from_value(json!({
+                "asset_id": "a1", "kind": "video", "name": "clip.mp4",
+                "path": "C:/data/compositions/c1/assets/f6860518.mp4",
+                "sha256": "", "duration_us": 4_000_000,
+                "source_path": r"\\?\C:\repo\medias\00000020\01_sources\motion_craft\stacked_ui_cards_b9f8.mp4"
+            }))
+            .unwrap(),
+        );
+        comp.video_clips.push(
+            serde_json::from_value(json!({
+                "clip_id": "v1", "track_id": track_id, "asset_id": "a1",
+                "start_us": 0, "duration_us": 4_000_000, "source_in_us": 0
+            }))
+            .unwrap(),
+        );
+        assert!(is_motion_craft_video_clip(&comp, "v1"));
+
+        comp.assets[0].source_path = Some("C:/repo/medias/camera_interview.mp4".to_owned());
+        assert!(!is_motion_craft_video_clip(&comp, "v1"));
+    }
 
     #[test]
     fn recipe_store_and_companion_sidecar_roundtrip() {
