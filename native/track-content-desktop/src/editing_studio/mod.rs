@@ -34,6 +34,7 @@ pub mod brand_logos;
 pub mod fast_preview;
 pub mod motion_craft;
 pub mod motion_craft_recipes;
+pub mod motion_craft_unpack;
 pub mod motion_template_builder;
 #[path = "../../crates/tc-studio/src/editing_studio/native_motion_scene.rs"]
 pub mod native_motion_scene;

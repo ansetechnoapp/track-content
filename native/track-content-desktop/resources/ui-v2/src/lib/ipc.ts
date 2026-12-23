@@ -34,6 +34,9 @@ const LONG_METHODS = new Set([
   'studio.visuals.pick_local_media',
   'studio.comparison.pick_import',
   'studio.code_artefacts.scan',
+  'studio.motion.craft.render',
+  'studio.motion.craft.update_clip',
+  'studio.motion.craft.fast_preview',
   'home.artifact_export',
   'scripts.pick_path',
   'scripts.diagnostics',
@@ -79,6 +82,12 @@ export class BridgeClient {
         ? `&v=${encodeURIComponent(String(cacheKey))}`
         : '';
     return `${baseOrigin}/api/media?path=${encodeURIComponent(localPath)}&token=${encodeURIComponent(this.token)}${versionParam}`;
+  }
+
+  /** Modèle d'URL loopback (`/api/media?path=__PATH__&token=...`) pour les scènes HTML vivantes (MC4). */
+  mediaUrlTemplate(): string {
+    const baseOrigin = this.rpcUrl.replace(/\/api\/rpc(?:\?.*)?$/, '');
+    return `${baseOrigin}/api/media?path=__PATH__&token=${encodeURIComponent(this.token)}`;
   }
 
   async uploadDroppedMedia<T = unknown>(

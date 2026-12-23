@@ -38,7 +38,8 @@
   const isMotionCraftVideo = $derived.by(() => {
     if (!comp || !selectedVideo) return false;
     const asset = comp.assets.find((a) => a.asset_id === selectedVideo.asset_id);
-    const haystack = `${asset?.path ?? ''} ${asset?.name ?? ''} ${selectedRef?.label ?? ''}`
+    const sourcePath = (asset as { source_path?: string | null } | undefined)?.source_path ?? '';
+    const haystack = `${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${selectedRef?.label ?? ''}`
       .replace(/\\/g, '/')
       .toLowerCase();
     return (
@@ -58,7 +59,7 @@
   const isDisabled = $derived(selectedId ? Boolean(comp?.disabled_clip_ids?.includes(selectedId)) : false);
   const blendModes = $derived(studio.data?.blendModes ?? []);
 
-  /** Onglets de domaine parité `editing_studio_composition_ui.rs` (`domain_tabs`) + `Scène` MC3. */
+  /** Onglets de domaine parité `editing_studio_composition_ui.rs` (`domain_tabs`) + `Scène` MC3/MC4. */
   const domainTabs = $derived.by<string[]>(() => {
     if (!selectedRef) return [];
     switch (selectedRef.kind) {

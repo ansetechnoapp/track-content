@@ -18,13 +18,13 @@ use super::composition::{
 };
 use super::motion_craft_recipes::{
     MotionCraftClipRecipe, MotionCraftRecipeStore, is_motion_craft_asset_path,
-    resolve_recipe_for_clip, write_companion_recipe,
+    resolve_recipe_for_clip_paths, write_companion_recipe,
 };
 use super::sfx_pack::{find_sfx_preset, materialize_sfx_file};
 use super::store::StudioStore;
 use crate::niche_forge::store_skills::DesignTokens;
 
-const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc3-v1";
+const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc4-v1";
 const STAGE_TEMPLATE_HTML: &str =
     include_str!("../../resources/motion-runtimes/motion-craft-stage.html");
 
@@ -260,7 +260,7 @@ fn validate_safe_image_path(raw: &str) -> Result<String, String> {
 
 /// Résout un chemin relatif ou absolu vers un vrai chemin absolu local afin que Chromium
 /// `file:///` ne charge jamais un panneau vide silencieux (fix MC3).
-fn resolve_media_path_for_browser(
+pub(crate) fn resolve_media_path_for_browser(
     raw: &str,
     project_id: Option<&str>,
     require_exists: bool,
@@ -321,6 +321,42 @@ fn path_to_file_url(path: &Path) -> String {
     }
 }
 
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{b:02X}"));
+            }
+        }
+    }
+    out
+}
+
+fn validate_loopback_media_template(tpl: Option<&str>) -> Option<&str> {
+    let raw = tpl?.trim();
+    if !raw.contains("__PATH__") {
+        return None;
+    }
+    if raw.starts_with("http://127.0.0.1:") || raw.starts_with("http://localhost:") {
+        Some(raw)
+    } else {
+        None
+    }
+}
+
+fn format_media_url(path: &Path, media_url_template: Option<&str>) -> String {
+    if let Some(tpl) = validate_loopback_media_template(media_url_template) {
+        let raw = path.to_string_lossy();
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        return tpl.replace("__PATH__", &percent_encode_query(stripped));
+    }
+    path_to_file_url(path)
+}
+
 fn hash_optional_file(path: &Path) -> String {
     let Ok(bytes) = fs::read(path) else {
         return "missing".to_owned();
@@ -348,6 +384,7 @@ fn apply_logo_path_if_present(
     obj: &mut serde_json::Map<String, Value>,
     project_id: Option<&str>,
     require_exists: bool,
+    media_url_template: Option<&str>,
     image_hashes: &mut Vec<String>,
 ) -> Result<(), String> {
     let Some(raw_logo_path) = obj
@@ -376,7 +413,7 @@ fn apply_logo_path_if_present(
             }
         }
     } else {
-        obj.insert("logoUrl".to_owned(), Value::String(path_to_file_url(&resolved)));
+        obj.insert("logoUrl".to_owned(), Value::String(format_media_url(&resolved, media_url_template)));
     }
     Ok(())
 }
@@ -386,12 +423,13 @@ fn enrich_array_field(
     field: &str,
     project_id: Option<&str>,
     require_exists: bool,
+    media_url_template: Option<&str>,
     image_hashes: &mut Vec<String>,
 ) -> Result<(), String> {
     if let Some(arr) = params.get_mut(field).and_then(Value::as_array_mut) {
         for item in arr {
             if let Some(obj) = item.as_object_mut() {
-                apply_logo_path_if_present(obj, project_id, require_exists, image_hashes)?;
+                apply_logo_path_if_present(obj, project_id, require_exists, media_url_template, image_hashes)?;
                 enrich_brand_object(obj);
             }
         }
@@ -403,6 +441,7 @@ fn enrich_human_presence_fields(
     params: &mut Value,
     project_id: Option<&str>,
     require_exists: bool,
+    media_url_template: Option<&str>,
     image_hashes: &mut Vec<String>,
 ) -> Result<(), String> {
     if let Some(bd) = params.get_mut("backdrop").and_then(Value::as_object_mut)
@@ -417,7 +456,7 @@ fn enrich_human_presence_fields(
         image_hashes.push(hash_optional_file(&resolved));
         let lower = resolved.to_string_lossy().to_ascii_lowercase();
         let is_video = lower.ends_with(".mp4") || lower.ends_with(".webm") || lower.ends_with(".mov");
-        bd.insert("mediaUrl".to_owned(), Value::String(path_to_file_url(&resolved)));
+        bd.insert("mediaUrl".to_owned(), Value::String(format_media_url(&resolved, media_url_template)));
         bd.insert("isVideo".to_owned(), Value::Bool(is_video));
     }
 
@@ -431,7 +470,7 @@ fn enrich_human_presence_fields(
     {
         let resolved = resolve_media_path_for_browser(&raw_avatar, project_id, require_exists)?;
         image_hashes.push(hash_optional_file(&resolved));
-        sp.insert("avatarUrl".to_owned(), Value::String(path_to_file_url(&resolved)));
+        sp.insert("avatarUrl".to_owned(), Value::String(format_media_url(&resolved, media_url_template)));
     }
     Ok(())
 }
@@ -465,6 +504,7 @@ fn sanitize_user_svgs(val: &mut Value) {
 fn build_sfx_cues(
     req: &MotionCraftRenderRequest,
     require_media_exists: bool,
+    media_url_template: Option<&str>,
 ) -> Result<(Value, Vec<MotionCraftSfxCue>, Vec<String>), String> {
     let mut cues = Vec::new();
     let mut image_hashes = Vec::new();
@@ -472,14 +512,14 @@ fn build_sfx_cues(
     let pid = req.project_id.as_deref();
     let mut params = req.params.clone();
     sanitize_user_svgs(&mut params);
-    enrich_human_presence_fields(&mut params, pid, require_media_exists, &mut image_hashes)?;
+    enrich_human_presence_fields(&mut params, pid, require_media_exists, media_url_template, &mut image_hashes)?;
 
     match req.component {
         MotionCraftComponentId::KineticStatHero => {
             if params.get("targetValue").and_then(Value::as_f64).is_none() {
                 return Err("kinetic_stat_hero exige params.targetValue (nombre).".to_owned());
             }
-            enrich_array_field(&mut params, "brands", pid, require_media_exists, &mut image_hashes)?;
+            enrich_array_field(&mut params, "brands", pid, require_media_exists, media_url_template, &mut image_hashes)?;
             cues.push(MotionCraftSfxCue {
                 offset_ms: 0,
                 sfx_id: "sfx:hit_editorial".to_owned(),
@@ -501,7 +541,7 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::ProportionalBarDuel => {
-            enrich_array_field(&mut params, "items", pid, require_media_exists, &mut image_hashes)?;
+            enrich_array_field(&mut params, "items", pid, require_media_exists, media_url_template, &mut image_hashes)?;
             let items = params
                 .get("items")
                 .and_then(Value::as_array)
@@ -532,8 +572,8 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::WorkflowPipelineFlow => {
-            enrich_array_field(&mut params, "nodes", pid, require_media_exists, &mut image_hashes)?;
-            enrich_array_field(&mut params, "counters", pid, require_media_exists, &mut image_hashes)?;
+            enrich_array_field(&mut params, "nodes", pid, require_media_exists, media_url_template, &mut image_hashes)?;
+            enrich_array_field(&mut params, "counters", pid, require_media_exists, media_url_template, &mut image_hashes)?;
             let nodes = params
                 .get("nodes")
                 .and_then(Value::as_array)
@@ -603,7 +643,7 @@ fn build_sfx_cues(
                     .clamp(0.0, dur);
                 let mut cloned = slide.clone();
                 if let Some(obj) = cloned.as_object_mut() {
-                    obj.insert("imageUrl".to_owned(), json!(path_to_file_url(&resolved_path)));
+                    obj.insert("imageUrl".to_owned(), json!(format_media_url(&resolved_path, media_url_template)));
                     obj.insert("startSec".to_owned(), json!(start));
                     if !obj.contains_key("durationSec") {
                         obj.insert("durationSec".to_owned(), json!(slot));
@@ -666,7 +706,7 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::StackedUiCards => {
-            enrich_array_field(&mut params, "cards", pid, require_media_exists, &mut image_hashes)?;
+            enrich_array_field(&mut params, "cards", pid, require_media_exists, media_url_template, &mut image_hashes)?;
             let cards = params
                 .get("cards")
                 .and_then(Value::as_array)
@@ -691,7 +731,7 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::SplitVerdictMatrix => {
-            enrich_array_field(&mut params, "columns", pid, require_media_exists, &mut image_hashes)?;
+            enrich_array_field(&mut params, "columns", pid, require_media_exists, media_url_template, &mut image_hashes)?;
             let cols = params
                 .get("columns")
                 .and_then(Value::as_array)
@@ -732,7 +772,7 @@ fn build_sfx_cues(
                 return Err("chapter_card_clean exige params.title (non vide).".to_owned());
             }
             if let Some(obj) = params.as_object_mut() {
-                apply_logo_path_if_present(obj, pid, require_media_exists, &mut image_hashes)?;
+                apply_logo_path_if_present(obj, pid, require_media_exists, media_url_template, &mut image_hashes)?;
             }
             if let Some(obj) = params.as_object_mut()
                 && let Some(slug) = obj
@@ -768,6 +808,7 @@ fn build_sfx_cues(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_motion_craft_html(
     component: MotionCraftComponentId,
     width: u32,
@@ -775,6 +816,8 @@ fn render_motion_craft_html(
     duration_sec: f64,
     tokens: &DesignTokens,
     params: &Value,
+    interactive: bool,
+    initial_time_sec: f64,
 ) -> Result<String, String> {
     let config = json!({
         "component": component.as_str(),
@@ -783,6 +826,8 @@ fn render_motion_craft_html(
         "durationSec": duration_sec,
         "tokens": tokens,
         "params": params,
+        "interactive": interactive,
+        "initialTimeSec": initial_time_sec.max(0.0),
     });
     let cfg_json = serde_json::to_string(&config)
         .map_err(|e| format!("Sérialisation config Motion Craft impossible : {e}"))?
@@ -837,7 +882,7 @@ fn build_motion_craft_scene_with_mode(
     let normalized_tokens = tokens.clone().normalize().map_err(|e| e.to_string())?;
     let (width, height) = resolve_dimensions(req)?;
     let (normalized_params, sfx_cues, image_hashes) =
-        build_sfx_cues(req, require_media_exists)?;
+        build_sfx_cues(req, require_media_exists, None)?;
 
     let hash_seed = json!({
         "v": MOTION_CRAFT_GENERATOR_VERSION,
@@ -865,6 +910,8 @@ fn build_motion_craft_scene_with_mode(
         req.duration_sec,
         &normalized_tokens,
         &normalized_params,
+        false,
+        0.0,
     )?;
 
     Ok(BuiltMotionCraftScene {
@@ -1268,8 +1315,18 @@ pub fn get_motion_craft_clip_recipe(
         .ok_or_else(|| format!("Clip vidéo introuvable : {clip_id}"))?;
     let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
     let asset_path = asset.map(|a| Path::new(&a.path));
-    let is_mc_path = asset.is_some_and(|a| is_motion_craft_asset_path(&a.path));
-    let recipe = resolve_recipe_for_clip(project_id, &comp.composition_id, clip_id, asset_path);
+    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
+    let is_mc_path = asset.is_some_and(|a| {
+        is_motion_craft_asset_path(&a.path)
+            || a.source_path.as_deref().is_some_and(is_motion_craft_asset_path)
+    });
+    let recipe = resolve_recipe_for_clip_paths(
+        project_id,
+        &comp.composition_id,
+        clip_id,
+        asset_path,
+        source_path,
+    );
 
     Ok(json!({
         "ok": true,
@@ -1314,17 +1371,21 @@ pub fn update_motion_craft_clip_on_timeline(
         .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
     let clip_start_us = comp.video_clips[clip_idx].start_us;
     let clip_dur_sec = (comp.video_clips[clip_idx].duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
-    let old_asset_path = comp
+    let old_asset = comp
         .assets
         .iter()
-        .find(|a| a.asset_id == comp.video_clips[clip_idx].asset_id)
-        .map(|a| PathBuf::from(&a.path));
+        .find(|a| a.asset_id == comp.video_clips[clip_idx].asset_id);
+    let old_asset_path = old_asset.map(|a| PathBuf::from(&a.path));
+    let old_source_path = old_asset
+        .and_then(|a| a.source_path.as_deref())
+        .map(PathBuf::from);
 
-    let existing = resolve_recipe_for_clip(
+    let existing = resolve_recipe_for_clip_paths(
         &req.project_id,
         &comp.composition_id,
         &req.clip_id,
         old_asset_path.as_deref(),
+        old_source_path.as_deref(),
     );
 
     let component = req
@@ -1450,6 +1511,246 @@ pub fn update_motion_craft_clip_on_timeline(
         "recipe": updated_recipe,
         "renderReport": render_report,
         "composition": saved,
+    }))
+}
+
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MotionCraftPreviewHtmlRequest {
+    pub project_id: String,
+    #[serde(default)]
+    pub composition_id: Option<String>,
+    pub clip_id: String,
+    #[serde(default)]
+    pub component: Option<MotionCraftComponentId>,
+    #[serde(default)]
+    pub duration_sec: Option<f64>,
+    #[serde(default)]
+    pub params: Option<Value>,
+    #[serde(default)]
+    pub initial_time_sec: Option<f64>,
+    #[serde(default)]
+    pub media_url_template: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MotionCraftSaveRecipeRequest {
+    pub project_id: String,
+    #[serde(default)]
+    pub composition_id: Option<String>,
+    pub clip_id: String,
+    #[serde(default)]
+    pub component: Option<MotionCraftComponentId>,
+    #[serde(default)]
+    pub duration_sec: Option<f64>,
+    pub params: Value,
+}
+
+/// Génère le HTML interactif vivant (Voie 2 — Canva/Jitter) pour le lecteur WebView2
+/// sans lancer Chromium headless ni encoder un MP4 (latence ~1 ms).
+pub fn build_motion_craft_preview_html(
+    req: &MotionCraftPreviewHtmlRequest,
+) -> Result<Value, String> {
+    let store = StudioStore::open()?;
+    let comps = store.list_compositions(&req.project_id)?;
+    let comp = if let Some(cid) = req
+        .composition_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        comps
+            .into_iter()
+            .find(|c| c.composition_id == cid)
+            .ok_or_else(|| format!("Composition introuvable : {cid}"))?
+    } else {
+        comps
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("Aucune composition trouvée pour {}", req.project_id))?
+    };
+
+    let vclip = comp
+        .video_clips
+        .iter()
+        .find(|c| c.clip_id == req.clip_id)
+        .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
+    let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
+    let asset_path = asset.map(|a| Path::new(&a.path));
+    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
+    let existing = resolve_recipe_for_clip_paths(
+        &req.project_id,
+        &comp.composition_id,
+        &req.clip_id,
+        asset_path,
+        source_path,
+    );
+
+    let Some(component) = req.component.or_else(|| existing.as_ref().map(|r| r.component)) else {
+        return Ok(json!({
+            "ok": true,
+            "found": false,
+            "clipId": req.clip_id,
+            "compositionId": comp.composition_id,
+            "html": Value::Null,
+        }));
+    };
+    let duration_sec = req
+        .duration_sec
+        .or_else(|| existing.as_ref().map(|r| r.duration_sec))
+        .unwrap_or((vclip.duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0));
+    let params = req
+        .params
+        .clone()
+        .or_else(|| existing.as_ref().map(|r| r.params.clone()))
+        .unwrap_or_else(|| json!({}));
+    let width = existing.as_ref().map(|r| r.width).unwrap_or(comp.width.max(320));
+    let height = existing.as_ref().map(|r| r.height).unwrap_or(comp.height.max(320));
+    let channel_id = existing.as_ref().and_then(|r| r.channel_id.clone());
+    let design_tokens_override = existing.as_ref().and_then(|r| r.design_tokens_override.clone());
+    let tokens = resolve_design_tokens(channel_id.as_deref(), design_tokens_override.as_ref())?;
+
+    let synthetic_req = MotionCraftRenderRequest {
+        component,
+        duration_sec,
+        fps: 30,
+        aspect_ratio: Some(if width >= height { "16:9" } else { "9:16" }.to_owned()),
+        width: Some(width),
+        height: Some(height),
+        channel_id,
+        project_id: Some(req.project_id.clone()),
+        composition_id: Some(comp.composition_id.clone()),
+        track_id: Some(vclip.track_id.clone()),
+        start_us: Some(vclip.start_us),
+        insert_on_timeline: false,
+        auto_place_sfx: false,
+        force_rerender: false,
+        output_path: None,
+        params: params.clone(),
+        design_tokens_override,
+    };
+
+    let (normalized_params, _cues, _hashes) = build_sfx_cues(
+        &synthetic_req,
+        false,
+        req.media_url_template.as_deref(),
+    )?;
+    let html = render_motion_craft_html(
+        component,
+        width,
+        height,
+        duration_sec,
+        &tokens,
+        &normalized_params,
+        true,
+        req.initial_time_sec.unwrap_or(0.0),
+    )?;
+
+    Ok(json!({
+        "ok": true,
+        "found": true,
+        "clipId": req.clip_id,
+        "compositionId": comp.composition_id,
+        "clipStartUs": vclip.start_us,
+        "clipDurationUs": vclip.duration_us,
+        "component": component,
+        "durationSec": duration_sec,
+        "width": width,
+        "height": height,
+        "params": params,
+        "html": html,
+    }))
+}
+
+/// Persiste instantanément (< 5 ms) les modifications faites à la souris dans le lecteur
+/// vivant (`boxOffsets`, texte double-cliqué, `targetRectPx`) sans bloquer sur un encodage MP4.
+pub fn save_motion_craft_clip_recipe_only(
+    req: &MotionCraftSaveRecipeRequest,
+) -> Result<Value, String> {
+    let store = StudioStore::open()?;
+    let comps = store.list_compositions(&req.project_id)?;
+    let comp = if let Some(cid) = req
+        .composition_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        comps
+            .into_iter()
+            .find(|c| c.composition_id == cid)
+            .ok_or_else(|| format!("Composition introuvable : {cid}"))?
+    } else {
+        comps
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("Aucune composition trouvée pour {}", req.project_id))?
+    };
+
+    let vclip = comp
+        .video_clips
+        .iter()
+        .find(|c| c.clip_id == req.clip_id)
+        .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
+    let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
+    let asset_path = asset.map(|a| Path::new(&a.path));
+    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
+    let existing = resolve_recipe_for_clip_paths(
+        &req.project_id,
+        &comp.composition_id,
+        &req.clip_id,
+        asset_path,
+        source_path,
+    );
+
+    let component = req
+        .component
+        .or_else(|| existing.as_ref().map(|r| r.component))
+        .ok_or_else(|| "component requis pour sauvegarder la recette Motion Craft.".to_owned())?;
+    let duration_sec = req
+        .duration_sec
+        .or_else(|| existing.as_ref().map(|r| r.duration_sec))
+        .unwrap_or((vclip.duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0));
+
+    let updated = MotionCraftClipRecipe {
+        component,
+        duration_sec,
+        fps: existing.as_ref().map(|r| r.fps).unwrap_or(30),
+        aspect_ratio: existing
+            .as_ref()
+            .map(|r| r.aspect_ratio.clone())
+            .unwrap_or_else(|| if comp.width >= comp.height { "16:9" } else { "9:16" }.to_owned()),
+        width: existing.as_ref().map(|r| r.width).unwrap_or(comp.width.max(320)),
+        height: existing.as_ref().map(|r| r.height).unwrap_or(comp.height.max(320)),
+        channel_id: existing.as_ref().and_then(|r| r.channel_id.clone()),
+        params: req.params.clone(),
+        design_tokens_override: existing.as_ref().and_then(|r| r.design_tokens_override.clone()),
+        linked_sfx_clip_ids: existing
+            .as_ref()
+            .map(|r| r.linked_sfx_clip_ids.clone())
+            .unwrap_or_default(),
+        output_mp4_path: existing
+            .as_ref()
+            .map(|r| r.output_mp4_path.clone())
+            .unwrap_or_else(|| asset.map(|a| a.path.clone()).unwrap_or_default()),
+        cache_key: existing.as_ref().map(|r| r.cache_key.clone()).unwrap_or_default(),
+        updated_at_ms: 0,
+    };
+
+    let rec_store = MotionCraftRecipeStore::open()?;
+    rec_store.upsert(&req.project_id, &comp.composition_id, &req.clip_id, &updated)?;
+    if let Some(sp) = source_path.or(asset_path) {
+        let _ = write_companion_recipe(sp, &updated);
+    }
+
+    Ok(json!({
+        "ok": true,
+        "saved": true,
+        "mp4Dirty": true,
+        "clipId": req.clip_id,
+        "compositionId": comp.composition_id,
+        "recipe": updated,
     }))
 }
 

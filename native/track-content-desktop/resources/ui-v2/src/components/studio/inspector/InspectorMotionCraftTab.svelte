@@ -27,6 +27,8 @@
 
   let loading = $state(false);
   let rendering = $state(false);
+  let unpacking = $state(false);
+  let keepSourceOnUnpack = $state(false);
   let loadError = $state<string | null>(null);
   let statusMessage = $state<string | null>(null);
   let hasRecipe = $state(false);
@@ -286,6 +288,29 @@
       }
     } finally {
       rendering = false;
+    }
+  }
+
+  async function unpackToNativeLayers(): Promise<void> {
+    if (!selectedId || !comp || unpacking || selectedTrackLocked) return;
+    unpacking = true;
+    statusMessage = null;
+    try {
+      if (app.activeProject.projectId) {
+        workspaceLeases.touchHumanActivity(app.activeProject.projectId, 'timeline_all', studio.activeCompId || '*');
+      }
+      const res = (await studio.mutate('studio.motion.craft.unpack_layers', {
+        clipId: selectedId,
+        keepSourceClip: keepSourceOnUnpack,
+        groupLayers: false,
+      })) as Record<string, unknown> | null;
+      if (res?.ok) {
+        const created = Array.isArray(res.createdClipIds) ? (res.createdClipIds as string[]) : [];
+        if (created.length > 0) studio.selectClip(created[0]);
+        app.notify('success', `Clip éclaté en ${created.length} calques natifs manipulables à la souris.`);
+      }
+    } finally {
+      unpacking = false;
     }
   }
 
@@ -635,6 +660,29 @@
     >
       {rendering ? 'Recalcul 30 fps en cours…' : 'Recalculer la scène (~3 s)'}
     </button>
+
+    {#if hasRecipe}
+      <div class="flat-section-title">Manipulation libre (Voie 1)</div>
+      <div class="insp-hint">
+        Glisse directement les éléments ou double-clique les textes sur le lecteur, ou éclate cette scène en pistes natives (Image, Texte, Graphique).
+      </div>
+      <div class="flat-row">
+        <span class="k">Garder le MP4</span>
+        <label class="mc-check">
+          <input type="checkbox" bind:checked={keepSourceOnUnpack} disabled={selectedTrackLocked || unpacking} />
+          <span>Conserver</span>
+        </label>
+      </div>
+      <button
+        type="button"
+        class="btn sm"
+        style="width:100%; margin-top:4px;"
+        disabled={selectedTrackLocked || unpacking || rendering}
+        onclick={() => void unpackToNativeLayers()}
+      >
+        {unpacking ? 'Éclatement en cours…' : 'Éclater en calques natifs (60 fps)'}
+      </button>
+    {/if}
   {/if}
 </div>
 

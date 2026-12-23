@@ -82,6 +82,7 @@ fn is_read_only(method: &str) -> bool {
         "studio.bootstrap",
         "studio.motion.craft.catalog",
         "studio.motion.craft.get_recipe",
+        "studio.motion.craft.preview_html",
         "studio.motion.craft.fast_preview",
         "studio.visual_fx_ir.compile",
         "studio.transitions.list",
@@ -148,7 +149,9 @@ pub fn map_ui_rpc_to_write_scope(
         "studio.composition.export" | "studio.work_area.subrender" => {
             return Some((LeaseScopeKind::Render, composition_id_or_star(params)));
         }
-        "studio.motion.craft.update_clip" => {
+        "studio.motion.craft.update_clip"
+        | "studio.motion.craft.save_recipe"
+        | "studio.motion.craft.unpack_layers" => {
             return Some((LeaseScopeKind::TimelineAll, composition_id_or_star(params)));
         }
         "studio.motion.craft.render" => {

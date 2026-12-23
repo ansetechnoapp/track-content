@@ -9,6 +9,7 @@
   import PreviewHeaderBar from './preview/PreviewHeaderBar.svelte';
   import PreviewCanvasLayers from './preview/PreviewCanvasLayers.svelte';
   import PreviewExpandedBar from './preview/PreviewExpandedBar.svelte';
+  import PreviewMotionCraftLiveLayer from './preview/PreviewMotionCraftLiveLayer.svelte';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
   import type { LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
@@ -38,6 +39,17 @@
     type SnapGuideLine,
     type ViewportZoomValue,
   } from './preview/previewTransformHelpers';
+
+  const MC_LIVE_PREFIXES = [
+    'kinetic_stat_hero_',
+    'proportional_bar_duel_',
+    'workflow_pipeline_flow_',
+    'ui_zoom_spotlight_',
+    'clean_typo_punch_',
+    'stacked_ui_cards_',
+    'split_verdict_matrix_',
+    'chapter_card_clean_',
+  ];
 
   let {
     expandedMode = false,
@@ -92,6 +104,7 @@
   let draftEpoch = 0;
   let snapGuides = $state<SnapGuideLine[]>([]);
   let editingTextClipId = $state<string | null>(null);
+  let liveMcDismissedClipId = $state<string | null>(null);
 
   function setLiveDraft(draft: LiveTransformDraft | null, bumpEpoch = false) {
     if (bumpEpoch) draftEpoch += 1;
@@ -194,8 +207,16 @@
   $effect(() => {
     void studio.activeCompId;
     editingTextClipId = null;
+    liveMcDismissedClipId = null;
     setLiveDraft(null, true);
     snapGuides = [];
+  });
+
+  $effect(() => {
+    const sel = studio.selectedClipId;
+    if (liveMcDismissedClipId && liveMcDismissedClipId !== sel) {
+      liveMcDismissedClipId = null;
+    }
   });
 
   $effect(() => {
@@ -321,6 +342,46 @@
   });
 
   const primaryVisual = $derived(activeVisualLayers[activeVisualLayers.length - 1] ?? null);
+
+  // MC4 Voie 2: Scène Motion Craft vivante interactive dès qu'un clip Motion Craft est sélectionné en pause
+  const activeLiveMotionCraft = $derived.by(() => {
+    if (
+      !comp ||
+      !interactiveCanvas ||
+      studio.playing ||
+      effectivePanTool ||
+      isDrawToolActive ||
+      isVectorOverlayActive ||
+      isMaskOverlayActive ||
+      wireframeMode
+    ) {
+      return null;
+    }
+    const selId = studio.selectedClipId;
+    if (!selId || selId === liveMcDismissedClipId) return null;
+    const vclip = comp.video_clips.find((v) => v.clip_id === selId);
+    if (!vclip) return null;
+    if (disabledIds.has(vclip.clip_id) || !visibleTrackIds.has(vclip.track_id)) return null;
+    if (!isActiveAtPlayhead(studio.playheadUs, vclip.start_us, vclip.duration_us)) return null;
+    const asset = comp.assets.find((a) => a.asset_id === vclip.asset_id);
+    const sourcePath = (asset as { source_path?: string | null } | undefined)?.source_path ?? '';
+    const refLabel = studio.allClips.find((c) => c.clipId === selId)?.label ?? '';
+    const haystack = `${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${refLabel}`
+      .replace(/\\/g, '/')
+      .toLowerCase();
+    const isMc =
+      haystack.includes('/motion_craft/') ||
+      haystack.includes('/motion-craft-cache/') ||
+      MC_LIVE_PREFIXES.some((p) => haystack.includes(p));
+    if (!isMc) return null;
+    const trackLocked = comp.tracks.find((tr) => tr.track_id === vclip.track_id)?.locked ?? false;
+    return {
+      clipId: vclip.clip_id,
+      startUs: vclip.start_us,
+      durationUs: vclip.duration_us,
+      trackLocked,
+    };
+  });
 
   const activeGraphics = $derived.by(() => {
     if (!comp) return [];
@@ -690,11 +751,11 @@
           }
         }}
         onclick={() => {
-          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return;
+          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft) return;
           studio.togglePlay();
         }}
         ondblclick={() => {
-          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return;
+          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft) return;
           if (!expandedMode) studio.expandedPreviewOpen = true;
         }}
         style={ratioClass === 'custom'
@@ -733,6 +794,21 @@
           {overlayKeyframeStyle}
           {isVideoLayerMuted}
         />
+
+        {#if activeLiveMotionCraft}
+          {@const liveMc = activeLiveMotionCraft}
+          <PreviewMotionCraftLiveLayer
+            clipId={liveMc.clipId}
+            clipStartUs={liveMc.startUs}
+            clipDurationUs={liveMc.durationUs}
+            playheadUs={studio.playheadUs}
+            compWidth={comp.width}
+            compHeight={comp.height}
+            {stageScale}
+            trackLocked={liveMc.trackLocked}
+            onCloseLive={() => (liveMcDismissedClipId = liveMc.clipId)}
+          />
+        {/if}
 
         {#if wireframeMode && interactiveCanvas}
           <div class="stage-wireframe-layer">
@@ -775,7 +851,7 @@
           />
         {/if}
 
-        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive}
+        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive && !activeLiveMotionCraft}
           <PreviewTransformOverlay
             {comp}
             {stageFrameEl}

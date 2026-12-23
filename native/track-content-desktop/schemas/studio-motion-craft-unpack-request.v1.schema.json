@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-motion-craft-unpack-request.v1.schema.json",
+  "title": "StudioMotionCraftUnpackRequestV1",
+  "description": "Éclate un clip Motion Craft 30 fps en vrais calques natifs manipulables à 60 fps sur la timeline (ImageClip, TextClip, GraphicClip).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "clipId"],
+  "properties": {
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "compositionId": { "type": "string", "maxLength": 128 },
+    "clipId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "keepSourceClip": { "type": "boolean", "default": false },
+    "groupLayers": { "type": "boolean", "default": false }
+  }
+}

@@ -24,6 +24,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio motion craft-render <request.json> [--dry-run]",
     "editing-studio motion craft-recipe <project-id> <clip-id> [--composition <id>]",
     "editing-studio motion craft-update <request.json>",
+    "editing-studio motion craft-unpack <request.json>",
     "editing-studio motion fast-preview [<request.json> | --project <id> --start-sec 0 --end-sec 30 --measure-audio-only]",
     "editing-studio motion scene-export <project-id> <composition-id>",
     "editing-studio motion scene-apply <request.json>",
@@ -146,7 +147,10 @@ pub fn capabilities() -> Result<(), String> {
                 "studio.motion.craft.catalog",
                 "studio.motion.craft.render",
                 "studio.motion.craft.get_recipe",
+                "studio.motion.craft.preview_html",
+                "studio.motion.craft.save_recipe",
                 "studio.motion.craft.update_clip",
+                "studio.motion.craft.unpack_layers",
                 "studio.motion.craft.fast_preview",
                 "studio.composition.import_svg_graphic",
                 "studio.composition.combine_graphics",
@@ -707,6 +711,25 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
             }
             print_json(&res)
         }
+        [sub, req_path] if sub == "craft-unpack" => {
+            let req: crate::editing_studio::motion_craft_unpack::MotionCraftUnpackRequest =
+                read_json(req_path, MAX_REQUEST_BYTES)?;
+            let res =
+                crate::editing_studio::motion_craft_unpack::unpack_motion_craft_clip_on_timeline(
+                    &req,
+                )?;
+            if let Some(cid) = res.get("compositionId").and_then(Value::as_str)
+                && let Some(rev) = res.get("revision").and_then(Value::as_u64)
+            {
+                crate::ui_bridge::cli_notify::notify_composition_changed(
+                    &req.project_id,
+                    cid,
+                    rev,
+                    false,
+                );
+            }
+            print_json(&res)
+        }
         [sub, rest @ ..] if sub == "fast-preview" => {
             let req = parse_fast_preview_cli_args(rest)?;
             let res = crate::editing_studio::fast_preview::run_fast_preview(&req)?;
@@ -875,7 +898,7 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
             ops::apply_batch_update_keyframes(comp, &clip_id, &remove, &upsert)?;
             Ok(json!({ "updated": true }))
         }),
-        _ => Err("Usage: editing-studio motion <craft-catalog|craft-render|craft-recipe|craft-update|fast-preview|scene-export|scene-apply|bake-audio-reactive|camera-25d|import-svg|combine-graphics|align-clips|upsert-transform-group|batch-keyframes>".to_owned()),
+        _ => Err("Usage: editing-studio motion <craft-catalog|craft-render|craft-recipe|craft-update|craft-unpack|fast-preview|scene-export|scene-apply|bake-audio-reactive|camera-25d|import-svg|combine-graphics|align-clips|upsert-transform-group|batch-keyframes>".to_owned()),
     }
 }
 

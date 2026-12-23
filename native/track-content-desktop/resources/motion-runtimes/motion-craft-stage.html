@@ -125,9 +125,10 @@
     overflow: hidden; background: __MC_SURFACE_BG__; border: 1px solid __MC_BORDER_SUBTLE__;
     box-shadow: 0 24px 60px rgba(0,0,0,0.45);
   }
-  .ui-slide { position: absolute; inset: 0; overflow: hidden; opacity: 0; }
+  .ui-slide { position: absolute; inset: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+  .ui-slide.is-active { pointer-events: auto; }
   .ui-canvas { position: absolute; inset: 0; transform-origin: 0 0; }
-  .ui-canvas img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .ui-canvas img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; user-select: none; }
   .ui-highlight {
     position: absolute; border: 4px solid __MC_ACCENT_PRIMARY__; border-radius: 8px;
     background: __MC_ACCENT_PRIMARY__1F; pointer-events: none; opacity: 0;
@@ -141,7 +142,7 @@
     background: #F59E0B; color: #111318;
     font-size: 15px; font-weight: 900; letter-spacing: 0.01em;
     box-shadow: 0 6px 16px rgba(0,0,0,0.42);
-    transform: rotate(-2.5deg); white-space: nowrap;
+    transform: rotate(-1.8deg); white-space: nowrap;
   }
   .ui-cursor {
     position: absolute; width: 32px; height: 32px; pointer-events: none; opacity: 0;
@@ -218,6 +219,55 @@
     width: 100%; height: 100%; border-radius: 999px;
     background: __MC_ACCENT_PRIMARY__; transform-origin: left center; transform: scaleX(0);
   }
+  /* ── MC4 LIVE INTERACTIVE DIRECT-MANIPULATION OVERLAYS ─────────────── */
+  body.mc-interactive [data-mc-box] {
+    cursor: grab;
+    transition: outline-color 0.08s ease;
+    outline: 2px solid transparent;
+    outline-offset: 6px;
+  }
+  body.mc-interactive [data-mc-box]:hover {
+    outline: 2px dashed rgba(59, 130, 246, 0.75);
+  }
+  body.mc-interactive [data-mc-box].mc-selected {
+    outline: 3px solid #3B82F6;
+  }
+  body.mc-interactive [data-mc-text-path] {
+    cursor: text;
+  }
+  body.mc-interactive .ui-hand-note {
+    pointer-events: auto;
+    cursor: text;
+  }
+  body.mc-interactive [contenteditable="true"] {
+    outline: 3px solid #22C55E !important;
+    background: rgba(17, 19, 24, 0.85) !important;
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: text !important;
+    user-select: text !important;
+  }
+  .ui-target-drag {
+    position: absolute; display: none; pointer-events: auto; cursor: move;
+    border: 2px dashed #3B82F6; border-radius: 10px;
+    background: rgba(59, 130, 246, 0.08);
+    z-index: 20;
+  }
+  body.mc-interactive .ui-target-drag { display: block; }
+  .ui-target-resize {
+    position: absolute; right: -9px; bottom: -9px;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: #FFFFFF; border: 3px solid #3B82F6;
+    cursor: nwse-resize;
+  }
+  #mc-live-hud {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 99; display: none; pointer-events: none;
+    padding: 8px 18px; border-radius: 999px;
+    background: rgba(17, 19, 24, 0.92); color: #F8FAFC;
+    border: 1px solid #3B82F6; font-size: 18px; font-weight: 700;
+    font-variant-numeric: tabular-nums; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
 </style>
 </head>
 <body>
@@ -228,12 +278,19 @@
 <div id="mc-grain"></div>
 <div id="stage"></div>
 <div id="mc-speaker" data-mc-box="speaker_overlay"></div>
+<div id="mc-live-hud"></div>
 <script>
 (() => {
   const CFG = __MC_CONFIG_JSON__;
+  const INTERACTIVE = Boolean(CFG.interactive);
+  if (INTERACTIVE) document.body.classList.add('mc-interactive');
+
   const stage = document.getElementById('stage');
   const T = CFG.tokens;
   const P = CFG.params || {};
+  const boxOffsets = (P.boxOffsets && typeof P.boxOffsets === 'object') ? { ...P.boxOffsets } : {};
+  let currentTimeSec = 0;
+
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
   const easeOutBack = (t) => {
@@ -259,7 +316,32 @@
     return `<span class="brand-dot" style="background:${col}"></span>`;
   };
 
-  // MC3: Optional human B-roll backdrop (image or video frame)
+  function boxOffsetTransform(boxId) {
+    const off = boxOffsets[boxId];
+    if (!off || typeof off !== 'object') return '';
+    const dx = Number(off.dx || 0);
+    const dy = Number(off.dy || 0);
+    const sc = typeof off.scale === 'number' && off.scale > 0.1 ? off.scale : 1;
+    if (Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1 && Math.abs(sc - 1) < 0.001) return '';
+    return `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)${Math.abs(sc - 1) >= 0.001 ? ` scale(${sc.toFixed(4)})` : ''}`;
+  }
+
+  function applyBoxOffsetToEl(el, baseTransform = '') {
+    if (!el) return;
+    const id = el.getAttribute('data-mc-box');
+    const offT = id ? boxOffsetTransform(id) : '';
+    el.style.transform = [offT, baseTransform].filter(Boolean).join(' ').trim();
+  }
+
+  function applyAllStaticOffsets() {
+    const nodes = document.querySelectorAll('[data-mc-box]');
+    nodes.forEach((el) => {
+      if (el.getAttribute('data-mc-anim-xform') === '1') return;
+      applyBoxOffsetToEl(el, '');
+    });
+  }
+
+  // Optional human B-roll backdrop (image or video frame)
   const backdrop = P.backdrop && typeof P.backdrop === 'object' ? P.backdrop : null;
   let seekBackdrop = () => {};
   if (backdrop && typeof backdrop.mediaUrl === 'string' && backdrop.mediaUrl.trim()) {
@@ -306,12 +388,12 @@
     }
   }
 
-  // MC3: Subtle organic grain + gentle camera breathing (no neon slop)
+  // Subtle organic grain + gentle camera breathing
   const organic = P.organicMotion !== false;
   const grainEl = document.getElementById('mc-grain');
   if (grainEl && organic) grainEl.style.opacity = '0.45';
 
-  // MC3: Optional human duo/speaker editorial overlay
+  // Optional human duo/speaker editorial overlay
   const speaker = P.speakerOverlay && typeof P.speakerOverlay === 'object' && P.speakerOverlay.enabled !== false && P.speakerOverlay.name
     ? P.speakerOverlay
     : null;
@@ -323,21 +405,22 @@
     const initials = String(speaker.name || 'B').trim().slice(0, 2).toUpperCase();
     const showWave = speaker.showWaveform !== false;
     speakerEl.classList.add(posClass);
+    speakerEl.setAttribute('data-mc-anim-xform', '1');
     speakerEl.style.display = 'inline-flex';
     speakerEl.innerHTML = `
       <div class="sp-avatar" style="border-color:${col};background:${col}33">
         ${speaker.avatarUrl ? `<img src="${esc(speaker.avatarUrl)}" alt="" />` : `<span>${esc(initials)}</span>`}
       </div>
       <div class="sp-meta">
-        <span class="sp-name">${esc(speaker.name)}</span>
-        ${speaker.role ? `<span class="sp-role">${esc(speaker.role)}</span>` : ''}
+        <span class="sp-name" data-mc-text-path="speakerOverlay.name">${esc(speaker.name)}</span>
+        ${speaker.role ? `<span class="sp-role" data-mc-text-path="speakerOverlay.role">${esc(speaker.role)}</span>` : ''}
       </div>
       ${showWave ? `<div class="sp-wave">${[0,1,2,3,4].map((bi) => `<span class="sp-bar" id="sp-wb-${bi}" style="background:${col}"></span>`).join('')}</div>` : ''}`;
     seekSpeaker = (t) => {
       const pIn = easeOutCubic((t - 0.08) / 0.28);
       const breathe = Math.sin(t * 2.4) * 2.2;
       speakerEl.style.opacity = String(pIn);
-      speakerEl.style.transform = `translateY(${((1 - pIn) * 18 + breathe).toFixed(1)}px)`;
+      applyBoxOffsetToEl(speakerEl, `translateY(${((1 - pIn) * 18 + breathe).toFixed(1)}px)`);
       if (showWave) {
         for (let bi = 0; bi < 5; bi += 1) {
           const bar = document.getElementById('sp-wb-' + bi);
@@ -351,6 +434,8 @@
   }
 
   let seekImpl = () => {};
+  let activeSlideIndex = 0;
+  let activeSlideFit = { ox: 0, oy: 0, fit: 1, z: 1, tx: 0, ty: 0 };
 
   if (CFG.component === 'kinetic_stat_hero') {
     const target = Number(P.targetValue || 0);
@@ -359,14 +444,14 @@
     const brands = Array.isArray(P.brands) ? P.brands.slice(0, 4) : [];
     stage.innerHTML = `
       <div class="stat-wrap">
-        ${P.eyebrow ? `<div class="eyebrow" data-mc-box="eyebrow" id="mc-eyebrow">${esc(P.eyebrow)}</div>` : ''}
-        <div class="stat-num" data-mc-box="stat_num" id="mc-num">${esc(prefix)}0${esc(suffix)}</div>
-        <div class="stat-unit" data-mc-box="stat_unit" id="mc-unit">${esc(P.unitLabel || '')}</div>
-        ${P.sourceDate ? `<div class="date-pill" data-mc-box="date_pill" id="mc-date">${esc(P.sourceDate)}</div>` : ''}
+        ${P.eyebrow ? `<div class="eyebrow" data-mc-box="eyebrow" data-mc-text-path="eyebrow" id="mc-eyebrow">${esc(P.eyebrow)}</div>` : ''}
+        <div class="stat-num" data-mc-box="stat_num" data-mc-anim-xform="1" id="mc-num">${esc(prefix)}0${esc(suffix)}</div>
+        <div class="stat-unit" data-mc-box="stat_unit" data-mc-anim-xform="1" data-mc-text-path="unitLabel" id="mc-unit">${esc(P.unitLabel || '')}</div>
+        ${P.sourceDate ? `<div class="date-pill" data-mc-box="date_pill" data-mc-text-path="sourceDate" id="mc-date">${esc(P.sourceDate)}</div>` : ''}
         ${brands.length ? `<div class="brands-row">${brands.map((b, i) => `
-          <div class="brand-chip" data-mc-box="brand_${i}" id="mc-b-${i}">
+          <div class="brand-chip" data-mc-box="brand_${i}" data-mc-anim-xform="1" id="mc-b-${i}">
             ${logoHtml(b, 26)}
-            <span>${esc(b.name || '')}</span>
+            <span data-mc-text-path="brands.${i}.name">${esc(b.name || '')}</span>
           </div>`).join('')}</div>` : ''}
       </div>`;
     seekImpl = (t) => {
@@ -375,13 +460,13 @@
       if (numEl) {
         numEl.textContent = prefix + fmtFr(target * pNum) + suffix;
         numEl.style.opacity = String(clamp01(t / 0.2));
-        numEl.style.transform = `translateY(${(1 - pNum) * 18}px)`;
+        applyBoxOffsetToEl(numEl, `translateY(${((1 - pNum) * 18).toFixed(1)}px)`);
       }
       const unitEl = document.getElementById('mc-unit');
       if (unitEl) {
         const pU = easeOutCubic((t - 0.25) / 0.4);
         unitEl.style.opacity = String(pU);
-        unitEl.style.transform = `translateY(${(1 - pU) * 14}px)`;
+        applyBoxOffsetToEl(unitEl, `translateY(${((1 - pU) * 14).toFixed(1)}px)`);
       }
       const dateEl = document.getElementById('mc-date');
       if (dateEl) dateEl.style.opacity = String(easeOutCubic((t - 0.45) / 0.3));
@@ -390,7 +475,7 @@
         if (el) {
           const pB = easeOutCubic((t - (0.6 + i * 0.14)) / 0.3);
           el.style.opacity = String(pB);
-          el.style.transform = `translateY(${(1 - pB) * 16}px)`;
+          applyBoxOffsetToEl(el, `translateY(${((1 - pB) * 16).toFixed(1)}px)`);
         }
       });
     };
@@ -399,20 +484,20 @@
     const maxVal = Math.max(1, ...items.map((it) => Number(it.value || 0)));
     const step = Math.max(0.25, (CFG.durationSec * 0.65) / Math.max(1, items.length));
     stage.innerHTML = `
-      ${P.sourceTag ? `<div class="eyebrow" data-mc-box="source_tag">${esc(P.sourceTag)}</div>` : ''}
-      ${P.title ? `<div class="title" data-mc-box="title">${esc(P.title)}</div>` : ''}
-      ${P.subtitle ? `<div class="subtitle" data-mc-box="subtitle">${esc(P.subtitle)}</div>` : ''}
+      ${P.sourceTag ? `<div class="eyebrow" data-mc-box="source_tag" data-mc-text-path="sourceTag">${esc(P.sourceTag)}</div>` : ''}
+      ${P.title ? `<div class="title" data-mc-box="title" data-mc-text-path="title">${esc(P.title)}</div>` : ''}
+      ${P.subtitle ? `<div class="subtitle" data-mc-box="subtitle" data-mc-text-path="subtitle">${esc(P.subtitle)}</div>` : ''}
       <div class="bars-list">
         ${items.map((it, i) => {
           const pct = Math.max(10, Math.min(100, (Number(it.value || 0) / maxVal) * 100));
           const col = esc(it.colorHex || T.accentPrimaryHex);
-          return `<div class="bar-row" data-mc-box="bar_${i}" id="mc-row-${i}">
+          return `<div class="bar-row" data-mc-box="bar_${i}" data-mc-anim-xform="1" id="mc-row-${i}">
             <div class="bar-head">
-              <span class="bar-name-wrap">${logoHtml(it, 32)}<span class="bar-name">${esc(it.name || '')}</span></span>
-              <span class="bar-val" style="color:${col}">${esc(it.displayValue || String(it.value || ''))}</span>
+              <span class="bar-name-wrap">${logoHtml(it, 32)}<span class="bar-name" data-mc-text-path="items.${i}.name">${esc(it.name || '')}</span></span>
+              <span class="bar-val" data-mc-text-path="items.${i}.displayValue" style="color:${col}">${esc(it.displayValue || String(it.value || ''))}</span>
             </div>
             <div class="bar-track"><div class="bar-fill" id="mc-fill-${i}" style="width:${pct.toFixed(1)}%;background:${col}"></div></div>
-            ${it.note ? `<div class="bar-note">${esc(it.note)}</div>` : ''}
+            ${it.note ? `<div class="bar-note" data-mc-text-path="items.${i}.note">${esc(it.note)}</div>` : ''}
           </div>`;
         }).join('')}
       </div>`;
@@ -425,7 +510,7 @@
         const fill = document.getElementById('mc-fill-' + i);
         if (row) {
           row.style.opacity = String(pRow);
-          row.style.transform = `translateY(${(1 - pRow) * 18}px)`;
+          applyBoxOffsetToEl(row, `translateY(${((1 - pRow) * 18).toFixed(1)}px)`);
         }
         if (fill) fill.style.transform = `scaleX(${pBar})`;
       });
@@ -456,16 +541,16 @@
       </g>`);
     });
     stage.innerHTML = `
-      ${P.title ? `<div class="title" data-mc-box="title" style="text-align:center;margin-bottom:28px;">${esc(P.title)}</div>` : ''}
+      ${P.title ? `<div class="title" data-mc-box="title" data-mc-text-path="title" style="text-align:center;margin-bottom:28px;">${esc(P.title)}</div>` : ''}
       <svg class="wf-svg" data-mc-box="pipeline_svg" viewBox="0 0 ${svgW} 220">${svgParts.join('')}</svg>
       <div class="wf-counters">
         ${counters.map((c, i) => `<div class="wf-counter-card" data-mc-box="counter_${i}">
-          <div class="wf-c-head">${logoHtml(c, 24)}<span class="wf-c-name">${esc(c.name || '')}</span></div>
+          <div class="wf-c-head">${logoHtml(c, 24)}<span class="wf-c-name" data-mc-text-path="counters.${i}.name">${esc(c.name || '')}</span></div>
           <span class="wf-c-num" id="wf-c-num-${i}" style="color:${esc(c.colorHex || T.accentSecondaryHex)}">0</span>
-          <span class="wf-c-unit">${esc(c.unit || '')}</span>
+          <span class="wf-c-unit" data-mc-text-path="counters.${i}.unit">${esc(c.unit || '')}</span>
         </div>`).join('')}
       </div>
-      ${P.conclusionBanner ? `<div class="wf-conclusion" data-mc-box="conclusion" id="wf-conclusion">${esc(P.conclusionBanner)}</div>` : ''}`;
+      ${P.conclusionBanner ? `<div class="wf-conclusion" data-mc-box="conclusion" data-mc-anim-xform="1" data-mc-text-path="conclusionBanner" id="wf-conclusion">${esc(P.conclusionBanner)}</div>` : ''}`;
     seekImpl = (t) => {
       let activeCount = 0;
       nodes.forEach((_, i) => {
@@ -494,7 +579,7 @@
         const cAt = typeof P.conclusionAtSec === 'number' ? P.conclusionAtSec : CFG.durationSec * 0.78;
         const pc = easeOutCubic((t - cAt) / 0.35);
         concl.style.opacity = String(pc);
-        concl.style.transform = `translateY(${(1 - pc) * 14}px)`;
+        applyBoxOffsetToEl(concl, `translateY(${((1 - pc) * 14).toFixed(1)}px)`);
       }
     };
   } else if (CFG.component === 'ui_zoom_spotlight') {
@@ -509,20 +594,22 @@
             <svg class="ui-hand-svg" id="ui-hand-${i}" viewBox="0 0 200 100" preserveAspectRatio="none">
               <path id="ui-hand-p-${i}" d="M 14 22 C 58 6, 152 6, 188 26 C 198 46, 194 74, 178 84 C 134 96, 48 94, 14 80 C 4 64, 4 36, 22 18" fill="none" stroke="#F59E0B" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="620" stroke-dashoffset="620" />
             </svg>
-            ${s.handNote ? `<div class="ui-hand-note" id="ui-note-${i}">${esc(s.handNote)}</div>` : ''}
+            ${s.handNote ? `<div class="ui-hand-note" data-mc-text-path="slides.${i}.handNote" id="ui-note-${i}">${esc(s.handNote)}</div>` : ''}
             <div class="ui-cursor" id="ui-cur-${i}">${cursorSvg}</div>
+            <div class="ui-target-drag" id="ui-td-${i}" data-mc-target-slide="${i}"><div class="ui-target-resize" data-mc-target-resize="${i}"></div></div>
           </div>
         </div>`).join('')}
       </div>
       <div class="ui-meta-bar" data-mc-box="ui_meta">
-        <span class="bar-name" id="ui-label"></span>
-        <span class="date-pill" id="ui-date"></span>
+        <span class="bar-name" id="ui-label" data-mc-text-path="slides.0.label"></span>
+        <span class="date-pill" id="ui-date" data-mc-text-path="slides.0.sourceDate"></span>
       </div>`;
     seekImpl = (t) => {
       const frameEl = document.querySelector('.ui-frame');
       const fw = frameEl ? frameEl.clientWidth : 1728;
       const fh = frameEl ? frameEl.clientHeight : 740;
       let currentSlide = slides[0] || null;
+      let currentIdx = 0;
       slides.forEach((s, i) => {
         const st = Number(s.startSec || 0);
         const du = Math.max(0.2, Number(s.durationSec || 1));
@@ -530,8 +617,11 @@
         const el = document.getElementById('ui-s-' + i);
         if (!el) return;
         el.style.opacity = active ? '1' : '0';
+        el.classList.toggle('is-active', active);
         if (!active) return;
         currentSlide = s;
+        currentIdx = i;
+        activeSlideIndex = i;
         const local = clamp01((t - st) / du);
         const pZoom = easeInOut(local / 0.6);
         const canvas = document.getElementById('ui-c-' + i);
@@ -540,6 +630,7 @@
         const handPath = document.getElementById('ui-hand-p-' + i);
         const noteEl = document.getElementById('ui-note-' + i);
         const cur = document.getElementById('ui-cur-' + i);
+        const td = document.getElementById('ui-td-' + i);
         const img = document.getElementById('ui-img-' + i);
         const nw = (img && img.naturalWidth) || 1920;
         const nh = (img && img.naturalHeight) || 1080;
@@ -553,7 +644,7 @@
           const ry = oy + Number(rect.y || 0) * fit;
           const rw = Math.max(24, Number(rect.w || 180) * fit);
           const rh = Math.max(24, Number(rect.h || 60) * fit);
-          const pMark = easeOutCubic((local - 0.22) / 0.34);
+          const pMark = INTERACTIVE ? Math.max(0.95, easeOutCubic((local - 0.22) / 0.34)) : easeOutCubic((local - 0.22) / 0.34);
           if (styleMode === 'box') {
             hl.style.left = rx + 'px';
             hl.style.top = ry + 'px';
@@ -572,10 +663,18 @@
               handPath.setAttribute('stroke-dashoffset', String((620 * (1 - pMark)).toFixed(1)));
             }
           }
+          if (td) {
+            td.style.left = (rx - 8) + 'px';
+            td.style.top = (ry - 8) + 'px';
+            td.style.width = (rw + 16) + 'px';
+            td.style.height = (rh + 16) + 'px';
+          }
           if (noteEl) {
-            const pN = easeOutCubic((local - 0.35) / 0.25);
-            noteEl.style.left = (rx + rw + 14) + 'px';
-            noteEl.style.top = Math.max(8, ry - 12) + 'px';
+            // MC4 fix: place hand-written note ABOVE the circle so it never overlaps adjacent columns
+            const pN = INTERACTIVE ? Math.max(0.95, easeOutCubic((local - 0.35) / 0.25)) : easeOutCubic((local - 0.35) / 0.25);
+            const noteTop = ry > 52 ? (ry - 42) : (ry + rh + 14);
+            noteEl.style.left = Math.max(12, rx - 4) + 'px';
+            noteEl.style.top = noteTop + 'px';
             noteEl.style.opacity = String(pN);
           }
           const z = 1 + (Number(s.zoomScale || 1.65) - 1) * pZoom;
@@ -583,6 +682,7 @@
           const cy = ry + rh / 2;
           const tx = (fw / 2 - cx * z) * pZoom;
           const ty = (fh / 2 - cy * z) * pZoom;
+          activeSlideFit = { ox, oy, fit, z, tx, ty };
           canvas.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${z.toFixed(4)})`;
           if (cur) {
             const pc = easeOutCubic(local / 0.45);
@@ -592,15 +692,23 @@
           }
         } else if (canvas) {
           const z = 1 + 0.06 * pZoom;
+          activeSlideFit = { ox, oy, fit, z, tx: 0, ty: 0 };
           canvas.style.transform = `scale(${z.toFixed(4)})`;
           if (cur) cur.style.opacity = '0';
           if (handSvg) handSvg.style.opacity = '0';
+          if (td) td.style.display = 'none';
         }
       });
       const lbl = document.getElementById('ui-label');
       const dt = document.getElementById('ui-date');
-      if (lbl && currentSlide) lbl.textContent = currentSlide.label || '';
-      if (dt && currentSlide) dt.textContent = currentSlide.sourceDate || '';
+      if (lbl && currentSlide) {
+        lbl.setAttribute('data-mc-text-path', `slides.${currentIdx}.label`);
+        if (document.activeElement !== lbl) lbl.textContent = currentSlide.label || '';
+      }
+      if (dt && currentSlide) {
+        dt.setAttribute('data-mc-text-path', `slides.${currentIdx}.sourceDate`);
+        if (document.activeElement !== dt) dt.textContent = currentSlide.sourceDate || '';
+      }
     };
   } else if (CFG.component === 'clean_typo_punch') {
     const lines = Array.isArray(P.lines) ? P.lines.slice(0, 3) : [];
@@ -614,8 +722,8 @@
     };
     stage.innerHTML = `
       <div class="typo-wrap">
-        ${P.kicker ? `<div class="eyebrow" data-mc-box="kicker" id="tp-kicker">${esc(P.kicker)}</div>` : ''}
-        ${lines.map((l, i) => `<div class="typo-line" data-mc-box="line_${i}" id="tp-l-${i}">${fmtLine(l)}</div>`).join('')}
+        ${P.kicker ? `<div class="eyebrow" data-mc-box="kicker" data-mc-text-path="kicker" id="tp-kicker">${esc(P.kicker)}</div>` : ''}
+        ${lines.map((l, i) => `<div class="typo-line" data-mc-box="line_${i}" data-mc-anim-xform="1" data-mc-text-path="lines.${i}" id="tp-l-${i}">${fmtLine(l)}</div>`).join('')}
       </div>`;
     seekImpl = (t) => {
       const k = document.getElementById('tp-kicker');
@@ -625,7 +733,7 @@
         if (!el) return;
         const p = easeOutCubic((t - (0.06 + i * 0.22)) / 0.35);
         el.style.opacity = String(p);
-        el.style.transform = `translateY(${(1 - p) * 28}px)`;
+        applyBoxOffsetToEl(el, `translateY(${((1 - p) * 28).toFixed(1)}px)`);
       });
     };
   } else if (CFG.component === 'stacked_ui_cards') {
@@ -633,25 +741,25 @@
     const tilts = [-2.0, 1.6, -1.4, 1.8];
     const step = Math.max(0.25, (CFG.durationSec * 0.62) / Math.max(1, cards.length));
     stage.innerHTML = `
-      ${P.eyebrow ? `<div class="eyebrow" data-mc-box="eyebrow" style="text-align:center;">${esc(P.eyebrow)}</div>` : ''}
-      ${P.title ? `<div class="title" data-mc-box="title" style="text-align:center;margin-bottom:26px;">${esc(P.title)}</div>` : ''}
+      ${P.eyebrow ? `<div class="eyebrow" data-mc-box="eyebrow" data-mc-text-path="eyebrow" style="text-align:center;">${esc(P.eyebrow)}</div>` : ''}
+      ${P.title ? `<div class="title" data-mc-box="title" data-mc-text-path="title" style="text-align:center;margin-bottom:26px;">${esc(P.title)}</div>` : ''}
       <div class="cards-grid">
         ${cards.map((c, i) => {
           const col = esc(c.colorHex || T.accentPrimaryHex);
           const brandLabel = String(c.name || '').trim();
           const titleLabel = String(c.title || '').trim();
           const showBrandName = Boolean(brandLabel && titleLabel && brandLabel.toLowerCase() !== titleLabel.toLowerCase());
-          return `<div class="stack-card" data-mc-box="card_${i}" id="sc-${i}" style="border-top:4px solid ${col}">
+          return `<div class="stack-card" data-mc-box="card_${i}" data-mc-anim-xform="1" id="sc-${i}" style="border-top:4px solid ${col}">
             <div class="stack-card-top">
               <div class="stack-brand">
                 ${logoHtml(c, 34)}
-                ${showBrandName ? `<span class="stack-brand-name">${esc(brandLabel)}</span>` : ''}
+                ${showBrandName ? `<span class="stack-brand-name" data-mc-text-path="cards.${i}.name">${esc(brandLabel)}</span>` : ''}
               </div>
-              ${c.badge ? `<span class="stack-badge" style="color:${col};border-color:${col}55">${esc(c.badge)}</span>` : ''}
+              ${c.badge ? `<span class="stack-badge" data-mc-text-path="cards.${i}.badge" style="color:${col};border-color:${col}55">${esc(c.badge)}</span>` : ''}
             </div>
-            <div class="stack-title">${esc(titleLabel || brandLabel)}</div>
-            ${c.metric ? `<div class="stack-metric" style="color:${col}">${esc(c.metric)}</div>` : ''}
-            ${c.detail ? `<div class="stack-detail">${esc(c.detail)}</div>` : ''}
+            <div class="stack-title" data-mc-text-path="cards.${i}.title">${esc(titleLabel || brandLabel)}</div>
+            ${c.metric ? `<div class="stack-metric" data-mc-text-path="cards.${i}.metric" style="color:${col}">${esc(c.metric)}</div>` : ''}
+            ${c.detail ? `<div class="stack-detail" data-mc-text-path="cards.${i}.detail">${esc(c.detail)}</div>` : ''}
           </div>`;
         }).join('')}
       </div>`;
@@ -666,7 +774,7 @@
         const scale = 0.88 + 0.12 * pPop;
         const ty = (1 - pOp) * 34;
         el.style.opacity = String(pOp);
-        el.style.transform = `translateY(${ty.toFixed(1)}px) rotate(${tilt}deg) scale(${scale.toFixed(4)})`;
+        applyBoxOffsetToEl(el, `translateY(${ty.toFixed(1)}px) rotate(${tilt}deg) scale(${scale.toFixed(4)})`);
       });
     };
   } else if (CFG.component === 'split_verdict_matrix') {
@@ -674,25 +782,25 @@
     const rows = Array.isArray(P.rows) ? P.rows.slice(0, 5) : [];
     const gridCols = `1.6fr ${cols.map(() => '1fr').join(' ')}`;
     const step = Math.max(0.3, (CFG.durationSec * 0.68) / Math.max(1, rows.length));
-    const renderCell = (cell) => {
+    const renderCell = (cell, ri, ci) => {
       if (!cell) return '';
       const st = String(cell.status || 'text');
-      const txt = cell.text ? `<span>${esc(cell.text)}</span>` : '';
+      const txt = cell.text ? `<span data-mc-text-path="rows.${ri}.cells.${ci}.text">${esc(cell.text)}</span>` : '';
       if (st === 'yes') return `<span class="cell-yes">&#10003;</span>${txt}`;
       if (st === 'no') return `<span class="cell-no">&#10005;</span>${txt}`;
       if (st === 'warn') return `<span class="cell-warn">!</span>${txt}`;
-      return `<span>${esc(cell.text || '')}</span>`;
+      return `<span data-mc-text-path="rows.${ri}.cells.${ci}.text">${esc(cell.text || '')}</span>`;
     };
     stage.innerHTML = `
-      ${P.title ? `<div class="title" data-mc-box="title" style="margin-bottom:22px;">${esc(P.title)}</div>` : ''}
+      ${P.title ? `<div class="title" data-mc-box="title" data-mc-text-path="title" style="margin-bottom:22px;">${esc(P.title)}</div>` : ''}
       <div class="matrix-wrap">
         <div class="matrix-row matrix-head" data-mc-box="matrix_head" style="grid-template-columns:${gridCols}">
-          <div class="eyebrow" style="margin:0;">${esc(P.featureHeader || 'Critère')}</div>
-          ${cols.map((c) => `<div class="matrix-col-head">${logoHtml(c, 28)}<span>${esc(c.name || '')}</span></div>`).join('')}
+          <div class="eyebrow" data-mc-text-path="featureHeader" style="margin:0;">${esc(P.featureHeader || 'Critère')}</div>
+          ${cols.map((c, ci) => `<div class="matrix-col-head">${logoHtml(c, 28)}<span data-mc-text-path="columns.${ci}.name">${esc(c.name || '')}</span></div>`).join('')}
         </div>
-        ${rows.map((r, i) => `<div class="matrix-row" data-mc-box="matrix_row_${i}" id="mx-r-${i}" style="grid-template-columns:${gridCols};opacity:0">
-          <div class="matrix-feature">${esc(r.feature || '')}</div>
-          ${cols.map((_, ci) => `<div class="matrix-cell">${renderCell((r.cells || [])[ci])}</div>`).join('')}
+        ${rows.map((r, i) => `<div class="matrix-row" data-mc-box="matrix_row_${i}" data-mc-anim-xform="1" id="mx-r-${i}" style="grid-template-columns:${gridCols};opacity:0">
+          <div class="matrix-feature" data-mc-text-path="rows.${i}.feature">${esc(r.feature || '')}</div>
+          ${cols.map((_, ci) => `<div class="matrix-cell">${renderCell((r.cells || [])[ci], i, ci)}</div>`).join('')}
         </div>`).join('')}
       </div>`;
     seekImpl = (t) => {
@@ -702,7 +810,7 @@
         const el = document.getElementById('mx-r-' + i);
         if (!el) return;
         el.style.opacity = String(p);
-        el.style.transform = `translateY(${((1 - p) * 18).toFixed(1)}px)`;
+        applyBoxOffsetToEl(el, `translateY(${((1 - p) * 18).toFixed(1)}px)`);
       });
     };
   } else if (CFG.component === 'chapter_card_clean') {
@@ -713,12 +821,12 @@
     const hasLogoSvg = !hasLogoUrl && typeof P.logoSvg === 'string' && P.logoSvg.trim().startsWith('<svg');
     stage.innerHTML = `
       <div class="chapter-wrap">
-        <div class="chapter-pill" data-mc-box="chapter_pill" id="ch-pill" style="color:${col};border-color:${col}66">
+        <div class="chapter-pill" data-mc-box="chapter_pill" data-mc-anim-xform="1" id="ch-pill" style="color:${col};border-color:${col}66">
           ${hasLogoUrl ? `<img class="brand-img" src="${esc(P.logoUrl)}" alt="" style="width:26px;height:26px;object-fit:contain;" />` : (hasLogoSvg ? `<span class="brand-svg" style="width:26px;height:26px">${P.logoSvg}</span>` : '')}
-          <span>${esc(chLabel)} · ${esc(chNum)}</span>
+          <span><span data-mc-text-path="chapterLabel">${esc(chLabel)}</span> · <span data-mc-text-path="chapterNumber">${esc(chNum)}</span></span>
         </div>
-        <div class="chapter-title" data-mc-box="chapter_title" id="ch-title">${esc(P.title || '')}</div>
-        ${P.subtitle ? `<div class="chapter-sub" data-mc-box="chapter_sub" id="ch-sub">${esc(P.subtitle)}</div>` : ''}
+        <div class="chapter-title" data-mc-box="chapter_title" data-mc-anim-xform="1" data-mc-text-path="title" id="ch-title">${esc(P.title || '')}</div>
+        ${P.subtitle ? `<div class="chapter-sub" data-mc-box="chapter_sub" data-mc-anim-xform="1" data-mc-text-path="subtitle" id="ch-sub">${esc(P.subtitle)}</div>` : ''}
         <div class="chapter-bar" data-mc-box="chapter_bar"><div class="chapter-bar-fill" id="ch-bar" style="background:${col}"></div></div>
       </div>`;
     seekImpl = (t) => {
@@ -730,25 +838,242 @@
       const title = document.getElementById('ch-title');
       const sub = document.getElementById('ch-sub');
       const bar = document.getElementById('ch-bar');
-      if (pill) { pill.style.opacity = String(p1); pill.style.transform = `translateY(${(1 - p1) * 14}px)`; }
-      if (title) { title.style.opacity = String(p2); title.style.transform = `translateY(${(1 - p2) * 22}px)`; }
-      if (sub) { sub.style.opacity = String(p3); sub.style.transform = `translateY(${(1 - p3) * 16}px)`; }
+      if (pill) { pill.style.opacity = String(p1); applyBoxOffsetToEl(pill, `translateY(${((1 - p1) * 14).toFixed(1)}px)`); }
+      if (title) { title.style.opacity = String(p2); applyBoxOffsetToEl(title, `translateY(${((1 - p2) * 22).toFixed(1)}px)`); }
+      if (sub) { sub.style.opacity = String(p3); applyBoxOffsetToEl(sub, `translateY(${((1 - p3) * 16).toFixed(1)}px)`); }
       if (bar) bar.style.transform = `scaleX(${pBar})`;
     };
   }
 
-  window.__tcSeek = (timeSec) => {
-    const t = Math.max(0, Number(timeSec) || 0);
-    seekBackdrop(t);
-    seekImpl(t);
-    seekSpeaker(t);
+  function seekTo(timeSec) {
+    currentTimeSec = Math.max(0, Number(timeSec) || 0);
+    seekBackdrop(currentTimeSec);
+    seekImpl(currentTimeSec);
+    seekSpeaker(currentTimeSec);
+    applyAllStaticOffsets();
     if (organic && CFG.component !== 'ui_zoom_spotlight') {
-      const p = clamp01(t / Math.max(0.5, CFG.durationSec));
+      const p = clamp01(currentTimeSec / Math.max(0.5, CFG.durationSec));
       const s = 1 + 0.014 * p;
       stage.style.transform = `scale(${s.toFixed(4)})`;
     }
-  };
-  window.__tcSeek(0);
+  }
+
+  window.__tcSeek = seekTo;
+
+  // ── MC4 INTERACTIVE DIRECT MANIPULATION ENGINE (CANVA / JITTER MODE) ──────
+  if (INTERACTIVE) {
+    const hud = document.getElementById('mc-live-hud');
+    let selectedBoxId = null;
+    let dragState = null;
+
+    function postParent(msg) {
+      try {
+        window.parent.postMessage({ source: 'tc-motion-craft-live', ...msg }, '*');
+      } catch {
+        // ignore
+      }
+    }
+
+    function showHud(text) {
+      if (!hud) return;
+      if (!text) {
+        hud.style.display = 'none';
+      } else {
+        hud.textContent = text;
+        hud.style.display = 'block';
+      }
+    }
+
+    function selectBox(boxId) {
+      selectedBoxId = boxId;
+      document.querySelectorAll('[data-mc-box].mc-selected').forEach((n) => n.classList.remove('mc-selected'));
+      if (boxId) {
+        const node = document.querySelector(`[data-mc-box="${CSS.escape(boxId)}"]`);
+        if (node) node.classList.add('mc-selected');
+      }
+      postParent({ type: 'mc-select', boxId });
+    }
+
+    window.addEventListener('message', (evt) => {
+      const data = evt.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'mc-seek' && typeof data.timeSec === 'number') {
+        seekTo(data.timeSec);
+      } else if (data.type === 'mc-reset-offsets') {
+        for (const k of Object.keys(boxOffsets)) delete boxOffsets[k];
+        seekTo(currentTimeSec);
+      }
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest('[contenteditable="true"]')) return;
+
+      // 1. Target rect resize handle on ui_zoom_spotlight
+      const resizeHandle = target.closest('[data-mc-target-resize]');
+      if (resizeHandle) {
+        const sIdx = Number(resizeHandle.getAttribute('data-mc-target-resize') || 0);
+        const slide = Array.isArray(P.slides) ? P.slides[sIdx] : null;
+        if (slide && slide.targetRectPx) {
+          e.preventDefault();
+          e.stopPropagation();
+          dragState = {
+            mode: 'targetResize',
+            slideIndex: sIdx,
+            startX: e.clientX,
+            startY: e.clientY,
+            origRect: { ...slide.targetRectPx },
+          };
+          return;
+        }
+      }
+
+      // 2. Target rect drag on ui_zoom_spotlight
+      const targetBox = target.closest('[data-mc-target-slide]');
+      if (targetBox) {
+        const sIdx = Number(targetBox.getAttribute('data-mc-target-slide') || 0);
+        const slide = Array.isArray(P.slides) ? P.slides[sIdx] : null;
+        if (slide && slide.targetRectPx) {
+          e.preventDefault();
+          e.stopPropagation();
+          dragState = {
+            mode: 'targetMove',
+            slideIndex: sIdx,
+            startX: e.clientX,
+            startY: e.clientY,
+            origRect: { ...slide.targetRectPx },
+          };
+          return;
+        }
+      }
+
+      // 3. Any [data-mc-box] element drag
+      const boxEl = target.closest('[data-mc-box]');
+      if (boxEl) {
+        const boxId = boxEl.getAttribute('data-mc-box');
+        if (!boxId) return;
+        selectBox(boxId);
+        const prev = boxOffsets[boxId] || { dx: 0, dy: 0, scale: 1 };
+        dragState = {
+          mode: 'boxMove',
+          boxId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origDx: Number(prev.dx || 0),
+          origDy: Number(prev.dy || 0),
+          origScale: Number(prev.scale || 1),
+          moved: false,
+        };
+        return;
+      }
+
+      selectBox(null);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      const dxClient = e.clientX - dragState.startX;
+      const dyClient = e.clientY - dragState.startY;
+      if (dragState.mode === 'boxMove') {
+        if (!dragState.moved && Math.hypot(dxClient, dyClient) < 4) return;
+        dragState.moved = true;
+        const dx = Math.round(dragState.origDx + dxClient);
+        const dy = Math.round(dragState.origDy + dyClient);
+        boxOffsets[dragState.boxId] = { dx, dy, scale: dragState.origScale };
+        seekTo(currentTimeSec);
+        showHud(`${dragState.boxId} · X: ${dx >= 0 ? '+' : ''}${dx}px · Y: ${dy >= 0 ? '+' : ''}${dy}px`);
+      } else if (dragState.mode === 'targetMove' || dragState.mode === 'targetResize') {
+        const denom = Math.max(0.05, activeSlideFit.fit * activeSlideFit.z);
+        const dxImg = Math.round(dxClient / denom);
+        const dyImg = Math.round(dyClient / denom);
+        const slide = P.slides[dragState.slideIndex];
+        if (!slide) return;
+        if (dragState.mode === 'targetMove') {
+          slide.targetRectPx = {
+            x: Math.max(0, dragState.origRect.x + dxImg),
+            y: Math.max(0, dragState.origRect.y + dyImg),
+            w: dragState.origRect.w,
+            h: dragState.origRect.h,
+          };
+        } else {
+          slide.targetRectPx = {
+            x: dragState.origRect.x,
+            y: dragState.origRect.y,
+            w: Math.max(30, dragState.origRect.w + dxImg),
+            h: Math.max(24, dragState.origRect.h + dyImg),
+          };
+        }
+        seekTo(currentTimeSec);
+        const r = slide.targetRectPx;
+        showHud(`Cible UI · X:${r.x} Y:${r.y} (${r.w}×${r.h}px)`);
+      }
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (!dragState) return;
+      const st = dragState;
+      dragState = null;
+      showHud('');
+      if (st.mode === 'boxMove' && st.moved) {
+        const off = boxOffsets[st.boxId];
+        postParent({ type: 'mc-patch', kind: 'boxOffset', boxId: st.boxId, dx: off.dx, dy: off.dy, scale: off.scale });
+      } else if (st.mode === 'targetMove' || st.mode === 'targetResize') {
+        const slide = P.slides[st.slideIndex];
+        if (slide && slide.targetRectPx) {
+          postParent({ type: 'mc-patch', kind: 'slideTargetRect', slideIndex: st.slideIndex, targetRectPx: slide.targetRectPx });
+        }
+      }
+    });
+
+    // Double-click any [data-mc-text-path] for instant inline text editing!
+    document.addEventListener('dblclick', (e) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const textEl = target.closest('[data-mc-text-path]');
+      if (!(textEl instanceof HTMLElement)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const path = textEl.getAttribute('data-mc-text-path');
+      if (!path) return;
+      const prevText = textEl.textContent || '';
+      textEl.contentEditable = 'true';
+      textEl.focus();
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(textEl);
+        const sel = window.getSelection();
+        if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+      } catch {}
+
+      const finish = (commit) => {
+        textEl.removeEventListener('blur', onBlur);
+        textEl.removeEventListener('keydown', onKey);
+        textEl.contentEditable = 'false';
+        const nextVal = (textEl.textContent || '').trim();
+        if (commit && nextVal !== prevText) {
+          postParent({ type: 'mc-patch', kind: 'text', path, value: nextVal });
+        } else if (!commit) {
+          textEl.textContent = prevText;
+        }
+      };
+      const onBlur = () => finish(true);
+      const onKey = (ke) => {
+        if (ke.key === 'Enter' && !ke.shiftKey) {
+          ke.preventDefault();
+          finish(true);
+        } else if (ke.key === 'Escape') {
+          ke.preventDefault();
+          finish(false);
+        }
+      };
+      textEl.addEventListener('blur', onBlur);
+      textEl.addEventListener('keydown', onKey);
+    });
+  }
+
+  seekTo(Number(CFG.initialTimeSec || 0));
   window.__tcReady = true;
 })();
 </script>

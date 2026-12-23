@@ -1,5 +1,5 @@
 //! Persistance durable des recettes Motion Craft 30 fps par clip de timeline
-//! (table SQLite auto-initialisée + fichier compagnon `<clip>.recipe.json`, Lot MC3).
+//! (table SQLite auto-initialisée + fichier compagnon `<clip>.recipe.json`, Lots MC3 + MC4).
 //! Zéro modification de `composition.rs` ni de `storage/mod.rs`.
 
 use std::fs;
@@ -242,12 +242,24 @@ pub fn resolve_recipe_for_clip(
     clip_id: &str,
     asset_path: Option<&Path>,
 ) -> Option<MotionCraftClipRecipe> {
+    resolve_recipe_for_clip_paths(project_id, composition_id, clip_id, asset_path, None)
+}
+
+pub fn resolve_recipe_for_clip_paths(
+    project_id: &str,
+    composition_id: &str,
+    clip_id: &str,
+    asset_path: Option<&Path>,
+    source_path: Option<&Path>,
+) -> Option<MotionCraftClipRecipe> {
     if let Ok(store) = MotionCraftRecipeStore::open()
         && let Ok(Some(found)) = store.get(project_id, composition_id, clip_id)
     {
         return Some(found);
     }
-    asset_path.and_then(read_companion_recipe)
+    asset_path
+        .and_then(read_companion_recipe)
+        .or_else(|| source_path.and_then(read_companion_recipe))
 }
 
 #[cfg(test)]
