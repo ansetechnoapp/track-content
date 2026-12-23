@@ -10,8 +10,6 @@ const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const STILL_ACTIVE: u32 = 259;
 
-/// Un PID Windows est vivant si `OpenProcess` réussit et si `GetExitCodeProcess`
-/// renvoie `STILL_ACTIVE`. Aucun sous-processus n'est lancé.
 #[cfg(windows)]
 pub fn is_pid_alive(pid: u32) -> bool {
     use std::ffi::{c_int, c_void};
@@ -27,7 +25,6 @@ pub fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    // SAFETY: appels `kernel32` à arguments scalaires; le handle est fermé juste après.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
@@ -48,39 +45,16 @@ pub fn is_pid_alive(pid: u32) -> bool {
 
 fn is_read_only(method: &str) -> bool {
     const READ_SUFFIXES: &[&str] = &[
-        "status",
-        "list",
-        "show",
-        "get",
-        "scan",
-        "preview",
-        "export_status",
-        "catalog",
-        "plan",
-        "state",
-        "check",
-        "capabilities",
-        "world_list",
-        "export_motion_scene_json",
-        "validate",
-        "discover",
-        "search",
-        "poll",
-        "board",
-        "comments",
-        "sources",
-        "meter",
-        "monitor",
-        "native_transport",
-        "copy_prompt",
-        "share",
-        "share_selection",
-        "export_cancel",
-        "reveal",
+        "status", "list", "show", "get", "scan", "preview", "export_status", "catalog",
+        "plan", "state", "check", "capabilities", "world_list", "export_motion_scene_json",
+        "validate", "discover", "search", "poll", "board", "comments", "sources", "meter",
+        "monitor", "native_transport", "copy_prompt", "share", "share_selection",
+        "export_cancel", "reveal",
     ];
     const READ_METHODS: &[&str] = &[
         "studio.bootstrap",
         "studio.motion.craft.catalog",
+        "studio.motion.craft.list_live_scenes",
         "studio.motion.craft.get_recipe",
         "studio.motion.craft.preview_html",
         "studio.motion.craft.fast_preview",
@@ -131,8 +105,6 @@ fn composition_id_or_star(params: &Value) -> String {
     "*".to_owned()
 }
 
-/// Mappe une méthode RPC d'écriture vers la zone qu'elle protège.
-/// `None` signifie « aucune écriture de zone » (lecture seule ou projet inconnu).
 pub fn map_ui_rpc_to_write_scope(
     method: &str,
     pid: &str,
@@ -151,6 +123,7 @@ pub fn map_ui_rpc_to_write_scope(
         }
         "studio.motion.craft.update_clip"
         | "studio.motion.craft.save_recipe"
+        | "studio.motion.craft.bake_dirty"
         | "studio.motion.craft.unpack_layers" => {
             return Some((LeaseScopeKind::TimelineAll, composition_id_or_star(params)));
         }
@@ -205,7 +178,6 @@ pub fn map_ui_rpc_to_write_scope(
     None
 }
 
-/// Vérifie l'accès en écriture d'une méthode UI v2 sur un magasin donné.
 pub fn check_ui_rpc_writable(
     store: &mut WorkspaceLeaseStore,
     account_id: &str,
@@ -240,7 +212,6 @@ pub fn check_ui_rpc_writable(
     }
 }
 
-/// Garde centralisé du pont UI v2 : ouvre la base de baux du profil Desktop.
 #[cfg(not(test))]
 pub fn assert_ui_rpc_writable(
     method: &str,
@@ -255,8 +226,6 @@ pub fn assert_ui_rpc_writable(
     check_ui_rpc_writable(&mut store, &account_id, method, project_id, params)
 }
 
-/// Sous `cargo test`, la base du profil utilisateur n'est jamais ouverte ni purgée;
-/// `check_ui_rpc_writable` couvre la garde avec un magasin en mémoire.
 #[cfg(test)]
 pub fn assert_ui_rpc_writable(
     _method: &str,

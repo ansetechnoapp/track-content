@@ -1,6 +1,7 @@
 import { studio } from './studio.svelte';
 import { app } from './state.svelte';
 import { bridge } from './ipc';
+import { motionCraftLive } from './studio/motionCraftLive.svelte';
 import type { LiveCamera25dPreview } from '../components/studio/motion-workspace/motionSuperpowersHelpers';
 import {
   normalizeAnimationProperty,
@@ -41,7 +42,7 @@ export type MotionShapePreset =
   | 'path_wave';
 
 export type MotionTimelineMode = 'actions' | 'tracks' | 'dopesheet' | 'graph';
-export type MotionWorkspaceMode = 'stage' | 'pro';
+export type MotionWorkspaceMode = 'stage' | 'pro' | 'live_scene';
 export type MotionInspectorTab = 'design' | 'layers' | 'superpowers';
 export type MotionLeftDrawerTab =
   | 'Médias'
@@ -77,6 +78,7 @@ class MotionWorkspaceStore {
   shapeStrokeColor = $state<string>('#ffffff');
   shapeStrokeWidth = $state<number>(2);
   workspaceMode = $state<MotionWorkspaceMode>('stage');
+  activeLiveSceneClipId = $state<string | null>(null);
   cameraRecordArmed = $state<boolean>(false);
   selectedStageLightId = $state<string | null>(null);
   rigEditClipId = $state<string | null>(null);
@@ -133,6 +135,7 @@ class MotionWorkspaceStore {
       this.isolationContext = null;
       this.liveCamera25d = null;
       this.trackDepthZ = {};
+      this.activeLiveSceneClipId = null;
     }
   }
 
@@ -710,9 +713,65 @@ class MotionWorkspaceStore {
     this.workspaceMode = mode;
     if (mode === 'stage') {
       this.timelineMode = 'actions';
+    } else if (mode === 'live_scene') {
+      this.resolveAndFocusLiveScene();
     } else if (this.timelineMode === 'actions') {
       this.timelineMode = 'tracks';
     }
+  }
+
+  private resolveAndFocusLiveScene(): void {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    const scenes = Object.values(motionCraftLive.liveSceneIndex).sort(
+      (a, b) => a.startUs - b.startUs,
+    );
+    let targetId = this.activeLiveSceneClipId;
+    if (targetId && !comp.video_clips.some((v) => v.clip_id === targetId)) {
+      targetId = null;
+    }
+    if (!targetId && studio.selectedClipId && motionCraftLive.isKnownLiveSceneClip(studio.selectedClipId)) {
+      targetId = studio.selectedClipId;
+    }
+    if (!targetId) {
+      const under = scenes.find(
+        (s) => studio.playheadUs >= s.startUs && studio.playheadUs < s.startUs + s.durationUs,
+      );
+      targetId = under?.clipId ?? scenes[0]?.clipId ?? null;
+    }
+    if (targetId) {
+      this.focusLiveSceneClip(targetId);
+    }
+  }
+
+  focusLiveSceneClip(clipId: string): void {
+    const comp = studio.activeComp;
+    if (!comp) return;
+    const vclip = comp.video_clips.find((v) => v.clip_id === clipId);
+    if (!vclip) return;
+    this.activeLiveSceneClipId = clipId;
+    motionCraftLive.dismissedClipId = null;
+    studio.selectClip(clipId);
+    const clipEnd = vclip.start_us + vclip.duration_us;
+    if (studio.playheadUs < vclip.start_us || studio.playheadUs >= clipEnd) {
+      studio.seek(vclip.start_us + Math.min(250_000, Math.round(vclip.duration_us * 0.2)));
+    }
+    const localSec = Math.max(0, (studio.playheadUs - vclip.start_us) / 1_000_000);
+    void motionCraftLive.loadClip(clipId, localSec);
+  }
+
+  /** Passerelle 1-clic ou double-clic `Montage vidéo → ◈ Scène vivante` (façon DaVinci Edit ↔ Fusion). */
+  openLiveScene(clipId: string): void {
+    if (!clipId) return;
+    this.focusLiveSceneClip(clipId);
+    this.workspaceMode = 'live_scene';
+    this.rightInspectorOpen = true;
+    void app.openStudioView('timeline');
+  }
+
+  exitLiveSceneToMontage(): void {
+    motionCraftLive.selectElement(null);
+    void app.openStudioView('montage_video');
   }
 
   async setClipStageMeta(params: {

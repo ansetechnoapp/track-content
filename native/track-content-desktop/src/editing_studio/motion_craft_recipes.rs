@@ -1,5 +1,5 @@
-//! Persistance durable des recettes Motion Craft 30 fps par clip de timeline
-//! (table SQLite auto-initialisée + fichier compagnon `<clip>.recipe.json`, Lots MC3 + MC4).
+//! Persistance durable des recettes Motion Craft / LiveScene 30 fps par clip de timeline
+//! (table SQLite auto-initialisée + fichier compagnon `<clip>.recipe.json`, Lots MC3 → LS1).
 //! Zéro modification de `composition.rs` ni de `storage/mod.rs`.
 
 use std::fs;
@@ -14,7 +14,7 @@ use super::motion_craft::MotionCraftComponentId;
 use crate::niche_forge::store_skills::DesignTokens;
 use crate::storage::Database;
 
-const KNOWN_COMPONENT_PREFIXES: [&str; 8] = [
+const KNOWN_COMPONENT_PREFIXES: [&str; 9] = [
     "kinetic_stat_hero_",
     "proportional_bar_duel_",
     "workflow_pipeline_flow_",
@@ -23,6 +23,7 @@ const KNOWN_COMPONENT_PREFIXES: [&str; 8] = [
     "stacked_ui_cards_",
     "split_verdict_matrix_",
     "chapter_card_clean_",
+    "custom_html_",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,6 +38,8 @@ pub struct MotionCraftClipRecipe {
     #[serde(default)]
     pub channel_id: Option<String>,
     pub params: Value,
+    #[serde(default)]
+    pub scene_overrides: Option<Value>,
     #[serde(default)]
     pub design_tokens_override: Option<DesignTokens>,
     #[serde(default)]
@@ -118,8 +121,6 @@ pub fn is_motion_craft_video_clip(comp: &Composition, clip_id: &str) -> bool {
     let Some(asset) = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id) else {
         return false;
     };
-    // L'import copie le MP4 sous `assets/<uuid>.mp4` : seul `source_path` garde
-    // le dossier `motion_craft/`, le préfixe du composant et le sidecar.
     std::iter::once(asset.path.as_str())
         .chain(asset.source_path.as_deref())
         .any(|path| {
@@ -294,15 +295,15 @@ mod tests {
     }
 
     #[test]
-    fn recipe_store_and_companion_sidecar_roundtrip() {
+    fn recipe_store_and_companion_sidecar_roundtrip_with_scene_overrides() {
         let dir = std::env::temp_dir().join(format!("tc_mc_rec_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let db = Database::open_at(&dir.join("app.db")).unwrap();
         let store = MotionCraftRecipeStore::from_database(db).unwrap();
 
-        let mp4 = dir.join("stacked_ui_cards_abc123.mp4");
+        let mp4 = dir.join("custom_html_abc123.mp4");
         let recipe = MotionCraftClipRecipe {
-            component: MotionCraftComponentId::StackedUiCards,
+            component: MotionCraftComponentId::CustomHtml,
             duration_sec: 4.5,
             fps: 30,
             aspect_ratio: "16:9".to_owned(),
@@ -310,12 +311,12 @@ mod tests {
             height: 1080,
             channel_id: Some("ch_test".to_owned()),
             params: json!({
-                "title": "Test Cartes",
-                "cards": [
-                    { "name": "Make", "title": "Crédits" },
-                    { "name": "n8n", "title": "Exécutions" }
-                ]
+                "html": "<div data-tc-id='hero'>Hello</div>"
             }),
+            scene_overrides: Some(json!({
+                "elements": { "hero": { "dx": 42, "dy": -18, "rotationDeg": 5.0 } },
+                "added": [{ "id": "add_1", "kind": "badge", "text": "PRO" }]
+            })),
             design_tokens_override: None,
             linked_sfx_clip_ids: vec!["sfx_1".to_owned(), "sfx_2".to_owned()],
             output_mp4_path: mp4.to_string_lossy().to_string(),
@@ -336,7 +337,7 @@ mod tests {
         assert_eq!(from_file, recipe);
 
         assert!(is_motion_craft_asset_path("medias/00000020/01_sources/motion_craft/foo.mp4"));
-        assert!(is_motion_craft_asset_path("C:/tmp/stacked_ui_cards_abc123.mp4"));
+        assert!(is_motion_craft_asset_path("C:/tmp/custom_html_abc123.mp4"));
         assert!(!is_motion_craft_asset_path("C:/tmp/camera_interview.mp4"));
         let _ = fs::remove_dir_all(&dir);
     }

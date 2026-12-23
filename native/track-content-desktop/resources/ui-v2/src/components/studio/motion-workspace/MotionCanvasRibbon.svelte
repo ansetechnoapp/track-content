@@ -3,6 +3,7 @@
   import { studio } from '../../../lib/studio.svelte';
   import { tooltip } from '../../../lib/tooltip';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
   import { resolveStageClipLabel } from './motionStageHelpers';
 
   const comp = $derived(studio.activeComp);
@@ -36,6 +37,12 @@
     if (!comp) return 0;
     const gfxIds = new Set(comp.graphic_clips.map((g) => g.clip_id));
     return studio.selectedClipIds.filter((id) => gfxIds.has(id)).length;
+  });
+
+  const liveLocalTimeSec = $derived.by(() => {
+    const cid = motionWorkspace.activeLiveSceneClipId;
+    const vc = cid && comp ? comp.video_clips.find((v) => v.clip_id === cid) : null;
+    return vc ? Math.max(0, (studio.playheadUs - vc.start_us) / 1_000_000) : 0;
   });
 
   async function toggleQuickMask(): Promise<void> {
@@ -80,8 +87,35 @@
       >
         ✦ Pro
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={motionWorkspace.workspaceMode === 'live_scene'}
+        class="stage-mode-tab"
+        class:is-active={motionWorkspace.workspaceMode === 'live_scene'}
+        onclick={() => motionWorkspace.setWorkspaceMode('live_scene')}
+      >
+        ◈ Scène
+      </button>
     </div>
-    {#if motionWorkspace.isolationContext}
+
+    {#if motionWorkspace.workspaceMode === 'live_scene'}
+      <button
+        type="button"
+        class="motion-crumb-btn"
+        onclick={() => motionWorkspace.exitLiveSceneToMontage()}
+        title="Revenir au Montage principal"
+      >
+        ← {comp?.name ?? 'Montage principal'}
+      </button>
+      <span class="motion-crumb-sep">›</span>
+      {#if motionWorkspace.activeLiveSceneClipId}
+        <span class="motion-crumb-clip">{motionCraftLive.component.replace(/_/g, ' ')}</span>
+        <span class="motion-type-badge">LiveScene</span>
+      {:else}
+        <span class="motion-crumb-empty">Aucune scène</span>
+      {/if}
+    {:else if motionWorkspace.isolationContext}
       {@const iso = motionWorkspace.isolationContext}
       <button type="button" class="motion-crumb-btn" onclick={() => motionWorkspace.exitIsolation()}>
         {comp?.name ?? 'Chronologie active'}
@@ -103,7 +137,19 @@
     {/if}
   </div>
 
-  {#if selectedInfo && motionWorkspace.workspaceMode === 'pro'}
+  {#if motionWorkspace.workspaceMode === 'live_scene' && motionWorkspace.activeLiveSceneClipId}
+    <div class="motion-ribbon-center">
+      <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.addElement('text')}>+ Texte</button>
+      <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.addElement('badge')}>+ Badge</button>
+      <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.addElement('arrow')}>+ Flèche</button>
+      <span class="motion-ribbon-sep"></span>
+      <button type="button" class="motion-mini-btn" disabled={!motionCraftLive.canUndo} onclick={() => motionCraftLive.undo(liveLocalTimeSec)} title="Annuler (Ctrl+Z)">↶</button>
+      <button type="button" class="motion-mini-btn" disabled={!motionCraftLive.canRedo} onclick={() => motionCraftLive.redo(liveLocalTimeSec)} title="Rétablir (Ctrl+Y)">↷</button>
+      {#if motionCraftLive.hasOverrides}
+        <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.resetBoxOffsets(liveLocalTimeSec)}>Réinit.</button>
+      {/if}
+    </div>
+  {:else if selectedInfo && motionWorkspace.workspaceMode === 'pro'}
     {@const isoTarget = !motionWorkspace.isolationContext ? motionWorkspace.findIsolationTargetForClip(selectedInfo.id) : null}
     <div class="motion-ribbon-center">
       {#if isoTarget}
@@ -122,130 +168,32 @@
           Isoler
         </button>
       {/if}
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Aligner à gauche'}
-        onclick={() => motionWorkspace.alignSelectedClips('left')}
-      >
-        <Icon name="alignLeft" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Centrer horizontalement'}
-        onclick={() => motionWorkspace.alignSelectedClips('center_h')}
-      >
-        <Icon name="alignCenterH" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Aligner à droite'}
-        onclick={() => motionWorkspace.alignSelectedClips('right')}
-      >
-        <Icon name="alignRight" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Aligner en haut'}
-        onclick={() => motionWorkspace.alignSelectedClips('top')}
-      >
-        <Icon name="alignTop" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Centrer verticalement'}
-        onclick={() => motionWorkspace.alignSelectedClips('center_v')}
-      >
-        <Icon name="alignCenterV" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Aligner en bas'}
-        onclick={() => motionWorkspace.alignSelectedClips('bottom')}
-      >
-        <Icon name="alignBottom" size={14} />
-      </button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Aligner à gauche'} onclick={() => motionWorkspace.alignSelectedClips('left')}><Icon name="alignLeft" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Centrer horizontalement'} onclick={() => motionWorkspace.alignSelectedClips('center_h')}><Icon name="alignCenterH" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Aligner à droite'} onclick={() => motionWorkspace.alignSelectedClips('right')}><Icon name="alignRight" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Aligner en haut'} onclick={() => motionWorkspace.alignSelectedClips('top')}><Icon name="alignTop" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Centrer verticalement'} onclick={() => motionWorkspace.alignSelectedClips('center_v')}><Icon name="alignCenterV" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Aligner en bas'} onclick={() => motionWorkspace.alignSelectedClips('bottom')}><Icon name="alignBottom" size={14} /></button>
       <span class="motion-ribbon-sep"></span>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        use:tooltip={'Réinitialiser la transformation'}
-        onclick={() => void motionWorkspace.resetSelectedTransformations()}
-      >
-        <Icon name="restore" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        class:active={hasMask}
-        use:tooltip={hasMask ? 'Supprimer le masque' : 'Ajouter un masque'}
-        onclick={toggleQuickMask}
-      >
-        <Icon name="mask" size={14} />
-      </button>
+      <button type="button" class="motion-ribbon-btn" use:tooltip={'Réinitialiser la transformation'} onclick={() => void motionWorkspace.resetSelectedTransformations()}><Icon name="restore" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" class:active={hasMask} use:tooltip={hasMask ? 'Supprimer le masque' : 'Ajouter un masque'} onclick={toggleQuickMask}><Icon name="mask" size={14} /></button>
       {#if selectedInfo?.kind === 'Vecteur'}
-        <button
-          type="button"
-          class="motion-mini-btn"
-          class:active={motionWorkspace.activeTool === 'node'}
-          onclick={() => (motionWorkspace.activeTool = 'node')}
-        >
-          Nœuds
-        </button>
+        <button type="button" class="motion-mini-btn" class:active={motionWorkspace.activeTool === 'node'} onclick={() => (motionWorkspace.activeTool = 'node')}>Nœuds</button>
       {/if}
       {#if selectedGraphicCount >= 2}
-        <button
-          type="button"
-          class="motion-mini-btn"
-          onclick={() => void motionWorkspace.combineSelectedGraphics('merge')}
-        >
-          Fusionner
-        </button>
-        <button
-          type="button"
-          class="motion-mini-btn"
-          onclick={() => void motionWorkspace.combineSelectedGraphics('subtract')}
-        >
-          Soustraire
-        </button>
+        <button type="button" class="motion-mini-btn" onclick={() => void motionWorkspace.combineSelectedGraphics('merge')}>Fusionner</button>
+        <button type="button" class="motion-mini-btn" onclick={() => void motionWorkspace.combineSelectedGraphics('subtract')}>Soustraire</button>
       {/if}
     </div>
   {/if}
 
   <div class="motion-ribbon-right">
-    {#if motionWorkspace.soloTrackIds.length > 0}
-      <button
-        type="button"
-        class="motion-solo-pill"
-        onclick={() => motionWorkspace.clearSoloTracks()}
-      >
+    {#if motionWorkspace.soloTrackIds.length > 0 && motionWorkspace.workspaceMode !== 'live_scene'}
+      <button type="button" class="motion-solo-pill" onclick={() => motionWorkspace.clearSoloTracks()}>
         Solo ({motionWorkspace.soloTrackIds.length}) · Quitter
       </button>
     {/if}
-    {#if motionWorkspace.workspaceMode === 'pro'}
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        class:active={motionWorkspace.showMotionPath}
-        use:tooltip={'Afficher / Masquer la trajectoire spatiale (Motion Path)'}
-        onclick={() => (motionWorkspace.showMotionPath = !motionWorkspace.showMotionPath)}
-      >
-        <Icon name="node" size={14} />
-      </button>
-      <button
-        type="button"
-        class="motion-ribbon-btn"
-        class:active={motionWorkspace.wireframeMode}
-        use:tooltip={'Fil de fer (Alt+W)'}
-        onclick={() => (motionWorkspace.wireframeMode = !motionWorkspace.wireframeMode)}
-      >
-        <Icon name="wireframe" size={14} />
-      </button>
+    {#if motionWorkspace.workspaceMode === 'live_scene'}
       <button
         type="button"
         class="motion-ribbon-btn"
@@ -255,6 +203,10 @@
       >
         <Icon name="rightPanel" size={14} />
       </button>
+    {:else if motionWorkspace.workspaceMode === 'pro'}
+      <button type="button" class="motion-ribbon-btn" class:active={motionWorkspace.showMotionPath} use:tooltip={'Afficher / Masquer la trajectoire spatiale (Motion Path)'} onclick={() => (motionWorkspace.showMotionPath = !motionWorkspace.showMotionPath)}><Icon name="node" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" class:active={motionWorkspace.wireframeMode} use:tooltip={'Fil de fer (Alt+W)'} onclick={() => (motionWorkspace.wireframeMode = !motionWorkspace.wireframeMode)}><Icon name="wireframe" size={14} /></button>
+      <button type="button" class="motion-ribbon-btn" class:active={motionWorkspace.rightInspectorOpen} use:tooltip={'Afficher / Masquer l’inspecteur'} onclick={() => (motionWorkspace.rightInspectorOpen = !motionWorkspace.rightInspectorOpen)}><Icon name="rightPanel" size={14} /></button>
     {:else}
       <select
         class="stage-focus-select"

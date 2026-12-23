@@ -620,6 +620,17 @@ pub fn unpack_recipe_into_composition(
                 push_text(comp, start_us, duration_us, sub.to_owned(), 26.0, &tokens.text_muted_hex, 50.0, 64.0, TextAlignment::Center, false, None, &mut created_ids);
             }
         }
+        MotionCraftComponentId::CustomHtml => {
+            let fallback_title = p
+                .get("title")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Scène HTML / GSAP Libre");
+            push_text(
+                comp, start_us, duration_us, fallback_title.to_owned(),
+                48.0, &tokens.text_primary_hex, 50.0, 50.0, TextAlignment::Center, true, None, &mut created_ids,
+            );
+        }
     }
 
     // 3. Optional human speaker overlay as native badge clip
@@ -815,6 +826,7 @@ mod tests {
             params: json!({
                 "slides": [{ "imagePath": dir.join("does_not_exist.png").to_string_lossy().to_string() }]
             }),
+            scene_overrides: None,
             design_tokens_override: None,
             linked_sfx_clip_ids: Vec::new(),
             output_mp4_path: String::new(),
@@ -849,6 +861,7 @@ mod tests {
                 }],
                 "speakerOverlay": { "enabled": true, "name": "Kore", "role": "BenchLab" }
             }),
+            scene_overrides: None,
             design_tokens_override: None,
             linked_sfx_clip_ids: Vec::new(),
             output_mp4_path: String::new(),

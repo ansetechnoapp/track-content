@@ -202,6 +202,15 @@
   });
 
   $effect(() => {
+    const pid = app.activeProject.projectId;
+    const cid = studio.activeCompId;
+    const rev = comp?.revision;
+    if (pid && cid) {
+      void motionCraftLive.syncCompositionLiveScenes(pid, cid, rev);
+    }
+  });
+
+  $effect(() => {
     const sel = studio.selectedClipId;
     if (motionCraftLive.dismissedClipId && motionCraftLive.dismissedClipId !== sel) {
       motionCraftLive.dismissedClipId = null;
@@ -332,48 +341,65 @@
 
   const primaryVisual = $derived(activeVisualLayers[activeVisualLayers.length - 1] ?? null);
 
-  // MC4.1 Voie 2: Scène Motion Craft vivante unifiée (hors Mode Plateau, et active aussi en lecture si modifiée)
-  const selectedMotionCraftClip = $derived.by(() => {
-    if (
-      !comp ||
-      !interactiveCanvas ||
-      motionWorkspaceMode ||
-      effectivePanTool ||
-      isDrawToolActive ||
-      isVectorOverlayActive ||
-      isMaskOverlayActive ||
-      wireframeMode
-    ) {
-      return null;
+  // LS1/LS2: 1 seule vérité vivante à 60 fps — tout clip LiveScene sous la tête de lecture
+  // reste vivant (sélectionné, désélectionné ou en lecture), et devient interactif dès qu'il est ciblé.
+  const isLiveSceneWorkspace = $derived(motionWorkspaceMode && motionWorkspace.workspaceMode === 'live_scene');
+  const activeLiveSceneUnderPlayhead = $derived.by(() => {
+    if (!comp || isSuspendedByExpanded || wireframeMode) return null;
+    if (motionWorkspaceMode && !isLiveSceneWorkspace) return null;
+    if (effectivePanTool || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return null;
+
+    // 1. Si on est dans l'atelier Scène vivante, priorité au clip ciblé s'il est sous le playhead
+    const preferredIds: string[] = [];
+    if (isLiveSceneWorkspace && motionWorkspace.activeLiveSceneClipId) {
+      preferredIds.push(motionWorkspace.activeLiveSceneClipId);
     }
-    const selId = studio.selectedClipId;
-    if (!selId) return null;
-    const vclip = comp.video_clips.find((v) => v.clip_id === selId);
-    if (!vclip) return null;
-    if (disabledIds.has(vclip.clip_id) || !visibleTrackIds.has(vclip.track_id)) return null;
-    if (!isActiveAtPlayhead(studio.playheadUs, vclip.start_us, vclip.duration_us)) return null;
-    const asset = comp.assets.find((a) => a.asset_id === vclip.asset_id);
-    const sourcePath = (asset as { source_path?: string | null } | undefined)?.source_path ?? '';
-    const refLabel = studio.allClips.find((c) => c.clipId === selId)?.label ?? '';
-    const haystack = `${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${refLabel}`;
-    if (!isMotionCraftHaystack(haystack)) return null;
-    const trackLocked = comp.tracks.find((tr) => tr.track_id === vclip.track_id)?.locked ?? false;
-    return {
-      clipId: vclip.clip_id,
-      startUs: vclip.start_us,
-      durationUs: vclip.duration_us,
-      trackLocked,
-    };
+    if (studio.selectedClipId) preferredIds.push(studio.selectedClipId);
+    if (primaryVisual?.kind === 'video') preferredIds.push(primaryVisual.clipId);
+    for (const v of activeVisualLayers) {
+      if (v.kind === 'video' && !preferredIds.includes(v.clipId)) preferredIds.push(v.clipId);
+    }
+
+    for (const cid of preferredIds) {
+      const vclip = comp.video_clips.find((v) => v.clip_id === cid);
+      if (!vclip) continue;
+      if (disabledIds.has(vclip.clip_id) || !visibleTrackIds.has(vclip.track_id)) continue;
+      if (!isActiveAtPlayhead(studio.playheadUs, vclip.start_us, vclip.duration_us)) continue;
+      const known = motionCraftLive.isKnownLiveSceneClip(vclip.clip_id);
+      if (!known) {
+        const asset = comp.assets.find((a) => a.asset_id === vclip.asset_id);
+        const sourcePath = (asset as { source_path?: string | null } | undefined)?.source_path ?? '';
+        const refLabel = studio.allClips.find((c) => c.clipId === vclip.clip_id)?.label ?? '';
+        if (!isMotionCraftHaystack(`${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${refLabel}`)) {
+          continue;
+        }
+      }
+      const trackLocked = comp.tracks.find((tr) => tr.track_id === vclip.track_id)?.locked ?? false;
+      const isSelected = studio.selectedClipId === vclip.clip_id || (isLiveSceneWorkspace && motionWorkspace.activeLiveSceneClipId === vclip.clip_id);
+      return {
+        clipId: vclip.clip_id,
+        startUs: vclip.start_us,
+        durationUs: vclip.duration_us,
+        trackLocked,
+        isSelected,
+      };
+    }
+    return null;
   });
 
   const activeLiveMotionCraft = $derived.by(() => {
-    if (!selectedMotionCraftClip) return null;
-    if (motionCraftLive.dismissedClipId === selectedMotionCraftClip.clipId) return null;
-    // Pendant la lecture : rester en live si la recette a été modifiée (évite de revoir l'ancien MP4)
-    if (studio.playing && !(motionCraftLive.clipId === selectedMotionCraftClip.clipId && motionCraftLive.mp4Dirty)) {
+    if (!activeLiveSceneUnderPlayhead) return null;
+    if (motionCraftLive.dismissedClipId === activeLiveSceneUnderPlayhead.clipId && !isLiveSceneWorkspace) {
       return null;
     }
-    return selectedMotionCraftClip;
+    return {
+      ...activeLiveSceneUnderPlayhead,
+      interactive:
+        interactiveCanvas &&
+        !studio.playing &&
+        activeLiveSceneUnderPlayhead.isSelected &&
+        !activeLiveSceneUnderPlayhead.trackLocked,
+    };
   });
 
   const activeGraphics = $derived.by(() => {
@@ -707,62 +733,36 @@
   onResetView={resetView}
 />
 
-{#if selectedMotionCraftClip && motionCraftLive.clipId === selectedMotionCraftClip.clipId && motionCraftLive.hasRecipe}
-  {@const mcClip = selectedMotionCraftClip}
+{#if activeLiveSceneUnderPlayhead && activeLiveSceneUnderPlayhead.isSelected && !isLiveSceneWorkspace && motionCraftLive.clipId === activeLiveSceneUnderPlayhead.clipId && motionCraftLive.hasRecipe}
+  {@const mcClip = activeLiveSceneUnderPlayhead}
   {@const liveOn = motionCraftLive.dismissedClipId !== mcClip.clipId}
   <div class="mc-live-strip">
     <span class="mc-strip-info">
       {#if !liveOn}
-        Mode bloc vidéo (8 poignées)
-      {:else if motionCraftLive.selectedBoxId}
-        Sélection : {motionCraftLive.selectedBoxId} · Glisser, redimensionner ou double-cliquer
+        Mode bloc vidéo (8 poignées globales)
+      {:else if motionCraftLive.selectedElementId}
+        {motionCraftLive.selectedLayer?.label ?? motionCraftLive.selectedElementId} · Glisser, 8 poignées, rotation ou double-clic
       {:else}
-        Édition directe · Glisser un bloc ou double-cliquer un texte/chiffre
+        Scène vivante 60 fps · Cliquer un élément ou double-cliquer un texte
       {/if}
     </span>
     <div class="mc-strip-actions">
-      {#if liveOn && motionCraftLive.hasBoxOffsets}
-        <button
-          type="button"
-          class="btn xs"
-          disabled={mcClip.trackLocked || motionCraftLive.saving}
-          onclick={() =>
-            motionCraftLive.resetBoxOffsets(
-              Math.max(0, (studio.playheadUs - mcClip.startUs) / 1_000_000),
-            )}
-        >
-          Réinit.
-        </button>
-      {/if}
-      {#if motionCraftLive.mp4Dirty}
-        <button
-          type="button"
-          class="btn xs primary"
-          disabled={mcClip.trackLocked || motionCraftLive.baking}
-          onclick={() =>
-            void motionCraftLive.bakeMp4({
-              localTimeSec: Math.max(0, (studio.playheadUs - mcClip.startUs) / 1_000_000),
-            })}
-          title="Enregistrer le MP4 final avec tes dernières modifications"
-        >
-          {motionCraftLive.baking ? 'Calcul…' : 'Synchroniser MP4'}
-        </button>
+      {#if liveOn && motionCraftLive.canUndo}
+        <button type="button" class="btn xs" onclick={() => motionCraftLive.undo(Math.max(0, (studio.playheadUs - mcClip.startUs) / 1_000_000))} title="Annuler (Ctrl+Z)">↶</button>
       {/if}
       <button
         type="button"
-        class="btn xs"
-        disabled={mcClip.trackLocked || motionCraftLive.unpacking}
-        onclick={() => void motionCraftLive.unpackToNativeLayers(false)}
-        title="Convertir en pistes indépendantes (Image, Texte, Graphique)"
+        class="btn xs primary"
+        onclick={() => motionWorkspace.openLiveScene(mcClip.clipId)}
+        title="Ouvrir la scène dans l’atelier (arbre de calques + sous-timeline voix)"
       >
-        {motionCraftLive.unpacking ? 'Éclatement…' : 'Éclater'}
+        ◈ Ouvrir la scène
       </button>
       <button
         type="button"
         class="btn xs"
-        onclick={() =>
-          (motionCraftLive.dismissedClipId = liveOn ? mcClip.clipId : null)}
-        title={liveOn ? 'Passer aux 8 poignées globales du bloc vidéo' : 'Revenir à l’édition directe des éléments'}
+        onclick={() => (motionCraftLive.dismissedClipId = liveOn ? mcClip.clipId : null)}
+        title={liveOn ? 'Manipuler le bloc vidéo global (8 poignées)' : 'Revenir à l’édition directe'}
       >
         {liveOn ? 'Bloc' : 'Éditer'}
       </button>
@@ -807,11 +807,11 @@
           }
         }}
         onclick={() => {
-          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft) return;
+          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft?.interactive) return;
           studio.togglePlay();
         }}
         ondblclick={() => {
-          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft) return;
+          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft?.interactive) return;
           if (!expandedMode) studio.expandedPreviewOpen = true;
         }}
         style={ratioClass === 'custom'
@@ -861,6 +861,7 @@
             compWidth={comp.width}
             compHeight={comp.height}
             {stageScale}
+            interactive={liveMc.interactive}
             trackLocked={liveMc.trackLocked}
           />
         {/if}
@@ -906,7 +907,7 @@
           />
         {/if}
 
-        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive && !activeLiveMotionCraft}
+        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive && !activeLiveMotionCraft?.interactive}
           <PreviewTransformOverlay
             {comp}
             {stageFrameEl}

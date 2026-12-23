@@ -1,5 +1,8 @@
-/** Store unifié Motion Craft (Lot MC4.1) : source unique de vérité partagée
- *  entre le lecteur vivant interactif (`PreviewMotionCraftLiveLayer`) et l'Inspecteur (`InspectorMotionCraftTab`). */
+/** Store unifié LiveScene v1 (Lots MC4.1 → LS2/LS3) :
+ *  - 1 seule vérité vivante à 60 fps dans le lecteur (sélectionné, désélectionné, en lecture)
+ *  - Mutations DOM instantanées via postMessage (0 rechargement d'iframe)
+ *  - Couche `sceneOverrides` séparée + Undo/Redo local (Ctrl+Z / Ctrl+Y)
+ *  - Supporte les 8 composants Motion Craft + `custom_html` libre (HyperFrames + GSAP 3.14.2) */
 
 import { bridge } from '../ipc';
 import { app } from '../state.svelte';
@@ -7,6 +10,88 @@ import { studio } from '../studio.svelte';
 import { workspaceLeases } from '../workspaceLeases.svelte';
 
 export type JsonObj = Record<string, unknown>;
+
+export interface LiveElementOverride {
+  dx?: number;
+  dy?: number;
+  scale?: number;
+  scaleX?: number;
+  scaleY?: number;
+  rotationDeg?: number;
+  opacity?: number;
+  hidden?: boolean;
+  locked?: boolean;
+  color?: string;
+  bgColor?: string;
+  fontSizePx?: number;
+  fontFamily?: string;
+  fontWeight?: string;
+  textAlign?: string;
+  borderRadiusPx?: number;
+  zIndex?: number;
+  text?: string;
+  imagePath?: string;
+  imageUrl?: string;
+  startSec?: number;
+  durationSec?: number;
+  enterPreset?: string;
+  exitPreset?: string;
+}
+
+export interface LiveAddedElement extends LiveElementOverride {
+  id: string;
+  kind: 'text' | 'badge' | 'image' | 'arrow';
+  label?: string;
+  xPct?: number;
+  yPct?: number;
+  widthPx?: number;
+  heightPx?: number;
+}
+
+export interface LiveSceneOverrides {
+  elements: Record<string, LiveElementOverride>;
+  added: LiveAddedElement[];
+}
+
+export interface LiveSceneLayerInfo {
+  id: string;
+  label: string;
+  kind: string;
+  isAdded: boolean;
+  order: number;
+  startSec: number;
+  durationSec: number;
+  hidden: boolean;
+  locked: boolean;
+  text: string;
+  textPath: string | null;
+  numPath: string | null;
+  rect: { x: number; y: number; w: number; h: number };
+  override: LiveElementOverride;
+}
+
+export interface LiveSceneIndexItem {
+  clipId: string;
+  trackId: string;
+  startUs: number;
+  durationUs: number;
+  component: string;
+  linkedSfxClipIds: string[];
+  updatedAtMs: number;
+}
+
+interface CachedSceneBundle {
+  clipId: string;
+  compositionId: string | null;
+  component: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  params: JsonObj;
+  overrides: LiveSceneOverrides;
+  html: string;
+  linkedSfxClipIds: string[];
+}
 
 export const MOTION_CRAFT_COMPONENTS = [
   { id: 'kinetic_stat_hero', label: 'Compteur Statistique Héro' },
@@ -17,6 +102,7 @@ export const MOTION_CRAFT_COMPONENTS = [
   { id: 'stacked_ui_cards', label: 'Cartes UI Inclinées (CodeHead)' },
   { id: 'split_verdict_matrix', label: 'Matrice Verdict Comparatif' },
   { id: 'chapter_card_clean', label: 'Carte de Chapitre Épurée' },
+  { id: 'custom_html', label: 'Scène Libre HTML / SVG / GSAP' },
 ] as const;
 
 export const MOTION_CRAFT_PREFIXES = MOTION_CRAFT_COMPONENTS.map((c) => `${c.id}_`);
@@ -28,6 +114,20 @@ export function isMotionCraftHaystack(haystack: string): boolean {
     low.includes('/motion-craft-cache/') ||
     MOTION_CRAFT_PREFIXES.some((p) => low.includes(p))
   );
+}
+
+export function normalizeOverrides(raw: unknown): LiveSceneOverrides {
+  const out: LiveSceneOverrides = { elements: {}, added: [] };
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (obj.elements && typeof obj.elements === 'object' && !Array.isArray(obj.elements)) {
+      out.elements = JSON.parse(JSON.stringify(obj.elements)) as Record<string, LiveElementOverride>;
+    }
+    if (Array.isArray(obj.added)) {
+      out.added = JSON.parse(JSON.stringify(obj.added)) as LiveAddedElement[];
+    }
+  }
+  return out;
 }
 
 export function defaultParamsForComponent(compId: string): JsonObj {
@@ -107,6 +207,13 @@ export function defaultParamsForComponent(compId: string): JsonObj {
         title: 'Le vrai coût en production',
         subtitle: 'Mesuré sur des workflows réels',
       };
+    case 'custom_html':
+      return {
+        html: '<div data-tc-id="hero" data-tc-label="Titre Libre" data-tc-kind="text" style="font-size:78px;font-weight:900;text-align:center;">Scène HTML / GSAP Libre</div>',
+        css: '',
+        script: 'if (gsap) gsap.from("[data-tc-id=hero]", { y: 36, opacity: 0, duration: 0.6, ease: "power3.out" });',
+        useGsap: true,
+      };
     default:
       return {
         kicker: 'BENCHLAB',
@@ -147,7 +254,7 @@ export function setNestedValue(root: JsonObj, dottedPath: string, value: unknown
   return cloned;
 }
 
-class MotionCraftLiveStore {
+class LiveSceneStore {
   clipId = $state<string | null>(null);
   compositionId = $state<string | null>(null);
   hasRecipe = $state<boolean>(false);
@@ -157,8 +264,11 @@ class MotionCraftLiveStore {
   sceneWidth = $state<number>(1920);
   sceneHeight = $state<number>(1080);
   params = $state<JsonObj>({});
+  sceneOverrides = $state<LiveSceneOverrides>({ elements: {}, added: [] });
+  layers = $state<LiveSceneLayerInfo[]>([]);
+  linkedSfxClipIds = $state<string[]>([]);
   liveHtml = $state<string | null>(null);
-  selectedBoxId = $state<string | null>(null);
+  selectedElementId = $state<string | null>(null);
   mp4Dirty = $state<boolean>(false);
   loading = $state<boolean>(false);
   saving = $state<boolean>(false);
@@ -169,13 +279,67 @@ class MotionCraftLiveStore {
   dismissedClipId = $state<string | null>(null);
   paramsVersion = $state<number>(0);
 
+  /** Index de tous les clips LiveScene de la composition active (pour rendu live permanent 60 fps). */
+  liveSceneIndex = $state<Record<string, LiveSceneIndexItem>>({});
+  private indexedCompKey = '';
+  private sceneCache = new Map<string, CachedSceneBundle>();
+  private iframePosters = new Set<(msg: Record<string, unknown>) => void>();
+
+  private undoStack = $state<string[]>([]);
+  private redoStack = $state<string[]>([]);
   private loadSeq = 0;
   private saveTimer: number | null = null;
   private htmlTimer: number | null = null;
 
+  get selectedBoxId(): string | null {
+    return this.selectedElementId;
+  }
+  set selectedBoxId(val: string | null) {
+    this.selectedElementId = val;
+  }
+
+  get selectedLayer(): LiveSceneLayerInfo | null {
+    if (!this.selectedElementId) return null;
+    return this.layers.find((l) => l.id === this.selectedElementId) ?? null;
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  get hasOverrides(): boolean {
+    return (
+      Object.keys(this.sceneOverrides.elements).length > 0 ||
+      this.sceneOverrides.added.length > 0 ||
+      Boolean(this.params.boxOffsets && Object.keys(this.params.boxOffsets as JsonObj).length > 0)
+    );
+  }
+
   get hasBoxOffsets(): boolean {
-    const offs = this.params.boxOffsets as JsonObj | undefined;
-    return Boolean(offs && typeof offs === 'object' && Object.keys(offs).length > 0);
+    return this.hasOverrides;
+  }
+
+  isKnownLiveSceneClip(clipId: string): boolean {
+    return Boolean(this.liveSceneIndex[clipId]);
+  }
+
+  registerIframeBridge(poster: (msg: Record<string, unknown>) => void): () => void {
+    this.iframePosters.add(poster);
+    return () => this.iframePosters.delete(poster);
+  }
+
+  private broadcastToIframes(msg: Record<string, unknown>): void {
+    for (const post of this.iframePosters) {
+      try {
+        post(msg);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   reset(): void {
@@ -187,11 +351,112 @@ class MotionCraftLiveStore {
     this.compositionId = null;
     this.hasRecipe = false;
     this.liveHtml = null;
-    this.selectedBoxId = null;
+    this.layers = [];
+    this.selectedElementId = null;
+    this.sceneOverrides = { elements: {}, added: [] };
+    this.linkedSfxClipIds = [];
     this.mp4Dirty = false;
     this.loadError = null;
     this.statusMessage = null;
     this.dismissedClipId = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.sceneCache.clear();
+  }
+
+  async syncCompositionLiveScenes(projectId: string | null, compositionId: string | null, revision?: number): Promise<void> {
+    if (!projectId || !compositionId) {
+      this.liveSceneIndex = {};
+      this.indexedCompKey = '';
+      return;
+    }
+    const key = `${projectId}::${compositionId}::${revision ?? 0}`;
+    if (key === this.indexedCompKey) return;
+    this.indexedCompKey = key;
+    try {
+      const res = await bridge.call<{ scenes?: LiveSceneIndexItem[] }>('studio.motion.craft.list_live_scenes', {
+        projectId,
+        compositionId,
+      });
+      const next: Record<string, LiveSceneIndexItem> = {};
+      for (const s of res?.scenes ?? []) {
+        if (s && s.clipId) next[s.clipId] = s;
+      }
+      this.liveSceneIndex = next;
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  private snapshotForUndo(): string {
+    return JSON.stringify({ params: this.params, overrides: this.sceneOverrides });
+  }
+
+  private pushUndoCheckpoint(): void {
+    const snap = this.snapshotForUndo();
+    const last = this.undoStack[this.undoStack.length - 1];
+    if (snap === last) return;
+    this.undoStack = [...this.undoStack.slice(-39), snap];
+    this.redoStack = [];
+  }
+
+  undo(localTimeSec = 0): void {
+    if (this.undoStack.length === 0) return;
+    const current = this.snapshotForUndo();
+    const prev = this.undoStack[this.undoStack.length - 1];
+    this.undoStack = this.undoStack.slice(0, -1);
+    this.redoStack = [...this.redoStack.slice(-39), current];
+    try {
+      const parsed = JSON.parse(prev) as { params: JsonObj; overrides: LiveSceneOverrides };
+      const paramsChanged = JSON.stringify(parsed.params) !== JSON.stringify(this.params);
+      this.params = parsed.params;
+      this.sceneOverrides = normalizeOverrides(parsed.overrides);
+      this.paramsVersion += 1;
+      this.updateCacheForCurrent();
+      this.broadcastToIframes({ type: 'ls-set-overrides', overrides: this.sceneOverrides });
+      if (paramsChanged) this.scheduleHtmlRefresh(localTimeSec);
+      this.scheduleSaveRecipe();
+    } catch {
+      // ignore
+    }
+  }
+
+  redo(localTimeSec = 0): void {
+    if (this.redoStack.length === 0) return;
+    const current = this.snapshotForUndo();
+    const next = this.redoStack[this.redoStack.length - 1];
+    this.redoStack = this.redoStack.slice(0, -1);
+    this.undoStack = [...this.undoStack.slice(-39), current];
+    try {
+      const parsed = JSON.parse(next) as { params: JsonObj; overrides: LiveSceneOverrides };
+      const paramsChanged = JSON.stringify(parsed.params) !== JSON.stringify(this.params);
+      this.params = parsed.params;
+      this.sceneOverrides = normalizeOverrides(parsed.overrides);
+      this.paramsVersion += 1;
+      this.updateCacheForCurrent();
+      this.broadcastToIframes({ type: 'ls-set-overrides', overrides: this.sceneOverrides });
+      if (paramsChanged) this.scheduleHtmlRefresh(localTimeSec);
+      this.scheduleSaveRecipe();
+    } catch {
+      // ignore
+    }
+  }
+
+  private updateCacheForCurrent(): void {
+    if (!this.clipId || !this.liveHtml) return;
+    const cacheKey = `${this.compositionId ?? ''}::${this.clipId}`;
+    this.sceneCache.set(cacheKey, {
+      clipId: this.clipId,
+      compositionId: this.compositionId,
+      component: this.component,
+      durationSec: this.durationSec,
+      width: this.sceneWidth,
+      height: this.sceneHeight,
+      params: JSON.parse(JSON.stringify(this.params)) as JsonObj,
+      overrides: JSON.parse(JSON.stringify(this.sceneOverrides)) as LiveSceneOverrides,
+      html: this.liveHtml,
+      linkedSfxClipIds: [...this.linkedSfxClipIds],
+    });
   }
 
   async loadClip(targetClipId: string, initialTimeSec = 0, force = false): Promise<void> {
@@ -202,12 +467,38 @@ class MotionCraftLiveStore {
       return;
     }
 
+    const cacheKey = `${cid ?? ''}::${targetClipId}`;
+    const cached = !force ? this.sceneCache.get(cacheKey) : undefined;
+    if (cached) {
+      this.clipId = targetClipId;
+      this.compositionId = cid;
+      this.hasRecipe = true;
+      this.component = cached.component;
+      this.durationSec = cached.durationSec;
+      this.originalDurationSec = cached.durationSec;
+      this.sceneWidth = cached.width;
+      this.sceneHeight = cached.height;
+      this.params = JSON.parse(JSON.stringify(cached.params)) as JsonObj;
+      this.sceneOverrides = JSON.parse(JSON.stringify(cached.overrides)) as LiveSceneOverrides;
+      this.linkedSfxClipIds = [...cached.linkedSfxClipIds];
+      this.liveHtml = cached.html;
+      this.selectedElementId = null;
+      this.undoStack = [];
+      this.redoStack = [];
+      this.loadError = null;
+      this.paramsVersion += 1;
+      return;
+    }
+
     const seq = ++this.loadSeq;
     this.loading = true;
     this.loadError = null;
     this.statusMessage = null;
     if (this.clipId !== targetClipId) {
-      this.selectedBoxId = null;
+      this.selectedElementId = null;
+      this.layers = [];
+      this.undoStack = [];
+      this.redoStack = [];
     }
     this.clipId = targetClipId;
     this.compositionId = cid;
@@ -221,6 +512,7 @@ class MotionCraftLiveStore {
         compositionId: cid || undefined,
         clipId: targetClipId,
         initialTimeSec: Math.max(0, initialTimeSec),
+        interactive: true,
         mediaUrlTemplate: bridge.mediaUrlTemplate(),
       });
       if (seq !== this.loadSeq) return;
@@ -235,12 +527,19 @@ class MotionCraftLiveStore {
           res.params && typeof res.params === 'object'
             ? (JSON.parse(JSON.stringify(res.params)) as JsonObj)
             : {};
+        this.sceneOverrides = normalizeOverrides(res.sceneOverrides);
+        this.linkedSfxClipIds = Array.isArray(res.linkedSfxClipIds)
+          ? (res.linkedSfxClipIds as string[])
+          : [];
         this.liveHtml = res.html;
         this.mp4Dirty = Boolean(res.mp4Dirty);
         this.paramsVersion += 1;
+        this.updateCacheForCurrent();
       } else {
         this.hasRecipe = false;
         this.liveHtml = null;
+        this.layers = [];
+        this.sceneOverrides = { elements: {}, added: [] };
         this.mp4Dirty = false;
         const lowLabel = (clipRef?.label ?? '').toLowerCase();
         const guessed =
@@ -280,7 +579,7 @@ class MotionCraftLiveStore {
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
       void this.saveRecipeNow(targetClipId);
-    }, 240);
+    }, 220);
   }
 
   private scheduleHtmlRefresh(initialTimeSec: number): void {
@@ -308,9 +607,11 @@ class MotionCraftLiveStore {
         component: this.component,
         durationSec: Math.max(0.8, Math.min(20, Number(this.durationSec) || 3)),
         params: this.sanitizeParams(this.params),
+        sceneOverrides: this.sceneOverrides,
       });
       this.hasRecipe = true;
       this.mp4Dirty = true;
+      this.updateCacheForCurrent();
     } catch (err) {
       app.notify('error', err instanceof Error ? err.message : 'Sauvegarde recette impossible.');
     } finally {
@@ -330,20 +631,170 @@ class MotionCraftLiveStore {
         component: this.component,
         durationSec: Math.max(0.8, Math.min(20, Number(this.durationSec) || 3)),
         params: this.sanitizeParams(this.params),
+        sceneOverrides: this.sceneOverrides,
         initialTimeSec: Math.max(0, initialTimeSec),
+        interactive: true,
         mediaUrlTemplate: bridge.mediaUrlTemplate(),
       });
       if (this.clipId !== targetClipId) return;
       if (res?.found && typeof res.html === 'string' && res.html.length > 0) {
         this.liveHtml = res.html;
+        this.updateCacheForCurrent();
       }
     } catch {
       // ignore transient preview errors while typing
     }
   }
 
-  /** Appelé depuis l'onglet Scène de l'Inspecteur : met à jour le store + rafraîchit le lecteur EN DIRECT. */
+  selectElement(id: string | null): void {
+    this.selectedElementId = id;
+    this.broadcastToIframes({ type: 'ls-select', elementId: id });
+  }
+
+  /** Modifie un élément EN DIRECT (0 rechargement d'iframe, 0.2ms, persistance auto). */
+  patchElementOverride(elementId: string, patch: Partial<LiveElementOverride>, skipUndo = false): void {
+    if (!elementId) return;
+    if (!skipUndo) this.pushUndoCheckpoint();
+    const next = normalizeOverrides(this.sceneOverrides);
+    const addedIdx = next.added.findIndex((a) => a.id === elementId);
+    if (addedIdx >= 0) {
+      const merged = { ...next.added[addedIdx], ...patch };
+      if (patch.imagePath && patch.imagePath.trim()) {
+        merged.imageUrl = bridge.mediaUrl(patch.imagePath.trim());
+      }
+      next.added[addedIdx] = merged;
+    } else {
+      const cur = { ...(next.elements[elementId] ?? {}), ...patch };
+      if (patch.imagePath && patch.imagePath.trim()) {
+        cur.imageUrl = bridge.mediaUrl(patch.imagePath.trim());
+      }
+      next.elements[elementId] = cur;
+    }
+    this.sceneOverrides = next;
+    this.paramsVersion += 1;
+    this.mp4Dirty = true;
+    this.updateCacheForCurrent();
+    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
+    this.scheduleSaveRecipe();
+  }
+
+  /** Ajoute un nouvel élément libre (Texte, Badge, Image, Flèche) directement dans la scène vivante. */
+  addElement(kind: 'text' | 'badge' | 'image' | 'arrow', extra?: Partial<LiveAddedElement>): string {
+    this.pushUndoCheckpoint();
+    const id = `added_${kind}_${Date.now().toString(36)}`;
+    const next = normalizeOverrides(this.sceneOverrides);
+    const defaults: Record<typeof kind, Partial<LiveAddedElement>> = {
+      text: { label: 'Texte libre', text: 'Nouveau texte', fontSizePx: 54, color: '#F8FAFC', bgColor: 'transparent', enterPreset: 'fade' },
+      badge: { label: 'Badge', text: 'NOUVEAU', fontSizePx: 26, color: '#111318', bgColor: '#F59E0B', borderRadiusPx: 999, enterPreset: 'pop' },
+      arrow: { label: 'Flèche', color: '#F59E0B', widthPx: 220, enterPreset: 'fade' },
+      image: { label: 'Image libre', widthPx: 420, heightPx: 260, borderRadiusPx: 14, enterPreset: 'fade' },
+    };
+    const item: LiveAddedElement = {
+      id,
+      kind,
+      xPct: 50,
+      yPct: 50,
+      startSec: 0,
+      durationSec: Math.max(0.5, Number(this.durationSec) || 3),
+      ...defaults[kind],
+      ...extra,
+    };
+    if (item.imagePath && !item.imageUrl) {
+      item.imageUrl = bridge.mediaUrl(item.imagePath);
+    }
+    next.added.push(item);
+    this.sceneOverrides = next;
+    this.paramsVersion += 1;
+    this.mp4Dirty = true;
+    this.updateCacheForCurrent();
+    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
+    this.selectElement(id);
+    this.scheduleSaveRecipe();
+    return id;
+  }
+
+  duplicateElement(elementId: string): void {
+    const next = normalizeOverrides(this.sceneOverrides);
+    const added = next.added.find((a) => a.id === elementId);
+    if (added) {
+      this.addElement(added.kind, {
+        ...JSON.parse(JSON.stringify(added)),
+        id: undefined,
+        label: `${added.label ?? added.kind} (copie)`,
+        dx: Number(added.dx ?? 0) + 32,
+        dy: Number(added.dy ?? 0) + 28,
+      });
+      return;
+    }
+    const layer = this.layers.find((l) => l.id === elementId);
+    if (!layer) return;
+    this.addElement('text', {
+      label: `${layer.label} (copie)`,
+      text: layer.text || layer.label,
+      dx: Number(layer.override?.dx ?? 0) + 36,
+      dy: Number(layer.override?.dy ?? 0) + 36,
+      startSec: layer.startSec,
+      durationSec: layer.durationSec,
+    });
+  }
+
+  removeOrHideElement(elementId: string): void {
+    this.pushUndoCheckpoint();
+    const next = normalizeOverrides(this.sceneOverrides);
+    const idx = next.added.findIndex((a) => a.id === elementId);
+    if (idx >= 0) {
+      next.added.splice(idx, 1);
+      if (this.selectedElementId === elementId) this.selectedElementId = null;
+    } else {
+      const cur = next.elements[elementId] ?? {};
+      next.elements[elementId] = { ...cur, hidden: !cur.hidden };
+    }
+    this.sceneOverrides = next;
+    this.paramsVersion += 1;
+    this.mp4Dirty = true;
+    this.updateCacheForCurrent();
+    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
+    this.scheduleSaveRecipe();
+  }
+
+  toggleLayerLocked(elementId: string): void {
+    const layer = this.layers.find((l) => l.id === elementId);
+    this.patchElementOverride(elementId, { locked: !layer?.locked });
+  }
+
+  reorderLayerZ(elementId: string, delta: number): void {
+    const layer = this.layers.find((l) => l.id === elementId);
+    const curZ = Number(layer?.override?.zIndex ?? 10);
+    this.patchElementOverride(elementId, { zIndex: Math.max(1, Math.min(80, curZ + delta)) });
+  }
+
+  resetElementOverride(elementId: string): void {
+    this.pushUndoCheckpoint();
+    const next = normalizeOverrides(this.sceneOverrides);
+    delete next.elements[elementId];
+    this.sceneOverrides = next;
+    this.paramsVersion += 1;
+    this.mp4Dirty = true;
+    this.updateCacheForCurrent();
+    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
+    this.scheduleSaveRecipe();
+  }
+
+  resetBoxOffsets(localTimeSec = 0): void {
+    this.pushUndoCheckpoint();
+    const nextParams = JSON.parse(JSON.stringify(this.params)) as JsonObj;
+    delete nextParams.boxOffsets;
+    this.params = nextParams;
+    this.sceneOverrides = { elements: {}, added: [] };
+    this.paramsVersion += 1;
+    this.mp4Dirty = true;
+    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: this.sceneOverrides });
+    this.scheduleSaveRecipe();
+    this.scheduleHtmlRefresh(localTimeSec);
+  }
+
   setParamsFromInspector(nextParams: JsonObj, localTimeSec = 0): void {
+    this.pushUndoCheckpoint();
     this.params = JSON.parse(JSON.stringify(nextParams)) as JsonObj;
     this.paramsVersion += 1;
     this.mp4Dirty = true;
@@ -355,8 +806,9 @@ class MotionCraftLiveStore {
   }
 
   setComponentFromInspector(nextComp: string, localTimeSec = 0): void {
+    this.pushUndoCheckpoint();
     this.component = nextComp;
-    if (!this.hasRecipe) {
+    if (!this.hasRecipe || nextComp === 'custom_html') {
       this.params = defaultParamsForComponent(nextComp);
     }
     this.paramsVersion += 1;
@@ -375,52 +827,64 @@ class MotionCraftLiveStore {
     }
   }
 
-  /** Appelé depuis l'iframe du lecteur : met à jour le store (donc l'Inspecteur instantanément) + sauvegarde auto. */
-  applyCanvasPatch(data: Record<string, unknown>): void {
-    const kind = String(data.kind ?? '');
-    let next = JSON.parse(JSON.stringify(this.params)) as JsonObj;
-    if (kind === 'boxOffset' && typeof data.boxId === 'string') {
-      const offsets = { ...((next.boxOffsets as JsonObj | undefined) ?? {}) };
-      offsets[data.boxId] = {
-        dx: Number(data.dx ?? 0),
-        dy: Number(data.dy ?? 0),
-        scale: Number(data.scale ?? 1),
-      };
-      next.boxOffsets = offsets;
-    } else if (kind === 'slideTargetRect' && typeof data.slideIndex === 'number') {
-      const slides = Array.isArray(next.slides) ? [...(next.slides as JsonObj[])] : [];
-      const idx = data.slideIndex;
-      if (slides[idx] && typeof slides[idx] === 'object') {
-        slides[idx] = { ...slides[idx], targetRectPx: data.targetRectPx };
-        next.slides = slides;
+  /** Reçoit les messages temps réel de `live-scene-runtime.js` (0 rechargement!). */
+  applyRuntimeMessage(data: Record<string, unknown>, localTimeSec = 0): void {
+    const type = String(data.type ?? '');
+    if (type === 'ls-ready' || type === 'ls-layers') {
+      if (Array.isArray(data.layers)) {
+        this.layers = data.layers as LiveSceneLayerInfo[];
       }
-    } else if (kind === 'text' && typeof data.path === 'string') {
-      next = setNestedValue(next, data.path, String(data.value ?? ''));
-    } else if (kind === 'number' && typeof data.path === 'string') {
-      const num = Number(data.value);
-      if (Number.isFinite(num)) {
-        next = setNestedValue(next, data.path, num);
-      } else {
-        return;
-      }
-    } else {
       return;
     }
-    this.params = next;
-    this.paramsVersion += 1;
-    this.mp4Dirty = true;
-    this.statusMessage = null;
-    this.scheduleSaveRecipe();
-  }
-
-  resetBoxOffsets(localTimeSec = 0): void {
-    const next = JSON.parse(JSON.stringify(this.params)) as JsonObj;
-    delete next.boxOffsets;
-    this.params = next;
-    this.paramsVersion += 1;
-    this.mp4Dirty = true;
-    this.scheduleSaveRecipe();
-    this.scheduleHtmlRefresh(localTimeSec);
+    if (type === 'ls-select') {
+      this.selectedElementId = typeof data.elementId === 'string' ? data.elementId : null;
+      return;
+    }
+    if (type === 'ls-override-patch') {
+      this.pushUndoCheckpoint();
+      if (data.overrides) {
+        this.sceneOverrides = normalizeOverrides(data.overrides);
+      }
+      if (Array.isArray(data.layers)) {
+        this.layers = data.layers as LiveSceneLayerInfo[];
+      }
+      this.paramsVersion += 1;
+      this.mp4Dirty = true;
+      this.updateCacheForCurrent();
+      this.scheduleSaveRecipe();
+      return;
+    }
+    if (type === 'ls-text-patch') {
+      this.pushUndoCheckpoint();
+      if (typeof data.numPath === 'string') {
+        const num = Number(data.value);
+        if (Number.isFinite(num)) {
+          this.params = setNestedValue(this.params, data.numPath, num);
+        }
+      } else if (typeof data.textPath === 'string') {
+        this.params = setNestedValue(this.params, data.textPath, String(data.value ?? ''));
+      }
+      this.paramsVersion += 1;
+      this.mp4Dirty = true;
+      this.updateCacheForCurrent();
+      this.scheduleSaveRecipe();
+      void localTimeSec;
+      return;
+    }
+    if (type === 'ls-target-rect-patch' && typeof data.slideIndex === 'number') {
+      this.pushUndoCheckpoint();
+      const next = JSON.parse(JSON.stringify(this.params)) as JsonObj;
+      const slides = Array.isArray(next.slides) ? [...(next.slides as JsonObj[])] : [];
+      if (slides[data.slideIndex]) {
+        slides[data.slideIndex] = { ...slides[data.slideIndex], targetRectPx: data.targetRectPx };
+        next.slides = slides;
+        this.params = next;
+        this.paramsVersion += 1;
+        this.mp4Dirty = true;
+        this.updateCacheForCurrent();
+        this.scheduleSaveRecipe();
+      }
+    }
   }
 
   async bakeMp4(opts?: { syncSfx?: boolean; forceRerender?: boolean; localTimeSec?: number }): Promise<boolean> {
@@ -437,12 +901,12 @@ class MotionCraftLiveStore {
       if (pid) {
         workspaceLeases.touchHumanActivity(pid, 'timeline_all', studio.activeCompId || '*');
       }
-      // Ne renvoyer durationSec que si l'utilisateur l'a réellement modifiée (zéro trou noir timeline)
       const durChanged = Math.abs(this.durationSec - this.originalDurationSec) >= 0.05;
       const payload: Record<string, unknown> = {
         clipId: targetClipId,
         component: this.component,
         params: this.sanitizeParams(this.params),
+        sceneOverrides: this.sceneOverrides,
         syncSfx: opts?.syncSfx ?? true,
         forceRerender: opts?.forceRerender ?? false,
       };
@@ -457,7 +921,7 @@ class MotionCraftLiveStore {
         this.hasRecipe = true;
         this.mp4Dirty = false;
         this.originalDurationSec = this.durationSec;
-        this.statusMessage = 'Scène synchronisée et prête pour l’export.';
+        this.statusMessage = 'Rendu MP4 mis à jour.';
         await this.refreshLiveHtmlNow(targetClipId, opts?.localTimeSec ?? 0);
         return true;
       }
@@ -490,15 +954,9 @@ class MotionCraftLiveStore {
       if (res?.ok) {
         const created = Array.isArray(res.createdClipIds) ? (res.createdClipIds as string[]) : [];
         this.reset();
-        if (created.length > 0) {
-          studio.selectClip(created[0]);
-        } else {
-          studio.selectClip(null);
-        }
-        app.notify(
-          'success',
-          `Scène éclatée en ${created.length} calques indépendants sur des pistes dédiées.`,
-        );
+        if (created.length > 0) studio.selectClip(created[0]);
+        else studio.selectClip(null);
+        app.notify('success', `Scène éclatée en ${created.length} calques indépendants.`);
         return true;
       }
       return false;
@@ -508,4 +966,4 @@ class MotionCraftLiveStore {
   }
 }
 
-export const motionCraftLive = new MotionCraftLiveStore();
+export const motionCraftLive = new LiveSceneStore();

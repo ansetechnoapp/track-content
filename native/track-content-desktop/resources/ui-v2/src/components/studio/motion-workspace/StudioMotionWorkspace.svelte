@@ -8,13 +8,14 @@
   import TabSkills from '../TabSkills.svelte';
   import StudioSkillModals from '../StudioSkillModals.svelte';
   import TabSequences from '../TabSequences.svelte';
+  import InspectorMotionCraftTab from '../inspector/InspectorMotionCraftTab.svelte';
+  import LiveSceneLayersPanel from './LiveSceneLayersPanel.svelte';
+  import LiveSceneTimelinePanel from './LiveSceneTimelinePanel.svelte';
   import MotionToolRail from './MotionToolRail.svelte';
   import MotionCanvasRibbon from './MotionCanvasRibbon.svelte';
   import MotionRightInspector from './MotionRightInspector.svelte';
   import ZoneLockShield from '../ZoneLockShield.svelte';
   import { app } from '../../../lib/state.svelte';
-
-  const activeProjectId = $derived(app.activeProject.projectId);
   import MotionDopeSheetPanel from './MotionDopeSheetPanel.svelte';
   import MotionCurvePanel from './MotionCurvePanel.svelte';
   import MotionStageCastPanel from './MotionStageCastPanel.svelte';
@@ -24,7 +25,18 @@
   import '../../../styles/studio-stage-director.css';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
   import { workspaceLeases } from '../../../lib/workspaceLeases.svelte';
+
+  const activeProjectId = $derived(app.activeProject.projectId);
+  const activeLiveSceneId = $derived(motionWorkspace.activeLiveSceneClipId ?? motionCraftLive.clipId);
+  const activeLiveTrackLocked = $derived.by(() => {
+    const comp = studio.activeComp;
+    if (!comp || !activeLiveSceneId) return false;
+    const vc = comp.video_clips.find((v) => v.clip_id === activeLiveSceneId);
+    if (!vc) return false;
+    return comp.tracks.find((t) => t.track_id === vc.track_id)?.locked ?? false;
+  });
 
   $effect(() => {
     if (!studio.timelineDragActive || !activeProjectId) return;
@@ -96,6 +108,21 @@
     ) {
       return;
     }
+
+    if (motionWorkspace.workspaceMode === 'live_scene' && (e.ctrlKey || e.metaKey)) {
+      const low = e.key.toLowerCase();
+      if (low === 'z' && !e.shiftKey && motionCraftLive.canUndo) {
+        e.preventDefault();
+        motionCraftLive.undo();
+        return;
+      }
+      if ((low === 'y' || (low === 'z' && e.shiftKey)) && motionCraftLive.canRedo) {
+        e.preventDefault();
+        motionCraftLive.redo();
+        return;
+      }
+    }
+
     if (e.key === 'Escape' && motionWorkspace.isolationContext && motionWorkspace.activeTool !== 'pen') {
       e.preventDefault();
       motionWorkspace.exitIsolation();
@@ -136,9 +163,9 @@
     }
     if (e.key === 'F9' && (motionWorkspace.timelineMode === 'dopesheet' || motionWorkspace.timelineMode === 'graph')) {
       e.preventDefault();
-      const target = motionWorkspace.selectedGroupId ?? studio.selectedClipId;
-      if (target) {
-        void motionWorkspace.applyEasyEaseToSelection(target);
+      const targetId = motionWorkspace.selectedGroupId ?? studio.selectedClipId;
+      if (targetId) {
+        void motionWorkspace.applyEasyEaseToSelection(targetId);
       }
       return;
     }
@@ -163,13 +190,15 @@
 
 <div class="motion-workspace-shell" bind:clientHeight={rootHeight}>
   <div class="motion-workspace-top">
-    {#if motionWorkspace.workspaceMode === 'stage'}
+    {#if motionWorkspace.workspaceMode === 'live_scene'}
+      <LiveSceneLayersPanel />
+    {:else if motionWorkspace.workspaceMode === 'stage'}
       <MotionStageCastPanel />
     {:else}
       <MotionToolRail />
     {/if}
 
-    {#if motionWorkspace.leftDrawerTab}
+    {#if motionWorkspace.leftDrawerTab && motionWorkspace.workspaceMode !== 'live_scene'}
       <div class="motion-left-drawer-wrap" style="position:relative;">
         <button
           type="button"
@@ -214,7 +243,23 @@
       </div>
     </div>
 
-    {#if motionWorkspace.workspaceMode === 'stage'}
+    {#if motionWorkspace.workspaceMode === 'live_scene'}
+      {#if motionWorkspace.rightInspectorOpen}
+        <aside class="ls-right-panel">
+          {#if activeLiveSceneId}
+            <InspectorMotionCraftTab selectedId={activeLiveSceneId} selectedTrackLocked={activeLiveTrackLocked} />
+          {:else}
+            <div class="ls-right-empty">Choisis une scène à gauche pour inspecter ses éléments.</div>
+          {/if}
+          <ZoneLockShield
+            projectId={activeProjectId}
+            scope="timeline_all"
+            resourceId={studio.activeCompId || '*'}
+            zoneLabel="Inspecteur Scène"
+          />
+        </aside>
+      {/if}
+    {:else if motionWorkspace.workspaceMode === 'stage'}
       <div style="position:relative; display:flex; flex-direction:column; min-height:0;">
         <MotionStageInspector />
         <ZoneLockShield
@@ -247,70 +292,62 @@
       resourceId={studio.activeCompId || '*'}
       zoneLabel="Timeline Motion"
     />
-    {#if motionWorkspace.timelineMode === 'actions'}
+    {#if motionWorkspace.workspaceMode === 'live_scene'}
+      <LiveSceneTimelinePanel />
+    {:else if motionWorkspace.timelineMode === 'actions'}
       <MotionActionBarsTimeline />
     {:else}
-    <div class="motion-bottom-modebar">
-      <button
-        type="button"
-        class="motion-tab-btn"
-        onclick={() => (motionWorkspace.timelineMode = 'actions')}
-      >
-        Actions
-      </button>
-      <button
-        type="button"
-        class="motion-tab-btn"
-        class:active={motionWorkspace.timelineMode === 'tracks'}
-        onclick={() => (motionWorkspace.timelineMode = 'tracks')}
-      >
-        Pistes
-      </button>
-      <button
-        type="button"
-        class="motion-tab-btn"
-        class:active={motionWorkspace.timelineMode === 'dopesheet'}
-        onclick={() => (motionWorkspace.timelineMode = 'dopesheet')}
-      >
-        Dope Sheet
-      </button>
-      <button
-        type="button"
-        class="motion-tab-btn"
-        class:active={motionWorkspace.timelineMode === 'graph'}
-        onclick={() => (motionWorkspace.timelineMode = 'graph')}
-      >
-        Courbes (Maj+F3)
-      </button>
-      <div class="motion-modebar-spacer"></div>
-      {#if motionWorkspace.shyTrackIds.length > 0}
-        <button
-          type="button"
-          class="motion-mini-btn"
-          class:active={motionWorkspace.hideShyTracks}
-          onclick={() => (motionWorkspace.hideShyTracks = !motionWorkspace.hideShyTracks)}
-        >
-          {motionWorkspace.hideShyTracks ? 'Afficher Shy' : 'Masquer Shy'} ({motionWorkspace.shyTrackIds.length})
-        </button>
-      {/if}
-      <span class="motion-modebar-target">
-        Cible : {motionWorkspace.selectedGroupId
-          ? `NULL · ${(studio.activeComp?.transform_groups ?? []).find((g) => g.group_id === motionWorkspace.selectedGroupId)?.name ?? 'Groupe'}`
-          : (studio.selectedClip?.label ?? 'Aucun')}
-      </span>
-    </div>
+      <div class="motion-bottom-modebar">
+        <button type="button" class="motion-tab-btn" onclick={() => (motionWorkspace.timelineMode = 'actions')}>Actions</button>
+        <button type="button" class="motion-tab-btn" class:active={motionWorkspace.timelineMode === 'tracks'} onclick={() => (motionWorkspace.timelineMode = 'tracks')}>Pistes</button>
+        <button type="button" class="motion-tab-btn" class:active={motionWorkspace.timelineMode === 'dopesheet'} onclick={() => (motionWorkspace.timelineMode = 'dopesheet')}>Dope Sheet</button>
+        <button type="button" class="motion-tab-btn" class:active={motionWorkspace.timelineMode === 'graph'} onclick={() => (motionWorkspace.timelineMode = 'graph')}>Courbes (Maj+F3)</button>
+        <div class="motion-modebar-spacer"></div>
+        {#if motionWorkspace.shyTrackIds.length > 0}
+          <button type="button" class="motion-mini-btn" class:active={motionWorkspace.hideShyTracks} onclick={() => (motionWorkspace.hideShyTracks = !motionWorkspace.hideShyTracks)}>
+            {motionWorkspace.hideShyTracks ? 'Afficher Shy' : 'Masquer Shy'} ({motionWorkspace.shyTrackIds.length})
+          </button>
+        {/if}
+        <span class="motion-modebar-target">
+          Cible : {motionWorkspace.selectedGroupId
+            ? `NULL · ${(studio.activeComp?.transform_groups ?? []).find((g) => g.group_id === motionWorkspace.selectedGroupId)?.name ?? 'Groupe'}`
+            : (studio.selectedClip?.label ?? 'Aucun')}
+        </span>
+      </div>
 
-    <div class="motion-bottom-content">
-      {#if motionWorkspace.timelineMode === 'tracks'}
-        <StudioTimelineStrip expandedTimeline={true} motionMode={true} timelineHeightPx={Math.max(140, bottomHeightPx - 28)} />
-      {:else if motionWorkspace.timelineMode === 'dopesheet'}
-        <MotionDopeSheetPanel />
-      {:else}
-        <MotionCurvePanel />
-      {/if}
-    </div>
+      <div class="motion-bottom-content">
+        {#if motionWorkspace.timelineMode === 'tracks'}
+          <StudioTimelineStrip expandedTimeline={true} motionMode={true} timelineHeightPx={Math.max(140, bottomHeightPx - 28)} />
+        {:else if motionWorkspace.timelineMode === 'dopesheet'}
+          <MotionDopeSheetPanel />
+        {:else}
+          <MotionCurvePanel />
+        {/if}
+      </div>
     {/if}
   </div>
 </div>
 
 <StudioSkillModals section="video_montage" />
+
+<style>
+  .ls-right-panel {
+    position: relative;
+    width: 280px;
+    flex: 0 0 280px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+    background: var(--bg-panel);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-island);
+    display: flex;
+    flex-direction: column;
+  }
+  .ls-right-empty {
+    padding: 24px 10px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+</style>

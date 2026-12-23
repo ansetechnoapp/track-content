@@ -2,6 +2,7 @@
   import '../../../styles/timeline-canvas-profiles.css';
   import { studioX5 } from '../../../lib/studio/studioX5.svelte';
   import { studio, type ExtendedComposition, type UnifiedClipRef } from '../../../lib/studio.svelte';
+  import { createLiveSceneDoubleClick } from './liveSceneDoubleClick';
   import { computeMajorStepSec, openMenuPosition, type CtxMenuState } from './timelineHelpers';
   import { detectExternalDragKind, type ClipDragState, type ExternalDropPreview } from './timelineDrag';
   import { timelineViewport } from '../../../lib/studio/timelineViewport.svelte';
@@ -60,6 +61,7 @@
   let scrollTopPx = $state(0);
   let viewportW = $state(760);
   let viewportH = $state(240);
+  const liveSceneDoubleClick = createLiveSceneDoubleClick();
 
   const showInsertIndicator = $derived(Boolean(clipDrag?.moved && clipDrag.mode === 'move' && clipDrag.insertTrackAtIndex !== null));
   const insertTargetIndex = $derived(clipDrag?.insertTrackAtIndex ?? -1);
@@ -101,6 +103,7 @@
 
   function onCanvasSelect(target: CanvasHitTarget | null, event: PointerEvent): void {
     if (!target || target.kind === 'empty_track') {
+      liveSceneDoubleClick.reset();
       if (studio.shareSelectionEnabled && lanesInnerEl) { startLanePointerDown(event); return; }
       if (target) studio.seek(target.timeUs);
       studio.selectClip(null);
@@ -124,6 +127,9 @@
     }
     if (studio.shareSelectionEnabled) { studio.toggleShareClip(clip.clipId); return; }
     if (suppressNextClipClick) { suppressNextClipClick = false; return; }
+
+    if (liveSceneDoubleClick.handle(comp, clip, target.kind)) return;
+
     const mode = target.kind === 'trim_left' ? 'trim-left' : target.kind === 'trim_right' ? 'trim-right' : 'move';
     startClipPointer(event, clip, mode);
   }

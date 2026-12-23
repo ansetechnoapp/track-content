@@ -1,6 +1,5 @@
-//! Mini-export test rapide (plage [startSec, endSec]) + mesure audio réelle par bus
-//! (`voiceover`, `effect`, `music`, `mix`) avec estimation LUFS K-weighted, fondus et alertes
-//! cohérentes (Lots MC2 + MC2.1).
+//! Mini-export test rapide (plage [startSec, endSec]) + auto-bake transparent des LiveScenes
+//! modifiées + mesure audio réelle par bus (`voiceover`, `effect`, `music`, `mix`) (Lots MC2 → LS1).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -10,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::composition::{AudioClipKind, Composition};
+use super::motion_craft::ensure_dirty_live_scenes_baked_for_composition;
 use super::store::StudioStore;
 
 const ANALYSIS_SAMPLE_RATE: u32 = 16_000;
@@ -38,18 +38,10 @@ pub struct FastPreviewRequest {
     pub measure_audio_only: bool,
 }
 
-fn default_end_sec() -> f64 {
-    30.0
-}
-fn default_width() -> u32 {
-    1280
-}
-fn default_height() -> u32 {
-    720
-}
-fn default_fps() -> u32 {
-    30
-}
+fn default_end_sec() -> f64 { 30.0 }
+fn default_width() -> u32 { 1280 }
+fn default_height() -> u32 { 720 }
+fn default_fps() -> u32 { 30 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -77,11 +69,7 @@ pub struct AudioBusMixReport {
 }
 
 fn linear_to_dbfs(val: f64) -> Option<f64> {
-    if val <= 1e-7 {
-        None
-    } else {
-        Some((20.0 * val.log10() * 100.0).round() / 100.0)
-    }
+    if val <= 1e-7 { None } else { Some((20.0 * val.log10() * 100.0).round() / 100.0) }
 }
 
 fn round2(v: f64) -> f64 {
@@ -123,12 +111,7 @@ fn detect_h264_codec(ffmpeg_exe: &Path) -> &'static str {
     "libopenh264"
 }
 
-/// Lecteur PCM 16-bit WAV pur Rust (rapide & sans sous-processus pour les SFX et voix WAV).
-fn decode_wav_slice_mono_16k(
-    path: &Path,
-    slice_in_sec: f64,
-    slice_dur_sec: f64,
-) -> Option<Vec<f32>> {
+fn decode_wav_slice_mono_16k(path: &Path, slice_in_sec: f64, slice_dur_sec: f64) -> Option<Vec<f32>> {
     let bytes = fs::read(path).ok()?;
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return None;
@@ -143,10 +126,7 @@ fn decode_wav_slice_mono_16k(
     while pos + 8 <= bytes.len() {
         let chunk_id = &bytes[pos..pos + 4];
         let chunk_size = u32::from_le_bytes([
-            bytes[pos + 4],
-            bytes[pos + 5],
-            bytes[pos + 6],
-            bytes[pos + 7],
+            bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7],
         ]) as usize;
         let payload_start = pos + 8;
         let payload_end = payload_start.saturating_add(chunk_size).min(bytes.len());
@@ -159,9 +139,7 @@ fn decode_wav_slice_mono_16k(
         } else if chunk_id == b"data" {
             data_slice = Some(&bytes[payload_start..payload_end]);
         }
-        pos = payload_start
-            .saturating_add(chunk_size)
-            .saturating_add(chunk_size & 1);
+        pos = payload_start.saturating_add(chunk_size).saturating_add(chunk_size & 1);
     }
 
     if audio_format != 1 || bits_per_sample != 16 || channels == 0 || sample_rate == 0 {
@@ -207,35 +185,19 @@ fn decode_audio_slice_mono_16k(
     if let Some(wav_samples) = decode_wav_slice_mono_16k(path, slice_in_sec, slice_dur_sec) {
         return wav_samples;
     }
-    let Some(ff) = ffmpeg_exe else {
-        return Vec::new();
-    };
+    let Some(ff) = ffmpeg_exe else { return Vec::new(); };
     let out = crate::system_command::background_command(ff)
         .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            &format!("{slice_in_sec:.4}"),
-            "-t",
-            &format!("{slice_dur_sec:.4}"),
-            "-i",
-            &path.to_string_lossy(),
-            "-ac",
-            "1",
-            "-ar",
-            &ANALYSIS_SAMPLE_RATE.to_string(),
-            "-f",
-            "f32le",
-            "pipe:1",
+            "-hide_banner", "-loglevel", "error",
+            "-ss", &format!("{slice_in_sec:.4}"),
+            "-t", &format!("{slice_dur_sec:.4}"),
+            "-i", &path.to_string_lossy(),
+            "-ac", "1", "-ar", &ANALYSIS_SAMPLE_RATE.to_string(),
+            "-f", "f32le", "pipe:1",
         ])
         .output();
-    let Ok(output) = out else {
-        return Vec::new();
-    };
-    if !output.status.success() {
-        return Vec::new();
-    }
+    let Ok(output) = out else { return Vec::new(); };
+    if !output.status.success() { return Vec::new(); }
     let mut samples = Vec::with_capacity(output.stdout.len() / 4);
     for chunk in output.stdout.chunks_exact(4) {
         samples.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
@@ -243,12 +205,8 @@ fn decode_audio_slice_mono_16k(
     samples
 }
 
-/// Approximation K-weighting ITU-R BS.1770 (passe-haut 38 Hz + étagère haute +4 dB à 1,5 kHz)
-/// sur blocs de 400 ms avec gate à -70 LUFS.
 fn estimate_k_weighted_lufs(samples: &[f32]) -> Option<f64> {
-    if samples.is_empty() {
-        return None;
-    }
+    if samples.is_empty() { return None; }
     let sr = f64::from(ANALYSIS_SAMPLE_RATE);
     let rc_hp = 1.0 / (std::f64::consts::TAU * 38.0);
     let alpha_hp = rc_hp / (rc_hp + 1.0 / sr);
@@ -291,9 +249,7 @@ fn estimate_k_weighted_lufs(samples: &[f32]) -> Option<f64> {
             block_powers.push(mean_sq);
         }
     }
-    if block_powers.is_empty() {
-        return None;
-    }
+    if block_powers.is_empty() { return None; }
     let avg_power = block_powers.iter().sum::<f64>() / block_powers.len() as f64;
     Some(round2(-0.691 + 10.0 * avg_power.log10()))
 }
@@ -305,22 +261,11 @@ fn summarize_bus_buffer(samples: &[f32], clip_count: usize, active_duration_sec:
     let mut clipping_samples = 0usize;
     for &s in samples {
         let a = f64::from(s).abs();
-        if a > peak {
-            peak = a;
-        }
-        if a >= 0.99 {
-            clipping_samples += 1;
-        }
-        if a > 1e-5 {
-            sum_sq += a * a;
-            active_n += 1;
-        }
+        if a > peak { peak = a; }
+        if a >= 0.99 { clipping_samples += 1; }
+        if a > 1e-5 { sum_sq += a * a; active_n += 1; }
     }
-    let rms = if active_n > 0 {
-        (sum_sq / active_n as f64).sqrt()
-    } else {
-        0.0
-    };
+    let rms = if active_n > 0 { (sum_sq / active_n as f64).sqrt() } else { 0.0 };
     AudioBusMeter {
         clip_count,
         active_duration_sec: round2(active_duration_sec),
@@ -374,9 +319,7 @@ pub fn measure_composition_audio_buses(
         let clip_end = clip.start_us + clip.duration_us;
         let ov_start = clip.start_us.max(start_us);
         let ov_end = clip_end.min(end_us);
-        if ov_end <= ov_start {
-            continue;
-        }
+        if ov_end <= ov_start { continue; }
         let Some(&asset_path) = assets_by_id.get(clip.asset_id.as_str()) else {
             missing_audio_files.push(format!("asset:{}", clip.asset_id));
             continue;
@@ -431,11 +374,7 @@ pub fn measure_composition_audio_buses(
     let voiceover = summarize_bus_buffer(&voice_buf, voice_count, voice_dur);
     let effect = summarize_bus_buffer(&sfx_buf, sfx_count, sfx_dur);
     let music = summarize_bus_buffer(&music_buf, music_count, music_dur);
-    let mix = summarize_bus_buffer(
-        &mix_buf,
-        voice_count + sfx_count + music_count,
-        win_sec,
-    );
+    let mix = summarize_bus_buffer(&mix_buf, voice_count + sfx_count + music_count, win_sec);
 
     let sfx_to_voice_peak_delta_db = match (effect.peak_dbfs, voiceover.peak_dbfs) {
         (Some(sp), Some(vp)) => Some(round2(sp - vp)),
@@ -460,9 +399,7 @@ pub fn measure_composition_audio_buses(
                 "SFX_TOO_QUIET: pic SFX à {delta:.1} dB sous la voix (cible recommandée : -12 à -3 dB)."
             ));
         } else if delta > 2.0 {
-            warnings.push(format!(
-                "SFX_TOO_LOUD: pic SFX à +{delta:.1} dB au-dessus de la voix."
-            ));
+            warnings.push(format!("SFX_TOO_LOUD: pic SFX à +{delta:.1} dB au-dessus de la voix."));
         }
     } else if effect.peak_dbfs.is_none_or(|p| p < -24.0) {
         warnings.push("SFX_TOO_QUIET: les SFX actifs sont quasi inaudibles (< -24 dBFS).".to_owned());
@@ -539,11 +476,7 @@ fn resolve_default_preview_path(
         return Ok(media_dir.join("04_rendus").join(filename));
     }
     let root = crate::desktop_data::root()?;
-    Ok(root
-        .join("editing-studio")
-        .join("fast-previews")
-        .join(project_id)
-        .join(filename))
+    Ok(root.join("editing-studio").join("fast-previews").join(project_id).join(filename))
 }
 
 pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
@@ -563,9 +496,9 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         })
         .ok_or_else(|| "Aucun projet actif trouvé (préciser projectId / --project).".to_owned())?;
 
-    let store = StudioStore::open()?;
+    let mut store = StudioStore::open()?;
     let comps = store.list_compositions(&project_id)?;
-    let comp = if let Some(cid) = req
+    let mut comp = if let Some(cid) = req
         .composition_id
         .as_deref()
         .map(str::trim)
@@ -598,6 +531,17 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         }));
     }
 
+    let start_us = (req.start_sec * 1_000_000.0).round() as i64;
+    let end_us = (req.end_sec * 1_000_000.0).round() as i64;
+
+    // LS1: Auto-bake transparent de toutes les scènes LiveScene modifiées dans la plage
+    let auto_baked_scenes = ensure_dirty_live_scenes_baked_for_composition(
+        &mut store,
+        &project_id,
+        &mut comp,
+        Some((start_us, end_us)),
+    )?;
+
     let output_path = match req.output_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => PathBuf::from(raw),
         None => resolve_default_preview_path(&project_id, &comp, req.start_sec, req.end_sec)?,
@@ -609,10 +553,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
             .map_err(|e| format!("Création dossier fast-preview impossible : {e}"))?;
     }
 
-    let start_us = (req.start_sec * 1_000_000.0).round() as i64;
-    let end_us = (req.end_sec * 1_000_000.0).round() as i64;
     let win_dur = (end_us - start_us) as f64 / 1_000_000.0;
-
     let track_rank: HashMap<&str, (usize, bool, bool)> = comp
         .tracks
         .iter()
@@ -636,26 +577,14 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     }
     let mut visuals: Vec<VisualSlice<'_>> = Vec::new();
     for v in &comp.video_clips {
-        if comp.disabled_clip_ids.contains(&v.clip_id) {
-            continue;
-        }
-        let Some(&(t_idx, vis, _)) = track_rank.get(v.track_id.as_str()) else {
-            continue;
-        };
-        if !vis {
-            continue;
-        }
+        if comp.disabled_clip_ids.contains(&v.clip_id) { continue; }
+        let Some(&(t_idx, vis, _)) = track_rank.get(v.track_id.as_str()) else { continue; };
+        if !vis { continue; }
         let ov_s = v.start_us.max(start_us);
         let ov_e = (v.start_us + v.duration_us).min(end_us);
-        if ov_e <= ov_s {
-            continue;
-        }
-        let Some(&path) = assets_by_id.get(v.asset_id.as_str()) else {
-            continue;
-        };
-        if !Path::new(path).is_file() {
-            continue;
-        }
+        if ov_e <= ov_s { continue; }
+        let Some(&path) = assets_by_id.get(v.asset_id.as_str()) else { continue; };
+        if !Path::new(path).is_file() { continue; }
         visuals.push(VisualSlice {
             track_idx: t_idx,
             start_us: v.start_us,
@@ -667,26 +596,14 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         });
     }
     for im in &comp.image_clips {
-        if comp.disabled_clip_ids.contains(&im.clip_id) {
-            continue;
-        }
-        let Some(&(t_idx, vis, _)) = track_rank.get(im.track_id.as_str()) else {
-            continue;
-        };
-        if !vis {
-            continue;
-        }
+        if comp.disabled_clip_ids.contains(&im.clip_id) { continue; }
+        let Some(&(t_idx, vis, _)) = track_rank.get(im.track_id.as_str()) else { continue; };
+        if !vis { continue; }
         let ov_s = im.start_us.max(start_us);
         let ov_e = (im.start_us + im.duration_us).min(end_us);
-        if ov_e <= ov_s {
-            continue;
-        }
-        let Some(&path) = assets_by_id.get(im.asset_id.as_str()) else {
-            continue;
-        };
-        if !Path::new(path).is_file() {
-            continue;
-        }
+        if ov_e <= ov_s { continue; }
+        let Some(&path) = assets_by_id.get(im.asset_id.as_str()) else { continue; };
+        if !Path::new(path).is_file() { continue; }
         visuals.push(VisualSlice {
             track_idx: t_idx,
             start_us: im.start_us,
@@ -708,26 +625,14 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     }
     let mut audios: Vec<AudioSlice<'_>> = Vec::new();
     for a in &comp.audio_clips {
-        if comp.disabled_clip_ids.contains(&a.clip_id) {
-            continue;
-        }
-        let Some(&(_, vis, muted)) = track_rank.get(a.track_id.as_str()) else {
-            continue;
-        };
-        if !vis || muted {
-            continue;
-        }
+        if comp.disabled_clip_ids.contains(&a.clip_id) { continue; }
+        let Some(&(_, vis, muted)) = track_rank.get(a.track_id.as_str()) else { continue; };
+        if !vis || muted { continue; }
         let ov_s = a.start_us.max(start_us);
         let ov_e = (a.start_us + a.duration_us).min(end_us);
-        if ov_e <= ov_s {
-            continue;
-        }
-        let Some(&path) = assets_by_id.get(a.asset_id.as_str()) else {
-            continue;
-        };
-        if !Path::new(path).is_file() {
-            continue;
-        }
+        if ov_e <= ov_s { continue; }
+        let Some(&path) = assets_by_id.get(a.asset_id.as_str()) else { continue; };
+        if !Path::new(path).is_file() { continue; }
         audios.push(AudioSlice {
             rel_start_ms: ((ov_s - start_us) as f64 / 1_000.0).round().max(0.0) as u64,
             src_in: (a.source_in_us + (ov_s - a.start_us)).max(0) as f64 / 1_000_000.0,
@@ -739,17 +644,9 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
 
     let codec = detect_h264_codec(&ffmpeg_exe);
     let mut ff_args: Vec<String> = vec![
-        "-y".to_owned(),
-        "-hide_banner".to_owned(),
-        "-loglevel".to_owned(),
-        "error".to_owned(),
-        "-f".to_owned(),
-        "lavfi".to_owned(),
-        "-i".to_owned(),
-        format!(
-            "color=c=#111318:s={}x{}:d={win_dur:.4}:r={}",
-            req.width, req.height, req.fps
-        ),
+        "-y".to_owned(), "-hide_banner".to_owned(), "-loglevel".to_owned(), "error".to_owned(),
+        "-f".to_owned(), "lavfi".to_owned(), "-i".to_owned(),
+        format!("color=c=#111318:s={}x{}:d={win_dur:.4}:r={}", req.width, req.height, req.fps),
     ];
 
     let mut input_idx = 1usize;
@@ -759,37 +656,19 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     for (i, v) in visuals.iter().enumerate() {
         let clip_dur = (v.rel_end - v.rel_start).max(0.04);
         if v.is_image {
-            ff_args.extend([
-                "-loop".to_owned(),
-                "1".to_owned(),
-                "-t".to_owned(),
-                format!("{clip_dur:.4}"),
-                "-i".to_owned(),
-                v.path.to_owned(),
-            ]);
+            ff_args.extend(["-loop".to_owned(), "1".to_owned(), "-t".to_owned(), format!("{clip_dur:.4}"), "-i".to_owned(), v.path.to_owned()]);
         } else {
-            ff_args.extend([
-                "-ss".to_owned(),
-                format!("{:.4}", v.src_in),
-                "-t".to_owned(),
-                format!("{clip_dur:.4}"),
-                "-i".to_owned(),
-                v.path.to_owned(),
-            ]);
+            ff_args.extend(["-ss".to_owned(), format!("{:.4}", v.src_in), "-t".to_owned(), format!("{clip_dur:.4}"), "-i".to_owned(), v.path.to_owned()]);
         }
         let scaled = format!("[vs{i}]");
         let next_v = format!("[vm{i}]");
         filter_parts.push(format!(
             "[{input_idx}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=#111318,fps={fps},setpts=PTS-STARTPTS+{rs:.4}/TB{scaled}",
-            w = req.width,
-            h = req.height,
-            fps = req.fps,
-            rs = v.rel_start
+            w = req.width, h = req.height, fps = req.fps, rs = v.rel_start
         ));
         filter_parts.push(format!(
             "{cur_v}{scaled}overlay=0:0:eof_action=pass:enable='between(t,{rs:.4},{re:.4})'{next_v}",
-            rs = v.rel_start,
-            re = v.rel_end
+            rs = v.rel_start, re = v.rel_end
         ));
         cur_v = next_v;
         input_idx += 1;
@@ -798,14 +677,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     let has_audio = !audios.is_empty();
     let mut audio_labels: Vec<String> = Vec::new();
     for (i, a) in audios.iter().enumerate() {
-        ff_args.extend([
-            "-ss".to_owned(),
-            format!("{:.4}", a.src_in),
-            "-t".to_owned(),
-            format!("{:.4}", a.dur),
-            "-i".to_owned(),
-            a.path.to_owned(),
-        ]);
+        ff_args.extend(["-ss".to_owned(), format!("{:.4}", a.src_in), "-t".to_owned(), format!("{:.4}", a.dur), "-i".to_owned(), a.path.to_owned()]);
         let lbl = format!("[as{i}]");
         filter_parts.push(format!(
             "[{input_idx}:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={:.4},adelay={}|{}{lbl}",
@@ -817,8 +689,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     if has_audio {
         filter_parts.push(format!(
             "{}amix=inputs={}:normalize=0:dropout_transition=0,atrim=0:{win_dur:.4},alimiter=limit=0.95[aout]",
-            audio_labels.join(""),
-            audio_labels.len()
+            audio_labels.join(""), audio_labels.len()
         ));
     }
 
@@ -827,28 +698,14 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     }
     ff_args.extend(["-map".to_owned(), cur_v]);
     if has_audio {
-        ff_args.extend([
-            "-map".to_owned(),
-            "[aout]".to_owned(),
-            "-c:a".to_owned(),
-            "aac".to_owned(),
-            "-b:a".to_owned(),
-            "192k".to_owned(),
-        ]);
+        ff_args.extend(["-map".to_owned(), "[aout]".to_owned(), "-c:a".to_owned(), "aac".to_owned(), "-b:a".to_owned(), "192k".to_owned()]);
     } else {
         ff_args.push("-an".to_owned());
     }
     ff_args.extend([
-        "-t".to_owned(),
-        format!("{win_dur:.4}"),
-        "-c:v".to_owned(),
-        codec.to_owned(),
-        "-b:v".to_owned(),
-        "4M".to_owned(),
-        "-pix_fmt".to_owned(),
-        "yuv420p".to_owned(),
-        "-movflags".to_owned(),
-        "+faststart".to_owned(),
+        "-t".to_owned(), format!("{win_dur:.4}"),
+        "-c:v".to_owned(), codec.to_owned(), "-b:v".to_owned(), "4M".to_owned(),
+        "-pix_fmt".to_owned(), "yuv420p".to_owned(), "-movflags".to_owned(), "+faststart".to_owned(),
         output_path.to_string_lossy().to_string(),
     ]);
 
@@ -879,6 +736,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         "height": req.height,
         "fps": req.fps,
         "codec": codec,
+        "autoBakedLiveScenes": auto_baked_scenes,
         "videoClipCount": visuals.len(),
         "audioClipCount": audios.len(),
         "audioBusMetrics": audio_metrics,
@@ -912,8 +770,7 @@ mod tests {
         buf.extend_from_slice(&data_bytes.to_le_bytes());
         for i in 0..n {
             let t = i as f64 / f64::from(sr);
-            let s = ((std::f64::consts::TAU * 220.0 * t).sin() * amplitude)
-                .clamp(-0.99, 0.99);
+            let s = ((std::f64::consts::TAU * 220.0 * t).sin() * amplitude).clamp(-0.99, 0.99);
             let pcm = (s * i16::MAX as f64).round() as i16;
             buf.extend_from_slice(&pcm.to_le_bytes());
         }
@@ -930,76 +787,12 @@ mod tests {
         fs::write(&sfx_path, synthesize_sfx_wav_bytes("pop_badge").unwrap()).unwrap();
 
         let mut comp = Composition::blank("proj_fp", "FP");
-        comp.tracks.push(CompositionTrack {
-            track_id: "vo".to_owned(),
-            name: "Voix".to_owned(),
-            locked: false,
-            visible: true,
-            muted: false,
-        });
-        comp.tracks.push(CompositionTrack {
-            track_id: "sfx".to_owned(),
-            name: "SFX".to_owned(),
-            locked: false,
-            visible: true,
-            muted: false,
-        });
-        comp.assets.push(CompositionAsset {
-            asset_id: "a_vo".to_owned(),
-            kind: CompositionAssetKind::Audio,
-            name: "voice.wav".to_owned(),
-            path: voice_path.to_string_lossy().to_string(),
-            sha256: String::new(),
-            duration_us: 3_000_000,
-            width: 0,
-            height: 0,
-            fps_num: 48_000,
-            fps_den: 1,
-            waveform_path: None,
-            source_path: None,
-        });
-        comp.assets.push(CompositionAsset {
-            asset_id: "a_sfx".to_owned(),
-            kind: CompositionAssetKind::Audio,
-            name: "pop.wav".to_owned(),
-            path: sfx_path.to_string_lossy().to_string(),
-            sha256: String::new(),
-            duration_us: 180_000,
-            width: 0,
-            height: 0,
-            fps_num: 48_000,
-            fps_den: 1,
-            waveform_path: None,
-            source_path: None,
-        });
-        comp.audio_clips.push(AudioClip {
-            clip_id: "c_vo".to_owned(),
-            asset_id: "a_vo".to_owned(),
-            track_id: "vo".to_owned(),
-            kind: AudioClipKind::Voiceover,
-            start_us: 0,
-            source_in_us: 0,
-            duration_us: 3_000_000,
-            gain: 1.0,
-            fade_in_us: 0,
-            fade_out_us: 0,
-            narration_text: String::new(),
-            voiceover_generation: None,
-        });
-        comp.audio_clips.push(AudioClip {
-            clip_id: "c_sfx".to_owned(),
-            asset_id: "a_sfx".to_owned(),
-            track_id: "sfx".to_owned(),
-            kind: AudioClipKind::Effect,
-            start_us: 500_000,
-            source_in_us: 0,
-            duration_us: 180_000,
-            gain: 0.04,
-            fade_in_us: 0,
-            fade_out_us: 0,
-            narration_text: String::new(),
-            voiceover_generation: None,
-        });
+        comp.tracks.push(CompositionTrack { track_id: "vo".to_owned(), name: "Voix".to_owned(), locked: false, visible: true, muted: false });
+        comp.tracks.push(CompositionTrack { track_id: "sfx".to_owned(), name: "SFX".to_owned(), locked: false, visible: true, muted: false });
+        comp.assets.push(CompositionAsset { asset_id: "a_vo".to_owned(), kind: CompositionAssetKind::Audio, name: "voice.wav".to_owned(), path: voice_path.to_string_lossy().to_string(), sha256: String::new(), duration_us: 3_000_000, width: 0, height: 0, fps_num: 48_000, fps_den: 1, waveform_path: None, source_path: None });
+        comp.assets.push(CompositionAsset { asset_id: "a_sfx".to_owned(), kind: CompositionAssetKind::Audio, name: "pop.wav".to_owned(), path: sfx_path.to_string_lossy().to_string(), sha256: String::new(), duration_us: 180_000, width: 0, height: 0, fps_num: 48_000, fps_den: 1, waveform_path: None, source_path: None });
+        comp.audio_clips.push(AudioClip { clip_id: "c_vo".to_owned(), asset_id: "a_vo".to_owned(), track_id: "vo".to_owned(), kind: AudioClipKind::Voiceover, start_us: 0, source_in_us: 0, duration_us: 3_000_000, gain: 1.0, fade_in_us: 0, fade_out_us: 0, narration_text: String::new(), voiceover_generation: None });
+        comp.audio_clips.push(AudioClip { clip_id: "c_sfx".to_owned(), asset_id: "a_sfx".to_owned(), track_id: "sfx".to_owned(), kind: AudioClipKind::Effect, start_us: 500_000, source_in_us: 0, duration_us: 180_000, gain: 0.04, fade_in_us: 0, fade_out_us: 0, narration_text: String::new(), voiceover_generation: None });
 
         let quiet = measure_composition_audio_buses(&comp, 0.0, 3.0, None);
         assert_eq!(quiet.voiceover.clip_count, 1);
@@ -1013,7 +806,6 @@ mod tests {
         assert!(balanced.voiceover.estimated_lufs.is_some());
         assert!(balanced.mix.estimated_lufs.is_some());
 
-        // Crête ~-0.17 dBFS (0.98) -> MIX_HOT_PEAK sans faux MIX_CLIPPING
         let hot_path = dir.join("hot.wav");
         write_test_voice_wav(&hot_path, 1.0, 0.98);
         let mut hot_comp = comp.clone();
@@ -1024,7 +816,6 @@ mod tests {
         assert!(!hot_rep.warnings.iter().any(|w| w.starts_with("MIX_CLIPPING")));
         assert!(hot_rep.warnings.iter().any(|w| w.starts_with("MIX_HOT_PEAK")));
 
-        // Fichier audio manquant -> MISSING_AUDIO_FILE explicite
         hot_comp.assets[0].path = dir.join("does_not_exist.wav").to_string_lossy().to_string();
         let miss_rep = measure_composition_audio_buses(&hot_comp, 0.0, 1.0, None);
         assert_eq!(miss_rep.missing_audio_files.len(), 1);
@@ -1047,10 +838,8 @@ mod tests {
             measure_audio_only: false,
         };
         assert!(validate_fast_preview_request(&req).is_ok());
-
         req.end_sec = 0.2;
         assert!(validate_fast_preview_request(&req).is_err());
-
         req.end_sec = 30.0;
         req.width = 1281;
         assert!(validate_fast_preview_request(&req).is_err());

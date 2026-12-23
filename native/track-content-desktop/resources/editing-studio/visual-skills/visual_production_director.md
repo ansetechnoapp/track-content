@@ -1,59 +1,30 @@
-# Directeur Visuel Universel & Découpage Scène par Scène
+# Directeur Visuel Universel & LiveScene v1 (HyperFrames Agent × Canva/Figma Humain)
 
-Ce skill global est **obligatoire à l'étape `09 · visual_shot_list`** de tout projet vidéo dans Track Content Desktop, quel que soit le domaine de la chaîne : documentaire/enquête, éducation/tutoriels/code, fiction/storytelling, quiz/classements/gaming, tests/comparatifs produits, bien-être/cuisine/lifestyle, actualités/sport/finance ou Shorts/Reels 9:16.
+Ce skill global est **obligatoire à l'étape `09 · visual_shot_list`** de tout projet vidéo dans Track Content Desktop, quel que soit le domaine de la chaîne.
 
-Son objectif est simple : **éliminer l'improvisation visuelle, la monotonie et l'aspect « 100 % machine »**, tout en garantissant une **manipulation directe à la souris sur le lecteur** grâce au moteur **Motion Craft 30 fps interactif (Voie 2) + éclatement multi-calques natifs (Voie 1)**.
+Son objectif : offrir aux agents **la puissance créative totale du moteur LiveScene 30 fps (8 composants structurés + `custom_html` HTML/CSS/SVG + GSAP 3.14.2 façon HyperFrames)** tout en garantissant à l'utilisateur humain **une expérience Canva × Figma × DaVinci Resolve** (1 seule vérité vivante à 60 fps sans bouton manuel de synchro, double-clic pour ouvrir l'atelier `◈ Scène` avec arbre de calques et sous-timeline calée sur la voix off).
 
 ## Procédure exécutable en 6 étapes
 
-### 1. Lire l'identité, les DesignTokens et la déclinaison active
-Avant de découper quoi que ce soit, récupérer :
-- `domainArchetype` (l'un des 9 archétypes universels de domaine)
-- `visualGrammar.designTokens` (palette mate, `allowNeonGlow`, `bottomSafeZonePx`, `captionMode16x9`, `preferFacelessReferences`)
-- `aspectRatio` (`16:9`, `9:16`, `1:1` ou `4:5`)
-- `styleVariationId` active (sélectionnée automatiquement sans répétition par `channel-plan launch`)
-
-Commandes utiles :
+### 1. Lire l'identité, les DesignTokens et le catalogue LiveScene
 ```text
 track-content-desktop --compact niche-forge style get
 track-content-desktop --compact editing-studio visual-formats list --domain <domainArchetype>
 track-content-desktop --compact editing-studio motion craft-catalog
 ```
 
-### 2. Découper la narration en scènes courtes et intentionnelles
-Découper le script ou l'audio minuté en segments de **2 à 8 secondes** (**1,5 à 3 s** en `short_form_vertical`).
-Classer chaque scène dans l'une des **12 intentions fonctionnelles universelles (`sceneIntent`)** :
-- `hook_attention`, `prove_fact_source`, `show_data_metric`, `compare_evaluate`
-- `explain_mechanism`, `demonstrate_howto`, `locate_journey`, `tell_story_character`
-- `entertain_gamify`, `showcase_product_object`, `evoke_emotion_breathe`, `transition_cta_chapter`
+### 2. Découper la narration en scènes courtes (2 à 8 s ; 1,5 à 3 s en 9:16)
+Classer chaque scène dans l'une des **12 intentions fonctionnelles universelles (`sceneIntent`)** et respecter l'anti-monotonie via `editing-studio visual-formats recommend --recent <n-1,n-2>`.
 
-### 3. Interroger le moteur de recommandation déterministe
-Pour chaque scène, interroger le Registre Vivant en passant les deux derniers formats utilisés (`--recent`) afin de garantir l'anti-monotonie :
-```text
-track-content-desktop --compact editing-studio visual-formats recommend --intent <sceneIntent> --domain <domainArchetype> --aspect <ratio> --recent <n-1,n-2> --limit 3
-```
-**Règle d'or :** jamais 3 scènes consécutives dans le même `formatId` (sauf mode contemplatif explicite en `lifestyle_wellness_mindset`).
+### 3. Produire des scènes LiveScene éditables façon Canva/Figma (Pyramide Économe 0 €)
+1. **Priorité 1 — Sources réelles & captures ciblées :** `intelli_search`, Pexels/Pixabay, archives libres, `browser capture-target --text "..." [--exact] [--index <n>]`.
+2. **Priorité 2 — LiveScene v1 (8 composants + `custom_html` libre) :**
+   - Utiliser les 8 composants structurés (`kinetic_stat_hero`, `proportional_bar_duel`, `workflow_pipeline_flow`, `ui_zoom_spotlight`, `clean_typo_punch`, `stacked_ui_cards`, `split_verdict_matrix`, `chapter_card_clean`) pour les patterns récurrents.
+   - Pour une mise en scène sur-mesure (schéma animé complexe, infographie éditoriale, data-viz custom), utiliser **`component: "custom_html"`** avec `params: { html, css, script, useGsap: true }` (**GSAP 3.14.2 local embarqué**, `window.__timelines`).
+   - **Contrat DOM obligatoire sur tout `custom_html` :** annoter chaque bloc visuel avec **`data-tc-id`**, **`data-tc-label`**, **`data-tc-kind`** (`text|card|badge|image|shape`), **`data-tc-start`** et **`data-tc-duration`** afin que l'utilisateur puisse immédiatement le manipuler avec les 8 poignées Figma, le renommer au double-clic et ajuster sa barre dans la sous-timeline voix (`◈ Scène`).
+   - **Jamais écraser les retouches humaines :** les modifications faites à la souris vivent dans `sceneOverrides` (SQLite + `.recipe.json`) et sont auto-cuites silencieusement lors de `fast-preview` et de l'export final.
+3. **Priorité 3 — Présence humaine obligatoire :** B-roll humain libre (`params.backdrop`), surlignage feutre main levée (`hand_drawn` + `handNote`), médaillon Duo/Présentateur (`params.speakerOverlay`).
+4. **Priorité 4 — IA générative (Google Flow)** réservée aux plans héros impossibles à filmer (`<= 25 %`).
 
-### 4. Appliquer la Pyramide Économe (0 € d'abord) + Présence Humaine & Liberté de Manipulation
-1. **Priorité 1 — Réutilisation & sources réelles libres** (`intelli_search`, Pexels/Pixabay, archives domaine public, captures réelles via `browser capture-target --text "..." [--exact] [--index <n>]`).
-2. **Priorité 2 — Moteur natif Motion Craft 30 fps vivant & éclatable :** `editing-studio motion craft-render <request.json>` pour les 8 composants (`kinetic_stat_hero`, `proportional_bar_duel`, `workflow_pipeline_flow`, `ui_zoom_spotlight`, `clean_typo_punch`, `stacked_ui_cards`, `split_verdict_matrix`, `chapter_card_clean`). Chaque clip sauvegarde sa recette SQLite + `.recipe.json` :
-   - **Voie 2 (Canva/Jitter) :** en sélectionnant le clip sur la timeline, l'utilisateur manipule directement chaque boîte, texte (double-clic) et surligneur UI à la souris dans le lecteur (`preview_html` + `save_recipe` instantané).
-   - **Voie 1 (CapCut/DaVinci) :** en 1 clic (« Éclater en calques ») ou via `editing-studio motion craft-unpack <request.json>`, la scène est convertie en vrais `ImageClip`, `TextClip` et `GraphicClip` indépendants.
-   - **Interdiction** d'improviser des scripts HTML/CDP jetables.
-3. **Priorité 3 — Présence humaine obligatoire :** sur les punchlines (`clean_typo_punch`), chapitres (`chapter_card_clean`) et relances de dialogue, injecter un vrai B-roll humain libre vérifié (`params.backdrop`), le surlignage feutre main levée (`highlightStyle: "hand_drawn"`, `handNote` placé au-dessus du cercle) et/ou le médaillon Duo/Présentateur (`params.speakerOverlay`).
-4. **Priorité 4 — IA générative (Google Flow)** réservée aux plans héros impossibles à filmer (`<= 25 %` par défaut, tolérance plus large en `storytelling_fiction`).
-
-### 5. Produire `docs/shot-list.v1.json`
-Écrire le plan de plans conforme au contrat `schemas/visual-shot-list.v1.schema.json`. Vérifié automatiquement par `shot_list_format_diversity` et `shot_list_zero_cost_discipline`.
-
-### 6. Boucle de découverte continue (`Creators Radar`)
-Si un format émergent performant est observé dans `Creators Radar` et absent du catalogue built-in : l'enregistrer via `editing-studio visual-formats upsert <request.json>` ou ouvrir un `software_gap` dans `Capability Lab`.
-
-## Les 6 lois impératives de production faceless
-
-1. **Loi Anti-Diaporama & Manipulation Directe (Voie 1 + Voie 2) :** interdiction des suites de PNG fixes ; utiliser les 8 composants Motion Craft (éditables en direct sur le lecteur + éclatables en calques natifs via `craft-unpack`, `DomPreRenderAudit` + `BROKEN_IMAGE` bloquants).
-2. **Loi Présence Humaine (Anti-Froid) :** ne jamais enchaîner plus de 10 s de fonds sombres unis sans ancrage humain (`params.backdrop`, `hand_drawn` + `handNote`, ou `speakerOverlay` / personnage Puppet).
-3. **Loi des 3 Références 100 % Faceless :** Lookbook préalable via `creators references top3 --prefer-faceless`.
-4. **Loi Capture UI Réelle & Ciblée (`browser capture-target`) :** captures `1920×1080` via CEF avec `--text` + `--exact`/`--index` + `.meta.json`.
-5. **Loi Sous-titres 16:9 propres, Ordre Z & Couverture Continue :** `.srt` sidecar (`captions export-srt`) en 16:9 ; piste `Légendes Auto` en index `0` en 9:16 ; 0 trou visuel >= 0,5 s.
-6. **Loi Mixage SFX Audible & Mini-Export Test (`fast-preview`) :** SFX v2.1 tactiles (`autoPlaceSfx: true`) + contrôle obligatoire via `editing-studio motion fast-preview` (`estimatedLufs`, `sfxToVoicePeakDeltaDb` dans `[-12, -3]`, 0 alerte audio).
+### 4. Produire `docs/shot-list.v1.json` & contrôler via `fast-preview`
+Vérifier systématiquement `retention_audit`, `copyright_audit` et `editing-studio motion fast-preview --start-sec 0 --end-sec 30` (auto-bake transparent des LiveScenes + mesure LUFS/SFX/crêtes, 0 alerte audio).

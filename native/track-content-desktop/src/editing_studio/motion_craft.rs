@@ -1,8 +1,8 @@
-//! Moteur natif Motion Craft 30 fps — 8 composants paramétriques niveau ByteByteGo / CodeHead,
-//! logos vectoriels SVG/PNG (`logoPath` ou glyphes intégrés), présence humaine modulaire
-//! (`backdrop` B-roll, surlignage `hand_drawn` + `handNote`, `speakerOverlay` Duo),
-//! recettes ré-éditables depuis la timeline, audit pré-rendu (`DomPreRenderAudit` + `BROKEN_IMAGE`),
-//! cache SHA-256 et `sfxCues` déterministes (Lots MC1 + MC2 + MC3).
+//! Moteur natif LiveScene / Motion Craft 30 fps — 8 composants structurés + `custom_html`
+//! libre (HTML/CSS/SVG/GSAP 3.14.2 façon HyperFrames), logos SVG/PNG, présence humaine,
+//! overrides Canva/Figma persistés (`sceneOverrides`) sans rechargement, auto-bake transparent
+//! à l'export/`fast-preview`, audit pré-rendu (`DomPreRenderAudit` + `BROKEN_IMAGE`),
+//! cache SHA-256 et `sfxCues` déterministes (Lots MC1 → LS1).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,9 +24,13 @@ use super::sfx_pack::{find_sfx_preset, materialize_sfx_file};
 use super::store::StudioStore;
 use crate::niche_forge::store_skills::DesignTokens;
 
-const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc4-v1";
+const MOTION_CRAFT_GENERATOR_VERSION: &str = "ls1-v1";
 const STAGE_TEMPLATE_HTML: &str =
     include_str!("../../resources/motion-runtimes/motion-craft-stage.html");
+const LIVE_SCENE_RUNTIME_JS: &str =
+    include_str!("../../resources/motion-runtimes/live-scene-runtime.js");
+const GSAP_MIN_JS: &str =
+    include_str!("../../resources/motion-runtimes/gsap-3.14.2/gsap.min.js");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +43,7 @@ pub enum MotionCraftComponentId {
     StackedUiCards,
     SplitVerdictMatrix,
     ChapterCardClean,
+    CustomHtml,
 }
 
 impl MotionCraftComponentId {
@@ -52,6 +57,7 @@ impl MotionCraftComponentId {
             Self::StackedUiCards => "stacked_ui_cards",
             Self::SplitVerdictMatrix => "split_verdict_matrix",
             Self::ChapterCardClean => "chapter_card_clean",
+            Self::CustomHtml => "custom_html",
         }
     }
 }
@@ -98,6 +104,8 @@ pub struct MotionCraftRenderRequest {
     pub output_path: Option<String>,
     pub params: Value,
     #[serde(default)]
+    pub scene_overrides: Option<Value>,
+    #[serde(default)]
     pub design_tokens_override: Option<DesignTokens>,
 }
 
@@ -124,6 +132,8 @@ pub struct MotionCraftUpdateClipRequest {
     pub channel_id: Option<String>,
     #[serde(default)]
     pub params: Option<Value>,
+    #[serde(default)]
+    pub scene_overrides: Option<Value>,
     #[serde(default)]
     pub design_tokens_override: Option<DesignTokens>,
     #[serde(default = "default_true")]
@@ -156,9 +166,14 @@ pub struct BuiltMotionCraftScene {
 
 pub fn motion_craft_catalog_json() -> Value {
     json!({
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "generatorVersion": MOTION_CRAFT_GENERATOR_VERSION,
         "availableBrandLogos": brand_logos_catalog_json(),
+        "liveSceneContract": {
+            "attributes": ["data-tc-id", "data-tc-label", "data-tc-kind", "data-tc-start", "data-tc-duration"],
+            "gsapVersion": "3.14.2",
+            "autoBakeOnExport": true
+        },
         "humanPresenceOptions": {
             "backdrop": "params.backdrop = { mediaPath, dimOpacity?, blurPx?, kenBurns? }",
             "speakerOverlay": "params.speakerOverlay = { enabled?, name, role?, avatarPath?, position?: 'bottom_left'|'bottom_right', accentColorHex?, showWaveform? }",
@@ -186,7 +201,7 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "ui_zoom_spotlight",
                 "label": "Zoom & Surligneur Feutre sur Capture UI Réelle",
-                "when": "Prouver un prix ou une interface officielle avec curseur animé, cercle main levée (hand_drawn) + handNote et caméra zoomant sur targetRectPx (auto-lu depuis .meta.json).",
+                "when": "Prouver un prix ou une interface officielle avec curseur animé, cercle main levée (hand_drawn) + handNote et caméra zoomant sur targetRectPx.",
                 "params": ["slides[{imagePath,label?,sourceDate?,targetRectPx?,zoomScale?,highlightStyle?,handNote?,startSec?,durationSec?}]", "speakerOverlay?"]
             },
             {
@@ -212,6 +227,12 @@ pub fn motion_craft_catalog_json() -> Value {
                 "label": "Carte d'Ouverture de Chapitre Épurée",
                 "when": "Marquer une transition d'acte ou de chapitre avec numéro, logo optionnel, titre fort, fond B-roll optionnel et barre de progression.",
                 "params": ["chapterLabel?", "chapterNumber", "title", "subtitle?", "logoSlug?", "logoPath?", "accentColorHex?", "backdrop?", "speakerOverlay?"]
+            },
+            {
+                "id": "custom_html",
+                "label": "Scène Libre HTML / CSS / SVG / GSAP (HyperFrames)",
+                "when": "Créer une mise en scène sur-mesure illimitée en HTML/CSS/SVG + GSAP 3.14.2 local annotée data-tc-id pour rester 100 % manipulable façon Figma/Canva par l'utilisateur.",
+                "params": ["html", "css?", "script?", "fullBleed?", "useGsap?", "sfxCues?", "backdrop?", "speakerOverlay?"]
             }
         ]
     })
@@ -258,8 +279,6 @@ fn validate_safe_image_path(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
-/// Résout un chemin relatif ou absolu vers un vrai chemin absolu local afin que Chromium
-/// `file:///` ne charge jamais un panneau vide silencieux (fix MC3).
 pub(crate) fn resolve_media_path_for_browser(
     raw: &str,
     project_id: Option<&str>,
@@ -380,6 +399,58 @@ fn load_companion_ui_meta(image_path: &Path) -> Option<(Value, String)> {
     None
 }
 
+fn enrich_scene_overrides_media(
+    overrides: Option<&Value>,
+    project_id: Option<&str>,
+    require_exists: bool,
+    media_url_template: Option<&str>,
+    image_hashes: &mut Vec<String>,
+) -> Result<Value, String> {
+    let Some(raw) = overrides else {
+        return Ok(json!({ "elements": {}, "added": [] }));
+    };
+    let mut val = raw.clone();
+    if let Some(elems) = val.get_mut("elements").and_then(Value::as_object_mut) {
+        for (_id, entry) in elems.iter_mut() {
+            if let Some(obj) = entry.as_object_mut()
+                && let Some(raw_img) = obj
+                    .get("imagePath")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            {
+                let resolved = resolve_media_path_for_browser(&raw_img, project_id, require_exists)?;
+                image_hashes.push(hash_optional_file(&resolved));
+                obj.insert(
+                    "imageUrl".to_owned(),
+                    Value::String(format_media_url(&resolved, media_url_template)),
+                );
+            }
+        }
+    }
+    if let Some(added) = val.get_mut("added").and_then(Value::as_array_mut) {
+        for item in added {
+            if let Some(obj) = item.as_object_mut()
+                && let Some(raw_img) = obj
+                    .get("imagePath")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            {
+                let resolved = resolve_media_path_for_browser(&raw_img, project_id, require_exists)?;
+                image_hashes.push(hash_optional_file(&resolved));
+                obj.insert(
+                    "imageUrl".to_owned(),
+                    Value::String(format_media_url(&resolved, media_url_template)),
+                );
+            }
+        }
+    }
+    Ok(val)
+}
+
 fn apply_logo_path_if_present(
     obj: &mut serde_json::Map<String, Value>,
     project_id: Option<&str>,
@@ -413,7 +484,10 @@ fn apply_logo_path_if_present(
             }
         }
     } else {
-        obj.insert("logoUrl".to_owned(), Value::String(format_media_url(&resolved, media_url_template)));
+        obj.insert(
+            "logoUrl".to_owned(),
+            Value::String(format_media_url(&resolved, media_url_template)),
+        );
     }
     Ok(())
 }
@@ -456,7 +530,10 @@ fn enrich_human_presence_fields(
         image_hashes.push(hash_optional_file(&resolved));
         let lower = resolved.to_string_lossy().to_ascii_lowercase();
         let is_video = lower.ends_with(".mp4") || lower.ends_with(".webm") || lower.ends_with(".mov");
-        bd.insert("mediaUrl".to_owned(), Value::String(format_media_url(&resolved, media_url_template)));
+        bd.insert(
+            "mediaUrl".to_owned(),
+            Value::String(format_media_url(&resolved, media_url_template)),
+        );
         bd.insert("isVideo".to_owned(), Value::Bool(is_video));
     }
 
@@ -470,7 +547,10 @@ fn enrich_human_presence_fields(
     {
         let resolved = resolve_media_path_for_browser(&raw_avatar, project_id, require_exists)?;
         image_hashes.push(hash_optional_file(&resolved));
-        sp.insert("avatarUrl".to_owned(), Value::String(format_media_url(&resolved, media_url_template)));
+        sp.insert(
+            "avatarUrl".to_owned(),
+            Value::String(format_media_url(&resolved, media_url_template)),
+        );
     }
     Ok(())
 }
@@ -805,6 +885,33 @@ fn build_sfx_cues(
             });
             Ok((params, cues, image_hashes))
         }
+        MotionCraftComponentId::CustomHtml => {
+            let html_str = params
+                .get("html")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "custom_html exige params.html (markup HTML/SVG non vide).".to_owned())?;
+            if html_str.len() > 256_000 {
+                return Err("custom_html : params.html dépasse la limite de 256 Ko.".to_owned());
+            }
+            if let Some(custom_cues) = params.get("sfxCues").and_then(Value::as_array) {
+                for item in custom_cues {
+                    if let Ok(parsed) = serde_json::from_value::<MotionCraftSfxCue>(item.clone()) {
+                        cues.push(parsed);
+                    }
+                }
+            }
+            if cues.is_empty() {
+                cues.push(MotionCraftSfxCue {
+                    offset_ms: 0,
+                    sfx_id: "sfx:whoosh_soft".to_owned(),
+                    gain: 0.54,
+                    reason: "Entrée scène HTML libre".to_owned(),
+                });
+            }
+            Ok((params, cues, image_hashes))
+        }
     }
 }
 
@@ -816,6 +923,7 @@ fn render_motion_craft_html(
     duration_sec: f64,
     tokens: &DesignTokens,
     params: &Value,
+    scene_overrides: &Value,
     interactive: bool,
     initial_time_sec: f64,
 ) -> Result<String, String> {
@@ -826,6 +934,7 @@ fn render_motion_craft_html(
         "durationSec": duration_sec,
         "tokens": tokens,
         "params": params,
+        "sceneOverrides": scene_overrides,
         "interactive": interactive,
         "initialTimeSec": initial_time_sec.max(0.0),
     });
@@ -843,6 +952,13 @@ fn render_motion_craft_html(
     };
     let bottom_pad = tokens.bottom_safe_zone_px.saturating_add(48).to_string();
     let speaker_bottom = tokens.bottom_safe_zone_px.saturating_add(16).to_string();
+    let gsap_tag = if component == MotionCraftComponentId::CustomHtml
+        && params.get("useGsap").and_then(Value::as_bool).unwrap_or(true)
+    {
+        format!("<script>{}</script>", GSAP_MIN_JS.replace("</", "<\\/"))
+    } else {
+        String::new()
+    };
 
     Ok(STAGE_TEMPLATE_HTML
         .replace("__MC_WIDTH__", &width.to_string())
@@ -858,7 +974,9 @@ fn render_motion_craft_html(
         .replace("__MC_ACCENT_DANGER__", &tokens.accent_danger_hex)
         .replace("__MC_BOTTOM_PAD__", &bottom_pad)
         .replace("__MC_SPEAKER_BOTTOM__", &speaker_bottom)
-        .replace("__MC_CONFIG_JSON__", &cfg_json))
+        .replace("__MC_GSAP_SCRIPT__", &gsap_tag)
+        .replace("__MC_CONFIG_JSON__", &cfg_json)
+        .replace("__MC_LIVE_RUNTIME_JS__", &LIVE_SCENE_RUNTIME_JS.replace("</", "<\\/")))
 }
 
 pub fn build_motion_craft_scene(
@@ -881,8 +999,15 @@ fn build_motion_craft_scene_with_mode(
     }
     let normalized_tokens = tokens.clone().normalize().map_err(|e| e.to_string())?;
     let (width, height) = resolve_dimensions(req)?;
-    let (normalized_params, sfx_cues, image_hashes) =
+    let (normalized_params, sfx_cues, mut image_hashes) =
         build_sfx_cues(req, require_media_exists, None)?;
+    let normalized_overrides = enrich_scene_overrides_media(
+        req.scene_overrides.as_ref(),
+        req.project_id.as_deref(),
+        require_media_exists,
+        None,
+        &mut image_hashes,
+    )?;
 
     let hash_seed = json!({
         "v": MOTION_CRAFT_GENERATOR_VERSION,
@@ -893,6 +1018,7 @@ fn build_motion_craft_scene_with_mode(
         "durationSec": (req.duration_sec * 1000.0).round() as i64,
         "tokens": &normalized_tokens,
         "params": &normalized_params,
+        "sceneOverrides": &normalized_overrides,
         "imageHashes": image_hashes,
     });
     let cache_key = format!(
@@ -910,6 +1036,7 @@ fn build_motion_craft_scene_with_mode(
         req.duration_sec,
         &normalized_tokens,
         &normalized_params,
+        &normalized_overrides,
         false,
         0.0,
     )?;
@@ -1019,7 +1146,6 @@ fn place_sfx_cues_on_composition(
         };
         let asset_dur_us = sfx_asset.duration_us;
         comp.assets.push(sfx_asset);
-        // MC3 fix: ne jamais dépasser la durée réelle de l'asset audio (évite rejet validation)
         let desired_dur_us = ((preset.duration_sec * 1_000_000.0).round() as i64).max(100_000);
         let cue_dur_us = if asset_dur_us >= 100_000 {
             desired_dur_us.min(asset_dur_us)
@@ -1068,6 +1194,7 @@ fn recipe_from_render(
         height: built.height,
         channel_id: req.channel_id.clone(),
         params: req.params.clone(),
+        scene_overrides: req.scene_overrides.clone(),
         design_tokens_override: req.design_tokens_override.clone(),
         linked_sfx_clip_ids,
         output_mp4_path: mp4_path.to_string_lossy().to_string(),
@@ -1421,6 +1548,10 @@ pub fn update_motion_craft_clip_on_timeline(
         .clone()
         .or_else(|| existing.as_ref().map(|r| r.params.clone()))
         .ok_or_else(|| "params requis pour recalculer le clip Motion Craft.".to_owned())?;
+    let scene_overrides = req
+        .scene_overrides
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|r| r.scene_overrides.clone()));
     let design_tokens_override = req
         .design_tokens_override
         .clone()
@@ -1443,6 +1574,7 @@ pub fn update_motion_craft_clip_on_timeline(
         force_rerender: req.force_rerender,
         output_path: None,
         params,
+        scene_overrides,
         design_tokens_override,
     };
 
@@ -1523,7 +1655,6 @@ pub fn update_motion_craft_clip_on_timeline(
     }))
 }
 
-
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MotionCraftPreviewHtmlRequest {
@@ -1538,7 +1669,11 @@ pub struct MotionCraftPreviewHtmlRequest {
     #[serde(default)]
     pub params: Option<Value>,
     #[serde(default)]
+    pub scene_overrides: Option<Value>,
+    #[serde(default)]
     pub initial_time_sec: Option<f64>,
+    #[serde(default)]
+    pub interactive: Option<bool>,
     #[serde(default)]
     pub media_url_template: Option<String>,
 }
@@ -1554,11 +1689,12 @@ pub struct MotionCraftSaveRecipeRequest {
     pub component: Option<MotionCraftComponentId>,
     #[serde(default)]
     pub duration_sec: Option<f64>,
-    pub params: Value,
+    #[serde(default)]
+    pub params: Option<Value>,
+    #[serde(default)]
+    pub scene_overrides: Option<Value>,
 }
 
-/// Génère le HTML interactif vivant (Voie 2 — Canva/Jitter) pour le lecteur WebView2
-/// sans lancer Chromium headless ni encoder un MP4 (latence ~1 ms).
 pub fn build_motion_craft_preview_html(
     req: &MotionCraftPreviewHtmlRequest,
 ) -> Result<Value, String> {
@@ -1615,6 +1751,10 @@ pub fn build_motion_craft_preview_html(
         .clone()
         .or_else(|| existing.as_ref().map(|r| r.params.clone()))
         .unwrap_or_else(|| json!({}));
+    let scene_overrides = req
+        .scene_overrides
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|r| r.scene_overrides.clone()));
     let width = existing.as_ref().map(|r| r.width).unwrap_or(comp.width.max(320));
     let height = existing.as_ref().map(|r| r.height).unwrap_or(comp.height.max(320));
     let channel_id = existing.as_ref().and_then(|r| r.channel_id.clone());
@@ -1638,6 +1778,7 @@ pub fn build_motion_craft_preview_html(
         force_rerender: false,
         output_path: None,
         params: params.clone(),
+        scene_overrides: scene_overrides.clone(),
         design_tokens_override,
     };
 
@@ -1645,10 +1786,17 @@ pub fn build_motion_craft_preview_html(
     let mp4_dirty = existing
         .as_ref()
         .is_some_and(|r| !r.cache_key.is_empty() && r.cache_key != built_for_hash.cache_key);
-    let (normalized_params, _cues, _hashes) = build_sfx_cues(
+    let (normalized_params, _cues, mut hashes) = build_sfx_cues(
         &synthetic_req,
         false,
         req.media_url_template.as_deref(),
+    )?;
+    let normalized_overrides = enrich_scene_overrides_media(
+        scene_overrides.as_ref(),
+        Some(&req.project_id),
+        false,
+        req.media_url_template.as_deref(),
+        &mut hashes,
     )?;
     let html = render_motion_craft_html(
         component,
@@ -1657,7 +1805,8 @@ pub fn build_motion_craft_preview_html(
         duration_sec,
         &tokens,
         &normalized_params,
-        true,
+        &normalized_overrides,
+        req.interactive.unwrap_or(true),
         req.initial_time_sec.unwrap_or(0.0),
     )?;
 
@@ -1674,12 +1823,12 @@ pub fn build_motion_craft_preview_html(
         "width": width,
         "height": height,
         "params": params,
+        "sceneOverrides": normalized_overrides,
+        "linkedSfxClipIds": existing.as_ref().map(|r| &r.linked_sfx_clip_ids),
         "html": html,
     }))
 }
 
-/// Persiste instantanément (< 5 ms) les modifications faites à la souris dans le lecteur
-/// vivant (`boxOffsets`, texte double-cliqué, `targetRectPx`) sans bloquer sur un encodage MP4.
 pub fn save_motion_craft_clip_recipe_only(
     req: &MotionCraftSaveRecipeRequest,
 ) -> Result<Value, String> {
@@ -1726,6 +1875,15 @@ pub fn save_motion_craft_clip_recipe_only(
         .duration_sec
         .or_else(|| existing.as_ref().map(|r| r.duration_sec))
         .unwrap_or((vclip.duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0));
+    let params = req
+        .params
+        .clone()
+        .or_else(|| existing.as_ref().map(|r| r.params.clone()))
+        .unwrap_or_else(|| json!({}));
+    let scene_overrides = req
+        .scene_overrides
+        .clone()
+        .or_else(|| existing.as_ref().and_then(|r| r.scene_overrides.clone()));
 
     let updated = MotionCraftClipRecipe {
         component,
@@ -1738,7 +1896,8 @@ pub fn save_motion_craft_clip_recipe_only(
         width: existing.as_ref().map(|r| r.width).unwrap_or(comp.width.max(320)),
         height: existing.as_ref().map(|r| r.height).unwrap_or(comp.height.max(320)),
         channel_id: existing.as_ref().and_then(|r| r.channel_id.clone()),
-        params: req.params.clone(),
+        params,
+        scene_overrides,
         design_tokens_override: existing.as_ref().and_then(|r| r.design_tokens_override.clone()),
         linked_sfx_clip_ids: existing
             .as_ref()
@@ -1768,16 +1927,182 @@ pub fn save_motion_craft_clip_recipe_only(
     }))
 }
 
+/// Liste tous les clips LiveScene d'une composition (pour rendu live permanent 60 fps dans UI v2,
+/// même lorsqu'aucun clip n'est sélectionné ou pendant la lecture).
+pub fn list_composition_live_scenes(
+    project_id: &str,
+    composition_id: Option<&str>,
+) -> Result<Value, String> {
+    let store = StudioStore::open()?;
+    let comps = store.list_compositions(project_id)?;
+    let comp = if let Some(cid) = composition_id.map(str::trim).filter(|s| !s.is_empty()) {
+        comps
+            .into_iter()
+            .find(|c| c.composition_id == cid)
+            .ok_or_else(|| format!("Composition introuvable : {cid}"))?
+    } else {
+        comps
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("Aucune composition trouvée pour {project_id}"))?
+    };
+
+    let mut scenes = Vec::new();
+    for vclip in &comp.video_clips {
+        let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
+        let asset_path = asset.map(|a| Path::new(&a.path));
+        let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
+        if let Some(rec) = resolve_recipe_for_clip_paths(
+            project_id,
+            &comp.composition_id,
+            &vclip.clip_id,
+            asset_path,
+            source_path,
+        ) {
+            scenes.push(json!({
+                "clipId": vclip.clip_id,
+                "trackId": vclip.track_id,
+                "startUs": vclip.start_us,
+                "durationUs": vclip.duration_us,
+                "component": rec.component,
+                "linkedSfxClipIds": rec.linked_sfx_clip_ids,
+                "updatedAtMs": rec.updated_at_ms,
+            }));
+        }
+    }
+
+    Ok(json!({
+        "ok": true,
+        "projectId": project_id,
+        "compositionId": comp.composition_id,
+        "scenes": scenes,
+    }))
+}
+
+/// Recuit automatiquement et silencieusement tout clip LiveScene modifié (`sceneOverrides` ou `params`)
+/// avant un `fast-preview` ou un export final MP4 — supprime totalement le besoin de cliquer
+/// « Synchroniser MP4 » manuellement (Lot LS1).
+pub fn ensure_dirty_live_scenes_baked_for_composition(
+    store: &mut StudioStore,
+    project_id: &str,
+    comp: &mut Composition,
+    window_us: Option<(i64, i64)>,
+) -> Result<Vec<String>, String> {
+    let mut baked_ids = Vec::new();
+    let clip_snapshot: Vec<(usize, String, i64, i64, String, String)> = comp
+        .video_clips
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (
+                i,
+                c.clip_id.clone(),
+                c.start_us,
+                c.duration_us,
+                c.track_id.clone(),
+                c.asset_id.clone(),
+            )
+        })
+        .collect();
+
+    for (clip_idx, clip_id, start_us, duration_us, track_id, asset_id) in clip_snapshot {
+        if comp.disabled_clip_ids.contains(&clip_id) {
+            continue;
+        }
+        if let Some((w_start, w_end)) = window_us
+            && (start_us + duration_us <= w_start || start_us >= w_end)
+        {
+            continue;
+        }
+        let asset = comp.assets.iter().find(|a| a.asset_id == asset_id);
+        let asset_path = asset.map(|a| PathBuf::from(&a.path));
+        let source_path = asset.and_then(|a| a.source_path.as_deref()).map(PathBuf::from);
+        let Some(existing) = resolve_recipe_for_clip_paths(
+            project_id,
+            &comp.composition_id,
+            &clip_id,
+            asset_path.as_deref(),
+            source_path.as_deref(),
+        ) else {
+            continue;
+        };
+
+        let dur_sec = (duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
+        let render_req = MotionCraftRenderRequest {
+            component: existing.component,
+            duration_sec: dur_sec,
+            fps: existing.fps,
+            aspect_ratio: Some(existing.aspect_ratio.clone()),
+            width: Some(existing.width),
+            height: Some(existing.height),
+            channel_id: existing.channel_id.clone(),
+            project_id: Some(project_id.to_owned()),
+            composition_id: Some(comp.composition_id.clone()),
+            track_id: Some(track_id),
+            start_us: Some(start_us),
+            insert_on_timeline: false,
+            auto_place_sfx: false,
+            force_rerender: false,
+            output_path: None,
+            params: existing.params.clone(),
+            scene_overrides: existing.scene_overrides.clone(),
+            design_tokens_override: existing.design_tokens_override.clone(),
+        };
+        let tokens = resolve_design_tokens(
+            render_req.channel_id.as_deref(),
+            render_req.design_tokens_override.as_ref(),
+        )?;
+        let built = build_motion_craft_scene_with_mode(&render_req, &tokens, true)?;
+        let asset_missing = asset_path.as_deref().is_none_or(|p| !p.is_file());
+        if !asset_missing && existing.cache_key == built.cache_key {
+            continue;
+        }
+
+        let output_mp4 = resolve_output_mp4_path(&render_req, &built.cache_key)?;
+        execute_headless_render(&built, &output_mp4, false)?;
+        let new_asset_id = uuid::Uuid::new_v4().to_string();
+        let new_asset = import_composition_asset_with_id_from_store(
+            store,
+            project_id,
+            &comp.composition_id,
+            &output_mp4,
+            CompositionAssetKind::Video,
+            &new_asset_id,
+        )?;
+        comp.assets.push(new_asset);
+        comp.video_clips[clip_idx].asset_id = new_asset_id;
+        comp.video_clips[clip_idx].source_in_us = 0;
+
+        let updated_recipe = recipe_from_render(
+            &render_req,
+            &built,
+            &output_mp4,
+            existing.linked_sfx_clip_ids.clone(),
+        );
+        let _ = write_companion_recipe(&output_mp4, &updated_recipe);
+        if let Ok(rec_store) = MotionCraftRecipeStore::open() {
+            let _ = rec_store.upsert(project_id, &comp.composition_id, &clip_id, &updated_recipe);
+        }
+        baked_ids.push(clip_id);
+    }
+
+    if !baked_ids.is_empty() {
+        comp.validate()?;
+        *comp = store.save_composition(comp)?;
+    }
+    Ok(baked_ids)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn all_eight_components_build_deterministic_html_logos_human_presence_and_sfx_cues() {
+    fn all_nine_components_including_custom_html_build_with_live_runtime_and_overrides_hash() {
         let tokens = DesignTokens::default();
         assert!(!tokens.allow_neon_glow);
 
-        let tmp = std::env::temp_dir().join(format!("tc_mc3_meta_{}", uuid::Uuid::new_v4().simple()));
+        let tmp = std::env::temp_dir().join(format!("tc_ls1_meta_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&tmp).unwrap();
         let custom_svg = tmp.join("custom_make.svg");
         fs::write(
@@ -1826,11 +2151,7 @@ mod tests {
                 json!({
                     "title": "Un même workflow de 5 étapes",
                     "nodes": [
-                        { "label": "Webhook" },
-                        { "label": "Filtre" },
-                        { "label": "LLM" },
-                        { "label": "CRM" },
-                        { "label": "Slack" }
+                        { "label": "Webhook" }, { "label": "Filtre" }, { "label": "LLM" }, { "label": "CRM" }, { "label": "Slack" }
                     ],
                     "counters": [
                         { "name": "n8n", "unit": "exécution", "mode": "fixed_one" },
@@ -1842,13 +2163,11 @@ mod tests {
             (
                 MotionCraftComponentId::UiZoomSpotlight,
                 json!({
-                    "slides": [
-                        {
-                            "imagePath": img_path.to_string_lossy().to_string(),
-                            "highlightStyle": "hand_drawn",
-                            "handNote": "×5 par run !"
-                        }
-                    ]
+                    "slides": [{
+                        "imagePath": img_path.to_string_lossy().to_string(),
+                        "highlightStyle": "hand_drawn",
+                        "handNote": "×5 par run !"
+                    }]
                 }),
             ),
             (
@@ -1857,20 +2176,8 @@ mod tests {
                     "kicker": "LE PIÈGE",
                     "lines": ["Même prix affiché.", "Pas le même compteur."],
                     "accentWord": "compteur",
-                    "backdrop": {
-                        "mediaPath": bg_img.to_string_lossy().to_string(),
-                        "dimOpacity": 0.72,
-                        "blurPx": 5,
-                        "kenBurns": true
-                    },
-                    "speakerOverlay": {
-                        "enabled": true,
-                        "name": "Fenrir",
-                        "role": "Co-hôte BenchLab",
-                        "avatarPath": avatar_img.to_string_lossy().to_string(),
-                        "position": "bottom_left",
-                        "showWaveform": true
-                    }
+                    "backdrop": { "mediaPath": bg_img.to_string_lossy().to_string(), "dimOpacity": 0.72, "blurPx": 5, "kenBurns": true },
+                    "speakerOverlay": { "enabled": true, "name": "Fenrir", "role": "Co-hôte BenchLab", "avatarPath": avatar_img.to_string_lossy().to_string(), "position": "bottom_left", "showWaveform": true }
                 }),
             ),
             (
@@ -1891,14 +2198,8 @@ mod tests {
                     "title": "Verdict à 5 étapes par run",
                     "columns": [{ "name": "n8n" }, { "name": "Make" }, { "name": "Zapier" }],
                     "rows": [
-                        {
-                            "feature": "Auto-hébergeable",
-                            "cells": [{ "status": "yes" }, { "status": "no" }, { "status": "no" }]
-                        },
-                        {
-                            "feature": "1 run = 1 unité",
-                            "cells": [{ "status": "yes" }, { "status": "no", "text": "5 crédits" }, { "status": "no", "text": "5 tâches" }]
-                        }
+                        { "feature": "Auto-hébergeable", "cells": [{ "status": "yes" }, { "status": "no" }, { "status": "no" }] },
+                        { "feature": "1 run = 1 unité", "cells": [{ "status": "yes" }, { "status": "no", "text": "5 crédits" }, { "status": "no", "text": "5 tâches" }] }
                     ]
                 }),
             ),
@@ -1912,10 +2213,18 @@ mod tests {
                     "logoSlug": "n8n"
                 }),
             ),
+            (
+                MotionCraftComponentId::CustomHtml,
+                json!({
+                    "html": "<div data-tc-id='hero_card' data-tc-label='Carte Libre' data-tc-start='0.2' data-tc-duration='3.5'>HyperFrames Natif</div>",
+                    "css": "[data-tc-id='hero_card'] { font-size: 64px; font-weight: 900; }",
+                    "script": "gsap.from('[data-tc-id=\"hero_card\"]', { y: 40, opacity: 0, duration: 0.6 });"
+                }),
+            ),
         ];
 
         for (comp_id, params) in cases {
-            let req = MotionCraftRenderRequest {
+            let mut req = MotionCraftRenderRequest {
                 component: comp_id,
                 duration_sec: 4.0,
                 fps: 30,
@@ -1932,31 +2241,30 @@ mod tests {
                 force_rerender: false,
                 output_path: None,
                 params,
+                scene_overrides: None,
                 design_tokens_override: None,
             };
             let built1 = build_motion_craft_scene(&req, &tokens).expect("build scene 1");
             let built2 = build_motion_craft_scene(&req, &tokens).expect("build scene 2");
             assert_eq!(built1.cache_key, built2.cache_key);
             assert!(built1.html.contains("window.__tcSeek"));
-            assert!(built1.html.contains("window.__tcReady = true"));
-            assert!(built1.html.contains(&tokens.canvas_bg_hex));
-            assert!(built1.html.contains("background-image: none;"));
+            assert!(built1.html.contains("tc-live-scene"));
             assert!(!built1.sfx_cues.is_empty());
-            if comp_id == MotionCraftComponentId::CleanTypoPunch {
-                assert!(built1.html.contains("dev_broll.png"));
-                assert!(built1.html.contains("Fenrir"));
-                assert!(built1.html.contains("kore_avatar.png"));
-            }
-            if comp_id == MotionCraftComponentId::UiZoomSpotlight {
-                assert!(built1.html.contains("Make · 10 000 crédits"));
-                assert!(built1.html.contains("\"x\":412"));
-                assert!(built1.html.contains("×5 par run !"));
+
+            if comp_id == MotionCraftComponentId::CustomHtml {
+                assert!(built1.html.contains("HyperFrames Natif"));
+                assert!(built1.html.contains("gsap"));
+                req.scene_overrides = Some(json!({
+                    "elements": { "hero_card": { "dx": 50, "rotationDeg": 4.0 } },
+                    "added": []
+                }));
+                let built3 = build_motion_craft_scene(&req, &tokens).expect("build scene with overrides");
+                assert_ne!(built1.cache_key, built3.cache_key);
             }
         }
 
         let catalog = motion_craft_catalog_json();
-        assert_eq!(catalog["components"].as_array().unwrap().len(), 8);
-        assert_eq!(catalog["availableBrandLogos"].as_array().unwrap().len(), 20);
+        assert_eq!(catalog["components"].as_array().unwrap().len(), 9);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

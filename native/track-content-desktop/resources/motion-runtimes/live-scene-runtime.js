@@ -1,0 +1,750 @@
+(() => {
+  const CFG = window.__TC_MC_CFG || {};
+  const stage = document.getElementById('stage');
+  if (!stage) return;
+
+  let interactive = Boolean(CFG.interactive);
+  let overrides = normalizeOverrides(CFG.sceneOverrides);
+  let selectedId = null;
+  let dragState = null;
+  let currentTimeSec = Number(CFG.initialTimeSec || 0);
+  const baseTextMap = new Map();
+  const baseTimingMap = new Map();
+  const baseStyleMap = new Map();
+
+  function normalizeOverrides(raw) {
+    const out = { elements: {}, added: [] };
+    if (raw && typeof raw === 'object') {
+      if (raw.elements && typeof raw.elements === 'object') {
+        out.elements = JSON.parse(JSON.stringify(raw.elements));
+      }
+      if (Array.isArray(raw.added)) {
+        out.added = JSON.parse(JSON.stringify(raw.added));
+      }
+    }
+    return out;
+  }
+
+  function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+  function easeOutCubic(t) { return 1 - Math.pow(1 - clamp01(t), 3); }
+  function easeOutBack(t) {
+    const x = clamp01(t);
+    const c1 = 1.55, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+  }
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  }
+
+  let addedLayer = document.getElementById('tc-added-layer');
+  if (!addedLayer) {
+    addedLayer = document.createElement('div');
+    addedLayer.id = 'tc-added-layer';
+    addedLayer.style.cssText = 'position:fixed;inset:0;z-index:12;pointer-events:none;overflow:hidden;';
+    document.body.appendChild(addedLayer);
+  }
+
+  let figmaLayer = document.getElementById('tc-figma-layer');
+  if (!figmaLayer) {
+    figmaLayer = document.createElement('div');
+    figmaLayer.id = 'tc-figma-layer';
+    figmaLayer.style.cssText = 'position:fixed;inset:0;z-index:90;pointer-events:none;display:none;';
+    figmaLayer.innerHTML = `
+      <div id="tc-snap-v" style="position:fixed;top:0;bottom:0;width:2px;background:#EC4899;display:none;pointer-events:none;"></div>
+      <div id="tc-snap-h" style="position:fixed;left:0;right:0;height:2px;background:#EC4899;display:none;pointer-events:none;"></div>
+      <div id="tc-sel-box" style="position:fixed;display:none;border:2.5px solid #3B82F6;pointer-events:none;box-sizing:border-box;">
+        <div id="tc-rot-stem" style="position:absolute;left:50%;top:-36px;width:2px;height:34px;background:#3B82F6;transform:translateX(-50%);"></div>
+        <div data-tc-handle="rotate" style="position:absolute;left:50%;top:-46px;width:20px;height:20px;margin-left:-10px;border-radius:50%;background:#FFFFFF;border:3px solid #3B82F6;cursor:grab;pointer-events:auto;box-shadow:0 3px 10px rgba(0,0,0,0.4);"></div>
+        <div data-tc-handle="nw" style="position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:nwse-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="n" style="position:absolute;left:50%;top:-8px;width:16px;height:16px;margin-left:-8px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:ns-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="ne" style="position:absolute;right:-8px;top:-8px;width:16px;height:16px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:nesw-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="e" style="position:absolute;right:-8px;top:50%;width:16px;height:16px;margin-top:-8px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:ew-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="se" style="position:absolute;right:-8px;bottom:-8px;width:16px;height:16px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:nwse-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="s" style="position:absolute;left:50%;bottom:-8px;width:16px;height:16px;margin-left:-8px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:ns-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="sw" style="position:absolute;left:-8px;bottom:-8px;width:16px;height:16px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:nesw-resize;pointer-events:auto;"></div>
+        <div data-tc-handle="w" style="position:absolute;left:-8px;top:50%;width:16px;height:16px;margin-top:-8px;border-radius:3px;background:#FFFFFF;border:3px solid #3B82F6;cursor:ew-resize;pointer-events:auto;"></div>
+      </div>`;
+    document.body.appendChild(figmaLayer);
+  }
+
+  const selBoxEl = document.getElementById('tc-sel-box');
+  const snapVEl = document.getElementById('tc-snap-v');
+  const snapHEl = document.getElementById('tc-snap-h');
+  const hudEl = document.getElementById('mc-live-hud');
+
+  function postParent(msg) {
+    try {
+      window.parent.postMessage({ source: 'tc-live-scene', ...msg }, '*');
+    } catch {
+      // ignore
+    }
+  }
+
+  function showHud(text) {
+    if (!hudEl) return;
+    if (!text) { hudEl.style.display = 'none'; }
+    else { hudEl.textContent = text; hudEl.style.display = 'block'; }
+  }
+
+  function indexSceneElements() {
+    const tagged = Array.from(document.querySelectorAll('[data-tc-id], [data-mc-box]'));
+    if (tagged.length === 0 && stage.children.length > 0) {
+      Array.from(stage.children).forEach((child, idx) => {
+        if (child instanceof HTMLElement) {
+          child.setAttribute('data-tc-id', `block_${idx}`);
+          child.setAttribute('data-tc-label', `Bloc ${idx + 1}`);
+          child.setAttribute('data-tc-kind', 'block');
+        }
+      });
+    }
+    const all = Array.from(document.querySelectorAll('[data-tc-id], [data-mc-box]'));
+    all.forEach((el, idx) => {
+      if (!(el instanceof HTMLElement)) return;
+      let id = el.getAttribute('data-tc-id') || el.getAttribute('data-mc-box');
+      if (!id) id = `el_${idx}`;
+      el.setAttribute('data-tc-id', id);
+      if (!el.getAttribute('data-mc-box')) el.setAttribute('data-mc-box', id);
+      if (!baseTextMap.has(id)) {
+        const textNode = el.hasAttribute('data-mc-text-path') || el.hasAttribute('data-mc-num-path')
+          ? el
+          : el.querySelector('[data-mc-text-path], [data-mc-num-path]');
+        if (textNode) {
+          baseTextMap.set(id, (textNode.textContent || '').trim());
+        } else if (el.children.length === 0 && (el.textContent || '').trim()) {
+          baseTextMap.set(id, (el.textContent || '').trim());
+        }
+      }
+      if (!baseTimingMap.has(id)) {
+        const st = Number(el.getAttribute('data-tc-start') ?? el.getAttribute('data-start') ?? 0);
+        const duRaw = el.getAttribute('data-tc-duration') ?? el.getAttribute('data-duration');
+        const du = duRaw !== null && Number.isFinite(Number(duRaw))
+          ? Math.max(0.15, Number(duRaw))
+          : Math.max(0.2, Number(CFG.durationSec || 3) - Math.max(0, st));
+        baseTimingMap.set(id, { startSec: Math.max(0, st), durationSec: du });
+      }
+      if (!baseStyleMap.has(id)) {
+        const cs = window.getComputedStyle(el);
+        baseStyleMap.set(id, {
+          color: cs.color,
+          bgColor: cs.backgroundColor,
+          fontSizePx: parseFloat(cs.fontSize) || 28,
+          zIndex: cs.zIndex || '',
+        });
+      }
+    });
+  }
+
+  function renderAddedElements() {
+    addedLayer.innerHTML = '';
+    const list = Array.isArray(overrides.added) ? overrides.added : [];
+    list.forEach((item) => {
+      if (!item || !item.id) return;
+      const div = document.createElement('div');
+      div.setAttribute('data-tc-id', item.id);
+      div.setAttribute('data-tc-added', '1');
+      div.setAttribute('data-tc-label', item.label || item.kind || 'Élément');
+      div.setAttribute('data-tc-kind', item.kind || 'text');
+      const xPct = Number(item.xPct ?? 50);
+      const yPct = Number(item.yPct ?? 50);
+      div.style.position = 'absolute';
+      div.style.left = `${xPct}%`;
+      div.style.top = `${yPct}%`;
+      div.style.pointerEvents = interactive ? 'auto' : 'none';
+      div.style.transformOrigin = 'center center';
+      div.style.userSelect = 'none';
+      if (item.kind === 'image' && item.imageUrl) {
+        const w = Number(item.widthPx || 360);
+        const h = Number(item.heightPx || 240);
+        div.style.width = `${w}px`;
+        div.style.height = `${h}px`;
+        div.style.borderRadius = `${Number(item.borderRadiusPx ?? 12)}px`;
+        div.style.overflow = 'hidden';
+        div.innerHTML = `<img src="${esc(item.imageUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;" />`;
+      } else if (item.kind === 'arrow') {
+        const w = Number(item.widthPx || 220);
+        const col = esc(item.color || '#F59E0B');
+        div.style.width = `${w}px`;
+        div.style.height = '64px';
+        div.innerHTML = `<svg viewBox="0 0 220 64" style="width:100%;height:100%;overflow:visible;"><path d="M12 36 Q105 14 192 32" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round"/><path d="M174 16 L202 33 L172 48" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      } else if (item.kind === 'badge') {
+        div.style.padding = '10px 22px';
+        div.style.borderRadius = `${Number(item.borderRadiusPx ?? 999)}px`;
+        div.style.background = item.bgColor || '#F59E0B';
+        div.style.color = item.color || '#111318';
+        div.style.fontSize = `${Number(item.fontSizePx || 26)}px`;
+        div.style.fontWeight = '800';
+        div.style.whiteSpace = 'nowrap';
+        div.style.boxShadow = '0 10px 26px rgba(0,0,0,0.38)';
+        div.textContent = String(item.text || 'NOUVEAU');
+      } else {
+        div.style.padding = '6px 14px';
+        div.style.borderRadius = `${Number(item.borderRadiusPx ?? 8)}px`;
+        div.style.background = item.bgColor || 'transparent';
+        div.style.color = item.color || '#F8FAFC';
+        div.style.fontSize = `${Number(item.fontSizePx || 48)}px`;
+        div.style.fontWeight = String(item.fontWeight || '800');
+        div.style.textAlign = String(item.textAlign || 'center');
+        div.style.whiteSpace = 'pre-wrap';
+        div.style.textShadow = '0 4px 16px rgba(0,0,0,0.45)';
+        div.textContent = String(item.text || 'Nouveau texte');
+      }
+      addedLayer.appendChild(div);
+    });
+  }
+
+  function findElementById(id) {
+    if (!id) return null;
+    try { return document.querySelector(`[data-tc-id="${CSS.escape(id)}"]`); }
+    catch { return null; }
+  }
+
+  function getElementOverride(id) {
+    const added = (overrides.added || []).find((a) => a.id === id);
+    if (added) return added;
+    return (overrides.elements && overrides.elements[id]) || {};
+  }
+
+  function ensureElementOverride(id) {
+    const added = (overrides.added || []).find((a) => a.id === id);
+    if (added) return added;
+    if (!overrides.elements) overrides.elements = {};
+    if (!overrides.elements[id]) overrides.elements[id] = {};
+    return overrides.elements[id];
+  }
+
+  function evaluateMotionPreset(preset, progress, isExit) {
+    const p = clamp01(progress);
+    if (!preset || preset === 'none') return { op: 1, tx: 0, ty: 0, sc: 1 };
+    if (!isExit) {
+      if (preset === 'fade') return { op: easeOutCubic(p), tx: 0, ty: 0, sc: 1 };
+      if (preset === 'slide_up') return { op: easeOutCubic(p), tx: 0, ty: (1 - easeOutCubic(p)) * 34, sc: 1 };
+      if (preset === 'pop') return { op: easeOutCubic(p), tx: 0, ty: 0, sc: 0.78 + 0.22 * easeOutCubic(p) };
+      if (preset === 'spring') return { op: easeOutCubic(p), tx: 0, ty: (1 - easeOutCubic(p)) * 18, sc: 0.8 + 0.2 * easeOutBack(p) };
+    } else {
+      const inv = 1 - easeOutCubic(p);
+      if (preset === 'fade') return { op: inv, tx: 0, ty: 0, sc: 1 };
+      if (preset === 'slide_down') return { op: inv, tx: 0, ty: easeOutCubic(p) * 32, sc: 1 };
+      if (preset === 'pop') return { op: inv, tx: 0, ty: 0, sc: 0.82 + 0.18 * inv };
+    }
+    return { op: 1, tx: 0, ty: 0, sc: 1 };
+  }
+
+  function applyOverridesAtTime(timeSec) {
+    const all = Array.from(document.querySelectorAll('[data-tc-id]'));
+    all.forEach((el) => {
+      if (!(el instanceof HTMLElement)) return;
+      const id = el.getAttribute('data-tc-id');
+      if (!id) return;
+      const isAdded = el.getAttribute('data-tc-added') === '1';
+      const ov = getElementOverride(id);
+      const hasOv = isAdded || (overrides.elements && Boolean(overrides.elements[id]));
+
+      if (ov.hidden) {
+        el.style.visibility = 'hidden';
+        el.style.pointerEvents = 'none';
+        return;
+      }
+      el.style.visibility = 'visible';
+      if (isAdded) {
+        el.style.pointerEvents = interactive && !ov.locked ? 'auto' : 'none';
+      }
+
+      const baseT = baseTimingMap.get(id) || { startSec: 0, durationSec: Number(CFG.durationSec || 3) };
+      const hasTimingOv = isAdded || typeof ov.startSec === 'number' || typeof ov.durationSec === 'number' || Boolean(ov.enterPreset) || Boolean(ov.exitPreset);
+      let timeOp = 1;
+      let pTx = 0, pTy = 0, pSc = 1;
+      if (hasTimingOv) {
+        const st = typeof ov.startSec === 'number' ? ov.startSec : baseT.startSec;
+        const du = typeof ov.durationSec === 'number' ? Math.max(0.15, ov.durationSec) : baseT.durationSec;
+        const en = st + du;
+        if (timeSec < st || timeSec > en) {
+          timeOp = 0;
+        } else {
+          const enterDur = Math.min(0.35, du * 0.4);
+          const exitDur = Math.min(0.30, du * 0.35);
+          if (ov.enterPreset && timeSec - st < enterDur) {
+            const m = evaluateMotionPreset(ov.enterPreset, (timeSec - st) / enterDur, false);
+            timeOp *= m.op; pTx += m.tx; pTy += m.ty; pSc *= m.sc;
+          }
+          if (ov.exitPreset && en - timeSec < exitDur) {
+            const m = evaluateMotionPreset(ov.exitPreset, 1 - (en - timeSec) / exitDur, true);
+            timeOp *= m.op; pTx += m.tx; pTy += m.ty; pSc *= m.sc;
+          }
+        }
+      }
+
+      if (typeof ov.color === 'string' && ov.color) el.style.color = ov.color;
+      if (typeof ov.bgColor === 'string' && ov.bgColor) el.style.backgroundColor = ov.bgColor;
+      if (typeof ov.fontSizePx === 'number' && ov.fontSizePx > 6) el.style.fontSize = `${ov.fontSizePx}px`;
+      if (typeof ov.fontFamily === 'string' && ov.fontFamily) el.style.fontFamily = ov.fontFamily;
+      if (typeof ov.fontWeight === 'string' && ov.fontWeight) el.style.fontWeight = ov.fontWeight;
+      if (typeof ov.textAlign === 'string' && ov.textAlign) el.style.textAlign = ov.textAlign;
+      if (typeof ov.borderRadiusPx === 'number') el.style.borderRadius = `${ov.borderRadiusPx}px`;
+      if (typeof ov.zIndex === 'number') el.style.zIndex = String(ov.zIndex);
+
+      if (typeof ov.text === 'string' && document.activeElement !== el) {
+        if (isAdded) {
+          if (ov.kind !== 'image' && ov.kind !== 'arrow') el.textContent = ov.text;
+        } else if (CFG.component === 'custom_html' || el.children.length === 0) {
+          el.textContent = ov.text;
+        }
+      }
+
+      if (typeof ov.imageUrl === 'string' && ov.imageUrl) {
+        const img = el.tagName === 'IMG' ? el : el.querySelector('img');
+        if (img && img.getAttribute('src') !== ov.imageUrl) {
+          img.setAttribute('src', ov.imageUrl);
+        }
+      }
+
+      if (hasOv) {
+        const baseOp = el.style.opacity === '' ? 1 : Number(el.style.opacity);
+        const ovOp = typeof ov.opacity === 'number' ? clamp01(ov.opacity) : 1;
+        el.style.opacity = String((Number.isFinite(baseOp) ? baseOp : 1) * ovOp * timeOp);
+      }
+
+      const dx = Number(ov.dx || 0) + pTx;
+      const dy = Number(ov.dy || 0) + pTy;
+      const sx = (typeof ov.scaleX === 'number' ? ov.scaleX : (typeof ov.scale === 'number' ? ov.scale : 1)) * pSc;
+      const sy = (typeof ov.scaleY === 'number' ? ov.scaleY : (typeof ov.scale === 'number' ? ov.scale : 1)) * pSc;
+      const rot = Number(ov.rotationDeg || 0);
+      const hasXform = isAdded || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1 || Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001 || Math.abs(rot) > 0.05;
+      if (hasXform) {
+        const baseX = isAdded ? 'translate(-50%, -50%)' : (el.style.transform || '');
+        const parts = [];
+        if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) parts.push(`translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`);
+        if (Math.abs(rot) > 0.05) parts.push(`rotate(${rot.toFixed(1)}deg)`);
+        if (Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001) parts.push(`scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`);
+        const combined = [parts.join(' '), baseX].filter(Boolean).join(' ').trim();
+        if (combined) el.style.transform = combined;
+      }
+    });
+  }
+
+  function collectLayers() {
+    const out = [];
+    const all = Array.from(document.querySelectorAll('[data-tc-id]'));
+    all.forEach((el, idx) => {
+      if (!(el instanceof HTMLElement)) return;
+      const id = el.getAttribute('data-tc-id');
+      if (!id) return;
+      const isAdded = el.getAttribute('data-tc-added') === '1';
+      const ov = getElementOverride(id);
+      const baseT = baseTimingMap.get(id) || { startSec: 0, durationSec: Number(CFG.durationSec || 3) };
+      const r = el.getBoundingClientRect();
+      const textNode = el.hasAttribute('data-mc-text-path') || el.hasAttribute('data-mc-num-path')
+        ? el
+        : el.querySelector('[data-mc-text-path], [data-mc-num-path]');
+      const label =
+        el.getAttribute('data-tc-label') ||
+        (isAdded ? ov.label : null) ||
+        id.replace(/_/g, ' ');
+      out.push({
+        id,
+        label,
+        kind: el.getAttribute('data-tc-kind') || (isAdded ? ov.kind : 'element') || 'element',
+        isAdded,
+        order: idx,
+        startSec: typeof ov.startSec === 'number' ? ov.startSec : baseT.startSec,
+        durationSec: typeof ov.durationSec === 'number' ? ov.durationSec : baseT.durationSec,
+        hidden: Boolean(ov.hidden),
+        locked: Boolean(ov.locked),
+        text: typeof ov.text === 'string' ? ov.text : ((textNode && textNode.textContent) || baseTextMap.get(id) || '').trim().slice(0, 120),
+        textPath: textNode ? textNode.getAttribute('data-mc-text-path') : null,
+        numPath: textNode ? textNode.getAttribute('data-mc-num-path') : null,
+        rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+        override: ov,
+      });
+    });
+    return out;
+  }
+
+  function updateFigmaSelectionBox() {
+    if (!figmaLayer || !selBoxEl) return;
+    if (!interactive || !selectedId) {
+      selBoxEl.style.display = 'none';
+      return;
+    }
+    const el = findElementById(selectedId);
+    if (!el || getElementOverride(selectedId).hidden) {
+      selBoxEl.style.display = 'none';
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) {
+      selBoxEl.style.display = 'none';
+      return;
+    }
+    selBoxEl.style.display = 'block';
+    selBoxEl.style.left = `${Math.round(r.left - 4)}px`;
+    selBoxEl.style.top = `${Math.round(r.top - 4)}px`;
+    selBoxEl.style.width = `${Math.round(r.width + 8)}px`;
+    selBoxEl.style.height = `${Math.round(r.height + 8)}px`;
+  }
+
+  function setInteractiveMode(enabled) {
+    interactive = Boolean(enabled);
+    document.body.classList.toggle('mc-interactive', interactive);
+    if (figmaLayer) figmaLayer.style.display = interactive ? 'block' : 'none';
+    addedLayer.querySelectorAll('[data-tc-added="1"]').forEach((n) => {
+      if (n instanceof HTMLElement) n.style.pointerEvents = interactive ? 'auto' : 'none';
+    });
+    if (!interactive) {
+      selectedId = null;
+      if (snapVEl) snapVEl.style.display = 'none';
+      if (snapHEl) snapHEl.style.display = 'none';
+      showHud('');
+    }
+    updateFigmaSelectionBox();
+  }
+
+  function selectElement(id) {
+    selectedId = id || null;
+    document.querySelectorAll('[data-tc-id].mc-selected').forEach((n) => n.classList.remove('mc-selected'));
+    if (selectedId) {
+      const node = findElementById(selectedId);
+      if (node) node.classList.add('mc-selected');
+    }
+    updateFigmaSelectionBox();
+    postParent({ type: 'ls-select', elementId: selectedId });
+  }
+
+  const baseSeek = typeof window.__tcSeek === 'function' ? window.__tcSeek : () => {};
+  function wrappedSeek(timeSec) {
+    currentTimeSec = Math.max(0, Number(timeSec) || 0);
+    baseSeek(currentTimeSec);
+    applyOverridesAtTime(currentTimeSec);
+    if (interactive) updateFigmaSelectionBox();
+  }
+  window.__tcSeek = wrappedSeek;
+
+  function emitOverridesChanged(elementId, patch) {
+    postParent({
+      type: 'ls-override-patch',
+      elementId,
+      patch,
+      overrides: JSON.parse(JSON.stringify(overrides)),
+      layers: collectLayers(),
+    });
+  }
+
+  function computeSnappedDelta(el, origDx, origDy, rawDx, rawDy, bypassSnap) {
+    let dx = Math.round(origDx + rawDx);
+    let dy = Math.round(origDy + rawDy);
+    if (snapVEl) snapVEl.style.display = 'none';
+    if (snapHEl) snapHEl.style.display = 'none';
+    if (bypassSnap) return { dx, dy };
+
+    const W = Number(CFG.width || 1920);
+    const H = Number(CFG.height || 1080);
+    const r = el.getBoundingClientRect();
+    const curCx = r.left + r.width / 2;
+    const curCy = r.top + r.height / 2;
+    const prevOv = getElementOverride(el.getAttribute('data-tc-id'));
+    const nextCx = curCx + (dx - Number(prevOv.dx || 0));
+    const nextCy = curCy + (dy - Number(prevOv.dy || 0));
+    const TH = 12;
+
+    for (const tx of [W * 0.5, W * 0.1, W * 0.9]) {
+      if (Math.abs(nextCx - tx) <= TH) {
+        dx += Math.round(tx - nextCx);
+        if (snapVEl) { snapVEl.style.left = `${Math.round(tx)}px`; snapVEl.style.display = 'block'; }
+        break;
+      }
+    }
+    for (const ty of [H * 0.5, H * 0.1, H * 0.9]) {
+      if (Math.abs(nextCy - ty) <= TH) {
+        dy += Math.round(ty - nextCy);
+        if (snapHEl) { snapHEl.style.top = `${Math.round(ty)}px`; snapHEl.style.display = 'block'; }
+        break;
+      }
+    }
+    return { dx, dy };
+  }
+
+  window.addEventListener('message', (evt) => {
+    const data = evt.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.type === 'ls-seek' || data.type === 'mc-seek') {
+      wrappedSeek(Number(data.timeSec || 0));
+    } else if (data.type === 'ls-set-interactive') {
+      setInteractiveMode(Boolean(data.enabled));
+    } else if (data.type === 'ls-set-overrides') {
+      overrides = normalizeOverrides(data.overrides);
+      renderAddedElements();
+      wrappedSeek(currentTimeSec);
+      postParent({ type: 'ls-layers', layers: collectLayers() });
+    } else if (data.type === 'ls-select') {
+      selectElement(typeof data.elementId === 'string' ? data.elementId : null);
+    } else if (data.type === 'ls-inspect') {
+      postParent({ type: 'ls-layers', layers: collectLayers() });
+    }
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!interactive || e.button !== 0) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest('[contenteditable="true"]')) return;
+    if (target.closest('[data-mc-target-slide]') || target.closest('[data-mc-target-resize]')) return;
+
+    const handleEl = target.closest('[data-tc-handle]');
+    if (handleEl && selectedId) {
+      const el = findElementById(selectedId);
+      const ov = getElementOverride(selectedId);
+      if (!el || ov.locked) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const handle = handleEl.getAttribute('data-tc-handle');
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      dragState = {
+        mode: handle === 'rotate' ? 'rotate' : 'resize',
+        handle,
+        elementId: selectedId,
+        el,
+        startX: e.clientX,
+        startY: e.clientY,
+        cx,
+        cy,
+        startAngle: Math.atan2(e.clientY - cy, e.clientX - cx),
+        origW: Math.max(20, r.width),
+        origH: Math.max(20, r.height),
+        origDx: Number(ov.dx || 0),
+        origDy: Number(ov.dy || 0),
+        origScaleX: typeof ov.scaleX === 'number' ? ov.scaleX : (typeof ov.scale === 'number' ? ov.scale : 1),
+        origScaleY: typeof ov.scaleY === 'number' ? ov.scaleY : (typeof ov.scale === 'number' ? ov.scale : 1),
+        origRot: Number(ov.rotationDeg || 0),
+        moved: false,
+      };
+      return;
+    }
+
+    const boxEl = target.closest('[data-tc-id]');
+    if (boxEl instanceof HTMLElement) {
+      const id = boxEl.getAttribute('data-tc-id');
+      if (!id) return;
+      selectElement(id);
+      const ov = getElementOverride(id);
+      if (ov.locked) return;
+      dragState = {
+        mode: 'move',
+        elementId: id,
+        el: boxEl,
+        startX: e.clientX,
+        startY: e.clientY,
+        origDx: Number(ov.dx || 0),
+        origDy: Number(ov.dy || 0),
+        moved: false,
+      };
+      return;
+    }
+
+    selectElement(null);
+  }, true);
+
+  window.addEventListener('pointermove', (e) => {
+    if (!dragState || !interactive) return;
+    const dxClient = e.clientX - dragState.startX;
+    const dyClient = e.clientY - dragState.startY;
+    const ov = ensureElementOverride(dragState.elementId);
+
+    if (dragState.mode === 'move') {
+      if (!dragState.moved && Math.hypot(dxClient, dyClient) < 3) return;
+      dragState.moved = true;
+      let rawDx = dxClient;
+      let rawDy = dyClient;
+      if (e.shiftKey) {
+        if (Math.abs(rawDx) >= Math.abs(rawDy)) rawDy = 0;
+        else rawDx = 0;
+      }
+      const snapped = computeSnappedDelta(dragState.el, dragState.origDx, dragState.origDy, rawDx, rawDy, e.ctrlKey);
+      ov.dx = snapped.dx;
+      ov.dy = snapped.dy;
+      wrappedSeek(currentTimeSec);
+      showHud(`X: ${ov.dx >= 0 ? '+' : ''}${ov.dx}px · Y: ${ov.dy >= 0 ? '+' : ''}${ov.dy}px`);
+    } else if (dragState.mode === 'resize') {
+      dragState.moved = true;
+      const h = dragState.handle;
+      const sxSign = h.includes('w') ? -1 : (h.includes('e') ? 1 : 0);
+      const sySign = h.includes('n') ? -1 : (h.includes('s') ? 1 : 0);
+      const uniform = h.length === 2 && !e.shiftKey;
+      let nextSx = dragState.origScaleX;
+      let nextSy = dragState.origScaleY;
+      if (uniform) {
+        const d = (dxClient * sxSign + dyClient * sySign) / Math.max(80, (dragState.origW + dragState.origH) * 0.5);
+        const sc = Math.max(0.2, Math.min(3.0, Math.round((dragState.origScaleX * (1 + d)) * 100) / 100));
+        nextSx = sc;
+        nextSy = sc;
+      } else {
+        if (sxSign !== 0) {
+          const factorX = 1 + (dxClient * sxSign) / Math.max(60, dragState.origW * 0.5);
+          nextSx = Math.max(0.2, Math.min(3.0, Math.round((dragState.origScaleX * factorX) * 100) / 100));
+        }
+        if (sySign !== 0) {
+          const factorY = 1 + (dyClient * sySign) / Math.max(60, dragState.origH * 0.5);
+          nextSy = Math.max(0.2, Math.min(3.0, Math.round((dragState.origScaleY * factorY) * 100) / 100));
+        }
+      }
+      ov.scaleX = nextSx;
+      ov.scaleY = nextSy;
+      ov.scale = nextSx;
+      wrappedSeek(currentTimeSec);
+      showHud(`Échelle : ${Math.round(nextSx * 100)}% × ${Math.round(nextSy * 100)}%`);
+    } else if (dragState.mode === 'rotate') {
+      dragState.moved = true;
+      const curAngle = Math.atan2(e.clientY - dragState.cy, e.clientX - dragState.cx);
+      let deg = dragState.origRot + ((curAngle - dragState.startAngle) * 180) / Math.PI;
+      if (e.shiftKey) deg = Math.round(deg / 15) * 15;
+      else deg = Math.round(deg * 10) / 10;
+      ov.rotationDeg = deg;
+      wrappedSeek(currentTimeSec);
+      showHud(`Rotation : ${deg.toFixed(1)}°`);
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (!dragState) return;
+    const st = dragState;
+    dragState = null;
+    if (snapVEl) snapVEl.style.display = 'none';
+    if (snapHEl) snapHEl.style.display = 'none';
+    showHud('');
+    if (st.moved) {
+      emitOverridesChanged(st.elementId, getElementOverride(st.elementId));
+    }
+  });
+
+  document.addEventListener('dblclick', (e) => {
+    if (!interactive) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    const addedEl = target.closest('[data-tc-added="1"]');
+    if (addedEl instanceof HTMLElement) {
+      const id = addedEl.getAttribute('data-tc-id');
+      const item = (overrides.added || []).find((a) => a.id === id);
+      if (!item || item.kind === 'image' || item.kind === 'arrow' || item.locked) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const prev = addedEl.textContent || '';
+      addedEl.contentEditable = 'true';
+      addedEl.focus();
+      const finish = (commit) => {
+        addedEl.removeEventListener('blur', onBlur);
+        addedEl.removeEventListener('keydown', onKey);
+        addedEl.contentEditable = 'false';
+        const val = (addedEl.textContent || '').trim();
+        if (commit && val && val !== prev) {
+          item.text = val;
+          emitOverridesChanged(id, item);
+        } else if (!commit) {
+          addedEl.textContent = prev;
+        }
+      };
+      const onBlur = () => finish(true);
+      const onKey = (ke) => {
+        if (ke.key === 'Enter' && !ke.shiftKey) { ke.preventDefault(); finish(true); }
+        else if (ke.key === 'Escape') { ke.preventDefault(); finish(false); }
+      };
+      addedEl.addEventListener('blur', onBlur);
+      addedEl.addEventListener('keydown', onKey);
+      return;
+    }
+
+    const editNode =
+      target.closest('[data-mc-num-path]') ||
+      target.closest('[data-mc-text-path]') ||
+      (CFG.component === 'custom_html' ? target.closest('[data-tc-id]') : null);
+    if (!(editNode instanceof HTMLElement)) return;
+    const box = editNode.closest('[data-tc-id]');
+    const boxId = box ? box.getAttribute('data-tc-id') : null;
+    if (boxId && getElementOverride(boxId).locked) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const numPath = editNode.getAttribute('data-mc-num-path');
+    const textPath = editNode.getAttribute('data-mc-text-path');
+    const prev = editNode.textContent || '';
+    if (numPath && CFG.params && CFG.params[numPath] !== undefined) {
+      editNode.textContent = String(CFG.params[numPath]);
+    }
+    editNode.contentEditable = 'true';
+    editNode.focus();
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(editNode);
+      const sel = window.getSelection();
+      if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+    } catch {}
+
+    const finish = (commit) => {
+      editNode.removeEventListener('blur', onBlur);
+      editNode.removeEventListener('keydown', onKey);
+      editNode.contentEditable = 'false';
+      const raw = (editNode.textContent || '').trim();
+      if (commit && raw !== prev) {
+        if (numPath) {
+          const parsed = Number(raw.replace(/[^\d.-]/g, ''));
+          if (Number.isFinite(parsed)) {
+            if (CFG.params) CFG.params[numPath] = parsed;
+            postParent({ type: 'ls-text-patch', elementId: boxId, numPath, value: parsed, overrides });
+          }
+          wrappedSeek(currentTimeSec);
+        } else if (textPath) {
+          postParent({ type: 'ls-text-patch', elementId: boxId, textPath, value: raw, overrides });
+        } else if (boxId) {
+          const ov = ensureElementOverride(boxId);
+          ov.text = raw;
+          emitOverridesChanged(boxId, ov);
+        }
+      } else if (!commit) {
+        editNode.textContent = prev;
+      }
+      updateFigmaSelectionBox();
+    };
+    const onBlur = () => finish(true);
+    const onKey = (ke) => {
+      if (ke.key === 'Enter' && !ke.shiftKey) { ke.preventDefault(); finish(true); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); finish(false); }
+    };
+    editNode.addEventListener('blur', onBlur);
+    editNode.addEventListener('keydown', onKey);
+  }, true);
+
+  window.addEventListener('keydown', (e) => {
+    if (!interactive || !selectedId) return;
+    const active = document.activeElement;
+    if (active && (active.getAttribute('contenteditable') === 'true' || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+    if (e.key === 'Escape') { selectElement(null); return; }
+    const ov = ensureElementOverride(selectedId);
+    if (ov.locked) return;
+    const step = e.shiftKey ? 10 : 2;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); ov.dx = Number(ov.dx || 0) - step; wrappedSeek(currentTimeSec); emitOverridesChanged(selectedId, ov); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); ov.dx = Number(ov.dx || 0) + step; wrappedSeek(currentTimeSec); emitOverridesChanged(selectedId, ov); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); ov.dy = Number(ov.dy || 0) - step; wrappedSeek(currentTimeSec); emitOverridesChanged(selectedId, ov); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); ov.dy = Number(ov.dy || 0) + step; wrappedSeek(currentTimeSec); emitOverridesChanged(selectedId, ov); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      const idx = (overrides.added || []).findIndex((a) => a.id === selectedId);
+      if (idx >= 0) {
+        overrides.added.splice(idx, 1);
+        renderAddedElements();
+        const removedId = selectedId;
+        selectElement(null);
+        emitOverridesChanged(removedId, { deleted: true });
+      } else {
+        ov.hidden = true;
+        wrappedSeek(currentTimeSec);
+        emitOverridesChanged(selectedId, ov);
+        selectElement(null);
+      }
+    }
+  });
+
+  indexSceneElements();
+  renderAddedElements();
+  setInteractiveMode(interactive);
+  wrappedSeek(currentTimeSec);
+  postParent({ type: 'ls-ready', layers: collectLayers() });
+})();

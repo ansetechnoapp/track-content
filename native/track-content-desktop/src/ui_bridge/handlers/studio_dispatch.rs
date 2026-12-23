@@ -21,7 +21,6 @@ pub(super) fn dispatch(
     context: &BridgeContext,
     events: &mut Vec<PushEvent>,
 ) -> Option<Result<Value, (&'static str, String)>> {
-    // Garde centralisé : aucune mutation ne contourne le bail de zone détenu par un agent.
     if let Err((code, message)) =
         crate::workspace_leases::guard::assert_ui_rpc_writable(method, pid, params)
     {
@@ -169,6 +168,28 @@ pub(super) fn dispatch(
                 .get("compositionId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            // Lot LS1/LS3: auto-bake silencieux des LiveScenes modifiées avant l'export MP4 final
+            if let Ok(mut store) = crate::editing_studio::StudioStore::open()
+                && let Ok(comps) = store.list_compositions(pid)
+                && let Some(mut comp) = comps.into_iter().find(|c| {
+                    if cid.is_empty() { true } else { c.composition_id == cid }
+                })
+            {
+                match crate::editing_studio::motion_craft::ensure_dirty_live_scenes_baked_for_composition(
+                    &mut store, pid, &mut comp, None,
+                ) {
+                    Ok(baked) if !baked.is_empty() => {
+                        events.push(PushEvent::new(
+                            "studio.composition.updated",
+                            json!({ "projectId": pid, "composition": comp }),
+                        ));
+                    }
+                    Err(err) => {
+                        return Some(Err(("live_scene_bake_error", err)));
+                    }
+                    _ => {}
+                }
+            }
             context.render_controller.start_render(pid, cid)
         }
         "studio.composition.export_cancel" => context.render_controller.cancel_render(),
@@ -245,14 +266,12 @@ pub(super) fn dispatch(
                 }
             }
         }
-        // Montage vidéo & Comparaison
         "studio.bootstrap" => studio_data::handle_studio_bootstrap(pid),
         "studio.comparison.catalog" => studio_comparison::handle_comparison_catalog(pid, params),
         "studio.comparison.pick_import" => {
             studio_comparison::handle_comparison_pick_import(pid, params)
         }
         "studio.comparison.share" => studio_comparison::handle_comparison_share(pid, params),
-        // Frame sélectionnée & Design review
         "studio.design.board" => studio_frame_review::handle_design_board(pid),
         "studio.design.comments" => studio_frame_review::handle_design_comments(pid, params),
         "studio.design.save_draft" => studio_frame_review::handle_design_save_draft(pid, params),
@@ -281,7 +300,6 @@ pub(super) fn dispatch(
         "studio.frame_review.thumbnail_export" => {
             studio_frame_review::handle_thumbnail_export(pid, params)
         }
-        // Templates & Composition de base
         "studio.template.search" => studio_data::handle_template_search(params),
         "studio.template.apply" => studio_data::handle_template_apply(pid, params),
         "studio.template.apply_component" => {
@@ -320,7 +338,6 @@ pub(super) fn dispatch(
         "studio.composition.delete_marker" => {
             studio_data::handle_composition_delete_marker(pid, params)
         }
-        // Timeline avancée, chronologies & inspecteur étendu
         "studio.composition.delete_side" => {
             studio_timeline_ops::handle_composition_delete_side(pid, params)
         }
@@ -398,14 +415,12 @@ pub(super) fn dispatch(
         "studio.composition.share_selection" => {
             studio_timeline_ops::handle_composition_share_selection(pid, params)
         }
-        // Séquences narratives
         "studio.sequence.create" => studio_assets::handle_sequence_create(pid, params),
         "studio.sequence.add_clip" => studio_assets::handle_sequence_add_clip(pid, params),
         "studio.sequence.reorder_clip" => studio_assets::handle_sequence_reorder_clip(pid, params),
         "studio.sequence.remove_clip" => studio_assets::handle_sequence_remove_clip(pid, params),
         "studio.sequence.rename" => studio_assets::handle_sequence_rename(pid, params),
         "studio.sequence.delete" => studio_assets::handle_sequence_delete(pid, params),
-        // Atelier Texte (`text_audio_workshop`)
         "studio.text_audio.state" => studio_text_audio::handle_text_audio_state(pid, params),
         "studio.text_audio.apply" => studio_text_audio::handle_text_audio_apply(pid, params),
         "studio.text_audio.split_passage" => {
@@ -422,7 +437,6 @@ pub(super) fn dispatch(
         }
         "studio.creative.catalog" => studio_text_audio::handle_creative_catalog(),
         "studio.capcut.status" => studio_text_audio::handle_capcut_status(pid, params),
-        // Atelier Visuels du script (`script_visuals`)
         "studio.visuals.state" => studio_visuals::handle_visuals_state(pid, params),
         "studio.visuals.apply" => studio_visuals::handle_visuals_apply(pid, params),
         "studio.visuals.check" => studio_visuals::handle_visuals_check(pid, params),
@@ -443,7 +457,6 @@ pub(super) fn dispatch(
         "studio.visuals.sync_from_script" => {
             studio_visuals::handle_visuals_sync_from_script(pid, params)
         }
-        // Atelier Audio (`audio_workshop`)
         "studio.audio.state" => studio_audio::handle_audio_state(context, pid, params),
         "studio.audio.peaks" => studio_audio::handle_audio_peaks(params),
         "studio.audio.monitor" => studio_audio::handle_audio_monitor(context, pid, params),
@@ -467,7 +480,6 @@ pub(super) fn dispatch(
         "studio.audio.audacity.validate" => studio_audio::handle_audacity_validate(pid, params),
         "studio.audio.audacity.plan" => studio_audio::handle_audacity_plan(context, pid, params),
         "studio.audio.audacity.run" => studio_audio::handle_audacity_run(context, pid, params),
-        // Skills & Banques libres (Pixabay / Pexels)
         "studio.skills.list" => studio_assets::handle_skills_list(params),
         "studio.skills.create" => studio_assets::handle_skills_create(params),
         "studio.skills.update" => studio_assets::handle_skills_update(params),
@@ -482,7 +494,6 @@ pub(super) fn dispatch(
         "studio.sourcing.search" => studio_assets::handle_sourcing_search(pid, params),
         "studio.sourcing.download" => studio_assets::handle_sourcing_download(pid, params),
         "studio.sourcing.poll" => studio_assets::handle_sourcing_poll(params),
-        // Lecteur vidéo & Rythme
         m if m.starts_with("studio.video_review.") => {
             match studio_video_review::dispatch(m, pid, params, context) {
                 Some(result) => result,

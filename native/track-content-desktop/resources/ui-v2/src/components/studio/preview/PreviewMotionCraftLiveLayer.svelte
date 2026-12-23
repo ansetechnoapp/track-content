@@ -9,6 +9,7 @@
     compWidth,
     compHeight,
     stageScale,
+    interactive = true,
     trackLocked = false,
   }: {
     clipId: string;
@@ -18,6 +19,7 @@
     compWidth: number;
     compHeight: number;
     stageScale: number;
+    interactive?: boolean;
     trackLocked?: boolean;
   } = $props();
 
@@ -34,6 +36,7 @@
       : stageScale,
   );
   const liveHtml = $derived(motionCraftLive.clipId === clipId ? motionCraftLive.liveHtml : null);
+  const effectiveInteractive = $derived(interactive && !trackLocked);
 
   $effect(() => {
     const id = clipId;
@@ -50,28 +53,34 @@
     }
   });
 
-  $effect(() => {
-    const t = localTimeSec;
+  function postToIframe(msg: Record<string, unknown>): void {
     if (!iframeEl || !iframeReady) return;
     try {
-      iframeEl.contentWindow?.postMessage({ type: 'mc-seek', timeSec: t }, '*');
+      iframeEl.contentWindow?.postMessage(msg, '*');
     } catch {
       // ignore
     }
+  }
+
+  $effect(() => {
+    return motionCraftLive.registerIframeBridge((msg) => postToIframe(msg));
+  });
+
+  $effect(() => {
+    const t = localTimeSec;
+    postToIframe({ type: 'ls-seek', timeSec: t });
+  });
+
+  $effect(() => {
+    const on = effectiveInteractive;
+    postToIframe({ type: 'ls-set-interactive', enabled: on });
   });
 
   function handleWindowMessage(evt: MessageEvent): void {
     const data = evt.data as Record<string, unknown> | null;
-    if (!data || data.source !== 'tc-motion-craft-live') return;
+    if (!data || data.source !== 'tc-live-scene') return;
     if (!iframeEl || evt.source !== iframeEl.contentWindow) return;
-
-    if (data.type === 'mc-select') {
-      motionCraftLive.selectedBoxId = typeof data.boxId === 'string' ? data.boxId : null;
-      return;
-    }
-    if (data.type === 'mc-patch' && !trackLocked) {
-      motionCraftLive.applyCanvasPatch(data);
-    }
+    motionCraftLive.applyRuntimeMessage(data, localTimeSec);
   }
 
   $effect(() => {
@@ -85,23 +94,24 @@
   <div
     class="mc-live-overlay"
     class:is-ready={iframeReady}
-    onpointerdown={(e) => e.stopPropagation()}
-    onclick={(e) => e.stopPropagation()}
-    ondblclick={(e) => e.stopPropagation()}
+    class:is-interactive={effectiveInteractive}
+    onpointerdown={(e) => { if (effectiveInteractive) e.stopPropagation(); }}
+    onclick={(e) => { if (effectiveInteractive) e.stopPropagation(); }}
+    ondblclick={(e) => { if (effectiveInteractive) e.stopPropagation(); }}
   >
     <iframe
       bind:this={iframeEl}
       class="mc-live-iframe"
-      title="Édition directe Motion Craft"
+      title="Scène vivante LiveScene"
       sandbox="allow-scripts"
       srcdoc={liveHtml}
       style="width:{motionCraftLive.sceneWidth}px; height:{motionCraftLive.sceneHeight}px; transform: scale({iframeScale});"
       onload={() => {
         iframeReady = true;
-        try {
-          iframeEl?.contentWindow?.postMessage({ type: 'mc-seek', timeSec: localTimeSec }, '*');
-        } catch {
-          // ignore
+        postToIframe({ type: 'ls-set-interactive', enabled: effectiveInteractive });
+        postToIframe({ type: 'ls-seek', timeSec: localTimeSec });
+        if (motionCraftLive.selectedElementId && effectiveInteractive) {
+          postToIframe({ type: 'ls-select', elementId: motionCraftLive.selectedElementId });
         }
       }}
     ></iframe>
@@ -116,11 +126,13 @@
     overflow: hidden;
     background: transparent;
     opacity: 0;
-    transition: opacity 90ms ease;
+    transition: opacity 80ms ease;
     pointer-events: none;
   }
   .mc-live-overlay.is-ready {
     opacity: 1;
+  }
+  .mc-live-overlay.is-ready.is-interactive {
     pointer-events: auto;
   }
   .mc-live-iframe {

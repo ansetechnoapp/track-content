@@ -9,18 +9,10 @@
   import { studio } from '../../lib/studio.svelte';
   import { app } from '../../lib/state.svelte';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
+  import { isMotionCraftHaystack, motionCraftLive } from '../../lib/studio/motionCraftLive.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
-  const MC_PREFIXES = [
-    'kinetic_stat_hero_',
-    'proportional_bar_duel_',
-    'workflow_pipeline_flow_',
-    'ui_zoom_spotlight_',
-    'clean_typo_punch_',
-    'stacked_ui_cards_',
-    'split_verdict_matrix_',
-    'chapter_card_clean_',
-  ];
+
 
   const comp = $derived(studio.activeComp);
   const fps = $derived(comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30);
@@ -37,16 +29,10 @@
 
   const isMotionCraftVideo = $derived.by(() => {
     if (!comp || !selectedVideo) return false;
+    if (motionCraftLive.isKnownLiveSceneClip(selectedVideo.clip_id)) return true;
     const asset = comp.assets.find((a) => a.asset_id === selectedVideo.asset_id);
     const sourcePath = (asset as { source_path?: string | null } | undefined)?.source_path ?? '';
-    const haystack = `${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${selectedRef?.label ?? ''}`
-      .replace(/\\/g, '/')
-      .toLowerCase();
-    return (
-      haystack.includes('/motion_craft/') ||
-      haystack.includes('/motion-craft-cache/') ||
-      MC_PREFIXES.some((p) => haystack.includes(p))
-    );
+    return isMotionCraftHaystack(`${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${selectedRef?.label ?? ''}`);
   });
 
   const selectedTrackLocked = $derived.by(() => {
@@ -186,14 +172,26 @@
       <span class="badge">{isMotionCraftVideo ? 'motion craft' : selectedRef.kind}</span>
     </div>
     {#if app.studioView === 'montage_video' && selectedRef.kind !== 'audio'}
-      <button
-        type="button"
-        class="stage-open-stage-btn"
-        style="margin-top:6px;width:100%;"
-        onclick={() => motionWorkspace.openSelectionInStage()}
-      >
-        Ouvrir en Plateau
-      </button>
+      <div style="display:flex; gap:5px; margin-top:6px;">
+        {#if isMotionCraftVideo}
+          <button
+            type="button"
+            class="btn sm primary"
+            style="flex:1;"
+            onclick={() => motionWorkspace.openLiveScene(selectedId)}
+          >
+            ◈ Ouvrir la scène
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="stage-open-stage-btn"
+          style="flex:1;"
+          onclick={() => motionWorkspace.openSelectionInStage()}
+        >
+          Ouvrir en Plateau
+        </button>
+      </div>
     {/if}
     {#if selectedTrackLocked}
       <div class="insp-warn">Piste verrouillée : déverrouille-la pour modifier ce clip.</div>

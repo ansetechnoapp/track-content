@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://track-content.local/schemas/studio-motion-craft-request.v1.schema.json",
   "title": "StudioMotionCraftRequestV1",
-  "description": "Rendu natif 30 fps des 8 composants Motion Craft paramétriques avec logos SVG, DesignTokens de niche, DomPreRenderAudit bloquant, cache SHA-256 et sfxCues automatiques.",
+  "description": "Rendu natif 30 fps LiveScene / Motion Craft (8 composants paramétriques + custom_html HTML/CSS/SVG/GSAP libre façon HyperFrames) avec DesignTokens, sceneOverrides, DomPreRenderAudit bloquant, cache SHA-256 et sfxCues.",
   "type": "object",
   "additionalProperties": false,
   "required": ["component", "durationSec", "params"],
@@ -17,7 +17,8 @@
         "clean_typo_punch",
         "stacked_ui_cards",
         "split_verdict_matrix",
-        "chapter_card_clean"
+        "chapter_card_clean",
+        "custom_html"
       ]
     },
     "durationSec": { "type": "number", "minimum": 0.8, "maximum": 20.0 },
@@ -35,6 +36,7 @@
     "forceRerender": { "type": "boolean", "default": false },
     "outputPath": { "type": "string", "maxLength": 1024 },
     "params": { "type": "object" },
+    "sceneOverrides": { "type": "object" },
     "designTokensOverride": { "type": "object" }
   }
 }
