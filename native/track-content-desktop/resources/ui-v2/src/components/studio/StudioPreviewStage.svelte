@@ -10,6 +10,7 @@
   import PreviewCanvasLayers from './preview/PreviewCanvasLayers.svelte';
   import PreviewExpandedBar from './preview/PreviewExpandedBar.svelte';
   import PreviewMotionCraftLiveLayer from './preview/PreviewMotionCraftLiveLayer.svelte';
+  import { isMotionCraftHaystack, motionCraftLive } from '../../lib/studio/motionCraftLive.svelte';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
   import type { LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
@@ -39,17 +40,6 @@
     type SnapGuideLine,
     type ViewportZoomValue,
   } from './preview/previewTransformHelpers';
-
-  const MC_LIVE_PREFIXES = [
-    'kinetic_stat_hero_',
-    'proportional_bar_duel_',
-    'workflow_pipeline_flow_',
-    'ui_zoom_spotlight_',
-    'clean_typo_punch_',
-    'stacked_ui_cards_',
-    'split_verdict_matrix_',
-    'chapter_card_clean_',
-  ];
 
   let {
     expandedMode = false,
@@ -104,7 +94,6 @@
   let draftEpoch = 0;
   let snapGuides = $state<SnapGuideLine[]>([]);
   let editingTextClipId = $state<string | null>(null);
-  let liveMcDismissedClipId = $state<string | null>(null);
 
   function setLiveDraft(draft: LiveTransformDraft | null, bumpEpoch = false) {
     if (bumpEpoch) draftEpoch += 1;
@@ -207,15 +196,15 @@
   $effect(() => {
     void studio.activeCompId;
     editingTextClipId = null;
-    liveMcDismissedClipId = null;
+    motionCraftLive.reset();
     setLiveDraft(null, true);
     snapGuides = [];
   });
 
   $effect(() => {
     const sel = studio.selectedClipId;
-    if (liveMcDismissedClipId && liveMcDismissedClipId !== sel) {
-      liveMcDismissedClipId = null;
+    if (motionCraftLive.dismissedClipId && motionCraftLive.dismissedClipId !== sel) {
+      motionCraftLive.dismissedClipId = null;
     }
   });
 
@@ -343,12 +332,12 @@
 
   const primaryVisual = $derived(activeVisualLayers[activeVisualLayers.length - 1] ?? null);
 
-  // MC4 Voie 2: Scène Motion Craft vivante interactive dès qu'un clip Motion Craft est sélectionné en pause
-  const activeLiveMotionCraft = $derived.by(() => {
+  // MC4.1 Voie 2: Scène Motion Craft vivante unifiée (hors Mode Plateau, et active aussi en lecture si modifiée)
+  const selectedMotionCraftClip = $derived.by(() => {
     if (
       !comp ||
       !interactiveCanvas ||
-      studio.playing ||
+      motionWorkspaceMode ||
       effectivePanTool ||
       isDrawToolActive ||
       isVectorOverlayActive ||
@@ -358,7 +347,7 @@
       return null;
     }
     const selId = studio.selectedClipId;
-    if (!selId || selId === liveMcDismissedClipId) return null;
+    if (!selId) return null;
     const vclip = comp.video_clips.find((v) => v.clip_id === selId);
     if (!vclip) return null;
     if (disabledIds.has(vclip.clip_id) || !visibleTrackIds.has(vclip.track_id)) return null;
@@ -366,14 +355,8 @@
     const asset = comp.assets.find((a) => a.asset_id === vclip.asset_id);
     const sourcePath = (asset as { source_path?: string | null } | undefined)?.source_path ?? '';
     const refLabel = studio.allClips.find((c) => c.clipId === selId)?.label ?? '';
-    const haystack = `${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${refLabel}`
-      .replace(/\\/g, '/')
-      .toLowerCase();
-    const isMc =
-      haystack.includes('/motion_craft/') ||
-      haystack.includes('/motion-craft-cache/') ||
-      MC_LIVE_PREFIXES.some((p) => haystack.includes(p));
-    if (!isMc) return null;
+    const haystack = `${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${refLabel}`;
+    if (!isMotionCraftHaystack(haystack)) return null;
     const trackLocked = comp.tracks.find((tr) => tr.track_id === vclip.track_id)?.locked ?? false;
     return {
       clipId: vclip.clip_id,
@@ -381,6 +364,16 @@
       durationUs: vclip.duration_us,
       trackLocked,
     };
+  });
+
+  const activeLiveMotionCraft = $derived.by(() => {
+    if (!selectedMotionCraftClip) return null;
+    if (motionCraftLive.dismissedClipId === selectedMotionCraftClip.clipId) return null;
+    // Pendant la lecture : rester en live si la recette a été modifiée (évite de revoir l'ancien MP4)
+    if (studio.playing && !(motionCraftLive.clipId === selectedMotionCraftClip.clipId && motionCraftLive.mp4Dirty)) {
+      return null;
+    }
+    return selectedMotionCraftClip;
   });
 
   const activeGraphics = $derived.by(() => {
@@ -714,6 +707,69 @@
   onResetView={resetView}
 />
 
+{#if selectedMotionCraftClip && motionCraftLive.clipId === selectedMotionCraftClip.clipId && motionCraftLive.hasRecipe}
+  {@const mcClip = selectedMotionCraftClip}
+  {@const liveOn = motionCraftLive.dismissedClipId !== mcClip.clipId}
+  <div class="mc-live-strip">
+    <span class="mc-strip-info">
+      {#if !liveOn}
+        Mode bloc vidéo (8 poignées)
+      {:else if motionCraftLive.selectedBoxId}
+        Sélection : {motionCraftLive.selectedBoxId} · Glisser, redimensionner ou double-cliquer
+      {:else}
+        Édition directe · Glisser un bloc ou double-cliquer un texte/chiffre
+      {/if}
+    </span>
+    <div class="mc-strip-actions">
+      {#if liveOn && motionCraftLive.hasBoxOffsets}
+        <button
+          type="button"
+          class="btn xs"
+          disabled={mcClip.trackLocked || motionCraftLive.saving}
+          onclick={() =>
+            motionCraftLive.resetBoxOffsets(
+              Math.max(0, (studio.playheadUs - mcClip.startUs) / 1_000_000),
+            )}
+        >
+          Réinit.
+        </button>
+      {/if}
+      {#if motionCraftLive.mp4Dirty}
+        <button
+          type="button"
+          class="btn xs primary"
+          disabled={mcClip.trackLocked || motionCraftLive.baking}
+          onclick={() =>
+            void motionCraftLive.bakeMp4({
+              localTimeSec: Math.max(0, (studio.playheadUs - mcClip.startUs) / 1_000_000),
+            })}
+          title="Enregistrer le MP4 final avec tes dernières modifications"
+        >
+          {motionCraftLive.baking ? 'Calcul…' : 'Synchroniser MP4'}
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="btn xs"
+        disabled={mcClip.trackLocked || motionCraftLive.unpacking}
+        onclick={() => void motionCraftLive.unpackToNativeLayers(false)}
+        title="Convertir en pistes indépendantes (Image, Texte, Graphique)"
+      >
+        {motionCraftLive.unpacking ? 'Éclatement…' : 'Éclater'}
+      </button>
+      <button
+        type="button"
+        class="btn xs"
+        onclick={() =>
+          (motionCraftLive.dismissedClipId = liveOn ? mcClip.clipId : null)}
+        title={liveOn ? 'Passer aux 8 poignées globales du bloc vidéo' : 'Revenir à l’édition directe des éléments'}
+      >
+        {liveOn ? 'Bloc' : 'Éditer'}
+      </button>
+    </div>
+  </div>
+{/if}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="stage-viewport"
@@ -806,7 +862,6 @@
             compHeight={comp.height}
             {stageScale}
             trackLocked={liveMc.trackLocked}
-            onCloseLive={() => (liveMcDismissedClipId = liveMc.clipId)}
           />
         {/if}
 
@@ -894,3 +949,35 @@
   <AsyncView loader={loadExpandedPreviewScrubber} props={{ fps }} compact />
 {/if}
 <PreviewTransportBar {expandedMode} {expandedTimeline} {compactMode} {fps} />
+
+
+<style>
+  .mc-live-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 28px;
+    padding: 3px 10px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--separator);
+    font-size: 11px;
+    overflow: hidden;
+  }
+  .mc-strip-info {
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  .mc-strip-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .mc-strip-actions :global(.btn) {
+    white-space: nowrap;
+  }
+</style>

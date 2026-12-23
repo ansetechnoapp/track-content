@@ -1370,7 +1370,8 @@ pub fn update_motion_craft_clip_on_timeline(
         .position(|c| c.clip_id == req.clip_id)
         .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
     let clip_start_us = comp.video_clips[clip_idx].start_us;
-    let clip_dur_sec = (comp.video_clips[clip_idx].duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
+    let orig_clip_duration_us = comp.video_clips[clip_idx].duration_us;
+    let clip_dur_sec = (orig_clip_duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
     let old_asset = comp
         .assets
         .iter()
@@ -1392,10 +1393,14 @@ pub fn update_motion_craft_clip_on_timeline(
         .component
         .or_else(|| existing.as_ref().map(|r| r.component))
         .ok_or_else(|| "component requis pour mettre à jour ce clip Motion Craft.".to_owned())?;
-    let duration_sec = req
+    let explicit_duration_changed = req
         .duration_sec
-        .or_else(|| existing.as_ref().map(|r| r.duration_sec))
-        .unwrap_or(clip_dur_sec);
+        .is_some_and(|d| (d - clip_dur_sec).abs() >= 0.05);
+    let duration_sec = if explicit_duration_changed {
+        req.duration_sec.unwrap_or(clip_dur_sec)
+    } else {
+        clip_dur_sec
+    };
     let fps = req
         .fps
         .or_else(|| existing.as_ref().map(|r| r.fps))
@@ -1461,7 +1466,11 @@ pub fn update_motion_craft_clip_on_timeline(
     )?;
     comp.assets.push(new_asset);
     comp.video_clips[clip_idx].asset_id = new_asset_id;
-    comp.video_clips[clip_idx].duration_us = (built.duration_sec * 1_000_000.0).round() as i64;
+    comp.video_clips[clip_idx].duration_us = if explicit_duration_changed {
+        (built.duration_sec * 1_000_000.0).round() as i64
+    } else {
+        orig_clip_duration_us
+    };
     comp.video_clips[clip_idx].source_in_us = 0;
 
     let linked_sfx = if req.sync_sfx {
@@ -1632,6 +1641,10 @@ pub fn build_motion_craft_preview_html(
         design_tokens_override,
     };
 
+    let built_for_hash = build_motion_craft_scene_with_mode(&synthetic_req, &tokens, false)?;
+    let mp4_dirty = existing
+        .as_ref()
+        .is_some_and(|r| !r.cache_key.is_empty() && r.cache_key != built_for_hash.cache_key);
     let (normalized_params, _cues, _hashes) = build_sfx_cues(
         &synthetic_req,
         false,
@@ -1651,6 +1664,7 @@ pub fn build_motion_craft_preview_html(
     Ok(json!({
         "ok": true,
         "found": true,
+        "mp4Dirty": mp4_dirty,
         "clipId": req.clip_id,
         "compositionId": comp.composition_id,
         "clipStartUs": vclip.start_us,

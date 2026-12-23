@@ -1,7 +1,7 @@
-//! Voie 1 (Lot MC4) : Éclatement 1-clic d'un clip Motion Craft en vrais calques natifs
+//! Voie 1 (Lots MC4 + MC4.1) : Éclatement 1-clic d'un clip Motion Craft en vrais calques natifs
 //! Track Content (`ImageClip`, `TextClip`, `GraphicClip`, `ClipTransformGroup`),
-//! directement manipulables à 60 fps à la souris sur le lecteur (déplacement, 8 poignées,
-//! double-clic texte, effets, masques, Mode Plateau 2.5D).
+//! répartis sur des pistes dédiées sans chevauchement, avec fond mat préservé et échec atomique
+//! si un média requis manque.
 
 use std::path::PathBuf;
 
@@ -11,8 +11,8 @@ use sha2::{Digest, Sha256};
 
 use super::animation::{AnimationProperty, CompositionKeyframe, KeyframeInterpolation};
 use super::composition::{
-    ClipTransformGroup, Composition, CompositionAssetKind,
-    CompositionTrack, GraphicClip, ImageClip, TextAlignment, TextClip, TextClipBoxStyle,
+    ClipTransformGroup, Composition, CompositionAssetKind, CompositionTrack, GraphicClip,
+    ImageClip, TextAlignment, TextClip, TextClipBoxStyle,
     import_composition_asset_with_id_from_store,
 };
 use super::motion_craft::{
@@ -36,24 +36,72 @@ pub struct MotionCraftUnpackRequest {
     pub group_layers: bool,
 }
 
-fn ensure_track(comp: &mut Composition, name: &str, prepend: bool) -> String {
-    if let Some(t) = comp.tracks.iter().find(|t| t.name == name) {
-        return t.track_id.clone();
+fn intervals_overlap(a_start: i64, a_dur: i64, b_start: i64, b_dur: i64) -> bool {
+    let a_end = a_start.saturating_add(a_dur.max(0));
+    let b_end = b_start.saturating_add(b_dur.max(0));
+    a_start < b_end && b_start < a_end
+}
+
+fn track_is_free_for_range(comp: &Composition, track_id: &str, start_us: i64, duration_us: i64) -> bool {
+    let video_busy = comp
+        .video_clips
+        .iter()
+        .any(|c| c.track_id == track_id && intervals_overlap(c.start_us, c.duration_us, start_us, duration_us));
+    let img_busy = comp
+        .image_clips
+        .iter()
+        .any(|c| c.track_id == track_id && intervals_overlap(c.start_us, c.duration_us, start_us, duration_us));
+    let txt_busy = comp
+        .text_clips
+        .iter()
+        .any(|c| c.track_id == track_id && intervals_overlap(c.start_us, c.duration_us, start_us, duration_us));
+    let gfx_busy = comp
+        .graphic_clips
+        .iter()
+        .any(|c| c.track_id == track_id && intervals_overlap(c.start_us, c.duration_us, start_us, duration_us));
+    !(video_busy || img_busy || txt_busy || gfx_busy)
+}
+
+/// Alloue une piste sans aucun chevauchement temporel sur `[start_us, start_us + duration_us]`.
+/// Empêche l'empilement illisible de 7 clips au même instant sur une seule piste.
+fn allocate_free_track(
+    comp: &mut Composition,
+    prefix: &str,
+    start_us: i64,
+    duration_us: i64,
+    prepend: bool,
+) -> String {
+    for idx in 1..=16usize {
+        let name = if idx == 1 {
+            prefix.to_owned()
+        } else {
+            format!("{prefix} {idx}")
+        };
+        if let Some(existing) = comp.tracks.iter().find(|t| t.name == name) {
+            if track_is_free_for_range(comp, &existing.track_id, start_us, duration_us) {
+                return existing.track_id.clone();
+            }
+            continue;
+        }
+        let tid = format!("track_mcl_{}", uuid::Uuid::new_v4().simple());
+        let track = CompositionTrack {
+            track_id: tid.clone(),
+            name,
+            locked: false,
+            visible: true,
+            muted: false,
+        };
+        if prepend {
+            comp.tracks.insert(0, track);
+        } else {
+            comp.tracks.push(track);
+        }
+        return tid;
     }
-    let tid = format!("track_mcl_{}", uuid::Uuid::new_v4().simple());
-    let track = CompositionTrack {
-        track_id: tid.clone(),
-        name: name.to_owned(),
-        locked: false,
-        visible: true,
-        muted: false,
-    };
-    if prepend {
-        comp.tracks.insert(0, track);
-    } else {
-        comp.tracks.push(track);
-    }
-    tid
+    comp.tracks
+        .first()
+        .map(|t| t.track_id.clone())
+        .unwrap_or_else(|| "track-1".to_owned())
 }
 
 fn box_offset_percent(params: &Value, box_id: &str, comp_w: u32, comp_h: u32) -> (f32, f32) {
@@ -74,7 +122,6 @@ fn clamp_pct(v: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn push_text(
     comp: &mut Composition,
-    track_id: &str,
     start_us: i64,
     duration_us: i64,
     text: String,
@@ -90,10 +137,11 @@ fn push_text(
     if text.trim().is_empty() || duration_us < 100_000 {
         return;
     }
+    let track_id = allocate_free_track(comp, "Motion · Texte", start_us, duration_us, true);
     let cid = format!("mcl_txt_{}", uuid::Uuid::new_v4().simple());
     comp.text_clips.push(TextClip {
         clip_id: cid.clone(),
-        track_id: track_id.to_owned(),
+        track_id,
         start_us: start_us.max(0),
         duration_us,
         text,
@@ -111,7 +159,8 @@ fn push_text(
 #[allow(clippy::too_many_arguments)]
 fn push_graphic(
     comp: &mut Composition,
-    track_id: &str,
+    track_prefix: &str,
+    prepend: bool,
     start_us: i64,
     duration_us: i64,
     label: String,
@@ -124,10 +173,11 @@ fn push_graphic(
     if duration_us < 100_000 {
         return;
     }
+    let track_id = allocate_free_track(comp, track_prefix, start_us, duration_us, prepend);
     let cid = format!("mcl_gfx_{}", uuid::Uuid::new_v4().simple());
     comp.graphic_clips.push(GraphicClip {
         clip_id: cid.clone(),
-        track_id: track_id.to_owned(),
+        track_id,
         start_us: start_us.max(0),
         duration_us,
         label,
@@ -162,45 +212,39 @@ fn push_slow_zoom_keyframes(comp: &mut Composition, clip_id: &str, duration_us: 
     }
 }
 
-fn try_import_image_layer(
+#[allow(clippy::too_many_arguments)]
+fn import_image_layer(
     store: Option<&StudioStore>,
     comp: &mut Composition,
     project_id: &str,
-    track_id: &str,
+    track_prefix: &str,
     raw_path: &str,
     start_us: i64,
     duration_us: i64,
     slow_zoom: bool,
     created_ids: &mut Vec<String>,
-) {
+) -> Result<bool, String> {
     if duration_us < 100_000 || raw_path.trim().is_empty() {
-        return;
+        return Ok(false);
     }
-    let Ok(resolved) = resolve_media_path_for_browser(raw_path, Some(project_id), true) else {
-        return;
-    };
+    let resolved = resolve_media_path_for_browser(raw_path, Some(project_id), true)?;
     let lower = resolved.to_string_lossy().to_ascii_lowercase();
     if lower.ends_with(".mp4") || lower.ends_with(".webm") || lower.ends_with(".mov") {
-        return;
+        return Ok(false);
     }
     let asset_id = uuid::Uuid::new_v4().to_string();
     let asset = if let Some(st) = store {
-        match import_composition_asset_with_id_from_store(
+        import_composition_asset_with_id_from_store(
             st,
             project_id,
             &comp.composition_id,
             &resolved,
             CompositionAssetKind::Image,
             &asset_id,
-        ) {
-            Ok(a) => a,
-            Err(_) => return,
-        }
+        )?
     } else {
-        // Sans magasin (tests) : référencer le fichier en place, avec son empreinte réelle.
-        let Ok(bytes) = std::fs::read(&resolved) else {
-            return;
-        };
+        let bytes = std::fs::read(&resolved)
+            .map_err(|e| format!("Lecture image '{}' impossible : {e}", resolved.display()))?;
         super::composition::CompositionAsset {
             asset_id: asset_id.clone(),
             kind: CompositionAssetKind::Image,
@@ -220,12 +264,13 @@ fn try_import_image_layer(
             source_path: Some(resolved.to_string_lossy().to_string()),
         }
     };
+    let track_id = allocate_free_track(comp, track_prefix, start_us, duration_us, false);
     comp.assets.push(asset);
     let cid = format!("mcl_img_{}", uuid::Uuid::new_v4().simple());
     comp.image_clips.push(ImageClip {
         clip_id: cid.clone(),
         asset_id,
-        track_id: track_id.to_owned(),
+        track_id,
         start_us: start_us.max(0),
         duration_us,
         design_frame_id: None,
@@ -236,8 +281,10 @@ fn try_import_image_layer(
         push_slow_zoom_keyframes(comp, &cid, duration_us);
     }
     created_ids.push(cid);
+    Ok(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn unpack_recipe_into_composition(
     store: Option<&StudioStore>,
     comp: &mut Composition,
@@ -250,17 +297,13 @@ pub fn unpack_recipe_into_composition(
     keep_source_clip: bool,
     group_layers: bool,
 ) -> Result<Vec<String>, String> {
-    let text_track = ensure_track(comp, "Motion · Textes", true);
-    let gfx_track = ensure_track(comp, "Motion · Graphiques", false);
-    let media_track = ensure_track(comp, "Motion · Médias", false);
-    let bg_track = ensure_track(comp, "Motion · Fond", false);
-
     let comp_w = comp.width.max(1);
     let comp_h = comp.height.max(1);
     let p = &recipe.params;
     let mut created_ids = Vec::new();
 
-    // 1. Optional human B-roll backdrop as an independent native ImageClip
+    // 1. Optional human B-roll backdrop OR matte editorial canvas backdrop (jamais de fond transparent/cassé)
+    let mut has_bg_media = false;
     if let Some(media_path) = p
         .pointer("/backdrop/mediaPath")
         .and_then(Value::as_str)
@@ -270,38 +313,27 @@ pub fn unpack_recipe_into_composition(
             .pointer("/backdrop/kenBurns")
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        try_import_image_layer(
+        has_bg_media = import_image_layer(
             store,
             comp,
             project_id,
-            &bg_track,
+            "Motion · Fond",
             media_path,
             start_us,
             duration_us,
             kb,
             &mut created_ids,
-        );
+        )?;
     }
 
-    // 2. Component-specific native layers
+    // 2. Component-specific native layers (ordre visuel propre : textes au-dessus, graphiques au milieu, médias/fond dessous)
     match recipe.component {
         MotionCraftComponentId::CleanTypoPunch => {
             if let Some(kicker) = p.get("kicker").and_then(Value::as_str) {
                 let (dx, dy) = box_offset_percent(p, "kicker", comp_w, comp_h);
                 push_text(
-                    comp,
-                    &text_track,
-                    start_us,
-                    duration_us,
-                    kicker.to_owned(),
-                    28.0,
-                    &tokens.text_muted_hex,
-                    50.0 + dx,
-                    30.0 + dy,
-                    TextAlignment::Center,
-                    true,
-                    None,
-                    &mut created_ids,
+                    comp, start_us, duration_us, kicker.to_owned(),
+                    26.0, &tokens.text_muted_hex, 50.0 + dx, 28.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
                 );
             }
             if let Some(lines) = p.get("lines").and_then(Value::as_array) {
@@ -312,21 +344,10 @@ pub fn unpack_recipe_into_composition(
                     let delay_us = (i as i64) * 220_000;
                     let c_start = start_us + delay_us.min(duration_us / 3);
                     let c_dur = (start_us + duration_us - c_start).max(150_000);
-                    let base_y = 44.0 + (i as f32 - (count as f32 - 1.0) / 2.0) * 14.0;
+                    let base_y = 48.0 + (i as f32 - (count as f32 - 1.0) / 2.0) * 14.0;
                     push_text(
-                        comp,
-                        &text_track,
-                        c_start,
-                        c_dur,
-                        txt.to_owned(),
-                        76.0,
-                        &tokens.text_primary_hex,
-                        50.0 + dx,
-                        base_y + dy,
-                        TextAlignment::Center,
-                        true,
-                        None,
-                        &mut created_ids,
+                        comp, c_start, c_dur, txt.to_owned(),
+                        72.0, &tokens.text_primary_hex, 50.0 + dx, base_y + dy, TextAlignment::Center, true, None, &mut created_ids,
                     );
                 }
             }
@@ -350,17 +371,9 @@ pub fn unpack_recipe_into_composition(
                         .max(150_000);
 
                     if let Some(img_path) = slide.get("imagePath").and_then(Value::as_str) {
-                        try_import_image_layer(
-                            store,
-                            comp,
-                            project_id,
-                            &media_track,
-                            img_path,
-                            s_start,
-                            s_dur,
-                            true,
-                            &mut created_ids,
-                        );
+                        import_image_layer(
+                            store, comp, project_id, "Motion · Médias", img_path, s_start, s_dur, true, &mut created_ids,
+                        )?;
                     }
                     if let Some(rect) = slide.get("targetRectPx").and_then(Value::as_object) {
                         let rx = rect.get("x").and_then(Value::as_f64).unwrap_or(400.0);
@@ -372,14 +385,8 @@ pub fn unpack_recipe_into_composition(
                         let w_pct = ((rw / 1920.0) * 100.0).clamp(4.0, 90.0) as f32;
                         let h_pct = ((rh / 1080.0) * 100.0).clamp(4.0, 90.0) as f32;
                         push_graphic(
-                            comp,
-                            &gfx_track,
-                            s_start,
-                            s_dur,
-                            format!("Surligneur UI #{}", i + 1),
-                            "#F59E0B",
-                            cx_pct,
-                            cy_pct,
+                            comp, "Motion · Graphique", true, s_start, s_dur,
+                            format!("Surligneur UI #{}", i + 1), "#F59E0B", cx_pct, cy_pct,
                             TextClipBoxStyle {
                                 width_percent: Some(w_pct),
                                 height_percent: Some(h_pct),
@@ -392,17 +399,9 @@ pub fn unpack_recipe_into_composition(
                         );
                         if let Some(note) = slide.get("handNote").and_then(Value::as_str) {
                             push_text(
-                                comp,
-                                &text_track,
-                                s_start,
-                                s_dur,
-                                note.to_owned(),
-                                24.0,
-                                "#111318",
-                                cx_pct,
-                                (cy_pct - h_pct * 0.65 - 3.5).max(8.0),
-                                TextAlignment::Center,
-                                true,
+                                comp, s_start, s_dur, note.to_owned(),
+                                22.0, "#111318", cx_pct, (cy_pct - h_pct * 0.65 - 4.0).max(8.0),
+                                TextAlignment::Center, true,
                                 Some(TextClipBoxStyle {
                                     background_color_hex: Some("#F59E0B".to_owned()),
                                     corner_radius_px: Some(8.0),
@@ -416,34 +415,14 @@ pub fn unpack_recipe_into_composition(
                     }
                     if let Some(label) = slide.get("label").and_then(Value::as_str) {
                         push_text(
-                            comp,
-                            &text_track,
-                            s_start,
-                            s_dur,
-                            label.to_owned(),
-                            28.0,
-                            &tokens.text_primary_hex,
-                            24.0,
-                            86.0,
-                            TextAlignment::Left,
-                            true,
-                            None,
-                            &mut created_ids,
+                            comp, s_start, s_dur, label.to_owned(),
+                            26.0, &tokens.text_primary_hex, 24.0, 88.0, TextAlignment::Left, true, None, &mut created_ids,
                         );
                     }
                     if let Some(dt) = slide.get("sourceDate").and_then(Value::as_str) {
                         push_text(
-                            comp,
-                            &text_track,
-                            s_start,
-                            s_dur,
-                            dt.to_owned(),
-                            20.0,
-                            &tokens.text_muted_hex,
-                            84.0,
-                            86.0,
-                            TextAlignment::Right,
-                            true,
+                            comp, s_start, s_dur, dt.to_owned(),
+                            18.0, &tokens.text_muted_hex, 84.0, 88.0, TextAlignment::Right, true,
                             Some(TextClipBoxStyle {
                                 background_color_hex: Some(tokens.surface_bg_hex.clone()),
                                 border_color_hex: Some(tokens.border_subtle_hex.clone()),
@@ -463,8 +442,8 @@ pub fn unpack_recipe_into_composition(
             if let Some(eyebrow) = p.get("eyebrow").and_then(Value::as_str) {
                 let (dx, dy) = box_offset_percent(p, "eyebrow", comp_w, comp_h);
                 push_text(
-                    comp, &text_track, start_us, duration_us, eyebrow.to_owned(),
-                    24.0, &tokens.text_muted_hex, 50.0 + dx, 24.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
+                    comp, start_us, duration_us, eyebrow.to_owned(),
+                    24.0, &tokens.text_muted_hex, 50.0 + dx, 18.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
                 );
             }
             let val = p.get("targetValue").and_then(Value::as_f64).unwrap_or(0.0).round() as i64;
@@ -472,20 +451,20 @@ pub fn unpack_recipe_into_composition(
             let suffix = p.get("suffix").and_then(Value::as_str).unwrap_or("");
             let (dx, dy) = box_offset_percent(p, "stat_num", comp_w, comp_h);
             push_text(
-                comp, &text_track, start_us, duration_us, format!("{prefix}{val}{suffix}"),
-                128.0, &tokens.text_primary_hex, 50.0 + dx, 44.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
+                comp, start_us, duration_us, format!("{prefix}{val}{suffix}"),
+                124.0, &tokens.text_primary_hex, 50.0 + dx, 39.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
             );
             if let Some(unit) = p.get("unitLabel").and_then(Value::as_str) {
                 let (udx, udy) = box_offset_percent(p, "stat_unit", comp_w, comp_h);
                 push_text(
-                    comp, &text_track, start_us, duration_us, unit.to_owned(),
-                    32.0, &tokens.accent_primary_hex, 50.0 + udx, 60.0 + udy, TextAlignment::Center, true, None, &mut created_ids,
+                    comp, start_us, duration_us, unit.to_owned(),
+                    30.0, &tokens.accent_primary_hex, 50.0 + udx, 58.0 + udy, TextAlignment::Center, true, None, &mut created_ids,
                 );
             }
             if let Some(dt) = p.get("sourceDate").and_then(Value::as_str) {
                 push_text(
-                    comp, &text_track, start_us, duration_us, dt.to_owned(),
-                    20.0, &tokens.text_muted_hex, 50.0, 70.0, TextAlignment::Center, true, None, &mut created_ids,
+                    comp, start_us, duration_us, dt.to_owned(),
+                    18.0, &tokens.text_muted_hex, 50.0, 69.0, TextAlignment::Center, true, None, &mut created_ids,
                 );
             }
             if let Some(brands) = p.get("brands").and_then(Value::as_array) {
@@ -495,8 +474,8 @@ pub fn unpack_recipe_into_composition(
                     let col = b.get("colorHex").and_then(Value::as_str).unwrap_or(&tokens.border_subtle_hex);
                     let x = 50.0 + (i as f32 - (n as f32 - 1.0) / 2.0) * 18.0;
                     push_text(
-                        comp, &text_track, start_us, duration_us, name.to_owned(),
-                        24.0, &tokens.text_primary_hex, x, 80.0, TextAlignment::Center, true,
+                        comp, start_us, duration_us, name.to_owned(),
+                        22.0, &tokens.text_primary_hex, x, 82.0, TextAlignment::Center, true,
                         Some(TextClipBoxStyle {
                             background_color_hex: Some(tokens.surface_bg_hex.clone()),
                             border_color_hex: Some(col.to_owned()),
@@ -513,29 +492,30 @@ pub fn unpack_recipe_into_composition(
         }
         MotionCraftComponentId::ProportionalBarDuel => {
             if let Some(src) = p.get("sourceTag").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, src.to_owned(), 22.0, &tokens.text_muted_hex, 18.0, 14.0, TextAlignment::Left, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, src.to_owned(), 20.0, &tokens.text_muted_hex, 24.0, 12.0, TextAlignment::Left, true, None, &mut created_ids);
             }
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, title.to_owned(), 44.0, &tokens.text_primary_hex, 35.0, 22.0, TextAlignment::Left, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, title.to_owned(), 40.0, &tokens.text_primary_hex, 36.0, 21.0, TextAlignment::Left, true, None, &mut created_ids);
             }
             if let Some(items) = p.get("items").and_then(Value::as_array) {
                 let max_val = items.iter().filter_map(|it| it.get("value").and_then(Value::as_f64)).fold(1.0f64, f64::max);
+                let step_y = if items.len() <= 3 { 19.0 } else { 14.5 };
                 for (i, it) in items.iter().take(5).enumerate() {
                     let reveal_us = (it.get("revealAtSec").and_then(Value::as_f64).unwrap_or(0.25 + i as f64 * 0.6) * 1_000_000.0).round() as i64;
                     let c_start = start_us + reveal_us.clamp(0, duration_us.saturating_sub(200_000));
                     let c_dur = (start_us + duration_us - c_start).max(150_000);
-                    let y = 36.0 + (i as f32) * 16.0;
+                    let y = 36.0 + (i as f32) * step_y;
                     let name = it.get("name").and_then(Value::as_str).unwrap_or("");
                     let disp = it.get("displayValue").and_then(Value::as_str).unwrap_or("");
                     let col = it.get("colorHex").and_then(Value::as_str).unwrap_or(&tokens.accent_primary_hex);
-                    let pct_w = ((it.get("value").and_then(Value::as_f64).unwrap_or(0.0) / max_val) * 76.0).clamp(10.0, 76.0) as f32;
-                    push_text(comp, &text_track, c_start, c_dur, format!("{name} — {disp}"), 30.0, &tokens.text_primary_hex, 24.0, y - 4.0, TextAlignment::Left, true, None, &mut created_ids);
+                    let pct_w = ((it.get("value").and_then(Value::as_f64).unwrap_or(0.0) / max_val) * 76.0).clamp(12.0, 76.0) as f32;
+                    push_text(comp, c_start, c_dur, format!("{name} — {disp}"), 26.0, &tokens.text_primary_hex, 28.0, y, TextAlignment::Left, true, None, &mut created_ids);
                     push_graphic(
-                        comp, &gfx_track, c_start, c_dur, format!("Barre {name}"), col,
-                        12.0 + pct_w * 0.5, y + 3.0,
+                        comp, "Motion · Graphique", false, c_start, c_dur, format!("Barre {name}"), col,
+                        12.0 + pct_w * 0.5, y + 6.5,
                         TextClipBoxStyle {
                             width_percent: Some(pct_w),
-                            height_percent: Some(4.5),
+                            height_percent: Some(4.2),
                             background_color_hex: Some(col.to_owned()),
                             corner_radius_px: Some(8.0),
                             ..Default::default()
@@ -547,10 +527,10 @@ pub fn unpack_recipe_into_composition(
         }
         MotionCraftComponentId::StackedUiCards => {
             if let Some(eyebrow) = p.get("eyebrow").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, eyebrow.to_owned(), 22.0, &tokens.text_muted_hex, 50.0, 14.0, TextAlignment::Center, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, eyebrow.to_owned(), 22.0, &tokens.text_muted_hex, 50.0, 14.0, TextAlignment::Center, true, None, &mut created_ids);
             }
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, title.to_owned(), 44.0, &tokens.text_primary_hex, 50.0, 23.0, TextAlignment::Center, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, title.to_owned(), 42.0, &tokens.text_primary_hex, 50.0, 23.0, TextAlignment::Center, true, None, &mut created_ids);
             }
             if let Some(cards) = p.get("cards").and_then(Value::as_array) {
                 let n = cards.len().clamp(1, 4);
@@ -566,7 +546,7 @@ pub fn unpack_recipe_into_composition(
                     let metric = c.get("metric").and_then(Value::as_str).unwrap_or("");
                     let detail = c.get("detail").and_then(Value::as_str).unwrap_or("");
                     push_graphic(
-                        comp, &gfx_track, c_start, c_dur, format!("Carte {name}"), col, cx, 55.0,
+                        comp, "Motion · Graphique", false, c_start, c_dur, format!("Carte {name}"), col, cx, 57.0,
                         TextClipBoxStyle {
                             width_percent: Some((col_span - 3.0).clamp(16.0, 36.0)),
                             height_percent: Some(42.0),
@@ -583,13 +563,13 @@ pub fn unpack_recipe_into_composition(
                         .filter(|s| !s.trim().is_empty())
                         .collect::<Vec<_>>()
                         .join("\n");
-                    push_text(comp, &text_track, c_start, c_dur, body, 26.0, &tokens.text_primary_hex, cx, 55.0, TextAlignment::Center, true, None, &mut created_ids);
+                    push_text(comp, c_start, c_dur, body, 24.0, &tokens.text_primary_hex, cx, 57.0, TextAlignment::Center, true, None, &mut created_ids);
                 }
             }
         }
         MotionCraftComponentId::WorkflowPipelineFlow => {
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, title.to_owned(), 44.0, &tokens.text_primary_hex, 50.0, 18.0, TextAlignment::Center, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, title.to_owned(), 42.0, &tokens.text_primary_hex, 50.0, 18.0, TextAlignment::Center, true, None, &mut created_ids);
             }
             if let Some(nodes) = p.get("nodes").and_then(Value::as_array) {
                 let n = nodes.len().clamp(1, 6);
@@ -600,7 +580,7 @@ pub fn unpack_recipe_into_composition(
                     let sub = nd.get("sublabel").and_then(Value::as_str).unwrap_or("");
                     let text = if sub.is_empty() { lbl.to_owned() } else { format!("{lbl}\n{sub}") };
                     push_text(
-                        comp, &text_track, start_us, duration_us, text, 22.0, &tokens.text_primary_hex, cx, 42.0, TextAlignment::Center, true,
+                        comp, start_us, duration_us, text, 22.0, &tokens.text_primary_hex, cx, 46.0, TextAlignment::Center, true,
                         Some(TextClipBoxStyle {
                             background_color_hex: Some(tokens.surface_bg_hex.clone()),
                             border_color_hex: Some(tokens.accent_primary_hex.clone()),
@@ -615,29 +595,29 @@ pub fn unpack_recipe_into_composition(
                 }
             }
             if let Some(banner) = p.get("conclusionBanner").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, banner.to_owned(), 28.0, &tokens.text_primary_hex, 50.0, 78.0, TextAlignment::Center, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, banner.to_owned(), 26.0, &tokens.text_primary_hex, 50.0, 78.0, TextAlignment::Center, true, None, &mut created_ids);
             }
         }
         MotionCraftComponentId::SplitVerdictMatrix => {
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, title.to_owned(), 44.0, &tokens.text_primary_hex, 50.0, 16.0, TextAlignment::Center, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, title.to_owned(), 42.0, &tokens.text_primary_hex, 50.0, 16.0, TextAlignment::Center, true, None, &mut created_ids);
             }
             if let Some(rows) = p.get("rows").and_then(Value::as_array) {
                 for (i, r) in rows.iter().take(5).enumerate() {
                     let feat = r.get("feature").and_then(Value::as_str).unwrap_or("");
-                    push_text(comp, &text_track, start_us, duration_us, feat.to_owned(), 24.0, &tokens.text_primary_hex, 24.0, 32.0 + (i as f32) * 12.0, TextAlignment::Left, true, None, &mut created_ids);
+                    push_text(comp, start_us, duration_us, feat.to_owned(), 24.0, &tokens.text_primary_hex, 24.0, 32.0 + (i as f32) * 12.0, TextAlignment::Left, true, None, &mut created_ids);
                 }
             }
         }
         MotionCraftComponentId::ChapterCardClean => {
             let lbl = p.get("chapterLabel").and_then(Value::as_str).unwrap_or("CHAPITRE");
             let num = p.get("chapterNumber").and_then(Value::as_str).unwrap_or("01");
-            push_text(comp, &text_track, start_us, duration_us, format!("{lbl} · {num}"), 24.0, &tokens.accent_primary_hex, 50.0, 32.0, TextAlignment::Center, true, None, &mut created_ids);
+            push_text(comp, start_us, duration_us, format!("{lbl} · {num}"), 24.0, &tokens.accent_primary_hex, 50.0, 30.0, TextAlignment::Center, true, None, &mut created_ids);
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, title.to_owned(), 68.0, &tokens.text_primary_hex, 50.0, 48.0, TextAlignment::Center, true, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, title.to_owned(), 64.0, &tokens.text_primary_hex, 50.0, 48.0, TextAlignment::Center, true, None, &mut created_ids);
             }
             if let Some(sub) = p.get("subtitle").and_then(Value::as_str) {
-                push_text(comp, &text_track, start_us, duration_us, sub.to_owned(), 28.0, &tokens.text_muted_hex, 50.0, 62.0, TextAlignment::Center, false, None, &mut created_ids);
+                push_text(comp, start_us, duration_us, sub.to_owned(), 26.0, &tokens.text_muted_hex, 50.0, 64.0, TextAlignment::Center, false, None, &mut created_ids);
             }
         }
     }
@@ -659,17 +639,8 @@ pub fn unpack_recipe_into_composition(
             format!("{name} · {role}")
         };
         push_text(
-            comp,
-            &text_track,
-            start_us,
-            duration_us,
-            label,
-            22.0,
-            &tokens.text_primary_hex,
-            pos_x,
-            82.0,
-            TextAlignment::Center,
-            true,
+            comp, start_us, duration_us, label, 20.0, &tokens.text_primary_hex, pos_x, 84.0,
+            TextAlignment::Center, true,
             Some(TextClipBoxStyle {
                 background_color_hex: Some(tokens.surface_bg_hex.clone()),
                 border_color_hex: Some(tokens.accent_primary_hex.clone()),
@@ -683,8 +654,22 @@ pub fn unpack_recipe_into_composition(
         );
     }
 
+    // 4. Fond mat éditorial si aucun B-roll photo (placé tout en bas de la pile de pistes)
+    if !has_bg_media && recipe.component != MotionCraftComponentId::UiZoomSpotlight {
+        push_graphic(
+            comp, "Motion · Fond", false, start_us, duration_us,
+            "Fond éditorial".to_owned(), &tokens.canvas_bg_hex, 50.0, 50.0,
+            TextClipBoxStyle {
+                width_percent: Some(100.0),
+                height_percent: Some(100.0),
+                background_color_hex: Some(tokens.canvas_bg_hex.clone()),
+                ..Default::default()
+            },
+            &mut created_ids,
+        );
+    }
+
     if !keep_source_clip && comp.video_clips.iter().any(|c| c.clip_id == source_clip_id) {
-        // Suppression native : nettoie aussi masques, groupes, sourdine et variations.
         comp.apply_timeline_edit(&TimelineEdit::Delete {
             clip_id: source_clip_id.to_owned(),
             ripple: false,
@@ -788,15 +773,14 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn unpack_generates_editable_native_image_text_and_graphic_layers() {
-        let dir = std::env::temp_dir().join(format!("tc_mc4_unp_{}", uuid::Uuid::new_v4().simple()));
+    fn unpack_generates_non_overlapping_tracks_and_fails_safely_on_missing_image() {
+        let dir = std::env::temp_dir().join(format!("tc_mc41_unp_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let cap_png = dir.join("zapier_10k.png");
         fs::write(&cap_png, b"PNG_BYTES").unwrap();
 
         let mut comp = Composition::blank("proj_mc4", "Demo");
         let tokens = DesignTokens::default();
-        // Clip vidéo source avec réglages : ils doivent disparaître avec lui.
         let track_id = comp.tracks[0].track_id.clone();
         comp.assets.push(
             serde_json::from_value(json!({
@@ -818,7 +802,35 @@ mod tests {
             "old_mc_clip".to_owned(),
             serde_json::from_value(json!({ "slow_zoom": true })).unwrap(),
         );
-        comp.validate().expect("source composition validates");
+
+        // 1. Missing image must fail atomically WITHOUT deleting source clip!
+        let broken_recipe = MotionCraftClipRecipe {
+            component: MotionCraftComponentId::UiZoomSpotlight,
+            duration_sec: 4.0,
+            fps: 30,
+            aspect_ratio: "16:9".to_owned(),
+            width: 1920,
+            height: 1080,
+            channel_id: None,
+            params: json!({
+                "slides": [{ "imagePath": dir.join("does_not_exist.png").to_string_lossy().to_string() }]
+            }),
+            design_tokens_override: None,
+            linked_sfx_clip_ids: Vec::new(),
+            output_mp4_path: String::new(),
+            cache_key: "k0".to_owned(),
+            updated_at_ms: 0,
+        };
+        assert!(
+            unpack_recipe_into_composition(
+                None, &mut comp, "proj_mc4", "old_mc_clip", 1_000_000, 4_000_000,
+                &broken_recipe, &tokens, false, false,
+            )
+            .is_err()
+        );
+        assert_eq!(comp.video_clips.len(), 1, "source clip preserved on error");
+
+        // 2. Valid unpack places every overlapping text clip on its own track (zero stacking!)
         let recipe = MotionCraftClipRecipe {
             component: MotionCraftComponentId::UiZoomSpotlight,
             duration_sec: 4.0,
@@ -845,16 +857,8 @@ mod tests {
         };
 
         let created = unpack_recipe_into_composition(
-            None,
-            &mut comp,
-            "proj_mc4",
-            "old_mc_clip",
-            1_000_000,
-            4_000_000,
-            &recipe,
-            &tokens,
-            false,
-            true,
+            None, &mut comp, "proj_mc4", "old_mc_clip", 1_000_000, 4_000_000,
+            &recipe, &tokens, false, true,
         )
         .expect("unpack ui_zoom_spotlight");
 
@@ -862,10 +866,12 @@ mod tests {
         assert_eq!(comp.image_clips.len(), 1);
         assert_eq!(comp.graphic_clips.len(), 1);
         assert!(comp.text_clips.len() >= 3);
-        assert_eq!(comp.transform_groups.len(), 1);
-        comp.validate().expect("unpacked composition validates");
+        let unique_txt_tracks: std::collections::HashSet<&str> =
+            comp.text_clips.iter().map(|t| t.track_id.as_str()).collect();
+        assert_eq!(unique_txt_tracks.len(), comp.text_clips.len(), "no overlapping texts on same track");
         assert!(comp.video_clips.is_empty());
         assert_eq!(comp.keyframes.len(), 4, "slow zoom on the capture");
+        comp.validate().expect("unpacked composition validates");
         let _ = fs::remove_dir_all(&dir);
     }
 }

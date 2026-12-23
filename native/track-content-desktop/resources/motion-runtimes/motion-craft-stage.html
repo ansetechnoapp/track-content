@@ -260,6 +260,13 @@
     background: #FFFFFF; border: 3px solid #3B82F6;
     cursor: nwse-resize;
   }
+  #mc-box-resize-handle {
+    position: fixed; z-index: 98; display: none;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: #FFFFFF; border: 4px solid #3B82F6;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.45);
+    cursor: nwse-resize;
+  }
   #mc-live-hud {
     position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
     z-index: 99; display: none; pointer-events: none;
@@ -278,6 +285,7 @@
 <div id="mc-grain"></div>
 <div id="stage"></div>
 <div id="mc-speaker" data-mc-box="speaker_overlay"></div>
+<div id="mc-box-resize-handle" title="Redimensionner l'élément"></div>
 <div id="mc-live-hud"></div>
 <script>
 (() => {
@@ -438,14 +446,14 @@
   let activeSlideFit = { ox: 0, oy: 0, fit: 1, z: 1, tx: 0, ty: 0 };
 
   if (CFG.component === 'kinetic_stat_hero') {
-    const target = Number(P.targetValue || 0);
+    let target = Number(P.targetValue || 0);
     const prefix = String(P.prefix || '');
     const suffix = String(P.suffix || '');
     const brands = Array.isArray(P.brands) ? P.brands.slice(0, 4) : [];
     stage.innerHTML = `
       <div class="stat-wrap">
         ${P.eyebrow ? `<div class="eyebrow" data-mc-box="eyebrow" data-mc-text-path="eyebrow" id="mc-eyebrow">${esc(P.eyebrow)}</div>` : ''}
-        <div class="stat-num" data-mc-box="stat_num" data-mc-anim-xform="1" id="mc-num">${esc(prefix)}0${esc(suffix)}</div>
+        <div class="stat-num" data-mc-box="stat_num" data-mc-anim-xform="1" data-mc-num-path="targetValue" id="mc-num">${esc(prefix)}0${esc(suffix)}</div>
         <div class="stat-unit" data-mc-box="stat_unit" data-mc-anim-xform="1" data-mc-text-path="unitLabel" id="mc-unit">${esc(P.unitLabel || '')}</div>
         ${P.sourceDate ? `<div class="date-pill" data-mc-box="date_pill" data-mc-text-path="sourceDate" id="mc-date">${esc(P.sourceDate)}</div>` : ''}
         ${brands.length ? `<div class="brands-row">${brands.map((b, i) => `
@@ -457,7 +465,8 @@
     seekImpl = (t) => {
       const pNum = easeOutCubic((t - 0.05) / 0.85);
       const numEl = document.getElementById('mc-num');
-      if (numEl) {
+      if (numEl && document.activeElement !== numEl) {
+        target = Number(P.targetValue || 0);
         numEl.textContent = prefix + fmtFr(target * pNum) + suffix;
         numEl.style.opacity = String(clamp01(t / 0.2));
         applyBoxOffsetToEl(numEl, `translateY(${((1 - pNum) * 18).toFixed(1)}px)`);
@@ -884,6 +893,25 @@
       }
     }
 
+    const resizeHandleEl = document.getElementById('mc-box-resize-handle');
+
+    function positionBoxResizeHandle() {
+      if (!resizeHandleEl) return;
+      if (!selectedBoxId) {
+        resizeHandleEl.style.display = 'none';
+        return;
+      }
+      const node = document.querySelector(`[data-mc-box="${CSS.escape(selectedBoxId)}"]`);
+      if (!node) {
+        resizeHandleEl.style.display = 'none';
+        return;
+      }
+      const r = node.getBoundingClientRect();
+      resizeHandleEl.style.left = Math.round(r.right - 9) + 'px';
+      resizeHandleEl.style.top = Math.round(r.bottom - 9) + 'px';
+      resizeHandleEl.style.display = 'block';
+    }
+
     function selectBox(boxId) {
       selectedBoxId = boxId;
       document.querySelectorAll('[data-mc-box].mc-selected').forEach((n) => n.classList.remove('mc-selected'));
@@ -891,6 +919,7 @@
         const node = document.querySelector(`[data-mc-box="${CSS.escape(boxId)}"]`);
         if (node) node.classList.add('mc-selected');
       }
+      positionBoxResizeHandle();
       postParent({ type: 'mc-select', boxId });
     }
 
@@ -910,6 +939,24 @@
       const target = e.target;
       if (!(target instanceof Element)) return;
       if (target.closest('[contenteditable="true"]')) return;
+
+      // 0. Selected box corner resize handle
+      if (target.id === 'mc-box-resize-handle' && selectedBoxId) {
+        e.preventDefault();
+        e.stopPropagation();
+        const prev = boxOffsets[selectedBoxId] || { dx: 0, dy: 0, scale: 1 };
+        dragState = {
+          mode: 'boxResize',
+          boxId: selectedBoxId,
+          startX: e.clientX,
+          startY: e.clientY,
+          origDx: Number(prev.dx || 0),
+          origDy: Number(prev.dy || 0),
+          origScale: typeof prev.scale === 'number' && prev.scale > 0.1 ? prev.scale : 1,
+          moved: false,
+        };
+        return;
+      }
 
       // 1. Target rect resize handle on ui_zoom_spotlight
       const resizeHandle = target.closest('[data-mc-target-resize]');
@@ -983,7 +1030,16 @@
         const dy = Math.round(dragState.origDy + dyClient);
         boxOffsets[dragState.boxId] = { dx, dy, scale: dragState.origScale };
         seekTo(currentTimeSec);
+        positionBoxResizeHandle();
         showHud(`${dragState.boxId} · X: ${dx >= 0 ? '+' : ''}${dx}px · Y: ${dy >= 0 ? '+' : ''}${dy}px`);
+      } else if (dragState.mode === 'boxResize') {
+        dragState.moved = true;
+        const delta = (dxClient + dyClient) * 0.0022;
+        const nextScale = Math.max(0.35, Math.min(2.6, Math.round((dragState.origScale + delta) * 100) / 100));
+        boxOffsets[dragState.boxId] = { dx: dragState.origDx, dy: dragState.origDy, scale: nextScale };
+        seekTo(currentTimeSec);
+        positionBoxResizeHandle();
+        showHud(`${dragState.boxId} · Taille : ${Math.round(nextScale * 100)}%`);
       } else if (dragState.mode === 'targetMove' || dragState.mode === 'targetResize') {
         const denom = Math.max(0.05, activeSlideFit.fit * activeSlideFit.z);
         const dxImg = Math.round(dxClient / denom);
@@ -1016,7 +1072,7 @@
       const st = dragState;
       dragState = null;
       showHud('');
-      if (st.mode === 'boxMove' && st.moved) {
+      if ((st.mode === 'boxMove' || st.mode === 'boxResize') && st.moved) {
         const off = boxOffsets[st.boxId];
         postParent({ type: 'mc-patch', kind: 'boxOffset', boxId: st.boxId, dx: off.dx, dy: off.dy, scale: off.scale });
       } else if (st.mode === 'targetMove' || st.mode === 'targetResize') {
@@ -1027,10 +1083,47 @@
       }
     });
 
-    // Double-click any [data-mc-text-path] for instant inline text editing!
+    // Double-click any [data-mc-num-path] or [data-mc-text-path] for instant inline editing!
     document.addEventListener('dblclick', (e) => {
       const target = e.target;
       if (!(target instanceof Element)) return;
+      const numEl = target.closest('[data-mc-num-path]');
+      if (numEl instanceof HTMLElement) {
+        e.preventDefault();
+        e.stopPropagation();
+        const path = numEl.getAttribute('data-mc-num-path');
+        if (!path) return;
+        const prevNum = Number(P[path] ?? 0);
+        numEl.textContent = String(prevNum);
+        numEl.contentEditable = 'true';
+        numEl.focus();
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(numEl);
+          const sel = window.getSelection();
+          if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+        } catch {}
+        const finishNum = (commit) => {
+          numEl.removeEventListener('blur', onBlur);
+          numEl.removeEventListener('keydown', onKey);
+          numEl.contentEditable = 'false';
+          const raw = (numEl.textContent || '').replace(/[^\d.-]/g, '');
+          const parsed = Number(raw);
+          if (commit && raw.length > 0 && Number.isFinite(parsed) && parsed !== prevNum) {
+            P[path] = parsed;
+            postParent({ type: 'mc-patch', kind: 'number', path, value: parsed });
+          }
+          seekTo(currentTimeSec);
+        };
+        const onBlur = () => finishNum(true);
+        const onKey = (ke) => {
+          if (ke.key === 'Enter') { ke.preventDefault(); finishNum(true); }
+          else if (ke.key === 'Escape') { ke.preventDefault(); finishNum(false); }
+        };
+        numEl.addEventListener('blur', onBlur);
+        numEl.addEventListener('keydown', onKey);
+        return;
+      }
       const textEl = target.closest('[data-mc-text-path]');
       if (!(textEl instanceof HTMLElement)) return;
       e.preventDefault();

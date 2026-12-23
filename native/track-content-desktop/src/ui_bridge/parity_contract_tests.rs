@@ -86,6 +86,7 @@ mod tests {
             "resources/motion-runtimes/studio-motion-craft-render.mjs",
             "resources/ui-v2/src/components/studio/inspector/InspectorMotionCraftTab.svelte",
             "resources/ui-v2/src/components/studio/preview/PreviewMotionCraftLiveLayer.svelte",
+            "resources/ui-v2/src/lib/studio/motionCraftLive.svelte.ts",
             "src/ui_v2/webview_memory_guard.rs",
             "src/capability_lab/tech_watch.rs",
             "resources/ui-v2/src/components/screens/home/HomeTechWatchTab.svelte",
