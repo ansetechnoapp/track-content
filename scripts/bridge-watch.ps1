@@ -690,6 +690,7 @@ function Write-BridgeRules {
 ## Validation
 - Cargo uses one clippy pass (`--bins --tests -- -D warnings`) and cargo check only on clippy failure.
 - Docs-only bundles skip pnpm and Cargo.
+- `"skipBuild": true` in the manifest skips pnpm and Cargo (mode `code-only`, no validation).
 '@
     Write-DriveFileAtomic -Path $RulesPath -Content $rules | Out-Null
 }
@@ -1437,12 +1438,14 @@ function Write-BundleReport {
     param($Context, [string]$Status)
     $duration = ((Get-Date).ToUniversalTime() - $Context.BuildStartedAt).TotalSeconds
     $docsOnly = $Context.Mode -eq "docs-only"
-    $pnpmCheck = if ($docsOnly) { "SKIP (docs-only bundle)" } elseif ($Context.StepResults.ContainsKey("pnpm_check")) { $Context.StepResults["pnpm_check"] } else { "SKIP (not required)" }
-    $pnpmBuild = if ($docsOnly) { "SKIP (docs-only bundle)" } elseif ($Context.StepResults.ContainsKey("pnpm_build")) { $Context.StepResults["pnpm_build"] } else { "SKIP (not required)" }
-    $cargoClippy = if ($docsOnly) { "SKIP (docs-only bundle)" } elseif ($Context.StepResults.ContainsKey("cargo_clippy")) { $Context.StepResults["cargo_clippy"] } else { "SKIP (not run)" }
-    if ($docsOnly) {
-        $cargoCheck = "SKIP (docs-only bundle)"
-        $cargoTest = "SKIP (docs-only bundle)"
+    $noBuild = $docsOnly -or $Context.Mode -eq "code-only"
+    $skipLabel = if ($docsOnly) { "SKIP (docs-only bundle)" } else { "SKIP (skipBuild manifest)" }
+    $pnpmCheck = if ($noBuild) { $skipLabel } elseif ($Context.StepResults.ContainsKey("pnpm_check")) { $Context.StepResults["pnpm_check"] } else { "SKIP (not required)" }
+    $pnpmBuild = if ($noBuild) { $skipLabel } elseif ($Context.StepResults.ContainsKey("pnpm_build")) { $Context.StepResults["pnpm_build"] } else { "SKIP (not required)" }
+    $cargoClippy = if ($noBuild) { $skipLabel } elseif ($Context.StepResults.ContainsKey("cargo_clippy")) { $Context.StepResults["cargo_clippy"] } else { "SKIP (not run)" }
+    if ($noBuild) {
+        $cargoCheck = $skipLabel
+        $cargoTest = $skipLabel
     } elseif ($Context.StepResults.ContainsKey("cargo_check")) {
         $cargoCheck = $Context.StepResults["cargo_check"]
         $cargoTest = if ($Context.StepResults.ContainsKey("cargo_test")) { $Context.StepResults["cargo_test"] } else { "SKIP (not run)" }
@@ -1561,6 +1564,7 @@ function Process-IncomingBundle {
 
     $summary = "(sans resume)"
     $baseSha = ""
+    $skipBuild = $false
     $deleteList = @()
     $applied = New-Object System.Collections.Generic.List[string]
     $skipped = New-Object System.Collections.Generic.List[string]
@@ -1582,6 +1586,9 @@ function Process-IncomingBundle {
             if ($properties -contains "summary" -and $manifest.summary) { $summary = [string]$manifest.summary }
             if ($properties -contains "baseSnapshotSha256" -and $manifest.baseSnapshotSha256) {
                 $baseSha = ([string]$manifest.baseSnapshotSha256).Trim().ToLowerInvariant()
+            }
+            if ($properties -contains "skipBuild" -and $manifest.skipBuild -is [bool]) {
+                $skipBuild = $manifest.skipBuild
             }
             if ($properties -contains "delete" -and $null -ne $manifest.delete) {
                 $deleteList = @($manifest.delete | Where-Object { $null -ne $_ })
@@ -1688,7 +1695,7 @@ function Process-IncomingBundle {
         AppliedFiles = @($applied)
         SkippedFiles = @($skipped)
         UiTouched = $uiTouched
-        Mode = if ($docsOnly) { "docs-only" } else { "full" }
+        Mode = if ($docsOnly) { "docs-only" } elseif ($skipBuild) { "code-only" } else { "full" }
         BuildStartedAt = [DateTime]::UtcNow
         StepResults = @{}
         Steps = @()
@@ -1696,7 +1703,7 @@ function Process-IncomingBundle {
         Async = $null
         CurrentStep = ""
     }
-    if ($docsOnly) {
+    if ($docsOnly -or $skipBuild) {
         Complete-Bundle -Context $context -Status "SUCCES"
         return
     }

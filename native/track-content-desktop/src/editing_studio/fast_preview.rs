@@ -1,5 +1,6 @@
 //! Mini-export test rapide (plage [startSec, endSec]) + mesure audio réelle par bus
-//! (`voiceover`, `effect`, `music`, `mix`) sans flash de lecteur live (Lot MC2).
+//! (`voiceover`, `effect`, `music`, `mix`) avec estimation LUFS K-weighted, fondus et alertes
+//! cohérentes (Lots MC2 + MC2.1).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -57,6 +58,7 @@ pub struct AudioBusMeter {
     pub active_duration_sec: f64,
     pub peak_dbfs: Option<f64>,
     pub rms_dbfs: Option<f64>,
+    pub estimated_lufs: Option<f64>,
     pub clipping_samples: usize,
 }
 
@@ -70,6 +72,7 @@ pub struct AudioBusMixReport {
     pub music: AudioBusMeter,
     pub mix: AudioBusMeter,
     pub sfx_to_voice_peak_delta_db: Option<f64>,
+    pub missing_audio_files: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -240,6 +243,61 @@ fn decode_audio_slice_mono_16k(
     samples
 }
 
+/// Approximation K-weighting ITU-R BS.1770 (passe-haut 38 Hz + étagère haute +4 dB à 1,5 kHz)
+/// sur blocs de 400 ms avec gate à -70 LUFS.
+fn estimate_k_weighted_lufs(samples: &[f32]) -> Option<f64> {
+    if samples.is_empty() {
+        return None;
+    }
+    let sr = f64::from(ANALYSIS_SAMPLE_RATE);
+    let rc_hp = 1.0 / (std::f64::consts::TAU * 38.0);
+    let alpha_hp = rc_hp / (rc_hp + 1.0 / sr);
+    let rc_sh = 1.0 / (std::f64::consts::TAU * 1500.0);
+    let alpha_lp = (1.0 / sr) / (rc_sh + 1.0 / sr);
+
+    let mut hp_prev_x = 0.0f64;
+    let mut hp_prev_y = 0.0f64;
+    let mut lp_state = 0.0f64;
+
+    let block_len = ((0.4 * sr) as usize).max(1);
+    let mut block_powers: Vec<f64> = Vec::new();
+    let mut acc = 0.0f64;
+    let mut count = 0usize;
+
+    for &s in samples {
+        let x = f64::from(s);
+        let y_hp = alpha_hp * (hp_prev_y + x - hp_prev_x);
+        hp_prev_x = x;
+        hp_prev_y = y_hp;
+
+        lp_state += alpha_lp * (y_hp - lp_state);
+        let high = y_hp - lp_state;
+        let kw = y_hp + 0.58 * high;
+
+        acc += kw * kw;
+        count += 1;
+        if count == block_len {
+            let mean_sq = acc / count as f64;
+            if mean_sq > 1e-7 && (-0.691 + 10.0 * mean_sq.log10()) > -70.0 {
+                block_powers.push(mean_sq);
+            }
+            acc = 0.0;
+            count = 0;
+        }
+    }
+    if count > 0 {
+        let mean_sq = acc / count as f64;
+        if mean_sq > 1e-7 && (-0.691 + 10.0 * mean_sq.log10()) > -70.0 {
+            block_powers.push(mean_sq);
+        }
+    }
+    if block_powers.is_empty() {
+        return None;
+    }
+    let avg_power = block_powers.iter().sum::<f64>() / block_powers.len() as f64;
+    Some(round2(-0.691 + 10.0 * avg_power.log10()))
+}
+
 fn summarize_bus_buffer(samples: &[f32], clip_count: usize, active_duration_sec: f64) -> AudioBusMeter {
     let mut peak = 0.0f64;
     let mut sum_sq = 0.0f64;
@@ -250,7 +308,7 @@ fn summarize_bus_buffer(samples: &[f32], clip_count: usize, active_duration_sec:
         if a > peak {
             peak = a;
         }
-        if a > 0.99 {
+        if a >= 0.99 {
             clipping_samples += 1;
         }
         if a > 1e-5 {
@@ -268,6 +326,7 @@ fn summarize_bus_buffer(samples: &[f32], clip_count: usize, active_duration_sec:
         active_duration_sec: round2(active_duration_sec),
         peak_dbfs: linear_to_dbfs(peak),
         rms_dbfs: linear_to_dbfs(rms),
+        estimated_lufs: estimate_k_weighted_lufs(samples),
         clipping_samples,
     }
 }
@@ -304,6 +363,7 @@ pub fn measure_composition_audio_buses(
     let mut voice_dur = 0.0f64;
     let mut sfx_dur = 0.0f64;
     let mut music_dur = 0.0f64;
+    let mut missing_audio_files: Vec<String> = Vec::new();
 
     for clip in &comp.audio_clips {
         if comp.disabled_clip_ids.contains(&clip.clip_id)
@@ -318,9 +378,11 @@ pub fn measure_composition_audio_buses(
             continue;
         }
         let Some(&asset_path) = assets_by_id.get(clip.asset_id.as_str()) else {
+            missing_audio_files.push(format!("asset:{}", clip.asset_id));
             continue;
         };
         if !asset_path.is_file() {
+            missing_audio_files.push(asset_path.to_string_lossy().to_string());
             continue;
         }
         let slice_in_sec = (clip.source_in_us + (ov_start - clip.start_us)).max(0) as f64 / 1_000_000.0;
@@ -331,6 +393,10 @@ pub fn measure_composition_audio_buses(
 
         let decoded = decode_audio_slice_mono_16k(asset_path, slice_in_sec, slice_dur_sec, ffmpeg_exe);
         let gain = clip.gain.clamp(0.0, 4.0);
+        let fade_in_sec = clip.fade_in_us.max(0) as f64 / 1_000_000.0;
+        let fade_out_sec = clip.fade_out_us.max(0) as f64 / 1_000_000.0;
+        let clip_dur_sec = clip.duration_us.max(1) as f64 / 1_000_000.0;
+        let clip_offset_sec = (ov_start - clip.start_us).max(0) as f64 / 1_000_000.0;
         let (target_buf, count_ref, dur_ref) = match clip.kind {
             AudioClipKind::Voiceover => (&mut voice_buf, &mut voice_count, &mut voice_dur),
             AudioClipKind::Effect => (&mut sfx_buf, &mut sfx_count, &mut sfx_dur),
@@ -341,7 +407,18 @@ pub fn measure_composition_audio_buses(
         for (i, sample) in decoded.into_iter().enumerate() {
             let idx = dest_offset + i;
             if idx < target_buf.len() {
-                target_buf[idx] += sample * gain;
+                let t_clip = clip_offset_sec + (i as f64 / f64::from(ANALYSIS_SAMPLE_RATE));
+                let mut env = 1.0f64;
+                if fade_in_sec > 0.0 && t_clip < fade_in_sec {
+                    env = env.min((t_clip / fade_in_sec).clamp(0.0, 1.0));
+                }
+                if fade_out_sec > 0.0 {
+                    let rem = clip_dur_sec - t_clip;
+                    if rem < fade_out_sec {
+                        env = env.min((rem / fade_out_sec).clamp(0.0, 1.0));
+                    }
+                }
+                target_buf[idx] += sample * gain * (env as f32);
             }
         }
     }
@@ -366,6 +443,12 @@ pub fn measure_composition_audio_buses(
     };
 
     let mut warnings = Vec::new();
+    if !missing_audio_files.is_empty() {
+        warnings.push(format!(
+            "MISSING_AUDIO_FILE: {} fichier(s) audio introuvable(s) dans la plage.",
+            missing_audio_files.len()
+        ));
+    }
     if voiceover.clip_count == 0 {
         warnings.push("NO_VOICEOVER_IN_WINDOW".to_owned());
     }
@@ -384,10 +467,16 @@ pub fn measure_composition_audio_buses(
     } else if effect.peak_dbfs.is_none_or(|p| p < -24.0) {
         warnings.push("SFX_TOO_QUIET: les SFX actifs sont quasi inaudibles (< -24 dBFS).".to_owned());
     }
-    if mix.peak_dbfs.is_some_and(|p| p > -0.2) || mix.clipping_samples > 0 {
+    if mix.clipping_samples > 0 {
         warnings.push(format!(
-            "MIX_CLIPPING: saturation détectée ({} échantillons > -0.2 dBFS).",
+            "MIX_CLIPPING: saturation détectée ({} échantillons >= -0.09 dBFS).",
             mix.clipping_samples
+        ));
+    } else if let Some(peak_db) = mix.peak_dbfs
+        && peak_db > -0.3
+    {
+        warnings.push(format!(
+            "MIX_HOT_PEAK: crête pré-limiteur proche de 0 dBFS ({peak_db:.2} dBFS, 0 échantillon écrêté ; alimiter actif à l'export)."
         ));
     }
 
@@ -399,6 +488,7 @@ pub fn measure_composition_audio_buses(
         music,
         mix,
         sfx_to_voice_peak_delta_db,
+        missing_audio_files,
         warnings,
     }
 }
@@ -535,7 +625,6 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         .map(|a| (a.asset_id.as_str(), a.path.as_str()))
         .collect();
 
-    // Collect overlapping visual clips (lower track index = foreground, so paint highest index first)
     struct VisualSlice<'a> {
         track_idx: usize,
         start_us: i64,
@@ -608,7 +697,6 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
             path,
         });
     }
-    // Paint background tracks first (largest track_idx first), then chronological
     visuals.sort_by(|a, b| b.track_idx.cmp(&a.track_idx).then_with(|| a.start_us.cmp(&b.start_us)));
 
     struct AudioSlice<'a> {
@@ -737,10 +825,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     if !filter_parts.is_empty() {
         ff_args.extend(["-filter_complex".to_owned(), filter_parts.join(";")]);
     }
-    ff_args.extend([
-        "-map".to_owned(),
-        cur_v,
-    ]);
+    ff_args.extend(["-map".to_owned(), cur_v]);
     if has_audio {
         ff_args.extend([
             "-map".to_owned(),
@@ -909,7 +994,7 @@ mod tests {
             start_us: 500_000,
             source_in_us: 0,
             duration_us: 180_000,
-            gain: 0.04, // volontairement trop bas
+            gain: 0.04,
             fade_in_us: 0,
             fade_out_us: 0,
             narration_text: String::new(),
@@ -921,10 +1006,30 @@ mod tests {
         assert_eq!(quiet.effect.clip_count, 1);
         assert!(quiet.warnings.iter().any(|w| w.starts_with("SFX_TOO_QUIET")));
 
-        comp.audio_clips[1].gain = 0.40; // équilibré (~ -9 dB / -4 dB sous la voix, sans écrêtage)
+        comp.audio_clips[1].gain = 0.40;
         let balanced = measure_composition_audio_buses(&comp, 0.0, 3.0, None);
         assert!(balanced.warnings.is_empty(), "warnings inattendus: {:?}", balanced.warnings);
         assert!(balanced.sfx_to_voice_peak_delta_db.unwrap() > -12.0);
+        assert!(balanced.voiceover.estimated_lufs.is_some());
+        assert!(balanced.mix.estimated_lufs.is_some());
+
+        // Crête ~-0.17 dBFS (0.98) -> MIX_HOT_PEAK sans faux MIX_CLIPPING
+        let hot_path = dir.join("hot.wav");
+        write_test_voice_wav(&hot_path, 1.0, 0.98);
+        let mut hot_comp = comp.clone();
+        hot_comp.assets[0].path = hot_path.to_string_lossy().to_string();
+        hot_comp.audio_clips.truncate(1);
+        let hot_rep = measure_composition_audio_buses(&hot_comp, 0.0, 1.0, None);
+        assert_eq!(hot_rep.mix.clipping_samples, 0);
+        assert!(!hot_rep.warnings.iter().any(|w| w.starts_with("MIX_CLIPPING")));
+        assert!(hot_rep.warnings.iter().any(|w| w.starts_with("MIX_HOT_PEAK")));
+
+        // Fichier audio manquant -> MISSING_AUDIO_FILE explicite
+        hot_comp.assets[0].path = dir.join("does_not_exist.wav").to_string_lossy().to_string();
+        let miss_rep = measure_composition_audio_buses(&hot_comp, 0.0, 1.0, None);
+        assert_eq!(miss_rep.missing_audio_files.len(), 1);
+        assert!(miss_rep.warnings.iter().any(|w| w.starts_with("MISSING_AUDIO_FILE")));
+
         let _ = fs::remove_dir_all(&dir);
     }
 

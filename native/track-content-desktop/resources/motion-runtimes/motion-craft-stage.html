@@ -120,6 +120,8 @@
     display: flex; flex-direction: column; gap: 16px; opacity: 0;
   }
   .stack-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .stack-brand { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+  .stack-brand-name { font-size: 20px; font-weight: 800; color: __MC_TEXT_PRIMARY__; letter-spacing: 0.01em; }
   .stack-badge {
     padding: 5px 12px; border-radius: 999px; font-size: 14px; font-weight: 800;
     letter-spacing: 0.08em; text-transform: uppercase;
@@ -193,8 +195,11 @@
     return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
   };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const fmtFr = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const fmtFr = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u202F');
   const logoHtml = (obj, sizePx = 28) => {
+    if (obj && typeof obj.logoUrl === 'string' && obj.logoUrl.trim()) {
+      return `<img class="brand-img" src="${esc(obj.logoUrl)}" alt="" style="width:${sizePx}px;height:${sizePx}px;object-fit:contain;flex-shrink:0;" />`;
+    }
     if (obj && typeof obj.logoSvg === 'string' && obj.logoSvg.trim().startsWith('<svg')) {
       return `<span class="brand-svg" style="width:${sizePx}px;height:${sizePx}px">${obj.logoSvg}</span>`;
     }
@@ -461,12 +466,18 @@
       <div class="cards-grid">
         ${cards.map((c, i) => {
           const col = esc(c.colorHex || T.accentPrimaryHex);
+          const brandLabel = String(c.name || '').trim();
+          const titleLabel = String(c.title || '').trim();
+          const showBrandName = Boolean(brandLabel && titleLabel && brandLabel.toLowerCase() !== titleLabel.toLowerCase());
           return `<div class="stack-card" data-mc-box="card_${i}" id="sc-${i}" style="border-top:4px solid ${col}">
             <div class="stack-card-top">
-              ${logoHtml(c, 34)}
+              <div class="stack-brand">
+                ${logoHtml(c, 34)}
+                ${showBrandName ? `<span class="stack-brand-name">${esc(brandLabel)}</span>` : ''}
+              </div>
               ${c.badge ? `<span class="stack-badge" style="color:${col};border-color:${col}55">${esc(c.badge)}</span>` : ''}
             </div>
-            <div class="stack-title">${esc(c.title || c.name || '')}</div>
+            <div class="stack-title">${esc(titleLabel || brandLabel)}</div>
             ${c.metric ? `<div class="stack-metric" style="color:${col}">${esc(c.metric)}</div>` : ''}
             ${c.detail ? `<div class="stack-detail">${esc(c.detail)}</div>` : ''}
           </div>`;
@@ -526,11 +537,12 @@
     const chLabel = String(P.chapterLabel || 'CHAPITRE');
     const chNum = String(P.chapterNumber || '01');
     const col = esc(P.accentColorHex || T.accentPrimaryHex);
-    const hasLogo = typeof P.logoSvg === 'string' && P.logoSvg.trim().startsWith('<svg');
+    const hasLogoUrl = typeof P.logoUrl === 'string' && P.logoUrl.trim().length > 0;
+    const hasLogoSvg = !hasLogoUrl && typeof P.logoSvg === 'string' && P.logoSvg.trim().startsWith('<svg');
     stage.innerHTML = `
       <div class="chapter-wrap">
         <div class="chapter-pill" data-mc-box="chapter_pill" id="ch-pill" style="color:${col};border-color:${col}66">
-          ${hasLogo ? `<span class="brand-svg" style="width:26px;height:26px">${P.logoSvg}</span>` : ''}
+          ${hasLogoUrl ? `<img class="brand-img" src="${esc(P.logoUrl)}" alt="" style="width:26px;height:26px;object-fit:contain;" />` : (hasLogoSvg ? `<span class="brand-svg" style="width:26px;height:26px">${P.logoSvg}</span>` : '')}
           <span>${esc(chLabel)} · ${esc(chNum)}</span>
         </div>
         <div class="chapter-title" data-mc-box="chapter_title" id="ch-title">${esc(P.title || '')}</div>

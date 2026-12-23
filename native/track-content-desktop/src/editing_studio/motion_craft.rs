@@ -1,6 +1,7 @@
 //! Moteur natif Motion Craft 30 fps — 8 composants paramétriques niveau ByteByteGo / CodeHead,
-//! logos vectoriels SVG intégrés, pilotés par les DesignTokens de la niche, audités pré-rendu
-//! (DomPreRenderAudit), mis en cache SHA-256 et accompagnés de sfxCues déterministes (Lots MC1 + MC2).
+//! logos vectoriels SVG/PNG (officiels via `logoPath` ou glyphes intégrés), pilotés par les
+//! DesignTokens de la niche, audités pré-rendu (DomPreRenderAudit), mis en cache SHA-256
+//! et accompagnés de sfxCues déterministes (Lots MC1 + MC2 + MC2.1).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ use super::sfx_pack::{find_sfx_preset, materialize_sfx_file};
 use super::store::StudioStore;
 use crate::niche_forge::store_skills::DesignTokens;
 
-const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc2-v1";
+const MOTION_CRAFT_GENERATOR_VERSION: &str = "mc2-v2";
 const STAGE_TEMPLATE_HTML: &str =
     include_str!("../../resources/motion-runtimes/motion-craft-stage.html");
 
@@ -122,20 +123,20 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "kinetic_stat_hero",
                 "label": "Compteur Statistique Héro",
-                "when": "Ouverture ou chiffre choc : compteur roulant 0 -> N, date source et pastilles/logos SVG de marques.",
-                "params": ["eyebrow?", "targetValue", "prefix?", "suffix?", "unitLabel", "sourceDate?", "brands[{name,logoSlug?,colorHex?}]"]
+                "when": "Ouverture ou chiffre choc : compteur roulant 0 -> N, date source et pastilles/logos de marques.",
+                "params": ["eyebrow?", "targetValue", "prefix?", "suffix?", "unitLabel", "sourceDate?", "brands[{name,logoSlug?,logoPath?,colorHex?}]"]
             },
             {
                 "id": "proportional_bar_duel",
                 "label": "Duel de Barres Proportionnelles",
-                "when": "Comparer 2 à 5 prix/scores avec logos SVG et barres qui poussent en direct au mot exact.",
-                "params": ["title?", "subtitle?", "sourceTag?", "items[{name,logoSlug?,value,displayValue,colorHex?,note?,revealAtSec?}]"]
+                "when": "Comparer 2 à 5 prix/scores avec logos et barres qui poussent en direct au mot exact.",
+                "params": ["title?", "subtitle?", "sourceTag?", "items[{name,logoSlug?,logoPath?,value,displayValue,colorHex?,note?,revealAtSec?}]"]
             },
             {
                 "id": "workflow_pipeline_flow",
                 "label": "Schéma Pipeline ByteByteGo (Trim Path)",
                 "when": "Expliquer un mécanisme étape par étape : nœuds + flèches tracées 1 par 1 + compteurs live avec logos.",
-                "params": ["title?", "nodes[{label,sublabel?,colorHex?,stepTimeSec?}]", "counters[{name,logoSlug?,unit,colorHex?,mode}]", "conclusionBanner?", "conclusionAtSec?"]
+                "params": ["title?", "nodes[{label,sublabel?,colorHex?,stepTimeSec?}]", "counters[{name,logoSlug?,logoPath?,unit,colorHex?,mode}]", "conclusionBanner?", "conclusionAtSec?"]
             },
             {
                 "id": "ui_zoom_spotlight",
@@ -152,20 +153,20 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "stacked_ui_cards",
                 "label": "Cartes UI Inclinées en Cascade (CodeHead)",
-                "when": "Présenter 2 à 4 outils, fonctionnalités ou arguments qui claquent en cascade avec légère inclinaison et logos SVG.",
-                "params": ["eyebrow?", "title?", "cards[{name?,logoSlug?,title,badge?,metric?,detail?,colorHex?,revealAtSec?}]"]
+                "when": "Présenter 2 à 4 outils, fonctionnalités ou arguments qui claquent en cascade avec nom de marque, logo et légère inclinaison.",
+                "params": ["eyebrow?", "title?", "cards[{name?,logoSlug?,logoPath?,title,badge?,metric?,detail?,colorHex?,revealAtSec?}]"]
             },
             {
                 "id": "split_verdict_matrix",
                 "label": "Matrice Verdict Comparatif (ByteByteGo)",
                 "when": "Comparer 2 à 4 outils sur 2 à 5 critères avec coches vertes, croix rouges ou valeurs révélées ligne par ligne.",
-                "params": ["title?", "featureHeader?", "columns[{name,logoSlug?,colorHex?}]", "rows[{feature,revealAtSec?,cells[{status,text?}]}]"]
+                "params": ["title?", "featureHeader?", "columns[{name,logoSlug?,logoPath?,colorHex?}]", "rows[{feature,revealAtSec?,cells[{status,text?}]}]"]
             },
             {
                 "id": "chapter_card_clean",
                 "label": "Carte d'Ouverture de Chapitre Épurée",
                 "when": "Marquer une transition d'acte ou de chapitre avec numéro, logo optionnel, titre fort et barre de progression.",
-                "params": ["chapterLabel?", "chapterNumber", "title", "subtitle?", "logoSlug?", "accentColorHex?"]
+                "params": ["chapterLabel?", "chapterNumber", "title", "subtitle?", "logoSlug?", "logoPath?", "accentColorHex?"]
             }
         ]
     })
@@ -247,14 +248,55 @@ fn load_companion_ui_meta(image_path: &str) -> Option<(Value, String)> {
     None
 }
 
-fn enrich_array_field(params: &mut Value, field: &str) {
+fn apply_logo_path_if_present(
+    obj: &mut serde_json::Map<String, Value>,
+    image_hashes: &mut Vec<String>,
+) -> Result<(), String> {
+    let Some(raw_logo_path) = obj
+        .get("logoPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    else {
+        return Ok(());
+    };
+    let safe = validate_safe_image_path(&raw_logo_path)?;
+    image_hashes.push(hash_optional_file(&safe));
+    let lower = safe.to_ascii_lowercase();
+    if lower.ends_with(".svg") {
+        if let Ok(raw_svg) = fs::read_to_string(&safe) {
+            let svg_lower = raw_svg.to_ascii_lowercase();
+            if !svg_lower.contains("<script")
+                && !svg_lower.contains("onload=")
+                && !svg_lower.contains("onerror=")
+                && !svg_lower.contains("javascript:")
+                && let Some(start_idx) = raw_svg.find("<svg")
+            {
+                let trimmed_svg = raw_svg[start_idx..].trim().to_owned();
+                obj.insert("logoSvg".to_owned(), Value::String(trimmed_svg));
+            }
+        }
+    } else {
+        obj.insert("logoUrl".to_owned(), Value::String(path_to_file_url(&safe)));
+    }
+    Ok(())
+}
+
+fn enrich_array_field(
+    params: &mut Value,
+    field: &str,
+    image_hashes: &mut Vec<String>,
+) -> Result<(), String> {
     if let Some(arr) = params.get_mut(field).and_then(Value::as_array_mut) {
         for item in arr {
             if let Some(obj) = item.as_object_mut() {
+                apply_logo_path_if_present(obj, image_hashes)?;
                 enrich_brand_object(obj);
             }
         }
     }
+    Ok(())
 }
 
 fn sanitize_user_svgs(val: &mut Value) {
@@ -262,7 +304,11 @@ fn sanitize_user_svgs(val: &mut Value) {
         Value::Object(map) => {
             if let Some(Value::String(svg)) = map.get("logoSvg") {
                 let lower = svg.to_ascii_lowercase();
-                if lower.contains("<script") || lower.contains("onload=") || lower.contains("onerror=") {
+                if lower.contains("<script")
+                    || lower.contains("onload=")
+                    || lower.contains("onerror=")
+                    || lower.contains("javascript:")
+                {
                     map.remove("logoSvg");
                 }
             }
@@ -293,7 +339,7 @@ fn build_sfx_cues(
             if params.get("targetValue").and_then(Value::as_f64).is_none() {
                 return Err("kinetic_stat_hero exige params.targetValue (nombre).".to_owned());
             }
-            enrich_array_field(&mut params, "brands");
+            enrich_array_field(&mut params, "brands", &mut image_hashes)?;
             cues.push(MotionCraftSfxCue {
                 offset_ms: 0,
                 sfx_id: "sfx:hit_editorial".to_owned(),
@@ -315,7 +361,7 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::ProportionalBarDuel => {
-            enrich_array_field(&mut params, "items");
+            enrich_array_field(&mut params, "items", &mut image_hashes)?;
             let items = params
                 .get("items")
                 .and_then(Value::as_array)
@@ -346,8 +392,8 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::WorkflowPipelineFlow => {
-            enrich_array_field(&mut params, "nodes");
-            enrich_array_field(&mut params, "counters");
+            enrich_array_field(&mut params, "nodes", &mut image_hashes)?;
+            enrich_array_field(&mut params, "counters", &mut image_hashes)?;
             let nodes = params
                 .get("nodes")
                 .and_then(Value::as_array)
@@ -479,7 +525,7 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::StackedUiCards => {
-            enrich_array_field(&mut params, "cards");
+            enrich_array_field(&mut params, "cards", &mut image_hashes)?;
             let cards = params
                 .get("cards")
                 .and_then(Value::as_array)
@@ -504,7 +550,7 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::SplitVerdictMatrix => {
-            enrich_array_field(&mut params, "columns");
+            enrich_array_field(&mut params, "columns", &mut image_hashes)?;
             let cols = params
                 .get("columns")
                 .and_then(Value::as_array)
@@ -543,6 +589,9 @@ fn build_sfx_cues(
                 .is_none_or(str::is_empty)
             {
                 return Err("chapter_card_clean exige params.title (non vide).".to_owned());
+            }
+            if let Some(obj) = params.as_object_mut() {
+                apply_logo_path_if_present(obj, &mut image_hashes)?;
             }
             if let Some(obj) = params.as_object_mut()
                 && let Some(slug) = obj
@@ -982,6 +1031,12 @@ mod tests {
 
         let tmp = std::env::temp_dir().join(format!("tc_mc2_meta_{}", uuid::Uuid::new_v4().simple()));
         fs::create_dir_all(&tmp).unwrap();
+        let custom_svg = tmp.join("custom_make.svg");
+        fs::write(
+            &custom_svg,
+            r##"<?xml version="1.0" encoding="UTF-8"?><svg viewBox="0 0 24 24"><rect width="24" height="24" fill="#7C3AED"/></svg>"##,
+        )
+        .unwrap();
         let img_path = tmp.join("make_pricing.png");
         fs::write(&img_path, b"PNG_DUMMY").unwrap();
         let meta_path = tmp.join("make_pricing.meta.json");
@@ -1054,9 +1109,9 @@ mod tests {
                     "eyebrow": "3 MODÈLES",
                     "title": "Chaque plateforme compte autrement",
                     "cards": [
-                        { "name": "Make", "title": "Make", "badge": "CRÉDITS", "metric": "16 $", "detail": "Facturé par opération/module" },
-                        { "name": "Zapier", "title": "Zapier", "badge": "TÂCHES", "metric": "129 $", "detail": "Facturé à chaque action réussie" },
-                        { "name": "n8n", "title": "n8n", "badge": "EXÉCUTIONS", "metric": "50 €", "detail": "1 exécution = tout le workflow" }
+                        { "name": "Make", "title": "Facturé par opération", "badge": "CRÉDITS", "metric": "16 $", "detail": "1 opération = 1 crédit", "logoPath": custom_svg.to_string_lossy().to_string() },
+                        { "name": "Zapier", "title": "Facturé par action", "badge": "TÂCHES", "metric": "129 $", "detail": "Facturé à chaque action réussie" },
+                        { "name": "n8n", "title": "Facturé par workflow", "badge": "EXÉCUTIONS", "metric": "50 €", "detail": "1 exécution = tout le workflow" }
                     ]
                 }),
             ),
@@ -1123,8 +1178,12 @@ mod tests {
             {
                 assert!(built1.html.contains("<svg viewBox=\\\"0 0 24 24\\\""));
             }
+            if comp_id == MotionCraftComponentId::StackedUiCards {
+                assert!(built1.html.contains("stack-brand-name"));
+                assert!(built1.html.contains("Facturé par opération"));
+                assert!(built1.html.contains("fill=\\\"#7C3AED\\\""));
+            }
             if comp_id == MotionCraftComponentId::UiZoomSpotlight {
-                // Hydrated automatically from companion make_pricing.meta.json
                 assert!(built1.html.contains("Make · 10 000 crédits"));
                 assert!(built1.html.contains("\"x\":412"));
             }
