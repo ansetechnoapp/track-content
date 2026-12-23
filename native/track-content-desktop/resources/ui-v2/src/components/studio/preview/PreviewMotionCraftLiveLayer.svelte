@@ -109,6 +109,7 @@
       onload={() => {
         iframeReady = true;
         postToIframe({ type: 'ls-set-interactive', enabled: effectiveInteractive });
+        postToIframe({ type: 'ls-set-overrides', overrides: motionCraftLive.sceneOverrides });
         postToIframe({ type: 'ls-seek', timeSec: localTimeSec });
         if (motionCraftLive.selectedElementId && effectiveInteractive) {
           postToIframe({ type: 'ls-select', elementId: motionCraftLive.selectedElementId });
@@ -126,7 +127,7 @@
     overflow: hidden;
     background: transparent;
     opacity: 0;
-    transition: opacity 80ms ease;
+    transition: opacity 75ms ease;
     pointer-events: none;
   }
   .mc-live-overlay.is-ready {

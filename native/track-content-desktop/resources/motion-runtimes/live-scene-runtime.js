@@ -35,6 +35,16 @@
   function esc(s) {
     return String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   }
+  function cssColorToHex(raw, fallback) {
+    if (!raw || typeof raw !== 'string') return fallback;
+    const s = raw.trim();
+    if (s.startsWith('#')) return s.length === 4 ? `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}` : s.slice(0, 7);
+    const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m) return fallback;
+    if (m[4] !== undefined && Number(m[4]) <= 0.02) return 'transparent';
+    const hex = (n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+    return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}`.toUpperCase();
+  }
 
   let addedLayer = document.getElementById('tc-added-layer');
   if (!addedLayer) {
@@ -86,6 +96,20 @@
     else { hudEl.textContent = text; hudEl.style.display = 'block'; }
   }
 
+  function readComputedStyleSnapshot(el) {
+    const cs = window.getComputedStyle(el);
+    const alignRaw = String(cs.textAlign || 'center').toLowerCase();
+    const textAlign = alignRaw === 'right' || alignRaw === 'end' ? 'right' : (alignRaw === 'left' || alignRaw === 'start' ? 'left' : 'center');
+    return {
+      color: cssColorToHex(cs.color, '#F8FAFC'),
+      bgColor: cssColorToHex(cs.backgroundColor, 'transparent'),
+      fontSizePx: Math.round(parseFloat(cs.fontSize) || 28),
+      borderRadiusPx: Math.round(parseFloat(cs.borderRadius) || 0),
+      textAlign,
+      opacity: Number.isFinite(parseFloat(cs.opacity)) ? Number(parseFloat(cs.opacity).toFixed(2)) : 1,
+    };
+  }
+
   function indexSceneElements() {
     const tagged = Array.from(document.querySelectorAll('[data-tc-id], [data-mc-box]'));
     if (tagged.length === 0 && stage.children.length > 0) {
@@ -123,13 +147,7 @@
         baseTimingMap.set(id, { startSec: Math.max(0, st), durationSec: du });
       }
       if (!baseStyleMap.has(id)) {
-        const cs = window.getComputedStyle(el);
-        baseStyleMap.set(id, {
-          color: cs.color,
-          bgColor: cs.backgroundColor,
-          fontSizePx: parseFloat(cs.fontSize) || 28,
-          zIndex: cs.zIndex || '',
-        });
+        baseStyleMap.set(id, readComputedStyleSnapshot(el));
       }
     });
   }
@@ -250,7 +268,8 @@
       }
 
       const baseT = baseTimingMap.get(id) || { startSec: 0, durationSec: Number(CFG.durationSec || 3) };
-      const hasTimingOv = isAdded || typeof ov.startSec === 'number' || typeof ov.durationSec === 'number' || Boolean(ov.enterPreset) || Boolean(ov.exitPreset);
+      const hasExplicitTiming = isAdded || typeof ov.startSec === 'number' || typeof ov.durationSec === 'number';
+      const hasTimingOv = hasExplicitTiming || Boolean(ov.enterPreset) || Boolean(ov.exitPreset);
       let timeOp = 1;
       let pTx = 0, pTy = 0, pSc = 1;
       if (hasTimingOv) {
@@ -262,11 +281,12 @@
         } else {
           const enterDur = Math.min(0.35, du * 0.4);
           const exitDur = Math.min(0.30, du * 0.35);
-          if (ov.enterPreset && timeSec - st < enterDur) {
-            const m = evaluateMotionPreset(ov.enterPreset, (timeSec - st) / enterDur, false);
+          const enterPreset = ov.enterPreset || (hasExplicitTiming ? 'fade' : 'none');
+          if (enterPreset !== 'none' && timeSec - st < enterDur) {
+            const m = evaluateMotionPreset(enterPreset, (timeSec - st) / enterDur, false);
             timeOp *= m.op; pTx += m.tx; pTy += m.ty; pSc *= m.sc;
           }
-          if (ov.exitPreset && en - timeSec < exitDur) {
+          if (ov.exitPreset && ov.exitPreset !== 'none' && en - timeSec < exitDur) {
             const m = evaluateMotionPreset(ov.exitPreset, 1 - (en - timeSec) / exitDur, true);
             timeOp *= m.op; pTx += m.tx; pTy += m.ty; pSc *= m.sc;
           }
@@ -298,9 +318,14 @@
       }
 
       if (hasOv) {
-        const baseOp = el.style.opacity === '' ? 1 : Number(el.style.opacity);
         const ovOp = typeof ov.opacity === 'number' ? clamp01(ov.opacity) : 1;
-        el.style.opacity = String((Number.isFinite(baseOp) ? baseOp : 1) * ovOp * timeOp);
+        if (hasExplicitTiming) {
+          // User explicitly edited timing bar: user's window takes precedence over native revealAtSec!
+          el.style.opacity = String(ovOp * timeOp);
+        } else {
+          const baseOp = el.style.opacity === '' ? 1 : Number(el.style.opacity);
+          el.style.opacity = String((Number.isFinite(baseOp) ? baseOp : 1) * ovOp * timeOp);
+        }
       }
 
       const dx = Number(ov.dx || 0) + pTx;
@@ -339,6 +364,7 @@
         el.getAttribute('data-tc-label') ||
         (isAdded ? ov.label : null) ||
         id.replace(/_/g, ' ');
+      const computedStyle = baseStyleMap.get(id) || readComputedStyleSnapshot(el);
       out.push({
         id,
         label,
@@ -349,10 +375,11 @@
         durationSec: typeof ov.durationSec === 'number' ? ov.durationSec : baseT.durationSec,
         hidden: Boolean(ov.hidden),
         locked: Boolean(ov.locked),
-        text: typeof ov.text === 'string' ? ov.text : ((textNode && textNode.textContent) || baseTextMap.get(id) || '').trim().slice(0, 120),
+        text: typeof ov.text === 'string' ? ov.text : ((textNode && textNode.textContent) || baseTextMap.get(id) || '').trim().slice(0, 160),
         textPath: textNode ? textNode.getAttribute('data-mc-text-path') : null,
         numPath: textNode ? textNode.getAttribute('data-mc-num-path') : null,
         rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+        computedStyle,
         override: ov,
       });
     });

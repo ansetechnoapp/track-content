@@ -172,26 +172,25 @@
       <span class="badge">{isMotionCraftVideo ? 'motion craft' : selectedRef.kind}</span>
     </div>
     {#if app.studioView === 'montage_video' && selectedRef.kind !== 'audio'}
-      <div style="display:flex; gap:5px; margin-top:6px;">
-        {#if isMotionCraftVideo}
-          <button
-            type="button"
-            class="btn sm primary"
-            style="flex:1;"
-            onclick={() => motionWorkspace.openLiveScene(selectedId)}
-          >
-            ◈ Ouvrir la scène
-          </button>
-        {/if}
+      {#if isMotionCraftVideo}
+        <button
+          type="button"
+          class="btn sm primary"
+          style="margin-top:6px;width:100%;"
+          onclick={() => motionWorkspace.openLiveScene(selectedId)}
+        >
+          ◈ Ouvrir l’atelier scène
+        </button>
+      {:else}
         <button
           type="button"
           class="stage-open-stage-btn"
-          style="flex:1;"
+          style="margin-top:6px;width:100%;"
           onclick={() => motionWorkspace.openSelectionInStage()}
         >
           Ouvrir en Plateau
         </button>
-      </div>
+      {/if}
     {/if}
     {#if selectedTrackLocked}
       <div class="insp-warn">Piste verrouillée : déverrouille-la pour modifier ce clip.</div>

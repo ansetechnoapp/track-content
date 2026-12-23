@@ -196,7 +196,7 @@
   $effect(() => {
     void studio.activeCompId;
     editingTextClipId = null;
-    motionCraftLive.reset();
+    motionCraftLive.syncCompositionContext(studio.activeCompId || null);
     setLiveDraft(null, true);
     snapGuides = [];
   });
@@ -259,14 +259,15 @@
       comp.quiz_clips.length === 0,
   );
 
+  const isLiveSceneWorkspace = $derived(motionWorkspaceMode && motionWorkspace.workspaceMode === 'live_scene');
   const isDrawToolActive = $derived(
-    motionWorkspaceMode && activeCanvasTool === 'text'
+    motionWorkspaceMode && !isLiveSceneWorkspace && activeCanvasTool === 'text'
   );
   const isVectorOverlayActive = $derived(
-    motionWorkspaceMode && interactiveCanvas && ['shape', 'pen', 'node'].includes(activeCanvasTool)
+    motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && ['shape', 'pen', 'node'].includes(activeCanvasTool)
   );
   const isMaskOverlayActive = $derived(
-    motionWorkspaceMode && interactiveCanvas && activeCanvasTool === 'mask'
+    motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && activeCanvasTool === 'mask'
   );
   const effectivePanTool = $derived(
     panToolActive || (motionWorkspaceMode && activeCanvasTool === 'hand')
@@ -343,7 +344,6 @@
 
   // LS1/LS2: 1 seule vérité vivante à 60 fps — tout clip LiveScene sous la tête de lecture
   // reste vivant (sélectionné, désélectionné ou en lecture), et devient interactif dès qu'il est ciblé.
-  const isLiveSceneWorkspace = $derived(motionWorkspaceMode && motionWorkspace.workspaceMode === 'live_scene');
   const activeLiveSceneUnderPlayhead = $derived.by(() => {
     if (!comp || isSuspendedByExpanded || wireframeMode) return null;
     if (motionWorkspaceMode && !isLiveSceneWorkspace) return null;
@@ -892,7 +892,7 @@
             compact
           />
         {/if}
-        {#if motionWorkspaceMode && interactiveCanvas && showMotionPath && (studio.selectedClipId || motionWorkspace.selectedGroupId) && !isVectorOverlayActive && !isMaskOverlayActive && comp}
+        {#if motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && showMotionPath && (studio.selectedClipId || motionWorkspace.selectedGroupId) && !isVectorOverlayActive && !isMaskOverlayActive && comp}
           <AsyncView
             loader={loadMotionPathOverlay}
             props={{ comp, stageFrameEl, clipId: motionWorkspace.selectedGroupId ?? studio.selectedClipId! }}

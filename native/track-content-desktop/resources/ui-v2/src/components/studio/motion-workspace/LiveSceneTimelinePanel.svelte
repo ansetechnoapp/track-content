@@ -2,6 +2,7 @@
   import { bridge } from '../../../lib/ipc';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { fetchNativeAudioPeaks } from '../audio/audioWaveformFast';
   import {
     motionCraftLive,
     type LiveSceneLayerInfo,
@@ -28,7 +29,131 @@
   let trackLaneEl = $state<HTMLElement | null>(null);
   let lastVoiceKey = '';
 
-  // Boucle automatique sur la scène active pendant la lecture si `loopScene` est actif
+  interface WavHeaderInfo {
+    sampleRate: number;
+    channels: number;
+    bitsPerSample: number;
+    blockAlign: number;
+    dataOffset: number;
+    dataSize: number;
+  }
+  const wavHeaderCache = new Map<string, WavHeaderInfo | null>();
+
+  function readAscii(view: DataView, offset: number): string {
+    return String.fromCharCode(
+      view.getUint8(offset),
+      view.getUint8(offset + 1),
+      view.getUint8(offset + 2),
+      view.getUint8(offset + 3),
+    );
+  }
+
+  function parseWavHeader(buf: ArrayBuffer): WavHeaderInfo | null {
+    if (buf.byteLength < 44) return null;
+    const view = new DataView(buf);
+    if (readAscii(view, 0) !== 'RIFF' || readAscii(view, 8) !== 'WAVE') return null;
+    let offset = 12;
+    let format = 0;
+    let channels = 0;
+    let sampleRate = 0;
+    let blockAlign = 0;
+    let bitsPerSample = 0;
+    let dataOffset = -1;
+    let dataSize = 0;
+    while (offset + 8 <= view.byteLength) {
+      const tag = readAscii(view, offset);
+      const size = view.getUint32(offset + 4, true);
+      const start = offset + 8;
+      if (tag === 'fmt ' && size >= 16 && start + 16 <= view.byteLength) {
+        format = view.getUint16(start, true);
+        channels = view.getUint16(start + 2, true);
+        sampleRate = view.getUint32(start + 4, true);
+        blockAlign = view.getUint16(start + 12, true);
+        bitsPerSample = view.getUint16(start + 14, true);
+      } else if (tag === 'data') {
+        dataOffset = start;
+        dataSize = size;
+        break;
+      }
+      offset = start + size + (size & 1);
+    }
+    if (format !== 1 || bitsPerSample !== 16 || channels < 1 || sampleRate < 1 || dataOffset < 0) {
+      return null;
+    }
+    return { sampleRate, channels, bitsPerSample, blockAlign: blockAlign || channels * 2, dataOffset, dataSize };
+  }
+
+  async function extractWavSlicePeaks(
+    localPath: string,
+    srcStartSec: number,
+    srcDurSec: number,
+    bins = 120,
+  ): Promise<number[] | null> {
+    if (!localPath.toLowerCase().endsWith('.wav')) return null;
+    const url = bridge.mediaUrl(localPath);
+    if (!url) return null;
+
+    let info = wavHeaderCache.get(localPath);
+    if (info === undefined) {
+      try {
+        const hdrRes = await fetch(url, { headers: { Range: 'bytes=0-16383' } });
+        if (!hdrRes.ok) {
+          wavHeaderCache.set(localPath, null);
+          return null;
+        }
+        info = parseWavHeader(await hdrRes.arrayBuffer());
+        wavHeaderCache.set(localPath, info);
+      } catch {
+        wavHeaderCache.set(localPath, null);
+        return null;
+      }
+    }
+    if (!info) return null;
+
+    const bytesPerSec = info.sampleRate * info.blockAlign;
+    const startByte = Math.max(0, Math.floor(srcStartSec * bytesPerSec / info.blockAlign) * info.blockAlign);
+    const lenBytes = Math.min(
+      info.dataSize - startByte,
+      Math.max(info.blockAlign * bins, Math.ceil(srcDurSec * bytesPerSec / info.blockAlign) * info.blockAlign),
+    );
+    if (lenBytes <= 0) return null;
+
+    const rangeStart = info.dataOffset + startByte;
+    const rangeEnd = rangeStart + lenBytes - 1;
+    try {
+      const res = await fetch(url, { headers: { Range: `bytes=${rangeStart}-${rangeEnd}` } });
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      const pcmStart = res.status === 206 ? 0 : Math.min(buf.byteLength, rangeStart);
+      const pcmLen = Math.min(buf.byteLength - pcmStart, lenBytes);
+      if (pcmLen < info.blockAlign) return null;
+
+      const view = new DataView(buf, pcmStart, pcmLen);
+      const totalFrames = Math.floor(pcmLen / info.blockAlign);
+      const framesPerBin = Math.max(1, Math.floor(totalFrames / bins));
+      const raw: number[] = [];
+      let maxVal = 0.01;
+      for (let b = 0; b < bins; b += 1) {
+        const fStart = Math.min(totalFrames - 1, b * framesPerBin);
+        const fEnd = Math.min(totalFrames, fStart + framesPerBin);
+        const step = Math.max(1, Math.floor((fEnd - fStart) / 64));
+        let peak = 0;
+        for (let f = fStart; f < fEnd; f += step) {
+          const bytePos = f * info.blockAlign;
+          if (bytePos + 2 <= view.byteLength) {
+            const amp = Math.abs(view.getInt16(bytePos, true)) / 32768;
+            if (amp > peak) peak = amp;
+          }
+        }
+        raw.push(peak);
+        if (peak > maxVal) maxVal = peak;
+      }
+      return raw.map((v) => Math.max(0.06, Math.min(1, v / maxVal)));
+    } catch {
+      return null;
+    }
+  }
+
   $effect(() => {
     if (!loopScene || !studio.playing || !vclip) return;
     if (studio.playheadUs >= clipStartUs + clipDurUs - 20_000) {
@@ -36,7 +161,6 @@
     }
   });
 
-  // Charge la tranche exacte de la forme d'onde de la voix off sur [clipStartUs, clipStartUs + clipDurUs]
   $effect(() => {
     const c = comp;
     const vc = vclip;
@@ -50,16 +174,11 @@
     const voClip =
       c.audio_clips.find(
         (a) =>
-          a.kind === 'Voiceover' &&
-          a.start_us < winEnd &&
-          a.start_us + a.duration_us > winStart,
-      ) ??
-      c.audio_clips.find(
-        (a) =>
           String(a.kind).toLowerCase() === 'voiceover' &&
           a.start_us < winEnd &&
           a.start_us + a.duration_us > winStart,
       ) ??
+      c.audio_clips.find((a) => a.start_us < winEnd && a.start_us + a.duration_us > winStart) ??
       null;
     if (!voClip) {
       voicePeaks = [];
@@ -79,43 +198,44 @@
     lastVoiceKey = key;
 
     const totalAssetDurUs = Math.max(asset.duration_us || voClip.duration_us, 1_000_000);
-    const totalBuckets = Math.min(2400, Math.max(240, Math.round((totalAssetDurUs / 1_000_000) * 16)));
-    void bridge
-      .call<{ peaks?: number[] }>('studio.audio.peaks', {
-        path: asset.path,
-        durationUs: totalAssetDurUs,
-        buckets: totalBuckets,
-      })
-      .then((res) => {
-        if (lastVoiceKey !== key) return;
-        const all = Array.isArray(res?.peaks) ? res.peaks : [];
-        if (all.length === 0) {
-          voicePeaks = [];
-          return;
+    const srcStartSec = Math.max(0, (voClip.source_in_us + (winStart - voClip.start_us)) / 1_000_000);
+    const srcDurSec = Math.max(0.2, (winEnd - winStart) / 1_000_000);
+
+    void (async () => {
+      // 1. Tranche WAV haute résolution (120 barres calées à la syllabe, < 300 Ko)
+      const crisp = await extractWavSlicePeaks(asset.path, srcStartSec, srcDurSec, 120);
+      if (lastVoiceKey !== key) return;
+      if (crisp && crisp.length > 0) {
+        voicePeaks = crisp;
+        return;
+      }
+      // 2. Repli natif Rust `studio.audio.peaks` (buckets <= 512) pour MP3/M4A/Opus
+      const all = await fetchNativeAudioPeaks(asset.path, 512, totalAssetDurUs);
+      if (lastVoiceKey !== key) return;
+      if (!all || all.length === 0) {
+        voicePeaks = [];
+        return;
+      }
+      const outCount = 120;
+      const sliced: number[] = [];
+      for (let i = 0; i < outCount; i += 1) {
+        const tTimelineUs = winStart + ((i + 0.5) / outCount) * (winEnd - winStart);
+        const tSourceUs = voClip.source_in_us + (tTimelineUs - voClip.start_us);
+        if (tSourceUs < 0 || tSourceUs > totalAssetDurUs) {
+          sliced.push(0.05);
+        } else {
+          const pos = (tSourceUs / totalAssetDurUs) * (all.length - 1);
+          const i0 = Math.floor(pos);
+          const i1 = Math.min(all.length - 1, i0 + 1);
+          const f = pos - i0;
+          const v = all[i0] * (1 - f) + all[i1] * f;
+          sliced.push(Math.max(0.06, Math.min(1, v)));
         }
-        const outCount = 120;
-        const sliced: number[] = [];
-        for (let i = 0; i < outCount; i += 1) {
-          const tTimelineUs = winStart + ((i + 0.5) / outCount) * (winEnd - winStart);
-          const tSourceUs = voClip.source_in_us + (tTimelineUs - voClip.start_us);
-          if (tSourceUs < 0 || tSourceUs > totalAssetDurUs) {
-            sliced.push(0.04);
-          } else {
-            const idx = Math.min(
-              all.length - 1,
-              Math.max(0, Math.floor((tSourceUs / totalAssetDurUs) * all.length)),
-            );
-            sliced.push(Math.max(0.05, Math.min(1, Number(all[idx] ?? 0))));
-          }
-        }
-        voicePeaks = sliced;
-      })
-      .catch(() => {
-        if (lastVoiceKey === key) voicePeaks = [];
-      });
+      }
+      voicePeaks = sliced;
+    })();
   });
 
-  // Marqueurs SFX qui tombent dans la fenêtre de cette scène
   const sfxMarkers = $derived.by(() => {
     if (!comp || !vclip) return [];
     const winStart = vclip.start_us;
@@ -187,7 +307,7 @@
 
     const onMove = (me: PointerEvent) => {
       const deltaSec = ((me.clientX - startX) / laneW) * clipDurSec;
-      const snap = (v: number) => Math.round(v * 20) / 20; // pas 0.05 s
+      const snap = (v: number) => Math.round(v * 20) / 20;
       let nextStart = origStart;
       let nextDur = origDur;
       if (mode === 'move') {
@@ -232,12 +352,11 @@
       </label>
     </div>
     <span class="ls-tl-hint">
-      Glisse ou rogne les barres pour synchroniser chaque élément sur la voix off
+      Glisse le centre ou les bords des barres pour caler chaque élément sur la voix off
     </span>
   </div>
 
   <div class="ls-tl-body">
-    <!-- Règle temporelle -->
     <div class="ls-tl-row ls-ruler-row">
       <div class="ls-row-head">Temps</div>
       <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -252,7 +371,6 @@
       </div>
     </div>
 
-    <!-- Piste Voix Off (forme d'onde réelle synchronisée) -->
     <div class="ls-tl-row ls-voice-row">
       <div class="ls-row-head" title={voiceLabel}>
         <span class="ls-voice-tag">Voix off</span>
@@ -262,7 +380,7 @@
         {#if voicePeaks.length > 0}
           <div class="ls-wave-bars">
             {#each voicePeaks as pk, idx (idx)}
-              <span class="ls-wave-bar" style="height:{Math.max(8, Math.round(pk * 100))}%;"></span>
+              <span class="ls-wave-bar" style="height:{Math.max(10, Math.round(pk * 100))}%;"></span>
             {/each}
           </div>
         {:else}
@@ -272,11 +390,11 @@
       </div>
     </div>
 
-    <!-- Barres temporelles des éléments de la scène -->
     <div class="ls-tl-tracks-scroll">
       {#each layers as layer (layer.id)}
         {@const leftPct = (Math.max(0, layer.startSec) / clipDurSec) * 100}
-        {@const widthPct = Math.max(3, (Math.min(layer.durationSec, clipDurSec - layer.startSec) / clipDurSec) * 100)}
+        {@const widthPct = Math.max(4, (Math.min(layer.durationSec, clipDurSec - layer.startSec) / clipDurSec) * 100)}
+        {@const endSec = Math.min(clipDurSec, layer.startSec + layer.durationSec)}
         {@const isSel = selectedElementId === layer.id}
         <div class="ls-tl-row" class:is-selected={isSel}>
           <button
@@ -300,7 +418,7 @@
             >
               <div class="ls-trim-handle left" onpointerdown={(e) => startBarDrag(e, layer, 'trim_left')}></div>
               <span class="ls-bar-label">{layer.label}</span>
-              <span class="ls-bar-time mono">{layer.startSec.toFixed(2)}s</span>
+              <span class="ls-bar-time mono">{layer.startSec.toFixed(2)}–{endSec.toFixed(2)}s</span>
               <div class="ls-trim-handle right" onpointerdown={(e) => startBarDrag(e, layer, 'trim_right')}></div>
             </div>
             <div class="ls-playhead-line" style="left:{playheadPct}%;"></div>
@@ -312,218 +430,40 @@
 </div>
 
 <style>
-  .ls-tl-shell {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-    background: var(--bg-panel);
-    border-radius: var(--radius-panel);
-    overflow: hidden;
-  }
-  .ls-tl-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 5px 10px;
-    background: var(--bg-surface);
-    border-bottom: 1px solid var(--separator);
-    font-size: 11px;
-  }
-  .ls-tl-left {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .ls-tl-tc {
-    font-size: 11px;
-    color: var(--text-primary);
-    font-weight: 700;
-  }
-  .ls-loop-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-muted);
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .ls-tl-hint {
-    font-size: 10.5px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .ls-tl-body {
-    flex: 1 1 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-  .ls-tl-tracks-scroll {
-    flex: 1 1 0;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .ls-tl-row {
-    display: flex;
-    align-items: stretch;
-    height: 28px;
-    border-bottom: 1px solid var(--separator);
-  }
-  .ls-tl-row.is-selected {
-    background: var(--accent-soft);
-  }
-  .ls-ruler-row {
-    height: 24px;
-    background: var(--bg-surface);
-  }
-  .ls-voice-row {
-    height: 36px;
-    background: var(--bg-app);
-  }
-  .ls-row-head {
-    width: 170px;
-    flex: 0 0 170px;
-    padding: 0 8px;
-    display: flex;
-    align-items: center;
-    font-size: 10.5px;
-    color: var(--text-muted);
-    border-right: 1px solid var(--separator);
-    overflow: hidden;
-  }
-  .ls-row-head-btn {
-    border: none;
-    background: transparent;
-    text-align: left;
-    cursor: pointer;
-    color: var(--text-primary);
-  }
-  .ls-row-head-btn.is-hidden {
-    opacity: 0.45;
-  }
-  .ls-head-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ls-voice-tag {
-    color: var(--accent);
-    font-weight: 700;
-  }
-  .ls-row-lane {
-    flex: 1 1 0;
-    position: relative;
-    overflow: hidden;
-  }
-  .ls-ruler-lane, .ls-voice-lane {
-    cursor: ew-resize;
-  }
-  .ls-tick {
-    position: absolute;
-    top: 4px;
-    transform: translateX(-50%);
-    font-size: 9.5px;
-    color: var(--text-muted);
-    pointer-events: none;
-  }
-  .ls-sfx-pin {
-    position: absolute;
-    bottom: 2px;
-    transform: translateX(-50%);
-    font-size: 10px;
-    color: var(--warning);
-    pointer-events: auto;
-  }
-  .ls-wave-bars {
-    position: absolute;
-    inset: 4px 0;
-    display: flex;
-    align-items: center;
-    gap: 1px;
-    pointer-events: none;
-  }
-  .ls-wave-bar {
-    flex: 1 1 0;
-    background: var(--accent);
-    opacity: 0.55;
-    border-radius: 1px;
-  }
-  .ls-voice-empty {
-    position: absolute;
-    left: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: 10px;
-    color: var(--text-muted);
-    pointer-events: none;
-  }
-  .ls-el-bar {
-    position: absolute;
-    top: 3px;
-    bottom: 3px;
-    border-radius: 5px;
-    background: var(--bg-surface);
-    border: 1.5px solid var(--accent);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 8px;
-    gap: 6px;
-    cursor: grab;
-    user-select: none;
-    overflow: hidden;
-  }
-  .ls-el-bar.is-selected {
-    background: var(--accent-soft);
-  }
-  .ls-el-bar.is-hidden {
-    opacity: 0.38;
-  }
-  .ls-el-bar.is-locked {
-    cursor: not-allowed;
-    border-style: dashed;
-  }
-  .ls-bar-label {
-    font-size: 10.5px;
-    font-weight: 600;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ls-bar-time {
-    font-size: 9.5px;
-    color: var(--text-muted);
-    flex-shrink: 0;
-  }
-  .ls-trim-handle {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 7px;
-    cursor: ew-resize;
-  }
+  .ls-tl-shell { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg-panel); border-radius: var(--radius-panel); overflow: hidden; }
+  .ls-tl-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--separator); font-size: 11px; }
+  .ls-tl-left { display: inline-flex; align-items: center; gap: 10px; }
+  .ls-tl-tc { font-size: 11px; color: var(--text-primary); font-weight: 700; }
+  .ls-loop-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 11px; cursor: pointer; }
+  .ls-tl-hint { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ls-tl-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  .ls-tl-tracks-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+  .ls-tl-row { display: flex; align-items: stretch; height: 28px; border-bottom: 1px solid var(--separator); }
+  .ls-tl-row.is-selected { background: var(--accent-soft); }
+  .ls-ruler-row { height: 24px; background: var(--bg-surface); }
+  .ls-voice-row { height: 42px; background: var(--bg-app); }
+  .ls-row-head { width: 170px; flex: 0 0 170px; padding: 0 8px; display: flex; align-items: center; font-size: 10.5px; color: var(--text-muted); border-right: 1px solid var(--separator); overflow: hidden; }
+  .ls-row-head-btn { border: none; background: transparent; text-align: left; cursor: pointer; color: var(--text-primary); }
+  .ls-row-head-btn.is-hidden { opacity: 0.45; }
+  .ls-head-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ls-voice-tag { color: var(--accent); font-weight: 700; }
+  .ls-row-lane { flex: 1 1 0; position: relative; overflow: hidden; }
+  .ls-ruler-lane, .ls-voice-lane { cursor: ew-resize; }
+  .ls-tick { position: absolute; top: 4px; transform: translateX(-50%); font-size: 9.5px; color: var(--text-muted); pointer-events: none; }
+  .ls-sfx-pin { position: absolute; bottom: 2px; transform: translateX(-50%); font-size: 10px; color: var(--warning); pointer-events: auto; }
+  .ls-wave-bars { position: absolute; inset: 4px 2px; display: flex; align-items: center; gap: 1px; pointer-events: none; }
+  .ls-wave-bar { flex: 1 1 0; background: var(--accent); opacity: 0.72; border-radius: 1px; }
+  .ls-voice-empty { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--text-muted); pointer-events: none; }
+  .ls-el-bar { position: absolute; top: 3px; bottom: 3px; border-radius: 5px; background: var(--bg-surface); border: 1.5px solid var(--accent); display: flex; align-items: center; justify-content: space-between; padding: 0 11px; gap: 6px; cursor: grab; user-select: none; overflow: hidden; }
+  .ls-el-bar.is-selected { background: var(--accent-soft); }
+  .ls-el-bar.is-hidden { opacity: 0.38; }
+  .ls-el-bar.is-locked { cursor: not-allowed; border-style: dashed; }
+  .ls-bar-label { font-size: 10.5px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ls-bar-time { font-size: 9.5px; color: var(--text-muted); flex-shrink: 0; }
+  .ls-trim-handle { position: absolute; top: 0; bottom: 0; width: 9px; cursor: ew-resize; background: transparent; }
+  .ls-trim-handle:hover { background: var(--accent); opacity: 0.45; }
   .ls-trim-handle.left { left: 0; }
   .ls-trim-handle.right { right: 0; }
-  .ls-playhead-cap {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: var(--danger);
-    pointer-events: none;
-  }
-  .ls-playhead-line {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 1.5px;
-    background: var(--danger);
-    pointer-events: none;
-    z-index: 4;
-  }
+  .ls-playhead-cap { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--danger); pointer-events: none; }
+  .ls-playhead-line { position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--danger); pointer-events: none; z-index: 4; }
 </style>

@@ -121,6 +121,10 @@ class MotionWorkspaceStore {
 
   syncCompositionContext(projectId: string | null, compositionId: string | null): void {
     const key = `${projectId ?? ''}::${compositionId ?? ''}`;
+    if (this.lastContextKey === '') {
+      this.lastContextKey = key;
+      return;
+    }
     if (key !== this.lastContextKey) {
       this.lastContextKey = key;
       this.soloTrackIds = [];
@@ -714,7 +718,15 @@ class MotionWorkspaceStore {
     if (mode === 'stage') {
       this.timelineMode = 'actions';
     } else if (mode === 'live_scene') {
-      this.resolveAndFocusLiveScene();
+      const pid = app.activeProject.projectId;
+      const cid = studio.activeCompId;
+      if (Object.keys(motionCraftLive.liveSceneIndex).length === 0 && pid && cid) {
+        void motionCraftLive
+          .syncCompositionLiveScenes(pid, cid, studio.activeComp?.revision)
+          .then(() => this.resolveAndFocusLiveScene());
+      } else {
+        this.resolveAndFocusLiveScene();
+      }
     } else if (this.timelineMode === 'actions') {
       this.timelineMode = 'tracks';
     }
@@ -763,9 +775,14 @@ class MotionWorkspaceStore {
   /** Passerelle 1-clic ou double-clic `Montage vidéo → ◈ Scène vivante` (façon DaVinci Edit ↔ Fusion). */
   openLiveScene(clipId: string): void {
     if (!clipId) return;
-    this.focusLiveSceneClip(clipId);
+    const pid = studio.data?.projectId ?? app.activeProject.projectId ?? '';
+    const cid = studio.activeComp?.composition_id ?? '';
+    if (pid && cid) {
+      this.lastContextKey = `${pid}::${cid}`;
+    }
     this.workspaceMode = 'live_scene';
     this.rightInspectorOpen = true;
+    this.focusLiveSceneClip(clipId);
     void app.openStudioView('timeline');
   }
 

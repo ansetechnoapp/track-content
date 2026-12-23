@@ -13,12 +13,46 @@
 
   const layer = $derived(motionCraftLive.selectedLayer);
   const ov = $derived<LiveElementOverride>(layer?.override ?? {});
+  const baseStyle = $derived(layer?.computedStyle);
   const clipDur = $derived(Math.max(0.8, motionCraftLive.durationSec));
   const localTimeSec = $derived.by(() => {
     const cid = motionCraftLive.clipId;
     const ref = cid ? studio.allClips.find((c) => c.clipId === cid) : null;
     return ref ? Math.max(0, (studio.playheadUs - ref.startUs) / 1_000_000) : 0;
   });
+
+  const displayColor = $derived(
+    typeof ov.color === 'string' && ov.color.startsWith('#')
+      ? ov.color
+      : baseStyle?.color && baseStyle.color.startsWith('#')
+        ? baseStyle.color
+        : '#F8FAFC',
+  );
+  const displayBgColor = $derived(
+    typeof ov.bgColor === 'string' && ov.bgColor.startsWith('#')
+      ? ov.bgColor
+      : baseStyle?.bgColor && baseStyle.bgColor.startsWith('#')
+        ? baseStyle.bgColor
+        : '#1A1E29',
+  );
+  const displayFontSize = $derived(
+    typeof ov.fontSizePx === 'number' ? ov.fontSizePx : (baseStyle?.fontSizePx ?? 36),
+  );
+  const displayRadius = $derived(
+    typeof ov.borderRadiusPx === 'number' ? ov.borderRadiusPx : (baseStyle?.borderRadiusPx ?? 0),
+  );
+  const displayAlign = $derived(ov.textAlign ?? baseStyle?.textAlign ?? 'center');
+  const displayOpacityPct = $derived(
+    Math.round((typeof ov.opacity === 'number' ? ov.opacity : (baseStyle?.opacity ?? 1)) * 100),
+  );
+  const canEditTextInline = $derived(
+    Boolean(
+      layer &&
+        layer.kind !== 'image' &&
+        layer.kind !== 'arrow' &&
+        (layer.isAdded || layer.textPath || layer.numPath || motionCraftLive.component === 'custom_html'),
+    ),
+  );
 
   let newImagePath = $state('');
 
@@ -29,7 +63,6 @@
 </script>
 
 <div class="ls-el-insp">
-  <!-- Barre rapide d'ajout d'éléments (façon Canva) -->
   <div class="ls-add-row">
     <button type="button" class="btn xs" disabled={selectedTrackLocked} onclick={() => motionCraftLive.addElement('text')}>
       + Texte
@@ -104,15 +137,25 @@
       </div>
     </div>
 
-    <!-- Transformation Figma -->
+    {#if canEditTextInline}
+      <div class="flat-section-title">Contenu</div>
+      <textarea
+        class="text-area"
+        rows="2"
+        value={String(ov.text ?? layer.text ?? '')}
+        onchange={(e) => motionCraftLive.updateLayerContent(layer, e.currentTarget.value, localTimeSec)}
+        disabled={selectedTrackLocked || layer.locked}
+      ></textarea>
+    {/if}
+
     <div class="flat-section-title">Position &amp; Transformation</div>
     <div class="ls-grid2">
       <label class="ls-field">
-        <span>X (px)</span>
+        <span>Décalage X (px)</span>
         <input class="text-input mono" type="number" step="4" value={Number(ov.dx ?? 0)} oninput={(e) => patch({ dx: Number(e.currentTarget.value) })} disabled={selectedTrackLocked || layer.locked} />
       </label>
       <label class="ls-field">
-        <span>Y (px)</span>
+        <span>Décalage Y (px)</span>
         <input class="text-input mono" type="number" step="4" value={Number(ov.dy ?? 0)} oninput={(e) => patch({ dy: Number(e.currentTarget.value) })} disabled={selectedTrackLocked || layer.locked} />
       </label>
       <label class="ls-field">
@@ -129,48 +172,38 @@
       </label>
       <label class="ls-field">
         <span>Opacité (%)</span>
-        <input class="text-input mono" type="number" min="0" max="100" step="5" value={Math.round(Number(ov.opacity ?? 1) * 100)} oninput={(e) => patch({ opacity: Math.max(0, Math.min(1, Number(e.currentTarget.value) / 100)) })} disabled={selectedTrackLocked || layer.locked} />
+        <input class="text-input mono" type="number" min="0" max="100" step="5" value={displayOpacityPct} oninput={(e) => patch({ opacity: Math.max(0, Math.min(1, Number(e.currentTarget.value) / 100)) })} disabled={selectedTrackLocked || layer.locked} />
       </label>
     </div>
 
-    <!-- Apparence & Texte -->
     <div class="flat-section-title">Style &amp; Typographie</div>
-    {#if layer.isAdded && layer.kind !== 'image' && layer.kind !== 'arrow'}
-      <textarea
-        class="text-area"
-        rows="2"
-        value={String(ov.text ?? layer.text ?? '')}
-        oninput={(e) => patch({ text: e.currentTarget.value })}
-        disabled={selectedTrackLocked || layer.locked}
-      ></textarea>
-    {/if}
     <div class="flat-row">
       <span class="k">Couleur texte</span>
-      <input type="color" value={String(ov.color || '#F8FAFC')} oninput={(e) => patch({ color: e.currentTarget.value })} disabled={selectedTrackLocked || layer.locked} />
+      <input type="color" value={displayColor} oninput={(e) => patch({ color: e.currentTarget.value })} disabled={selectedTrackLocked || layer.locked} />
     </div>
     <div class="flat-row">
       <span class="k">Couleur fond</span>
       <div class="ls-inline">
-        <input type="color" value={String(ov.bgColor && ov.bgColor !== 'transparent' ? ov.bgColor : '#1A1E29')} oninput={(e) => patch({ bgColor: e.currentTarget.value })} disabled={selectedTrackLocked || layer.locked} />
+        <input type="color" value={displayBgColor} oninput={(e) => patch({ bgColor: e.currentTarget.value })} disabled={selectedTrackLocked || layer.locked} />
         <button type="button" class="btn xs" onclick={() => patch({ bgColor: 'transparent' })} disabled={selectedTrackLocked || layer.locked}>Aucun</button>
       </div>
     </div>
     <div class="ls-grid2">
       <label class="ls-field">
         <span>Police (px)</span>
-        <input class="text-input mono" type="number" min="10" max="220" step="2" value={Number(ov.fontSizePx ?? 36)} oninput={(e) => patch({ fontSizePx: Number(e.currentTarget.value) })} disabled={selectedTrackLocked || layer.locked} />
+        <input class="text-input mono" type="number" min="10" max="240" step="2" value={displayFontSize} oninput={(e) => patch({ fontSizePx: Number(e.currentTarget.value) })} disabled={selectedTrackLocked || layer.locked} />
       </label>
       <label class="ls-field">
         <span>Arrondi (px)</span>
-        <input class="text-input mono" type="number" min="0" max="120" step="2" value={Number(ov.borderRadiusPx ?? 10)} oninput={(e) => patch({ borderRadiusPx: Number(e.currentTarget.value) })} disabled={selectedTrackLocked || layer.locked} />
+        <input class="text-input mono" type="number" min="0" max="120" step="2" value={displayRadius} oninput={(e) => patch({ borderRadiusPx: Number(e.currentTarget.value) })} disabled={selectedTrackLocked || layer.locked} />
       </label>
     </div>
     <div class="flat-row">
       <span class="k">Alignement</span>
       <div class="ls-inline">
-        <button type="button" class="btn xs" class:primary={ov.textAlign === 'left'} onclick={() => patch({ textAlign: 'left' })}>G</button>
-        <button type="button" class="btn xs" class:primary={ov.textAlign === 'center'} onclick={() => patch({ textAlign: 'center' })}>C</button>
-        <button type="button" class="btn xs" class:primary={ov.textAlign === 'right'} onclick={() => patch({ textAlign: 'right' })}>D</button>
+        <button type="button" class="btn xs" class:primary={displayAlign === 'left'} onclick={() => patch({ textAlign: 'left' })}>G</button>
+        <button type="button" class="btn xs" class:primary={displayAlign === 'center'} onclick={() => patch({ textAlign: 'center' })}>C</button>
+        <button type="button" class="btn xs" class:primary={displayAlign === 'right'} onclick={() => patch({ textAlign: 'right' })}>D</button>
       </div>
     </div>
 
@@ -181,7 +214,6 @@
       </div>
     {/if}
 
-    <!-- Timing & Presets Entrée/Sortie -->
     <div class="flat-section-title">Timing &amp; Animation</div>
     <div class="ls-grid2">
       <label class="ls-field">
@@ -224,7 +256,6 @@
     </div>
   {/if}
 
-  <!-- Ajouter une image locale dans la scène -->
   <details class="ls-img-add">
     <summary>+ Insérer une image dans cette scène</summary>
     <div class="ls-inline" style="margin-top:4px;">
@@ -245,109 +276,22 @@
 </div>
 
 <style>
-  .ls-el-insp {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .ls-add-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding-bottom: 4px;
-    border-bottom: 1px solid var(--separator);
-  }
-  .ls-el-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 4px 0;
-  }
-  .ls-el-title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    min-width: 0;
-  }
-  .ls-el-name {
-    font-size: 11.5px;
-    font-weight: 700;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ls-el-tools {
-    display: inline-flex;
-    gap: 3px;
-    flex-shrink: 0;
-  }
-  .ls-grid2 {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 5px;
-  }
-  .ls-field {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 10px;
-    color: var(--text-muted);
-  }
-  .ls-inline {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .ls-quick-list {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-  .ls-quick-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 5px 8px;
-    border-radius: 6px;
-    border: 1px solid var(--separator);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font-size: 11px;
-    cursor: pointer;
-    text-align: left;
-  }
-  .ls-quick-item:hover {
-    border-color: var(--accent);
-  }
-  .ls-quick-item.is-hidden {
-    opacity: 0.45;
-  }
-  .ls-quick-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ls-quick-kind {
-    font-size: 9.5px;
-    color: var(--text-muted);
-    text-transform: uppercase;
-  }
-  .ls-foot-actions {
-    display: flex;
-    gap: 4px;
-    margin-top: 4px;
-  }
-  .ls-img-add {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px solid var(--separator);
-    font-size: 11px;
-    color: var(--text-muted);
-  }
-  .ls-img-add summary {
-    cursor: pointer;
-    user-select: none;
-  }
+  .ls-el-insp { display: flex; flex-direction: column; gap: 6px; }
+  .ls-add-row { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--separator); }
+  .ls-el-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 0; }
+  .ls-el-title-wrap { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .ls-el-name { font-size: 11.5px; font-weight: 700; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ls-el-tools { display: inline-flex; gap: 3px; flex-shrink: 0; }
+  .ls-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .ls-field { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--text-muted); }
+  .ls-inline { display: inline-flex; align-items: center; gap: 4px; }
+  .ls-quick-list { display: flex; flex-direction: column; gap: 3px; }
+  .ls-quick-item { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--separator); background: var(--bg-surface); color: var(--text-primary); font-size: 11px; cursor: pointer; text-align: left; }
+  .ls-quick-item:hover { border-color: var(--accent); }
+  .ls-quick-item.is-hidden { opacity: 0.45; }
+  .ls-quick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ls-quick-kind { font-size: 9.5px; color: var(--text-muted); text-transform: uppercase; }
+  .ls-foot-actions { display: flex; gap: 4px; margin-top: 4px; }
+  .ls-img-add { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--separator); font-size: 11px; color: var(--text-muted); }
+  .ls-img-add summary { cursor: pointer; user-select: none; }
 </style>
