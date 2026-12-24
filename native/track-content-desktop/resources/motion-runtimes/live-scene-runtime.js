@@ -13,6 +13,10 @@
   const baseStyleMap = new Map();
   // Styles en ligne tels qu'ils étaient avant les retouches de l'image courante (id -> { opacity, transform, … }).
   const appliedInlineBackup = new Map();
+  // Valeurs d'origine de ce qu'une retouche remplace durablement (couleurs, texte, image) : id -> { el, styles, … }.
+  const staticBackup = new Map();
+  let hoveredId = null;
+  let altPick = null;
 
   function normalizeOverrides(raw) {
     const out = { elements: {}, added: [] };
@@ -112,24 +116,49 @@
     };
   }
 
+  // Scènes anciennes : un bloc visible jamais nommé reçoit un identifiant stable, pour rester éditable à la souris.
+  // Le balisage suit l'ordre du document, donc l'export retrouve les mêmes identifiants que l'aperçu.
+  function tagUnnamedBlocks() {
+    if (CFG.component !== 'custom_html') return;
+    const named = '[data-tc-id], [data-mc-box]';
+    let autoIdx = 0;
+    const isVisualBlock = (el) => {
+      if (Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) return true;
+      if (el.tagName === 'IMG' || el.tagName === 'VIDEO') return true;
+      const cs = window.getComputedStyle(el);
+      return cssColorToHex(cs.backgroundColor, 'transparent') !== 'transparent'
+        || cs.backgroundImage !== 'none'
+        || parseFloat(cs.borderTopWidth) > 0;
+    };
+    const visit = (el) => {
+      if (!(el instanceof HTMLElement) || ['STYLE', 'SCRIPT', 'BR'].includes(el.tagName)) return;
+      if (el.matches(named) || window.getComputedStyle(el).display === 'none') return;
+      const r = el.getBoundingClientRect();
+      const isBackdrop = el.children.length > 0
+        && r.width * r.height > 0.7 * Number(CFG.width || 1920) * Number(CFG.height || 1080);
+      if (!isBackdrop && !el.querySelector(named) && isVisualBlock(el)) {
+        el.setAttribute('data-tc-id', `auto_node_${autoIdx}`);
+        el.setAttribute('data-tc-auto', '1');
+        el.setAttribute('data-tc-label', (el.textContent || '').trim().slice(0, 32) || `Bloc ${autoIdx + 1}`);
+        el.setAttribute('data-tc-kind', (el.textContent || '').trim() ? 'text' : 'block');
+        autoIdx += 1;
+        return;
+      }
+      Array.from(el.children).forEach(visit);
+    };
+    Array.from(stage.children).forEach(visit);
+  }
+
   function indexSceneElements() {
-    const tagged = Array.from(document.querySelectorAll('[data-tc-id], [data-mc-box]'));
-    if (tagged.length === 0 && stage.children.length > 0) {
-      Array.from(stage.children).forEach((child, idx) => {
-        if (child instanceof HTMLElement) {
-          child.setAttribute('data-tc-id', `block_${idx}`);
-          child.setAttribute('data-tc-label', `Bloc ${idx + 1}`);
-          child.setAttribute('data-tc-kind', 'block');
-        }
-      });
-    }
+    tagUnnamedBlocks();
     const all = Array.from(document.querySelectorAll('[data-tc-id], [data-mc-box]'));
     all.forEach((el, idx) => {
       if (!(el instanceof HTMLElement)) return;
       let id = el.getAttribute('data-tc-id') || el.getAttribute('data-mc-box');
       if (!id) id = `el_${idx}`;
       el.setAttribute('data-tc-id', id);
-      if (!el.getAttribute('data-mc-box')) el.setAttribute('data-mc-box', id);
+      // Un bloc nommé d'office reste hors de l'audit des boîtes : il ne doit pas bloquer une scène déjà acceptée.
+      if (!el.getAttribute('data-mc-box') && el.getAttribute('data-tc-auto') !== '1') el.setAttribute('data-mc-box', id);
       if (!baseTextMap.has(id)) {
         const textNode = el.hasAttribute('data-mc-text-path') || el.hasAttribute('data-mc-num-path')
           ? el
@@ -260,6 +289,34 @@
     appliedInlineBackup.clear();
   }
 
+  function staticBackupFor(el, id) {
+    let base = staticBackup.get(id);
+    if (!base) {
+      base = { el, styles: {}, nodes: null, img: null, imgSrc: null };
+      staticBackup.set(id, base);
+    }
+    return base;
+  }
+
+  function setStaticStyle(el, id, prop, value) {
+    const base = staticBackupFor(el, id);
+    if (!(prop in base.styles)) base.styles[prop] = el.style[prop];
+    el.style[prop] = value;
+  }
+
+  // Une retouche retirée (annulation, réinitialisation) doit rendre l'élément exactement comme avant.
+  function restoreStaticOverrides() {
+    staticBackup.forEach((base) => {
+      Object.entries(base.styles).forEach(([prop, value]) => { base.el.style[prop] = value; });
+      if (base.nodes) base.el.replaceChildren(...base.nodes);
+      if (base.img) {
+        if (base.imgSrc === null) base.img.removeAttribute('src');
+        else base.img.setAttribute('src', base.imgSrc);
+      }
+    });
+    staticBackup.clear();
+  }
+
   function applyOverridesAtTime(timeSec) {
     const all = Array.from(document.querySelectorAll('[data-tc-id]'));
     all.forEach((el) => {
@@ -269,10 +326,11 @@
       const isAdded = el.getAttribute('data-tc-added') === '1';
       const ov = getElementOverride(id);
       const hasOv = isAdded || (overrides.elements && Boolean(overrides.elements[id]));
+      if (!hasOv && el.getAttribute('data-tc-auto') === '1') return;
 
       if (ov.hidden) {
-        el.style.visibility = 'hidden';
-        el.style.pointerEvents = 'none';
+        setStaticStyle(el, id, 'visibility', 'hidden');
+        setStaticStyle(el, id, 'pointerEvents', 'none');
         return;
       }
       el.style.visibility = 'visible';
@@ -308,19 +366,21 @@
         }
       }
 
-      if (typeof ov.color === 'string' && ov.color) el.style.color = ov.color;
-      if (typeof ov.bgColor === 'string' && ov.bgColor) el.style.backgroundColor = ov.bgColor;
-      if (typeof ov.fontSizePx === 'number' && ov.fontSizePx > 6) el.style.fontSize = `${ov.fontSizePx}px`;
-      if (typeof ov.fontFamily === 'string' && ov.fontFamily) el.style.fontFamily = ov.fontFamily;
-      if (typeof ov.fontWeight === 'string' && ov.fontWeight) el.style.fontWeight = ov.fontWeight;
-      if (typeof ov.textAlign === 'string' && ov.textAlign) el.style.textAlign = ov.textAlign;
-      if (typeof ov.borderRadiusPx === 'number') el.style.borderRadius = `${ov.borderRadiusPx}px`;
-      if (typeof ov.zIndex === 'number') el.style.zIndex = String(ov.zIndex);
+      if (typeof ov.color === 'string' && ov.color) setStaticStyle(el, id, 'color', ov.color);
+      if (typeof ov.bgColor === 'string' && ov.bgColor) setStaticStyle(el, id, 'backgroundColor', ov.bgColor);
+      if (typeof ov.fontSizePx === 'number' && ov.fontSizePx > 6) setStaticStyle(el, id, 'fontSize', `${ov.fontSizePx}px`);
+      if (typeof ov.fontFamily === 'string' && ov.fontFamily) setStaticStyle(el, id, 'fontFamily', ov.fontFamily);
+      if (typeof ov.fontWeight === 'string' && ov.fontWeight) setStaticStyle(el, id, 'fontWeight', ov.fontWeight);
+      if (typeof ov.textAlign === 'string' && ov.textAlign) setStaticStyle(el, id, 'textAlign', ov.textAlign);
+      if (typeof ov.borderRadiusPx === 'number') setStaticStyle(el, id, 'borderRadius', `${ov.borderRadiusPx}px`);
+      if (typeof ov.zIndex === 'number') setStaticStyle(el, id, 'zIndex', String(ov.zIndex));
 
       if (typeof ov.text === 'string' && document.activeElement !== el) {
         if (isAdded) {
           if (ov.kind !== 'image' && ov.kind !== 'arrow') el.textContent = ov.text;
-        } else if (CFG.component === 'custom_html' || el.children.length === 0) {
+        } else if ((CFG.component === 'custom_html' || el.children.length === 0) && el.textContent !== ov.text) {
+          const base = staticBackupFor(el, id);
+          if (!base.nodes) base.nodes = Array.from(el.childNodes);
           el.textContent = ov.text;
         }
       }
@@ -328,6 +388,11 @@
       if (typeof ov.imageUrl === 'string' && ov.imageUrl) {
         const img = el.tagName === 'IMG' ? el : el.querySelector('img');
         if (img && img.getAttribute('src') !== ov.imageUrl) {
+          const base = staticBackupFor(el, id);
+          if (!base.img) {
+            base.img = img;
+            base.imgSrc = img.getAttribute('src');
+          }
           img.setAttribute('src', ov.imageUrl);
         }
       }
@@ -464,7 +529,7 @@
     updateFigmaSelectionBox();
   }
 
-  function selectElement(id) {
+  function selectElement(id, byUser = false) {
     selectedId = id || null;
     document.querySelectorAll('[data-tc-id].mc-selected').forEach((n) => n.classList.remove('mc-selected'));
     if (selectedId) {
@@ -472,7 +537,26 @@
       if (node) node.classList.add('mc-selected');
     }
     updateFigmaSelectionBox();
-    postParent({ type: 'ls-select', elementId: selectedId });
+    postParent({ type: 'ls-select', elementId: selectedId, byUser });
+  }
+
+  function stagePoint(e) {
+    return {
+      stageX: clamp01(e.clientX / Math.max(1, Number(CFG.width) || window.innerWidth)),
+      stageY: clamp01(e.clientY / Math.max(1, Number(CFG.height) || window.innerHeight)),
+    };
+  }
+
+  function setHovered(id) {
+    if (id === hoveredId) return;
+    hoveredId = id;
+    postParent({ type: 'ls-hover', elementId: id });
+  }
+
+  function showHostHover(id) {
+    document.querySelectorAll('[data-tc-id].mc-host-hover').forEach((n) => n.classList.remove('mc-host-hover'));
+    const node = findElementById(id);
+    if (node) node.classList.add('mc-host-hover');
   }
 
   const baseSeek = typeof window.__tcSeek === 'function' ? window.__tcSeek : () => {};
@@ -537,16 +621,41 @@
     } else if (data.type === 'ls-set-interactive') {
       setInteractiveMode(Boolean(data.enabled));
     } else if (data.type === 'ls-set-overrides') {
+      restorePreOverrideInlineStyles();
+      restoreStaticOverrides();
       overrides = normalizeOverrides(data.overrides);
       renderAddedElements();
       wrappedSeek(currentTimeSec);
       postParent({ type: 'ls-layers', layers: collectLayers() });
     } else if (data.type === 'ls-select') {
       selectElement(typeof data.elementId === 'string' ? data.elementId : null);
+    } else if (data.type === 'ls-hover') {
+      showHostHover(typeof data.elementId === 'string' ? data.elementId : null);
     } else if (data.type === 'ls-inspect') {
       postParent({ type: 'ls-layers', layers: collectLayers() });
     }
   });
+
+  // Alt+clic : le Studio choisit parmi tous les calques empilés sous le point.
+  document.addEventListener('pointerdown', (e) => {
+    if (!interactive || e.button !== 0 || !e.altKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    altPick = { x: e.clientX, y: e.clientY };
+  }, true);
+
+  document.addEventListener('contextmenu', (e) => {
+    if (!interactive || (e.target instanceof Element && e.target.closest('[contenteditable="true"]'))) return;
+    e.preventDefault();
+    postParent({ type: 'ls-context-menu', ...stagePoint(e) });
+  });
+
+  document.addEventListener('pointerover', (e) => {
+    if (!interactive || dragState || !(e.target instanceof Element)) return;
+    const el = e.target.closest('[data-tc-id]');
+    setHovered(el ? el.getAttribute('data-tc-id') : null);
+  });
+  document.documentElement.addEventListener('pointerleave', () => setHovered(null));
 
   document.addEventListener('pointerdown', (e) => {
     if (!interactive || e.button !== 0) return;
@@ -592,7 +701,7 @@
     if (boxEl instanceof HTMLElement) {
       const id = boxEl.getAttribute('data-tc-id');
       if (!id) return;
-      selectElement(id);
+      selectElement(id, true);
       const ov = getElementOverride(id);
       if (ov.locked) return;
       dragState = {
@@ -609,6 +718,7 @@
     }
 
     selectElement(null);
+    postParent({ type: 'ls-background-click', ...stagePoint(e) });
   }, true);
 
   window.addEventListener('pointermove', (e) => {
@@ -671,7 +781,13 @@
     }
   });
 
-  window.addEventListener('pointerup', () => {
+  window.addEventListener('pointerup', (e) => {
+    if (altPick) {
+      const still = Math.hypot(e.clientX - altPick.x, e.clientY - altPick.y) <= 3;
+      altPick = null;
+      if (still) postParent({ type: 'ls-alt-pick', ...stagePoint(e) });
+      return;
+    }
     if (!dragState) return;
     const st = dragState;
     dragState = null;
@@ -736,6 +852,9 @@
     if (numPath && CFG.params && CFG.params[numPath] !== undefined) {
       editNode.textContent = String(CFG.params[numPath]);
     }
+    // La frappe modifie les nœuds eux-mêmes : on en garde une copie, seule façon de revenir au texte d'origine.
+    const textBase = !numPath && !textPath && boxId ? staticBackupFor(editNode, boxId) : null;
+    const nodesBefore = textBase && !textBase.nodes ? Array.from(editNode.childNodes, (n) => n.cloneNode(true)) : null;
     editNode.contentEditable = 'true';
     editNode.focus();
     try {
@@ -761,6 +880,7 @@
         } else if (textPath) {
           postParent({ type: 'ls-text-patch', elementId: boxId, textPath, value: raw, overrides });
         } else if (boxId) {
+          if (textBase && nodesBefore) textBase.nodes = nodesBefore;
           const ov = ensureElementOverride(boxId);
           ov.text = raw;
           emitOverridesChanged(boxId, ov);
@@ -780,9 +900,23 @@
   }, true);
 
   window.addEventListener('keydown', (e) => {
-    if (!interactive || !selectedId) return;
     const active = document.activeElement;
     if (active && (active.getAttribute('contenteditable') === 'true' || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
+    if (interactive) {
+      // Le clavier appartient à l'iframe tant qu'elle a le focus : ces raccourcis sont ceux du Studio.
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      let action = null;
+      if (mod && !e.shiftKey && key === 'z') action = 'undo';
+      else if (mod && (key === 'y' || (e.shiftKey && key === 'z'))) action = 'redo';
+      else if (e.code === 'Space' && !mod && !e.altKey) action = 'toggle_play';
+      if (action) {
+        e.preventDefault();
+        postParent({ type: 'ls-host-shortcut', action });
+        return;
+      }
+    }
+    if (!interactive || !selectedId) return;
     if (e.key === 'Escape') { selectElement(null); return; }
     const ov = ensureElementOverride(selectedId);
     if (ov.locked) return;

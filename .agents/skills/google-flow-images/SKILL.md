@@ -1,6 +1,8 @@
 ---
 name: google-flow-images
 description: Générer, modifier et récupérer des images Google Flow dans le navigateur CEF de Track Content. Utiliser pour les images générées par modèle et pour diagnostiquer ce parcours; les prompts, références et résultats restent liés au projet exact.
+metadata:
+  source: track-content-repo
 ---
 
 # Images Google Flow dans Track Content

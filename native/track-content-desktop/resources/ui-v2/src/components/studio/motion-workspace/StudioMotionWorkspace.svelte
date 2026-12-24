@@ -120,14 +120,15 @@
 
     if (motionWorkspace.workspaceMode === 'live_scene' && (e.ctrlKey || e.metaKey)) {
       const low = e.key.toLowerCase();
-      if (low === 'z' && !e.shiftKey && motionCraftLive.canUndo) {
+      // Hors de l'aperçu de scène, la timeline affichée traite déjà ces raccourcis.
+      if (low === 'z' && !e.shiftKey && studio.canUndo) {
         e.preventDefault();
-        motionCraftLive.undo();
+        void studio.undo();
         return;
       }
-      if ((low === 'y' || (low === 'z' && e.shiftKey)) && motionCraftLive.canRedo) {
+      if ((low === 'y' || (low === 'z' && e.shiftKey)) && studio.canRedo) {
         e.preventDefault();
-        motionCraftLive.redo();
+        void studio.redo();
         return;
       }
     }

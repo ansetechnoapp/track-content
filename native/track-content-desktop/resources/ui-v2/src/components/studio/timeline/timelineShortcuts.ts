@@ -189,6 +189,12 @@ export function handleTimelineKeyDown(
   } else if ((event.key === 'Delete' || event.key === 'Backspace') && studio.selectedClipId) {
     event.preventDefault();
     void studio.deleteSelectedClip(event.shiftKey);
+  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'f' && comp && studio.selectedClipId) {
+    const clip = studio.allClips.find((c) => c.clipId === studio.selectedClipId);
+    if (clip) {
+      event.preventDefault();
+      studio.seek(clip.startUs);
+    }
   } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'a' && comp) {
     event.preventDefault();
     studio.toolMode = 'pointer';

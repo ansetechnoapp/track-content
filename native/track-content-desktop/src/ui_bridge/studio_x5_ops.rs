@@ -81,10 +81,9 @@ fn load_target_comp(
 
 fn save_and_notify(
     mut store: StudioStore,
-    mut comp: crate::editing_studio::Composition,
+    comp: crate::editing_studio::Composition,
     events: &mut Vec<PushEvent>,
 ) -> Result<crate::editing_studio::Composition, String> {
-    comp.revision = comp.revision.saturating_add(1);
     let saved = store.save_composition(&comp)?;
     events.push(PushEvent::new(
         "studio.composition.updated",

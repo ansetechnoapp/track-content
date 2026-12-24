@@ -253,6 +253,15 @@ impl UiBridgeServer {
             .remove(request_id)
     }
 
+    /// Accusé natif (moteur CEF) rangé dans la même file que ceux de l'interface.
+    pub fn record_live_ack(&self, request_id: String, outcome: Result<serde_json::Value, String>) {
+        self.context
+            .ui_live_acks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(request_id, outcome);
+    }
+
     pub fn has_ws_clients(&self) -> bool {
         self.context
             .hub
@@ -605,10 +614,7 @@ fn handle_connection(
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .invalidate_composition(composition_id);
                 if let Ok(store) = crate::editing_studio::StudioStore::open()
-                    && let Ok(list) = store.list_compositions(project_id)
-                    && let Some(composition) = list
-                        .into_iter()
-                        .find(|c| c.composition_id == composition_id)
+                    && let Ok(Some(composition)) = store.get_composition(project_id, composition_id)
                 {
                     let mut broadcast_payload = serde_json::json!({
                         "projectId": project_id,
@@ -624,6 +630,9 @@ fn handle_connection(
                         }
                         if let Some(a) = payload.get("agentLabel").and_then(serde_json::Value::as_str) {
                             obj.insert("agentLabel".to_owned(), serde_json::json!(a));
+                        }
+                        if let Some(ids) = payload.get("affectedClipIds").filter(|ids| ids.is_array()) {
+                            obj.insert("affectedClipIds".to_owned(), ids.clone());
                         }
                     }
                     hub.broadcast(&protocol::PushEvent::new(
@@ -996,8 +1005,12 @@ pub(crate) fn is_allowed_ui_media_path(path: &Path, context: &BridgeContext) -> 
     }
     if let Ok(canonical) = path.canonicalize()
         && let Ok(desktop_root) = crate::desktop_data::root()
-        && let Ok(studio_dir) = desktop_root.join("editing-studio").canonicalize()
-        && canonical.starts_with(&studio_dir)
+        && ["editing-studio", "agent-snapshots"].iter().any(|folder| {
+            desktop_root
+                .join(folder)
+                .canonicalize()
+                .is_ok_and(|allowed| canonical.starts_with(&allowed))
+        })
     {
         return true;
     }

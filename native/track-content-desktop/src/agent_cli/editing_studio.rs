@@ -3,8 +3,9 @@ use crate::editing_studio::{
     CorrectionBatch, CorrectionResult, DesignPlanRequest, DesignPresentRequest, DesignStore,
     PresentRequest, SCHEMA_VERSION, StudioStore, hash_file, inspect_media, present_media,
 };
-use serde::Deserialize;
-use serde_json::json;
+use crate::editing_studio::targeted_edits::{TargetedEditOutcome, TargetedEditRequest};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{fs, io::Read, path::Path, time::Duration};
 
 mod code_artefacts;
@@ -27,6 +28,7 @@ mod template;
 mod text_audio;
 mod timeline;
 mod timeline_assets;
+mod timeline_view;
 pub use code_artefacts::{
     classify as code_artefacts_classify, purge as code_artefacts_purge, scan as code_artefacts_scan,
 };
@@ -148,6 +150,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio corrections renew <project-id> <batch-id> <agent-id>",
     "editing-studio corrections release <project-id> <batch-id> <agent-id>",
     "editing-studio corrections submit <result.json>",
+    "editing-studio corrections submit-targeted <request.json>",
     "editing-studio design board <project-id>",
     "editing-studio design require-approved <project-id>",
     "editing-studio design plan <request.json>",
@@ -160,7 +163,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio design corrections renew <project-id> <claim-id> <agent-id>",
     "editing-studio design corrections release <project-id> <claim-id> <agent-id>",
     "editing-studio timeline list <project-id>",
-    "editing-studio timeline show <project-id> <composition-id>",
+    "editing-studio timeline show <project-id> <composition-id> [--summary] [--window-sec <start:end>] [--track <track-id>] [--clip <clip-id>] [--include-recipes]",
     "editing-studio timeline cut-candidates <request.json>",
     "editing-studio timeline create <request.json>",
     "editing-studio timeline edit <request.json>",
@@ -509,11 +512,15 @@ pub fn list_batches(project_id: &str, offset: &str, limit: &str) -> Result<(), S
         "schema_version": SCHEMA_VERSION,
         "project_id": project_id,
         "correction_batches": store.list_batches(project_id, offset, limit)?,
+        "targeted_edits": store.list_targeted_edits(project_id, offset, limit)?,
     }))
 }
 
 pub fn show_batch(project_id: &str, batch_id: &str) -> Result<(), String> {
     let store = StudioStore::open()?;
+    if let Some(batch) = store.targeted_edit(project_id, batch_id)? {
+        return print_correction_batch(&batch);
+    }
     let batch = store.batch(batch_id)?;
     require_project(&batch, project_id)?;
     print_json(&json!({ "schema_version": SCHEMA_VERSION, "correction_batch": batch }))
@@ -521,6 +528,16 @@ pub fn show_batch(project_id: &str, batch_id: &str) -> Result<(), String> {
 
 pub fn claim_next(project_id: &str, agent_id: &str) -> Result<(), String> {
     let mut store = StudioStore::open()?;
+    // Une retouche demandée depuis l'aperçu attend une réponse tout de suite : elle passe d'abord.
+    if let Some(batch) = store.claim_next_targeted_edit(project_id, agent_id)? {
+        notify_targeted_edits(&store, project_id);
+        return print_json(&json!({
+            "schema_version": SCHEMA_VERSION,
+            "project_id": project_id,
+            "claimed": true,
+            "correction_batch": batch,
+        }));
+    }
     let correction_batch = store.claim_next(project_id, agent_id)?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
@@ -532,12 +549,20 @@ pub fn claim_next(project_id: &str, agent_id: &str) -> Result<(), String> {
 
 pub fn renew(project_id: &str, batch_id: &str, agent_id: &str) -> Result<(), String> {
     let mut store = StudioStore::open()?;
+    if store.targeted_edit(project_id, batch_id)?.is_some() {
+        return print_correction_batch(&store.renew_targeted_edit(project_id, batch_id, agent_id)?);
+    }
     let batch = store.renew_claim(project_id, batch_id, agent_id)?;
     print_json(&json!({ "schema_version": SCHEMA_VERSION, "correction_batch": batch }))
 }
 
 pub fn release(project_id: &str, batch_id: &str, agent_id: &str) -> Result<(), String> {
     let mut store = StudioStore::open()?;
+    if store.targeted_edit(project_id, batch_id)?.is_some() {
+        let batch = store.release_targeted_edit(project_id, batch_id, agent_id)?;
+        notify_targeted_edits(&store, project_id);
+        return print_correction_batch(&batch);
+    }
     let batch = store.release_claim(project_id, batch_id, agent_id)?;
     print_json(&json!({ "schema_version": SCHEMA_VERSION, "correction_batch": batch }))
 }
@@ -553,8 +578,49 @@ struct CorrectionSubmission {
     results: Vec<CorrectionResult>,
 }
 
+fn print_correction_batch(batch: &impl Serialize) -> Result<(), String> {
+    print_json(&json!({ "schema_version": SCHEMA_VERSION, "correction_batch": batch }))
+}
+
+/// Met à jour le compteur de retouches en attente dans l'application ouverte.
+fn notify_targeted_edits(store: &StudioStore, project_id: &str) {
+    if let Ok(pending_count) = store.pending_targeted_edits(project_id) {
+        crate::events::cli_notify::notify_event(
+            "studio.corrections.updated",
+            json!({ "projectId": project_id, "pendingCount": pending_count }),
+        );
+    }
+}
+
+/// Dépose une retouche ciblée, comme le bouton « ✦ Retoucher » de l'aperçu.
+pub fn submit_targeted(request_path: &str) -> Result<(), String> {
+    let request: TargetedEditRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
+    let receipt = StudioStore::open()?.submit_targeted_edit(&request)?;
+    crate::events::cli_notify::notify_event(
+        "studio.corrections.updated",
+        json!({ "projectId": request.project_id, "pendingCount": receipt.pending_count }),
+    );
+    print_json(&json!(receipt))
+}
+
 pub fn submit(request_path: &str) -> Result<(), String> {
-    let submission: CorrectionSubmission = read_json(request_path, MAX_SUBMISSION_BYTES)?;
+    let raw: Value = read_json(request_path, MAX_SUBMISSION_BYTES)?;
+    // Une retouche ciblée porte sur la timeline : sa remise n'a pas de version de rendu.
+    if raw.get("version_id").is_none() && raw.get("outcome").is_some() {
+        let outcome: TargetedEditOutcome =
+            serde_json::from_value(raw).map_err(|error| format!("Remise invalide : {error}"))?;
+        if outcome.schema_version != SCHEMA_VERSION {
+            return Err("schema_version doit être égal à 1.".into());
+        }
+        let mut store = StudioStore::open()?;
+        let batch = store.complete_targeted_edit(&outcome)?;
+        notify_targeted_edits(&store, &outcome.project_id);
+        return print_json(
+            &json!({ "schema_version": SCHEMA_VERSION, "submitted": true, "correction_batch": batch }),
+        );
+    }
+    let submission: CorrectionSubmission =
+        serde_json::from_value(raw).map_err(|error| format!("Remise invalide : {error}"))?;
     if submission.schema_version != SCHEMA_VERSION {
         return Err("schema_version doit être égal à 1.".into());
     }

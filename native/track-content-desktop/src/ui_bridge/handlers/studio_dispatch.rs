@@ -496,6 +496,9 @@ pub(super) fn dispatch(
         "studio.sourcing.search" => studio_assets::handle_sourcing_search(pid, params),
         "studio.sourcing.download" => studio_assets::handle_sourcing_download(pid, params),
         "studio.sourcing.poll" => studio_assets::handle_sourcing_poll(params),
+        "studio.corrections.submit_targeted" => {
+            studio_video_review::handle_submit_targeted(pid, params, events)
+        }
         m if m.starts_with("studio.video_review.") => {
             match studio_video_review::dispatch(m, pid, params, context) {
                 Some(result) => result,

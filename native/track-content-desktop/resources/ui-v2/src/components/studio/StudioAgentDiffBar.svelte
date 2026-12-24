@@ -1,6 +1,7 @@
 <script lang="ts">
   import { studio } from '../../lib/studio.svelte';
   import { studioX7 } from '../../lib/studio/studioX7.svelte';
+  import { revealClipInTimeline } from '../../lib/studio/studioSelectionSync.svelte';
   import { formatTimecode } from '../../lib/studio/studioHelpers';
 
   type FilterKind = 'all' | 'added' | 'modified' | 'removed';
@@ -33,7 +34,8 @@
   function jumpToEntry(entry: (typeof entries)[number]) {
     studio.seek(entry.startUs);
     if (entry.changeKind !== 'removed') {
-      studio.selectedClipId = entry.clipId;
+      studio.selectClip(entry.clipId);
+      revealClipInTimeline(entry.clipId);
     }
   }
 
@@ -77,12 +79,21 @@
     </div>
 
     <div class="diff-stepper">
-      <button type="button" class="diff-step-btn" aria-label="Élément précédent" onclick={() => step(-1)}>‹</button>
+      <button type="button" class="diff-step-btn" aria-label="Modification précédente" onclick={() => step(-1)}>← Précédent</button>
       <span class="diff-step-idx">{safeIndex + 1} / {entries.length}</span>
-      <button type="button" class="diff-step-btn" aria-label="Élément suivant" onclick={() => step(1)}>›</button>
+      <button type="button" class="diff-step-btn" aria-label="Modification suivante" onclick={() => step(1)}>Suivant →</button>
       {#if activeEntry}
         <button type="button" class="diff-step-preview" onclick={() => jumpToEntry(activeEntry)} title={activeEntry.label}>
           {activeEntry.label} · {formatTimecode(activeEntry.startUs, fps)}
+        </button>
+        <button
+          type="button"
+          class="diff-btn"
+          disabled={studioX7.busy}
+          title="Remettre ce clip dans son état d’avant l’agent"
+          onclick={() => void studioX7.resolveDiff('revert', activeEntry.clipId)}
+        >
+          Réinitialiser ce clip
         </button>
       {/if}
     </div>
@@ -207,8 +218,8 @@
     flex: 1;
   }
   .diff-step-btn {
-    width: 20px;
     height: 20px;
+    padding: 0 7px;
     border-radius: var(--radius-sm, 4px);
     border: 1px solid var(--border-subtle);
     background: var(--bg-elevated);
@@ -217,8 +228,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 13px;
+    font-size: 11px;
     line-height: 1;
+    white-space: nowrap;
   }
   .diff-step-idx {
     font-size: 11px;

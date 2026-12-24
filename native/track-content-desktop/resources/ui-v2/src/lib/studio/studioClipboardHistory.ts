@@ -4,6 +4,11 @@ import type { Composition, StudioBootstrapData } from '../types';
 import { MAX_UNDO_HISTORY } from './studioHelpers';
 import { studioProxies } from './studioProxies.svelte';
 
+/** Copie sans proxy réactif : les runes Svelte ne sont pas compilées dans un fichier `.ts`. */
+function plainCopy(composition: Composition): Composition {
+  return JSON.parse(JSON.stringify(composition)) as Composition;
+}
+
 export interface StudioClipboardHistoryHost {
   data: StudioBootstrapData | null;
   activeComp: Composition | null;
@@ -146,7 +151,7 @@ export async function retrySaveAction(s: StudioClipboardHistoryHost): Promise<vo
     try {
       const res = await bridge.call<{ composition: Composition }>('studio.composition.restore', {
         projectId: app.activeProject.projectId,
-        composition: $state.snapshot(comp),
+        composition: plainCopy(comp),
       });
       if (res?.composition) s.replaceComposition(res.composition);
       app.notify('success', 'Montage enregistré.');
@@ -170,7 +175,7 @@ export async function undoAction(s: StudioClipboardHistoryHost): Promise<void> {
     const prev = s.undoStack[s.undoStack.length - 1];
     s.undoStack = s.undoStack.slice(0, -1);
     if (current) {
-      const redoCopy = structuredClone($state.snapshot(current)) as Composition;
+      const redoCopy = plainCopy(current);
       s.redoStack = [...s.redoStack.slice(-(MAX_UNDO_HISTORY - 1)), redoCopy];
     }
     s.saving = true;
@@ -199,7 +204,7 @@ export async function redoAction(s: StudioClipboardHistoryHost): Promise<void> {
     const next = s.redoStack[s.redoStack.length - 1];
     s.redoStack = s.redoStack.slice(0, -1);
     if (current) {
-      const undoCopy = structuredClone($state.snapshot(current)) as Composition;
+      const undoCopy = plainCopy(current);
       s.undoStack = [...s.undoStack.slice(-(MAX_UNDO_HISTORY - 1)), undoCopy];
     }
     s.saving = true;

@@ -301,6 +301,18 @@ impl ActivePlannerStore {
             .collect::<PlannerResult<Vec<_>>>()
     }
 
+    /// Étape en cours du plan d'un projet, sans resynchroniser ni rien écrire.
+    pub fn current_step(&self, project_id: &str) -> PlannerResult<Option<ActivePlanStepRecord>> {
+        match self
+            .status(Some(project_id))?
+            .active_plan
+            .and_then(|plan| plan.current_step_id)
+        {
+            Some(step_id) => self.step_by_id(&step_id),
+            None => Ok(None),
+        }
+    }
+
     pub(crate) fn step_by_id(&self, step_id: &str) -> PlannerResult<Option<ActivePlanStepRecord>> {
         self.database
             .connection

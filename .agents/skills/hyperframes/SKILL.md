@@ -5,6 +5,8 @@ description: >
   consulter la méthode motion-design et router vers le contrat du moteur officiel.
   Utiliser pour création, édition, animation, rendu ou revue de vidéo; conserver
   les références HyperFrames pour l'inspection des réalisations historiques.
+metadata:
+  source: track-content-repo
 ---
 
 # Entrée vidéo Track Content

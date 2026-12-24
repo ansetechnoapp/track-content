@@ -82,7 +82,6 @@ pub(super) fn dispatch(
                 text_clip_id.as_deref(),
                 project_dir.as_deref(),
             )?;
-            comp.revision = comp.revision.saturating_add(1);
             let saved = store.save_composition(&comp)?;
             events.push(PushEvent::new(
                 "studio.composition.updated",

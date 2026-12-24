@@ -6,6 +6,8 @@ description: >
   Appliquer une direction artistique, une chorégraphie mesurable et une revue du rendu.
   Utiliser pour une création ou une correction de vidéo graphique; pour le mouvement
   de l'interface du logiciel, utiliser native-ui-ux-motion.
+metadata:
+  source: track-content-repo
 ---
 
 # Motion design pour Track Content

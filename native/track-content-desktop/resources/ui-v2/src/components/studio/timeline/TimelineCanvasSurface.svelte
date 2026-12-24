@@ -23,6 +23,10 @@
     onDragStart?: (target: CanvasHitTarget, event: PointerEvent) => void;
     onDragMove?: (target: CanvasHitTarget, event: PointerEvent) => void;
     onDragEnd?: (target: CanvasHitTarget, event: PointerEvent) => void;
+    /** Geste interrompu par le système : l'appelant doit rendre la main sans rien écrire. */
+    onDragCancel?: () => void;
+    hoveredClipId?: string | null;
+    revealHalo?: { clipId: string; startedAtMs: number; untilMs: number } | null;
     onPointerHover?: (target: CanvasHitTarget | null, event: PointerEvent) => void;
     onPointerLeave?: () => void;
     onDragOverMedia?: (target: CanvasHitTarget | null, event: DragEvent) => void;
@@ -47,6 +51,9 @@
     onDragStart,
     onDragMove,
     onDragEnd,
+    onDragCancel,
+    hoveredClipId = null,
+    revealHalo = null,
     onPointerHover,
     onPointerLeave,
     onDragOverMedia,
@@ -60,6 +67,8 @@
   let hoverCursor = $state('default');
   let selectionRect = $state<CanvasSelectionRect | null>(null);
   let activeDragTarget: CanvasHitTarget | null = null;
+  /** Clip pressé, même quand l'appelant suit le glisser lui-même au niveau de la fenêtre. */
+  let pressedTarget: CanvasHitTarget | null = null;
   let lassoOrigin: { x: number; y: number } | null = null;
   let rafId: number | null = null;
 
@@ -99,8 +108,13 @@
       palette,
       selectionRect,
       gridStepSeconds,
+      hoveredClipId,
+      revealHalo,
+      nowMs: performance.now(),
       onImageReady: scheduleRender,
     });
+    // La lueur s'anime seule et s'arrête à son échéance : aucune boucle permanente.
+    if (revealHalo && performance.now() < revealHalo.untilMs) scheduleRender();
   }
 
   function localPoint(event: { clientX: number; clientY: number }): { x: number; y: number } {
@@ -119,6 +133,7 @@
     const target = hitTest(event);
     onSelect?.(target, event);
     if (target && target.kind !== 'empty_track') {
+      pressedTarget = target;
       onDragStart?.(target, event);
       if (onDragMove || onDragEnd) {
         activeDragTarget = target;
@@ -146,6 +161,7 @@
   }
 
   function handlePointerUp(event: PointerEvent): void {
+    pressedTarget = null;
     if (activeDragTarget) {
       onDragEnd?.(activeDragTarget, event);
       activeDragTarget = null;
@@ -165,6 +181,8 @@
   }
 
   function handlePointerCancel(event: PointerEvent): void {
+    if (activeDragTarget || pressedTarget) onDragCancel?.();
+    pressedTarget = null;
     activeDragTarget = null;
     lassoOrigin = null;
     selectionRect = null;
@@ -174,6 +192,7 @@
 
   $effect(() => {
     void tracks; void pixelsPerSecond; void scrollLeftPx; void scrollTopPx; void gridStepSeconds; void widthPx; void heightPx;
+    void hoveredClipId; void revealHalo;
     scheduleRender();
   });
 

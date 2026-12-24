@@ -11,6 +11,7 @@
     resolveFramingTargetIds,
     type FramingMode,
   } from './previewHelpers';
+  import PreviewActivityMenu from './PreviewActivityMenu.svelte';
   import PreviewGuidesMenu from './PreviewGuidesMenu.svelte';
   import {
     DEFAULT_PREVIEW_OVERLAY_PREFS,
@@ -397,6 +398,7 @@
       >
         {isNarrowBar ? '◎' : '◎ Suivre l’agent'}
       </button>
+      <PreviewActivityMenu narrow={isNarrowBar} />
       <div
         class="stage-quality-wrap"
         title="Qualité d’aperçu (n’affecte pas l’export final)"

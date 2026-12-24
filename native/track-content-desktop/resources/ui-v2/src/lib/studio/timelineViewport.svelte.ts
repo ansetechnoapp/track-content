@@ -24,11 +24,65 @@ function readStoredCompactHeaders(): boolean {
   }
 }
 
+/** Conteneur défilant de la timeline affichée, avec de quoi y situer un clip. */
+export interface TimelineScrollHost {
+  el: HTMLElement;
+  headWidthPx: () => number;
+  /** Ligne du clip dans le contenu défilant ; `null` si sa piste n'est pas affichée. */
+  rowFor: (clipId: string, trackId: string) => { topPx: number; heightPx: number } | null;
+  syncHScroll: () => void;
+  /** Déplie le groupe ou réaffiche la piste qui cache ce clip. */
+  unhideTrack?: (trackId: string) => void | Promise<void>;
+}
+
+/** Ligne d'un clip dans une pile de pistes canvas de hauteurs variables. */
+export function canvasRowFor(
+  tracks: Array<{ heightPx: number; clips: Array<{ id: string }> }>,
+  clipId: string,
+): { topPx: number; heightPx: number } | null {
+  let topPx = 0;
+  for (const track of tracks) {
+    if (track.clips.some((c) => c.id === clipId)) return { topPx, heightPx: track.heightPx };
+    topPx += track.heightPx;
+  }
+  return null;
+}
+
 class TimelineViewportStore {
+  private hosts: TimelineScrollHost[] = [];
+
   pxPerSec = $state<number>(readStoredPxPerSec());
   scrollLeft = $state<number>(0);
   viewportWidthPx = $state<number>(0);
   compactTrackHeaders = $state<boolean>(readStoredCompactHeaders());
+
+  /** La dernière timeline montée répond ; la précédente reprend la main quand elle se ferme. */
+  registerScrollContainer(host: TimelineScrollHost): () => void {
+    this.hosts = [...this.hosts, host];
+    return () => {
+      this.hosts = this.hosts.filter((h) => h !== host);
+    };
+  }
+
+  /** Déclare une timeline dont les lignes viennent directement de ses pistes canvas. */
+  registerCanvasTracks(
+    el: HTMLElement | null | undefined,
+    headWidthPx: () => number,
+    syncHScroll: () => void,
+    tracks: () => Parameters<typeof canvasRowFor>[0],
+  ): (() => void) | undefined {
+    if (!el) return undefined;
+    return this.registerScrollContainer({
+      el,
+      headWidthPx,
+      syncHScroll,
+      rowFor: (clipId) => canvasRowFor(tracks(), clipId),
+    });
+  }
+
+  get scrollHost(): TimelineScrollHost | null {
+    return this.hosts.at(-1) ?? null;
+  }
 
   setPxPerSec(next: number): number {
     if (!Number.isFinite(next)) return this.pxPerSec;

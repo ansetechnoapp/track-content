@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, print_json, read_json};
+use crate::agent_registry::catalog_live_scenes::live_scene_cards;
 use crate::agent_runtime::contract::validate_id;
+use crate::editing_studio::write_guard::commit_agent_write;
 use crate::editing_studio::{
     CodeMotionSpec, Composition, CompositionAspectRatio, CompositionClipEffectKind,
     CompositionRenderEngine, GraphicClip, MAX_COMPOSITION_DURATION_US, ProjectArtifactRoots,
@@ -122,11 +124,15 @@ pub fn capabilities() -> Result<(), String> {
             },
             {
                 "level": 3,
-                "name": "Motion & compositing avancé (After Effects + Illustrator multicouche)",
-                "when": "SVG multicouche animé, Trim Paths, stagger, fausse interface UI animée, data-viz, morph/masques complexes ou scène 3D produit.",
-                "contract": "editing-studio motion craft-render <request.json> (8 composants 30 fps natifs ré-éditables + présence humaine + 20 glyphes/logoPath) ou GraphicClip.box_style.code_motion",
-                "auto_resolved_runtime_fields": ["runtimeVersion", "runtimeSha256"],
-                "runtimes": code_motion_runtimes_summary()
+                "name": "LiveScene / Motion Craft (moteur motion recommandé)",
+                "when": "Statistique héros, comparaison, schéma animé, interface filmée, titre fort, cartes, verdict, chapitre, ou scène HTML/SVG/GSAP sur mesure.",
+                "contract": "editing-studio motion craft-render <request.json> — 9 composants ré-éditables, custom_html compris, retouchables élément par élément dans l'aperçu",
+                "components": live_scene_cards().iter().map(|card| json!({ "id": card.id, "when": card.when })).collect::<Vec<_>>(),
+                "frozen": {
+                    "contract": "GraphicClip.box_style.code_motion",
+                    "status": "[GELÉ / LEGACY — ne plus utiliser pour de nouvelles scènes]",
+                    "runtimes": code_motion_runtimes_summary()
+                }
             },
             {
                 "level": 4,
@@ -167,26 +173,32 @@ pub fn capabilities() -> Result<(), String> {
             "4. Poser sur la timeline via `insertOnTimeline: true` ou `editing-studio timeline edit`."
         ],
         "examples": {
-            "gsap_svg_clip": {
-                "action": "add_graphic_clip",
-                "track_id": "track-overlay",
-                "start_us": 0,
-                "duration_us": 3_000_000,
-                "label": "Schéma SVG animé",
-                "color_hex": "#38BDF8",
-                "x_percent": 50.0,
-                "y_percent": 50.0,
-                "box_style": {
-                    "width_percent": 100.0,
-                    "height_percent": 100.0,
-                    "code_motion": {
-                        "engine": "gsap_local",
-                        "entrySource": "globalThis.init = (stage, width, height) => { stage.innerHTML = '<svg viewBox=\"0 0 100 100\" style=\"width:100%;height:100%\"><path id=\"arc\" d=\"M15 70 Q50 15 85 70\" fill=\"none\" stroke=\"#38BDF8\" stroke-width=\"4\" stroke-dasharray=\"120\" stroke-dashoffset=\"120\"/></svg>'; gsap.to('#arc', { strokeDashoffset: 0, duration: 1.4, ease: 'power2.out' }); };"
-                    }
-                }
+            "live_scene_custom_html": {
+                "command": "editing-studio motion craft-render <request.json>",
+                "request": live_scene_custom_html_example()
             }
         }
     }))
+}
+
+/// Scène sur mesure ré-éditable : chaque élément porte `data-tc-id` (cible des retouches) et
+/// `data-tc-start` (instant d'apparition), et part de son état final avec `gsap.from`.
+fn live_scene_custom_html_example() -> Value {
+    json!({
+        "component": "custom_html",
+        "durationSec": 4.0,
+        "projectId": "<project-id>",
+        "compositionId": "<composition-id>",
+        "trackId": "<track-id>",
+        "startUs": 0,
+        "insertOnTimeline": true,
+        "params": {
+            "useGsap": true,
+            "html": "<div class=\"scene\"><h1 data-tc-id=\"headline\" data-tc-label=\"Titre\" data-tc-start=\"0.2\">Trois fois plus vite</h1><svg data-tc-id=\"arc\" data-tc-label=\"Courbe\" data-tc-start=\"0.6\" viewBox=\"0 0 100 50\"><path d=\"M10 45 Q50 5 90 45\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\"/></svg></div>",
+            "css": ".scene{display:grid;place-items:center;gap:32px;height:100%}.scene h1{font-size:96px;margin:0}.scene svg{width:720px}",
+            "script": "gsap.from('[data-tc-id=\"headline\"]', { y: 36, opacity: 0, duration: 0.6, delay: 0.2, ease: 'power2.out' }); gsap.from('[data-tc-id=\"arc\"]', { scaleX: 0, transformOrigin: '0% 50%', duration: 0.8, delay: 0.6, ease: 'power3.out' });"
+        }
+    })
 }
 
 pub fn validate(request_path: &str) -> Result<(), String> {
@@ -624,13 +636,7 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
         }
         let detail = op(&mut comp, &req)?;
         comp.validate()?;
-        let saved = store.save_composition(&comp)?;
-        crate::ui_bridge::cli_notify::notify_composition_changed(
-            &pid,
-            &saved.composition_id,
-            saved.revision,
-            false,
-        );
+        let saved = commit_agent_write(&mut store, &comp, "Animation de la scène")?;
         print_json(&json!({
             "ok": true,
             "composition_id": saved.composition_id,
@@ -655,13 +661,6 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
             let req: crate::editing_studio::motion_craft::MotionCraftRenderRequest =
                 read_json(req_path, MAX_REQUEST_BYTES)?;
             let res = crate::editing_studio::motion_craft::render_motion_craft_clip(&req, dry_run)?;
-            if !dry_run
-                && let Some(pid) = req.project_id.as_deref().filter(|s| !s.trim().is_empty())
-                && let Some(cid) = res.get("compositionId").and_then(Value::as_str)
-                && let Some(rev) = res.get("revision").and_then(Value::as_u64)
-            {
-                crate::ui_bridge::cli_notify::notify_composition_changed(pid, cid, rev, false);
-            }
             print_json(&res)
         }
         [sub, rest @ ..] if sub == "craft-recipe" => {
@@ -699,16 +698,6 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
             let req: crate::editing_studio::motion_craft::MotionCraftUpdateClipRequest =
                 read_json(req_path, MAX_REQUEST_BYTES)?;
             let res = crate::editing_studio::motion_craft::update_motion_craft_clip_on_timeline(&req)?;
-            if let Some(cid) = res.get("compositionId").and_then(Value::as_str)
-                && let Some(rev) = res.get("revision").and_then(Value::as_u64)
-            {
-                crate::ui_bridge::cli_notify::notify_composition_changed(
-                    &req.project_id,
-                    cid,
-                    rev,
-                    false,
-                );
-            }
             print_json(&res)
         }
         [sub, req_path] if sub == "craft-unpack" => {
@@ -718,16 +707,6 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
                 crate::editing_studio::motion_craft_unpack::unpack_motion_craft_clip_on_timeline(
                     &req,
                 )?;
-            if let Some(cid) = res.get("compositionId").and_then(Value::as_str)
-                && let Some(rev) = res.get("revision").and_then(Value::as_u64)
-            {
-                crate::ui_bridge::cli_notify::notify_composition_changed(
-                    &req.project_id,
-                    cid,
-                    rev,
-                    false,
-                );
-            }
             print_json(&res)
         }
         [sub, rest @ ..] if sub == "fast-preview" => {

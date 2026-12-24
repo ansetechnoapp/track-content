@@ -139,8 +139,9 @@ fn handle_render(
         obj.remove("dryRun");
         obj.remove("dry_run");
     }
-    let req: MotionCraftRenderRequest = serde_json::from_value(payload)
+    let mut req: MotionCraftRenderRequest = serde_json::from_value(payload)
         .map_err(|e| format!("Requête Motion Craft invalide : {e}"))?;
+    req.from_studio_ui = true;
     let result = render_motion_craft_clip(&req, dry_run)?;
     if let Some(comp) = result.get("composition") {
         let project_id = req.project_id.as_deref().unwrap_or(pid);
@@ -199,8 +200,9 @@ fn handle_update_clip(
     events: &mut Vec<PushEvent>,
 ) -> Result<Value, String> {
     let payload = inject_project_id(pid, params);
-    let req: MotionCraftUpdateClipRequest = serde_json::from_value(payload)
+    let mut req: MotionCraftUpdateClipRequest = serde_json::from_value(payload)
         .map_err(|e| format!("Requête mise à jour Motion Craft invalide : {e}"))?;
+    req.from_studio_ui = true;
     let result = update_motion_craft_clip_on_timeline(&req)?;
     if let Some(comp) = result.get("composition") {
         events.push(PushEvent::new(
@@ -217,8 +219,9 @@ fn handle_unpack_layers(
     events: &mut Vec<PushEvent>,
 ) -> Result<Value, String> {
     let payload = inject_project_id(pid, params);
-    let req: MotionCraftUnpackRequest = serde_json::from_value(payload)
+    let mut req: MotionCraftUnpackRequest = serde_json::from_value(payload)
         .map_err(|e| format!("Requête éclatement Motion Craft invalide : {e}"))?;
+    req.from_studio_ui = true;
     let result = unpack_motion_craft_clip_on_timeline(&req)?;
     if let Some(comp) = result.get("composition") {
         events.push(PushEvent::new(

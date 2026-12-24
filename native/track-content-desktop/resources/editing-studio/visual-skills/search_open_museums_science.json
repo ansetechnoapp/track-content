@@ -9,7 +9,7 @@
     "json": "search_open_museums_science.json",
     "md": "search_open_museums_science.md"
   },
-  "prompt_template_fr": "Applique le skill 'Musées & NASA (CC0)' : lis .agents/skills/search-open-museums-science/SKILL.md. Interroge node tools/media-archive-search.mjs --provider nasa|met-museum|art-institute-chicago (ou pnpm run video:openverse-search) pour sélectionner un actif CC0/domaine public vérifié, puis télécharge le fichier réel dans medias/<folderId>/01_sources/ via video:media-research --acquire.",
+  "prompt_template_fr": "Applique le skill 'Musées & NASA (CC0)' : lis .agents/skills/tc-domain-media-research/references/search_open_museums_science.md. Interroge node tools/media-archive-search.mjs --provider nasa|met-museum|art-institute-chicago (ou pnpm run video:openverse-search) pour sélectionner un actif CC0/domaine public vérifié, puis télécharge le fichier réel dans medias/<folderId>/01_sources/ via video:media-research --acquire.",
   "not_when_fr": "Ne pas utiliser pour des icônes vectorielles UI (utiliser search_svg_vectors_icons).",
   "entry_command": "editing-studio script-visuals check"
 }

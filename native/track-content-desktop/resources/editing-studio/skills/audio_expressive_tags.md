@@ -61,3 +61,17 @@ La porte s’ouvre. <short pause> Personne ne répond. <sigh>
 - [Microsoft Learn — phoneme et say-as](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-synthesis-markup-pronunciation)
 
 Le fonctionnement des API et la liste des modèles évoluent; reconsulter la documentation du modèle avant de changer les formats.
+
+## Prévol d’une narration longue ou à deux voix
+
+Pour une narration complète ou un script marqué à deux voix, la préparation du texte doit aussi prévenir les erreurs de découpage et les relances inutiles :
+
+- Avant le premier appel TTS, produire un aperçu déterministe de la segmentation : nombre de segments, voix de chaque segment, nombre de mots minimum/maximum, fins de phrases et fragments courts. Si le script n’offre pas d’aperçu sans synthèse, l’ajouter avant le prochain long rendu.
+- Garder les limites de segment sur des fins de phrase ou des coupures de proposition naturelles. Ne pas découper une longue phrase en tranches fixes de mots sans examiner les morceaux; fusionner un fragment final court avec la proposition voisine si le texte reste naturel et respecte le plafond du moteur.
+- Conserver le texte parlé exact pendant le découpage. Inclure la version de la segmentation dans la clé de cache afin que les reçus d’une ancienne segmentation ne soient pas confondus avec la nouvelle.
+- En cas d’erreur TTS, appliquer la politique de reprise et de fournisseur définie dans la politique Voix de synthèse; diagnostiquer ensuite le segment précis avant toute reprise, préserver les segments valides en cache et éviter de relancer la piste entière sans correction.
+- Pour les WordBoundary partiels, les sous-titres, l’écoute, le statut d’attente et l’insertion dans la timeline, suivre les règles de sortie dans la politique Voix de synthèse. Ne pas déduire une synchronisation mot à mot du seul fait que le MP3 est valide.
+
+Le parcours actif, les propriétaires des règles Edge TTS et les commandes de génération sont documentés dans [la politique Voix de synthèse](../../../../memory/agents/03-video-capcut-medias.md) et [le guide de production audio](../../../../tools/video-production/README.md#generer-une-narration-edge-tts-dans-montage-video). Garder ces sources comme autorité si le parcours du logiciel évolue.
+
+Voir aussi [Microsoft Learn — prononciation, phoneme et say-as](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-synthesis-markup-pronunciation) (Azure Speech uniquement).

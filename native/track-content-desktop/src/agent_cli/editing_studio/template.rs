@@ -9,6 +9,7 @@ use crate::editing_studio::{
     find_backdrop_track_entry, is_backdrop_track_name, load_template_catalog, save_custom_manifest,
     template_instance_summary,
 };
+use crate::editing_studio::write_guard::commit_agent_write;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -377,13 +378,7 @@ pub fn apply(request_path: &str) -> Result<(), String> {
             request.start_us,
             &request.parameters,
         )?;
-        let saved = store.save_composition(&composition)?;
-        crate::events::cli_notify::notify_composition_changed(
-            &request.project_id,
-            &request.composition_id,
-            saved.revision,
-            false,
-        );
+        let saved = commit_agent_write(&mut store, &composition, "Calque de modèle ajouté")?;
         print_json(&json!({
             "schema_version": SCHEMA_VERSION,
             "project_id": request.project_id,
@@ -411,13 +406,7 @@ pub fn apply(request_path: &str) -> Result<(), String> {
     if request.transparent_background == Some(true) {
         hide_backdrop_track(&mut composition, &instance)?;
     }
-    let saved = store.save_composition(&composition)?;
-    crate::events::cli_notify::notify_composition_changed(
-        &request.project_id,
-        &request.composition_id,
-        saved.revision,
-        false,
-    );
+    let saved = commit_agent_write(&mut store, &composition, "Modèle appliqué")?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,

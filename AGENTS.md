@@ -6,6 +6,8 @@ Mode permanent de coordination : appliquer le skill [orchestrateur-multi-agents]
 
 Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consignes. Les règles transversales sont classées par sujet dans [memory/agents/INDEX.md](memory/agents/INDEX.md). Pour chaque tâche, lire [Conduite et communication](memory/agents/01-conduite-communication.md) et [Budget, espace de travail et automatisation](memory/agents/02-budget-automatisation.md), puis le ou les thèmes applicables avant d’agir.
 
+Skills : `.agents/skills/tc-domain-*` (`source: track-content-desktop`) est généré par `editing-studio skills sync-agent-standard`. Lire d’abord le `SKILL.md` du domaine, puis la seule fiche `references/<skill_id>.md` utile, et corriger le catalogue du Studio plutôt que ces fichiers. Les skills marqués `source: track-content-repo` se modifient directement. Pour trouver la bonne commande et la bonne fiche : `track-content-desktop --compact agent resolve --task "<intention>"`.
+
 | Sujet | Consignes |
 |---|---|
 | Conduite, honnêteté et apprentissage | [01-conduite-communication.md](memory/agents/01-conduite-communication.md) |
@@ -19,7 +21,7 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Animation de personnages 2D découpés depuis des images générées | [Skill OpenToonz](.agents/skills/opentoonz-character-animation/SKILL.md), selon le parcours du fichier 03 |
 | Panne du Studio pendant un montage (écriture CLI absente de l’écran, appels en boucle, `duplicate column name`, rendu Motion Craft refusé) | [Skill dépannage Studio montage](.agents/skills/studio-montage-depannage/SKILL.md) |
 | Voix Google Gemini sur demande explicite, par API ou page Google pilotée | [Skill Google Gemini TTS](.agents/skills/google-gemini-tts/SKILL.md), section Voix de synthèse du fichier 03 |
-| Balises audio expressives et direction vocale | [Skill Audio Expressive Tags](.agents/skills/audio-expressive-tags/SKILL.md), section Studio de montage / Skills / Texte & Voix |
+| Balises audio expressives et direction vocale | [Skill Audio Expressive Tags](.agents/skills/tc-domain-voice-and-audio/references/audio_expressive_tags.md), section Studio de montage / Skills / Texte & Voix |
 | Identité des projets et liaison CapCut | [04-identite-projets-production.md](memory/agents/04-identite-projets-production.md) |
 | Mémoire opérationnelle et notes éditoriales | [05-memoire-et-notes.md](memory/agents/05-memoire-et-notes.md) |
 | Architecture React et Redux de l’application web | [06-application-web.md](memory/agents/06-application-web.md) |

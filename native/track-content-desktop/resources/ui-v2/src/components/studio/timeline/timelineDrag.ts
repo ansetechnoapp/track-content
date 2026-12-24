@@ -611,6 +611,7 @@ export function updateClipDragOnMove(
   return { next, becameMoved };
 }
 
+/** Écrit le geste ; un push reçu pendant ce temps attend, il ne doit pas passer avant l'humain. */
 export async function commitClipDragAction(
   d: ClipDragState,
   actions: {

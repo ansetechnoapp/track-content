@@ -1,5 +1,9 @@
+use super::timeline_view::TimelineViewOptions;
 use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, read_json};
 use crate::agent_cli::print_json;
+#[cfg(not(test))]
+use crate::editing_studio::write_guard::begin_timeline_write;
+use crate::editing_studio::write_guard::notify_agent_write;
 use crate::editing_studio::{
     AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
     CompositionRenderEngine, MediaFitMode, SequenceEdit, StudioStore, TextAnimationTarget,
@@ -21,77 +25,6 @@ use std::{
 const MAX_TIMELINE_OPERATIONS: usize = 1_000;
 const MAX_SCENE_CANDIDATES: usize = 200;
 const MAX_PREVIEW_RANGE_US: i64 = 180_000_000;
-
-/// Auto-bail `TimelineAll` + checkpoint de lot pour une commande CLI d'écriture.
-#[cfg(not(test))]
-pub(super) struct TimelineWriteGuard {
-    lease: crate::workspace_leases::scoped::ScopedZoneLease,
-    checkpoint: String,
-}
-
-#[cfg(not(test))]
-pub(super) fn begin_timeline_write(
-    project_id: &str,
-    composition: &Composition,
-    summary: &str,
-) -> Result<TimelineWriteGuard, String> {
-    let (owner_id, owner_label) = crate::workspace_leases::scoped::resolve_cli_owner(
-        "cli_timeline",
-        "Agent Timeline",
-    );
-    let lease = crate::workspace_leases::scoped::ScopedZoneLease::acquire(
-        crate::workspace_leases::LeaseAcquireRequest {
-            account_id: None,
-            project_id: project_id.to_owned(),
-            scope_kind: Some(crate::workspace_leases::LeaseScopeKind::TimelineAll),
-            resource_id: Some(composition.composition_id.clone()),
-            owner_kind: Some(crate::workspace_leases::LeaseOwnerKind::Agent),
-            owner_id: owner_id.clone(),
-            owner_label: owner_label.clone(),
-            owner_pid: Some(std::process::id()),
-            mode: None,
-            task_summary: summary.to_owned(),
-            ttl_ms: None,
-            progress_current: None,
-            progress_total: None,
-        },
-        None,
-        true,
-    )
-    .map_err(|error| error.message)?;
-    let checkpoint = match lease.lease_id() {
-        Some(lease_id) => crate::workspace_leases::snapshots::record_composition_checkpoint(
-            None,
-            lease_id,
-            &crate::workspace_leases::active_account_id(),
-            project_id,
-            composition,
-            &owner_id,
-            &owner_label,
-            summary,
-        )
-        .unwrap_or_default(),
-        None => String::new(),
-    };
-    Ok(TimelineWriteGuard { lease, checkpoint })
-}
-
-#[cfg(not(test))]
-impl TimelineWriteGuard {
-    pub(super) fn finish(&self, saved: &Composition) {
-        if self.checkpoint.is_empty() {
-            return;
-        }
-        if let Some(lease_id) = self.lease.lease_id() {
-            let _ = crate::workspace_leases::snapshots::finalize_checkpoint_after_revision(
-                None,
-                lease_id,
-                &saved.composition_id,
-                saved.revision,
-            );
-        }
-    }
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -279,14 +212,23 @@ pub fn list(project_id: &str) -> Result<(), String> {
     }))
 }
 
-pub fn show(project_id: &str, composition_id: &str) -> Result<(), String> {
+pub fn show(project_id: &str, composition_id: &str, options: &[String]) -> Result<(), String> {
+    let view = TimelineViewOptions::parse(options)?;
     let store = StudioStore::open()?;
-    let composition = find_composition(&store, project_id, composition_id)?;
-    print_json(&json!({
-        "schema_version": SCHEMA_VERSION,
-        "project_id": project_id,
-        "composition": composition,
-    }))
+    if view.is_full() {
+        let composition = find_composition(&store, project_id, composition_id)?;
+        return print_json(&json!({
+            "schema_version": SCHEMA_VERSION,
+            "project_id": project_id,
+            "composition": composition,
+        }));
+    }
+    let composition = store
+        .get_composition(project_id, composition_id)?
+        .ok_or_else(|| "La composition demandée n’existe pas dans ce projet.".to_owned())?;
+    // Une lecture tranchée sert à économiser du contexte : pas d'indentation.
+    println!("{}", view.render(&composition)?);
+    Ok(())
 }
 
 pub fn cut_candidates(request_path: &str) -> Result<(), String> {
@@ -593,6 +535,7 @@ pub fn edit(request_path: &str) -> Result<(), String> {
         "Édition de la timeline",
     )?;
 
+    let before = composition.clone();
     let mut operation_results = Vec::with_capacity(request.operations.len());
     for (index, operation) in request.operations.iter().enumerate() {
         let result = composition
@@ -613,15 +556,7 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     write_guard.finish(&saved);
     let op_count = request.operations.len() + request.sequence_operations.len();
     let summary = format!("{op_count} opération(s) timeline");
-    crate::events::cli_notify::notify_composition_changed_with_focus(
-        &request.project_id,
-        &request.composition_id,
-        saved.revision,
-        false,
-        None,
-        Some(&summary),
-        Some("Agent Studio"),
-    );
+    notify_agent_write(Some(&before), &saved, &summary, None);
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,

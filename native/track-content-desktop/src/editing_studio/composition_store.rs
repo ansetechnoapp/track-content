@@ -47,6 +47,30 @@ fn validate_composition_payload_size(bytes: usize, maximum: usize) -> Result<(),
     Ok(())
 }
 
+/// Relit une composition enregistrée : schéma, projet et révision contrôlés.
+fn decode_stored_composition(
+    project_id: &str,
+    composition_id: &str,
+    created_at_ms: i64,
+    revision: i64,
+    payload: Option<String>,
+) -> Result<Composition, String> {
+    let payload = payload.ok_or_else(|| {
+        format!("La composition {composition_id} n’a pas de contenu JSON lisible.")
+    })?;
+    let mut composition: Composition = serde_json::from_str(&payload)
+        .map_err(|error| format!("Une composition enregistrée est illisible : {error}"))?;
+    composition.migrate_legacy_schema()?;
+    if composition.project_id != project_id {
+        return Err("Une composition enregistrée pointe vers un autre projet.".into());
+    }
+    composition.created_at_ms = created_at_ms;
+    composition.revision = u64::try_from(revision)
+        .map_err(|_| "La révision d’une composition enregistrée est invalide.")?;
+    composition.validate()?;
+    Ok(composition)
+}
+
 impl StudioStore {
     pub fn list_compositions(&self, project_id: &str) -> Result<Vec<Composition>, String> {
         self.list_compositions_with_payload_limit(project_id, MAX_COMPOSITION_JSON_BYTES)
@@ -156,19 +180,13 @@ impl StudioStore {
                 has_more = true;
                 break;
             }
-            let payload = payload.ok_or_else(|| {
-                format!("La composition {composition_id} n’a pas de contenu JSON lisible.")
-            })?;
-            let mut composition: Composition = serde_json::from_str(&payload)
-                .map_err(|error| format!("Une composition enregistrée est illisible : {error}"))?;
-            composition.migrate_legacy_schema()?;
-            if composition.project_id != project_id {
-                return Err("Une composition enregistrée pointe vers un autre projet.".into());
-            }
-            composition.created_at_ms = created_at_ms;
-            composition.revision = u64::try_from(revision)
-                .map_err(|_| "La révision d’une composition enregistrée est invalide.")?;
-            composition.validate()?;
+            let composition = decode_stored_composition(
+                project_id,
+                &composition_id,
+                created_at_ms,
+                revision,
+                payload,
+            )?;
             page_payload_bytes = page_payload_bytes.saturating_add(payload_bytes);
             items.push(composition);
         }
@@ -181,6 +199,50 @@ impl StudioStore {
             None
         };
         Ok(CompositionPage { items, next_cursor })
+    }
+
+    /// Lit une seule composition par sa clé, sans charger les autres chronologies du projet.
+    pub fn get_composition(
+        &self,
+        project_id: &str,
+        composition_id: &str,
+    ) -> Result<Option<Composition>, String> {
+        self.active_project(project_id)?;
+        let row = self
+            .database
+            .connection
+            .query_row(
+                "SELECT created_at_ms, length(CAST(payload_json AS BLOB)), revision,
+                        CASE WHEN length(CAST(payload_json AS BLOB)) <= ?3
+                             THEN payload_json ELSE NULL END
+                 FROM studio_compositions
+                 WHERE project_id = ?1 AND composition_id = ?2",
+                params![
+                    project_id,
+                    composition_id,
+                    i64::try_from(MAX_COMPOSITION_JSON_BYTES).unwrap_or(i64::MAX)
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire la composition : {error}"))?;
+        let Some((created_at_ms, payload_bytes, revision, payload)) = row else {
+            return Ok(None);
+        };
+        validate_composition_payload_size(
+            usize::try_from(payload_bytes)
+                .map_err(|_| "La taille d’une composition enregistrée est invalide.".to_owned())?,
+            MAX_COMPOSITION_JSON_BYTES,
+        )?;
+        decode_stored_composition(project_id, composition_id, created_at_ms, revision, payload)
+            .map(Some)
     }
 
     pub(super) fn list_compositions_with_payload_limit(

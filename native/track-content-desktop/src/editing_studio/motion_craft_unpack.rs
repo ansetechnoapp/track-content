@@ -13,7 +13,9 @@ use super::composition::{
     ImageClip, TextAlignment, TextClip, TextClipBoxStyle,
     import_composition_asset_with_id_from_store,
 };
+use super::write_guard::commit_agent_write;
 use super::motion_craft::{
+    load_target_composition,
     MotionCraftComponentId, resolve_design_tokens, resolve_media_path_for_browser,
 };
 use super::motion_craft_recipes::{
@@ -35,6 +37,9 @@ pub struct MotionCraftUnpackRequest {
     pub keep_source_clip: bool,
     #[serde(default)]
     pub group_layers: bool,
+    /// Geste humain dans le Studio : pas de réservation ni de point de retour agent.
+    #[serde(skip)]
+    pub from_studio_ui: bool,
 }
 
 fn default_true() -> bool {
@@ -1173,23 +1178,8 @@ pub fn unpack_motion_craft_clip_on_timeline(
     req: &MotionCraftUnpackRequest,
 ) -> Result<Value, String> {
     let mut store = StudioStore::open()?;
-    let comps = store.list_compositions(&req.project_id)?;
-    let mut comp = if let Some(cid) = req
-        .composition_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        comps
-            .into_iter()
-            .find(|c| c.composition_id == cid)
-            .ok_or_else(|| format!("Composition introuvable : {cid}"))?
-    } else {
-        comps
-            .into_iter()
-            .next()
-            .ok_or_else(|| format!("Aucune composition trouvée pour {}", req.project_id))?
-    };
+    let mut comp =
+        load_target_composition(&store, &req.project_id, req.composition_id.as_deref())?;
 
     let vclip = comp
         .video_clips
@@ -1228,7 +1218,11 @@ pub fn unpack_motion_craft_clip_on_timeline(
     )?;
 
     comp.validate()?;
-    let saved = store.save_composition(&comp)?;
+    let saved = if req.from_studio_ui {
+        store.save_composition(&comp)?
+    } else {
+        commit_agent_write(&mut store, &comp, "Scène éclatée en calques")?
+    };
 
     Ok(json!({
         "ok": true,
@@ -1299,6 +1293,7 @@ mod tests {
             updated_at_ms: 0,
             source_in_sec: 0.0,
             scene_duration_sec: None,
+            mp4_dirty: false,
         };
         assert!(
             unpack_recipe_into_composition(
@@ -1336,6 +1331,7 @@ mod tests {
             updated_at_ms: 0,
             source_in_sec: 0.0,
             scene_duration_sec: None,
+            mp4_dirty: false,
         };
 
         let created = unpack_recipe_into_composition(

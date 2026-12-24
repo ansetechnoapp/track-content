@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import { app } from '../lib/state.svelte';
   import { bridge } from '../lib/ipc';
@@ -34,6 +34,21 @@
         conflictInfo = null;
       }
     }
+  });
+
+  // Document demandé par un agent (`open_dossier` / `select_document`), appliqué une seule fois.
+  $effect(() => {
+    const doc = app.activeDossierDocument;
+    if (!doc || !app.dossierView) return;
+    untrack(() => {
+      if (doc.startsWith('prompt:')) {
+        activeSubTab = 'fiches';
+        expandedPrompt = doc.slice('prompt:'.length);
+      } else if (['Info.md', 'plan.md', 'Prompts.md', 'users.md'].includes(doc)) {
+        activeSubTab = doc as DocSubTab;
+      }
+      app.activeDossierDocument = null;
+    });
   });
 
   // Compteur d'étapes cochées dans plan.md (aligné sur work_panel_dossier_ui.rs)
@@ -158,6 +173,7 @@
         <button
           class="seg-btn"
           class:active={activeSubTab === key}
+          data-dossier-doc={key}
           onclick={() => (activeSubTab = key as DocSubTab)}
         >
           {label}

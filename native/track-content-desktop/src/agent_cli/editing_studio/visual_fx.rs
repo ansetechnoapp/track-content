@@ -7,6 +7,7 @@ use crate::editing_studio::visual_fx_ir::{
     compile_visual_fx_ir, create_adjustment_layer_in_comp, delete_adjustment_layer_in_comp,
     remove_transition_in_comp, upsert_transition_in_comp,
 };
+use crate::editing_studio::write_guard::commit_agent_write;
 
 fn take_flag(args: &[String], name: &str) -> Option<String> {
     let mut i = 0;
@@ -94,17 +95,15 @@ pub fn run_transitions(subcommand: &str, args: &[String]) -> Result<(), String> 
                 dur_us,
                 playhead_us,
             )?;
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "transition": tr, "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Transition posée")?;
+            print_json(&json!({ "transition": tr, "revision": saved.revision }))
         }
         "remove" => {
             let (mut store, mut comp) = load_comp(args)?;
             let id = take_flag(args, "--id").ok_or("--id requis")?;
             let removed = remove_transition_in_comp(&mut comp, &id)?;
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "removed": removed, "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Transition retirée")?;
+            print_json(&json!({ "removed": removed, "revision": saved.revision }))
         }
         _ => Err(format!("Sous-commande transitions inconnue : {subcommand}")),
     }
@@ -139,17 +138,15 @@ pub fn run_grade(subcommand: &str, args: &[String]) -> Result<(), String> {
                 grade.intensity = v;
             }
             let target = apply_grade_in_comp(&mut comp, clip_id.as_deref(), grade.sanitized())?;
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "clipId": target, "grade": grade.sanitized(), "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Étalonnage appliqué")?;
+            print_json(&json!({ "clipId": target, "grade": grade.sanitized(), "revision": saved.revision }))
         }
         "clear" => {
             let (mut store, mut comp) = load_comp(args)?;
             let id = take_flag(args, "--clip-id").ok_or("--clip-id requis")?;
             let cleared = clear_grade_in_comp(&mut comp, &id);
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "cleared": cleared, "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Étalonnage retiré")?;
+            print_json(&json!({ "cleared": cleared, "revision": saved.revision }))
         }
         _ => Err(format!("Sous-commande grade inconnue : {subcommand}")),
     }
@@ -182,17 +179,15 @@ pub fn run_adjustment_layer(subcommand: &str, args: &[String]) -> Result<(), Str
                 duration_us,
                 grade,
             )?;
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "layer": layer, "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Calque de réglage créé")?;
+            print_json(&json!({ "layer": layer, "revision": saved.revision }))
         }
         "delete" => {
             let (mut store, mut comp) = load_comp(args)?;
             let id = take_flag(args, "--id").ok_or("--id requis")?;
             let deleted = delete_adjustment_layer_in_comp(&mut comp, &id);
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "deleted": deleted, "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Calque de réglage supprimé")?;
+            print_json(&json!({ "deleted": deleted, "revision": saved.revision }))
         }
         _ => Err(format!("Sous-commande adjustment-layer inconnue : {subcommand}")),
     }

@@ -263,6 +263,13 @@ export class StudioState {
   private silenceStarting = false;
   private silenceUndoPending: { jobId: string; compositionId: string; revision: number } | null = null;
 
+  private pendingEditFlush: (() => Promise<void>) | null = null;
+
+  /** Un éditeur à enregistrement différé (LiveScene) écrit sa retouche avant toute annulation. */
+  registerPendingEditFlush(fn: () => Promise<void>): void {
+    this.pendingEditFlush = fn;
+  }
+
   registerPreviewCapture(fn: (() => Promise<string | null>) | null): void {
     this.previewCapture = fn;
   }
@@ -555,6 +562,19 @@ export class StudioState {
     this.pushUndoSnapshot();
   }
 
+  /** Instantané pris par un éditeur qui n'écrit pas via `mutate` (LiveScene) ; recettes comprises. */
+  recordExternalUndoSnapshot(): void {
+    this.pushUndoSnapshot();
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
   dropUndo(): void {
     this.undoStack = this.undoStack.slice(0, -1);
   }
@@ -569,10 +589,13 @@ export class StudioState {
 
   replaceComposition(next: Composition, opts: { activate?: boolean } = {}): void {
     if (!this.data) return;
+    const known = this.data.compositions.find((c) => c.composition_id === next.composition_id);
+    // Réponse ou push arrivé en retard : l'écran montre déjà une révision plus récente.
+    if (known && next.revision < known.revision) return;
     // Lu avant l'insertion : sans identifiant actif, l'écran montre la tête de liste.
     const shownId = this.activeComp?.composition_id;
     const activate = (opts.activate ?? true) || !shownId;
-    const prev = this.data.compositions.find((c) => c.composition_id === next.composition_id);
+    const prev = known;
     const idx = this.data.compositions.findIndex((c) => c.composition_id === next.composition_id);
     if (idx >= 0) {
       const updated = [...this.data.compositions];
@@ -662,10 +685,12 @@ export class StudioState {
   }
 
   async undo(): Promise<void> {
+    await this.pendingEditFlush?.();
     await undoAction(this.clipboardHost());
   }
 
   async redo(): Promise<void> {
+    await this.pendingEditFlush?.();
     await redoAction(this.clipboardHost());
   }
 

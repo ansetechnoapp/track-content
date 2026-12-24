@@ -10,6 +10,7 @@ use crate::editing_studio::retention_audit::{
 use crate::editing_studio::timeline_diff::{
     inspect_agent_checkpoint_diff, resolve_agent_checkpoint_diff,
 };
+use crate::editing_studio::write_guard::{lease_timeline, notify_agent_write};
 
 fn take_flag(args: &[String], name: &str) -> Option<String> {
     let mut i = 0;
@@ -71,6 +72,13 @@ pub fn run_timeline_diff(subcommand: &str, args: &[String]) -> Result<(), String
             let cp = take_flag(args, "--checkpoint").ok_or("--checkpoint requis")?;
             let action = take_flag(args, "--action").ok_or("--action requis")?;
             let clip_id = take_flag(args, "--clip-id");
+            // Pas de nouveau point de retour : on traite justement un point existant.
+            let _guard = lease_timeline(
+                &comp.project_id,
+                &comp.composition_id,
+                "Revue des changements agent",
+            )?;
+            let before = comp.clone();
             let ok = resolve_agent_checkpoint_diff(
                 None,
                 &mut comp,
@@ -78,9 +86,9 @@ pub fn run_timeline_diff(subcommand: &str, args: &[String]) -> Result<(), String
                 &action,
                 clip_id.as_deref(),
             )?;
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "ok": ok, "revision": comp.revision }))
+            let saved = store.save_composition(&comp)?;
+            notify_agent_write(Some(&before), &saved, "Changements agent revus", None);
+            print_json(&json!({ "ok": ok, "revision": saved.revision }))
         }
         _ => Err(format!("Sous-commande timeline-diff inconnue : {subcommand}")),
     }

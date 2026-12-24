@@ -9,7 +9,7 @@
     "json": "search_youtube_transcripts_clips.json",
     "md": "search_youtube_transcripts_clips.md"
   },
-  "prompt_template_fr": "Applique le skill 'YouTube & Clips Référence' : lis .agents/skills/search-youtube-transcripts-clips/SKILL.md et memory/agents/10-recherche-medias-broll.md § YouTube. Utilise .venv-web-research\\Scripts\\python.exe tools/web_research_py.py yt-search / yt-info / yt-transcript (ou CEF intégré en repli). Ne présume jamais qu'une vidéo YouTube est libre de droits ; Clip.Cafe reste strictement reference_only.",
+  "prompt_template_fr": "Applique le skill 'YouTube & Clips Référence' : lis .agents/skills/tc-domain-media-research/references/search_youtube_transcripts_clips.md et memory/agents/10-recherche-medias-broll.md § YouTube. Utilise .venv-web-research\\Scripts\\python.exe tools/web_research_py.py yt-search / yt-info / yt-transcript (ou CEF intégré en repli). Ne présume jamais qu'une vidéo YouTube est libre de droits ; Clip.Cafe reste strictement reference_only.",
   "not_when_fr": "Ne pas utiliser pour des médias libres garantis sans attribution complexe (utiliser search_stock_video_public ou search_open_museums_science).",
   "entry_command": "editing-studio copyright audit"
 }

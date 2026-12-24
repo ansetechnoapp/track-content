@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "track-content://schemas/editing-studio-targeted-edit.v1",
+  "title": "EditingStudioTargetedEditV1",
+  "description": "Retouche humaine sur une cible précise de l'aperçu, mise en file pour le prochain agent (`editing-studio corrections next`). Le ticket produit reste sous 1 200 octets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "compositionId", "expectedRevision", "clipId", "clipKind", "playheadUs", "userInstruction"],
+  "properties": {
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "compositionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "expectedRevision": { "type": "integer", "minimum": 0 },
+    "clipId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "clipKind": { "type": "string", "minLength": 1, "maxLength": 32 },
+    "component": { "type": "string", "maxLength": 64 },
+    "subElementId": { "type": "string", "maxLength": 128 },
+    "subElementRect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "w": { "type": "number" },
+        "h": { "type": "number" }
+      }
+    },
+    "playheadUs": { "type": "integer", "minimum": 0 },
+    "localTimeSec": { "type": "number", "minimum": 0 },
+    "activeHumanOverrides": {
+      "type": "object",
+      "description": "Seulement les champs réellement retouchés sur la cible."
+    },
+    "snapshotSourcePath": {
+      "type": "string",
+      "description": "PNG pris par desktop.screenshot dans agent-snapshots ; copié dans docs/agent-captures du projet."
+    },
+    "userInstruction": { "type": "string", "minLength": 1, "maxLength": 280 }
+  }
+}

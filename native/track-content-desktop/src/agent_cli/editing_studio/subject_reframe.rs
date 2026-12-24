@@ -9,6 +9,7 @@ use crate::editing_studio::auto_reframe::{
 use crate::editing_studio::proxies::resolve_canonical_project_dir;
 use crate::editing_studio::subject_fx::{SubjectFxKind, apply_subject_fx_in_comp};
 use crate::editing_studio::subject_mask::{extract_subject_mask, probe_subject_mask_runtime};
+use crate::editing_studio::write_guard::commit_agent_write;
 
 fn take_flag(args: &[String], name: &str) -> Option<String> {
     let mut i = 0;
@@ -95,9 +96,8 @@ pub fn run_subject_fx(subcommand: &str, args: &[String]) -> Result<(), String> {
                 text_clip_id.as_deref(),
                 project_dir.as_deref(),
             )?;
-            comp.revision = comp.revision.saturating_add(1);
-            store.save_composition(&comp)?;
-            print_json(&json!({ "report": report, "revision": comp.revision }))
+            let saved = commit_agent_write(&mut store, &comp, "Effet sujet")?;
+            print_json(&json!({ "report": report, "revision": saved.revision }))
         }
         _ => Err(format!("Sous-commande subject-fx inconnue : {subcommand}")),
     }
@@ -114,7 +114,8 @@ pub fn run_auto_reframe(subcommand: &str, args: &[String]) -> Result<(), String>
             let report = reframe_composition_to_9x16(&comp, create_copy, &|cid, t| {
                 sample_clip_subject_for_reframe(&comp, cid, t, project_dir.as_deref())
             })?;
-            let saved = store.save_composition(&report.composition)?;
+            let saved =
+                commit_agent_write(&mut store, &report.composition, "Recadrage 9:16")?;
             print_json(&json!({
                 "ok": report.ok,
                 "sourceCompositionId": report.source_composition_id,

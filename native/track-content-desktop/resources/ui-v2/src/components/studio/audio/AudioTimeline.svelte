@@ -10,6 +10,7 @@
   import UnifiedTimelineToolbar from '../timeline/UnifiedTimelineToolbar.svelte';
   import UnifiedTimelineRuler from '../timeline/UnifiedTimelineRuler.svelte';
   import TimelineCanvasSurface from '../timeline/TimelineCanvasSurface.svelte';
+  import { studioSelectionSync } from '../../../lib/studio/studioSelectionSync.svelte';
   import type { CanvasHitTarget } from '../timeline/timelineCanvasTypes';
   import { handleCanvasTimelineWheel, observeTimelineHeadWidth, observeTimelineViewportSize } from '../timeline/timelineCanvasWheel';
   import { computeMajorStepSec } from '../timeline/timelineHelpers';
@@ -46,6 +47,7 @@
 
   let restored = false;
   $effect(() => { if (scrollEl && !restored) { restored = true; if (timelineViewport.scrollLeft > 0) { scrollEl.scrollLeft = timelineViewport.scrollLeft; syncScroll(); } } });
+  $effect(() => timelineViewport.registerCanvasTracks(scrollEl, () => headWidth, syncScroll, () => canvasTracks));
   $effect(() => observeTimelineHeadWidth(rootEl, (w) => (headWidth = w)));
   $effect(() => observeTimelineViewportSize(scrollEl, () => headWidth, (w, h) => { lanesViewportWidth = w; viewportHeight = h; }));
   $effect(() => attachNonPassiveWheel(scrollEl, (e) => handleCanvasTimelineWheel(e, scrollEl, headWidth, syncScroll)));
@@ -94,6 +96,10 @@
     }
     if (!drag || (drag.deltaUs === 0 && Math.abs(ev.clientX - drag.startX) <= 3)) return;
     drag = { ...drag, deltaUs: computeSnappedAudioDeltaUs(drag, ev.clientX, px, studio.autoSnap, studio.playheadUs, clips) };
+  }
+  function onDragCancel(): void {
+    drag = null; envelopeDrag = null;
+    studio.setTimelineDragActive(false);
   }
   function onDragEnd(): void {
     studio.setTimelineDragActive(false);
@@ -155,7 +161,7 @@
           <TimelineCanvasSurface
             tracks={canvasTracks} pixelsPerSecond={px} scrollLeftPx={scrollLeft} scrollTopPx={scrollTop}
             playheadUs={studio.playheadUs} gridStepSeconds={majorStepSec} splitMode={studio.toolMode === 'split'}
-            {onSelect} {onDragStart} {onDragMove} {onDragEnd}
+            {onSelect} {onDragStart} {onDragMove} {onDragEnd} {onDragCancel} revealHalo={studioSelectionSync.revealHalo}
             onDoubleClick={(t) => { const c = t?.clipId && t.trackId !== '__ref__' && t.trackId !== '__cues__' ? audio.clipById(t.clipId) : null; if (c && t) void audio.updateClip(c.clip_id, { addEnvelopeAtUs: Math.max(0, t.timeUs - c.start_us) }); }}
             onContextMenu={(t, ev) => { if (t?.clipId && t.trackId !== '__ref__' && t.trackId !== '__cues__') { audio.selectClip(t.clipId); menu = { clipId: t.clipId, x: ev.clientX, y: ev.clientY }; } }}
             onDropMedia={(t, ev) => { if (ev.dataTransfer?.files?.length) void studio.importDroppedFiles(ev.dataTransfer.files, { startUs: t?.timeUs ?? studio.playheadUs, insertOnTimeline: true }); }}

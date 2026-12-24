@@ -1,4 +1,4 @@
-import type { ExtendedComposition, UnifiedClipRef } from '../../../lib/studio.svelte';
+import { studio, type ExtendedComposition, type UnifiedClipRef } from '../../../lib/studio.svelte';
 import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
 import { isMotionCraftHaystack, motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
 import type { CanvasHitTarget } from './timelineCanvasTypes';
@@ -34,6 +34,10 @@ export function createLiveSceneDoubleClick() {
       ) {
         lastClipId = '';
         lastAtMs = 0;
+        // Hors du clip, l'atelier s'ouvrirait sur une autre scène que celle qu'on vient de choisir.
+        if (studio.playheadUs < clip.startUs || studio.playheadUs >= clip.startUs + clip.durationUs) {
+          studio.seek(clip.startUs);
+        }
         motionWorkspace.openLiveScene(clip.clipId);
         return true;
       }

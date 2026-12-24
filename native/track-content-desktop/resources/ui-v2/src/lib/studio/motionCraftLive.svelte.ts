@@ -2,272 +2,33 @@
  *  - 1 seule vérité vivante à 60 fps conservée entre les vues (zéro reset au switch Montage ↔ Scène)
  *  - Mutations DOM instantanées + mise à jour optimiste synchrone des calques/barres à 60 fps
  *  - Préchargement silencieux des scènes adjacentes (transition fluide sans écran de chargement)
- *  - Couche `sceneOverrides` séparée + Undo/Redo (Ctrl+Z / Ctrl+Y) */
+ *  - Couche `sceneOverrides` séparée ; Ctrl+Z / Ctrl+Y partagent la pile unique `studio.undoStack` */
 
+import { untrack } from 'svelte';
 import { bridge } from '../ipc';
 import type { Composition } from '../types';
 import { app } from '../state.svelte';
 import { studio } from '../studio.svelte';
 import { workspaceLeases } from '../workspaceLeases.svelte';
+import { revealClipInTimeline, studioSelectionSync } from './studioSelectionSync.svelte';
+import {
+  MOTION_CRAFT_COMPONENTS,
+  defaultParamsForComponent,
+  mergeLayersWithOverrides,
+  normalizeOverrides,
+  revDiffers,
+  sanitizeSceneParams,
+  setNestedValue,
+  type CachedSceneBundle,
+  type JsonObj,
+  type LiveAddedElement,
+  type LiveElementOverride,
+  type LiveSceneIndexItem,
+  type LiveSceneLayerInfo,
+  type LiveSceneOverrides,
+} from './motionCraftModel';
 
-export type JsonObj = Record<string, unknown>;
-
-export interface LiveElementComputedStyle {
-  color: string;
-  bgColor: string;
-  fontSizePx: number;
-  borderRadiusPx: number;
-  textAlign: string;
-  opacity: number;
-}
-
-export interface LiveElementOverride {
-  dx?: number;
-  dy?: number;
-  scale?: number;
-  scaleX?: number;
-  scaleY?: number;
-  rotationDeg?: number;
-  opacity?: number;
-  hidden?: boolean;
-  locked?: boolean;
-  color?: string;
-  bgColor?: string;
-  fontSizePx?: number;
-  fontFamily?: string;
-  fontWeight?: string;
-  textAlign?: string;
-  borderRadiusPx?: number;
-  zIndex?: number;
-  text?: string;
-  imagePath?: string;
-  imageUrl?: string;
-  startSec?: number;
-  durationSec?: number;
-  enterPreset?: string;
-  exitPreset?: string;
-}
-
-export interface LiveAddedElement extends LiveElementOverride {
-  id: string;
-  kind: 'text' | 'badge' | 'image' | 'arrow';
-  label?: string;
-  xPct?: number;
-  yPct?: number;
-  widthPx?: number;
-  heightPx?: number;
-}
-
-export interface LiveSceneOverrides {
-  elements: Record<string, LiveElementOverride>;
-  added: LiveAddedElement[];
-}
-
-export interface LiveSceneLayerInfo {
-  id: string;
-  label: string;
-  kind: string;
-  isAdded: boolean;
-  order: number;
-  startSec: number;
-  durationSec: number;
-  hidden: boolean;
-  locked: boolean;
-  text: string;
-  textPath: string | null;
-  numPath: string | null;
-  rect: { x: number; y: number; w: number; h: number };
-  computedStyle?: LiveElementComputedStyle;
-  override: LiveElementOverride;
-}
-
-export interface LiveSceneIndexItem {
-  clipId: string;
-  trackId: string;
-  startUs: number;
-  durationUs: number;
-  component: string;
-  linkedSfxClipIds: string[];
-  updatedAtMs: number;
-}
-
-interface CachedSceneBundle {
-  clipId: string;
-  compositionId: string | null;
-  compositionRevision: number | null;
-  component: string;
-  durationSec: number;
-  width: number;
-  height: number;
-  params: JsonObj;
-  overrides: LiveSceneOverrides;
-  html: string;
-  htmlStale?: boolean;
-  linkedSfxClipIds: string[];
-}
-
-export const MOTION_CRAFT_COMPONENTS = [
-  { id: 'kinetic_stat_hero', label: 'Compteur Statistique Héro' },
-  { id: 'proportional_bar_duel', label: 'Duel de Barres Proportionnelles' },
-  { id: 'workflow_pipeline_flow', label: 'Schéma Pipeline (ByteByteGo)' },
-  { id: 'ui_zoom_spotlight', label: 'Zoom & Feutre sur Capture UI' },
-  { id: 'clean_typo_punch', label: 'Typographie Pure / B-Roll' },
-  { id: 'stacked_ui_cards', label: 'Cartes UI Inclinées (CodeHead)' },
-  { id: 'split_verdict_matrix', label: 'Matrice Verdict Comparatif' },
-  { id: 'chapter_card_clean', label: 'Carte de Chapitre Épurée' },
-  { id: 'custom_html', label: 'Scène Libre HTML / SVG / GSAP' },
-] as const;
-
-export const MOTION_CRAFT_PREFIXES = MOTION_CRAFT_COMPONENTS.map((c) => `${c.id}_`);
-
-export function isMotionCraftHaystack(haystack: string): boolean {
-  const low = haystack.replace(/\\/g, '/').toLowerCase();
-  return (
-    low.includes('/motion_craft/') ||
-    low.includes('/motion-craft-cache/') ||
-    MOTION_CRAFT_PREFIXES.some((p) => low.includes(p))
-  );
-}
-
-export function normalizeOverrides(raw: unknown): LiveSceneOverrides {
-  const out: LiveSceneOverrides = { elements: {}, added: [] };
-  if (raw && typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    if (obj.elements && typeof obj.elements === 'object' && !Array.isArray(obj.elements)) {
-      out.elements = JSON.parse(JSON.stringify(obj.elements)) as Record<string, LiveElementOverride>;
-    }
-    if (Array.isArray(obj.added)) {
-      out.added = JSON.parse(JSON.stringify(obj.added)) as LiveAddedElement[];
-    }
-  }
-  return out;
-}
-
-export function defaultParamsForComponent(compId: string): JsonObj {
-  switch (compId) {
-    case 'kinetic_stat_hero':
-      return {
-        eyebrow: 'BENCHLAB',
-        targetValue: 10000,
-        unitLabel: 'UNITÉS / MOIS',
-        sourceDate: '23.12.2026',
-        brands: [{ name: 'Zapier' }, { name: 'Make' }, { name: 'n8n' }],
-      };
-    case 'proportional_bar_duel':
-      return {
-        sourceTag: 'TARIFS AFFICHÉS',
-        title: 'Comparatif 10 000 unités',
-        items: [
-          { name: 'Zapier', value: 129, displayValue: '129 $', revealAtSec: 0.4 },
-          { name: 'n8n', value: 50, displayValue: '50 €', revealAtSec: 1.4 },
-          { name: 'Make', value: 16, displayValue: '16 $', revealAtSec: 2.2 },
-        ],
-      };
-    case 'workflow_pipeline_flow':
-      return {
-        title: 'Un même workflow de 5 étapes',
-        nodes: [
-          { label: 'Webhook', sublabel: 'Déclencheur' },
-          { label: 'Filtre', sublabel: 'Condition' },
-          { label: 'IA / LLM', sublabel: 'Traitement' },
-          { label: 'CRM', sublabel: 'Mise à jour' },
-          { label: 'Slack', sublabel: 'Alerte' },
-        ],
-        counters: [
-          { name: 'n8n', unit: 'exécution', mode: 'fixed_one' },
-          { name: 'Zapier', unit: 'tâches', mode: 'per_step' },
-        ],
-        conclusionBanner: 'EXÉCUTION ≠ TÂCHE ≠ CRÉDIT',
-      };
-    case 'ui_zoom_spotlight':
-      return {
-        slides: [
-          {
-            imagePath: '',
-            label: 'Capture tarifaire officielle',
-            sourceDate: '23.12.2026',
-            zoomScale: 1.65,
-            highlightStyle: 'hand_drawn',
-            handNote: '×5 ici !',
-            targetRectPx: { x: 400, y: 280, w: 220, h: 80 },
-          },
-        ],
-      };
-    case 'stacked_ui_cards':
-      return {
-        eyebrow: '3 MODÈLES',
-        title: 'Chaque plateforme compte autrement',
-        cards: [
-          { name: 'Make', title: 'Facturé par opération', badge: 'CRÉDITS', metric: '16 $', detail: '1 module = 1 crédit' },
-          { name: 'Zapier', title: 'Facturé par action', badge: 'TÂCHES', metric: '129 $', detail: '1 action = 1 tâche' },
-          { name: 'n8n', title: 'Facturé par workflow', badge: 'EXÉCUTIONS', metric: '50 €', detail: '1 run = 1 exécution' },
-        ],
-      };
-    case 'split_verdict_matrix':
-      return {
-        title: 'Verdict comparatif',
-        featureHeader: 'Critère',
-        columns: [{ name: 'n8n' }, { name: 'Make' }, { name: 'Zapier' }],
-        rows: [
-          { feature: 'Auto-hébergeable', cells: [{ status: 'yes' }, { status: 'no' }, { status: 'no' }] },
-          { feature: '1 run = 1 unité', cells: [{ status: 'yes' }, { status: 'no', text: '5 crédits' }, { status: 'no', text: '5 tâches' }] },
-        ],
-      };
-    case 'chapter_card_clean':
-      return {
-        chapterLabel: 'CHAPITRE',
-        chapterNumber: '01',
-        title: 'Le vrai coût en production',
-        subtitle: 'Mesuré sur des workflows réels',
-      };
-    case 'custom_html':
-      return {
-        html: '<div data-tc-id="hero" data-tc-label="Titre Libre" data-tc-kind="text" style="font-size:78px;font-weight:900;text-align:center;">Scène HTML / GSAP Libre</div>',
-        css: '',
-        script: 'if (gsap) gsap.from("[data-tc-id=hero]", { y: 36, opacity: 0, duration: 0.6, ease: "power3.out" });',
-        useGsap: true,
-      };
-    default:
-      return {
-        kicker: 'BENCHLAB',
-        lines: ['Première ligne', 'Deuxième ligne'],
-        accentWord: 'ligne',
-      };
-  }
-}
-
-export function setNestedValue(root: JsonObj, dottedPath: string, value: unknown): JsonObj {
-  const cloned = JSON.parse(JSON.stringify(root)) as JsonObj;
-  const parts = dottedPath.split('.').filter(Boolean);
-  if (parts.length === 0) return cloned;
-  let cursor: unknown = cloned;
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const part = parts[i];
-    const nextIsIdx = /^\d+$/.test(parts[i + 1]);
-    if (Array.isArray(cursor)) {
-      const idx = Number(part);
-      if (!cursor[idx] || typeof cursor[idx] !== 'object') {
-        cursor[idx] = nextIsIdx ? [] : {};
-      }
-      cursor = cursor[idx];
-    } else if (cursor && typeof cursor === 'object') {
-      const obj = cursor as JsonObj;
-      if (!obj[part] || typeof obj[part] !== 'object') {
-        obj[part] = nextIsIdx ? [] : {};
-      }
-      cursor = obj[part];
-    }
-  }
-  const last = parts[parts.length - 1];
-  if (Array.isArray(cursor)) {
-    cursor[Number(last)] = value;
-  } else if (cursor && typeof cursor === 'object') {
-    (cursor as JsonObj)[last] = value;
-  }
-  return cloned;
-}
-
-const revDiffers = (a: number | null, b: number | null): boolean => a !== null && b !== null && a !== b;
+export * from './motionCraftModel';
 
 class LiveSceneStore {
   clipId = $state<string | null>(null);
@@ -301,8 +62,14 @@ class LiveSceneStore {
   private prefetchInflight = new Set<string>();
   private iframePosters = new Set<(msg: Record<string, unknown>) => void>();
 
-  private undoStack = $state<string[]>([]);
-  private redoStack = $state<string[]>([]);
+  /** Élément survolé, dans l'aperçu ou dans la sous-timeline. */
+  hoveredElementId = $state<string | null>(null);
+  /** Avance quand une scène entre dans le cache : `sceneCache` n'est pas réactif. */
+  private cacheVersion = $state<number>(0);
+  /** Un seul instantané d'annulation par geste, jusqu'à la fin de son enregistrement. */
+  private pendingGestureUndoPushed = false;
+  private saveInFlight: Promise<void> | null = null;
+  private sceneProjectId = '';
   private loadSeq = 0;
   /** Révision de la composition lue pour la scène affichée : une seule relecture par révision. */
   private loadedRev: number | null = null;
@@ -326,11 +93,11 @@ class LiveSceneStore {
   }
 
   get canUndo(): boolean {
-    return this.undoStack.length > 0;
+    return studio.canUndo;
   }
 
   get canRedo(): boolean {
-    return this.redoStack.length > 0;
+    return studio.canRedo;
   }
 
   get hasOverrides(): boolean {
@@ -347,6 +114,27 @@ class LiveSceneStore {
 
   isKnownLiveSceneClip(clipId: string): boolean {
     return Boolean(this.liveSceneIndex[clipId]);
+  }
+
+  /** Le MP4 du clip ne montre plus la scène actuelle : seule l'iframe vivante dit vrai. */
+  isSceneDirty(clipId: string): boolean {
+    if (this.clipId === clipId && this.hasRecipe) return this.mp4Dirty;
+    void this.cacheVersion;
+    const cached = this.sceneCache.get(`${studio.activeCompId || ''}::${clipId}`);
+    if (cached && !revDiffers(cached.compositionRevision, studio.activeComp?.revision ?? null)) return Boolean(cached.mp4Dirty);
+    return Boolean(this.liveSceneIndex[clipId]?.mp4Dirty);
+  }
+
+  /** Prochaine scène déjà en cache qui démarre dans la fenêtre donnée : elle est pré-montée hors écran. */
+  standbyScene(currentClipId: string, playheadUs: number, aheadUs = 5_000_000): { clipId: string; html: string; width: number; height: number } | null {
+    void this.cacheVersion;
+    const next = Object.values(this.liveSceneIndex)
+      .filter((s) => s.clipId !== currentClipId && s.startUs > playheadUs && s.startUs - playheadUs <= aheadUs)
+      .sort((a, b) => a.startUs - b.startUs)[0];
+    if (!next) return null;
+    const cached = this.sceneCache.get(`${studio.activeCompId || ''}::${next.clipId}`);
+    if (!cached || cached.htmlStale || revDiffers(cached.compositionRevision, studio.activeComp?.revision ?? null)) return null;
+    return { clipId: next.clipId, html: cached.html, width: cached.width, height: cached.height };
   }
 
   registerIframeBridge(poster: (msg: Record<string, unknown>) => void): () => void {
@@ -377,10 +165,10 @@ class LiveSceneStore {
   }
 
   reset(): void {
-    if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
+    untrack(() => void this.flushPendingSave());
     if (this.htmlTimer !== null) window.clearTimeout(this.htmlTimer);
-    this.saveTimer = null;
     this.htmlTimer = null;
+    this.hoveredElementId = null;
     this.clipId = null;
     this.compositionId = null;
     this.hasRecipe = false;
@@ -393,8 +181,6 @@ class LiveSceneStore {
     this.loadError = null;
     this.statusMessage = null;
     this.dismissedClipId = null;
-    this.undoStack = [];
-    this.redoStack = [];
     this.sceneCache.clear();
     this.prefetchInflight.clear();
   }
@@ -425,118 +211,38 @@ class LiveSceneStore {
     }
   }
 
-  private snapshotForUndo(): string {
-    return JSON.stringify({ params: this.params, overrides: this.sceneOverrides });
+  /** Ce qui oblige à recharger l'iframe ; les retouches, elles, s'appliquent en direct. */
+  private sceneSignature(): string {
+    return JSON.stringify([this.component, this.durationSec, this.params]);
   }
 
-  private pushUndoCheckpoint(): void {
-    const snap = this.snapshotForUndo();
-    const last = this.undoStack[this.undoStack.length - 1];
-    if (snap === last) return;
-    this.undoStack = [...this.undoStack.slice(-39), snap];
-    this.redoStack = [];
+  private ensureGestureUndoSnapshot(): void {
+    if (this.pendingGestureUndoPushed || !this.hasRecipe) return;
+    studio.recordExternalUndoSnapshot();
+    this.pendingGestureUndoPushed = true;
   }
 
   private syncLayersOptimistically(): void {
-    const ov = this.sceneOverrides;
-    const nextLayers: LiveSceneLayerInfo[] = [];
-    const seenIds = new Set<string>();
-
-    for (const layer of this.layers) {
-      if (layer.isAdded) {
-        const added = ov.added.find((a) => a.id === layer.id);
-        if (!added) continue;
-        seenIds.add(layer.id);
-        nextLayers.push({
-          ...layer,
-          label: added.label || layer.label,
-          startSec: typeof added.startSec === 'number' ? added.startSec : layer.startSec,
-          durationSec: typeof added.durationSec === 'number' ? added.durationSec : layer.durationSec,
-          hidden: Boolean(added.hidden),
-          locked: Boolean(added.locked),
-          text: typeof added.text === 'string' ? added.text : layer.text,
-          override: { ...added },
-        });
-      } else {
-        const elOv = ov.elements[layer.id] ?? {};
-        seenIds.add(layer.id);
-        nextLayers.push({
-          ...layer,
-          startSec: typeof elOv.startSec === 'number' ? elOv.startSec : layer.startSec,
-          durationSec: typeof elOv.durationSec === 'number' ? elOv.durationSec : layer.durationSec,
-          hidden: Boolean(elOv.hidden),
-          locked: Boolean(elOv.locked),
-          text: typeof elOv.text === 'string' ? elOv.text : layer.text,
-          override: { ...elOv },
-        });
-      }
-    }
-
-    for (const added of ov.added) {
-      if (seenIds.has(added.id)) continue;
-      nextLayers.push({
-        id: added.id,
-        label: added.label || added.kind,
-        kind: added.kind,
-        isAdded: true,
-        order: nextLayers.length,
-        startSec: typeof added.startSec === 'number' ? added.startSec : 0,
-        durationSec: typeof added.durationSec === 'number' ? added.durationSec : this.durationSec,
-        hidden: Boolean(added.hidden),
-        locked: Boolean(added.locked),
-        text: String(added.text ?? ''),
-        textPath: null,
-        numPath: null,
-        rect: { x: 0, y: 0, w: 0, h: 0 },
-        override: { ...added },
-      });
-    }
-
-    this.layers = nextLayers;
+    this.layers = mergeLayersWithOverrides(this.layers, this.sceneOverrides, this.durationSec);
   }
 
-  undo(localTimeSec = 0): void {
-    if (this.undoStack.length === 0) return;
-    const current = this.snapshotForUndo();
-    const prev = this.undoStack[this.undoStack.length - 1];
-    this.undoStack = this.undoStack.slice(0, -1);
-    this.redoStack = [...this.redoStack.slice(-39), current];
-    try {
-      const parsed = JSON.parse(prev) as { params: JsonObj; overrides: LiveSceneOverrides };
-      const paramsChanged = JSON.stringify(parsed.params) !== JSON.stringify(this.params);
-      this.params = parsed.params;
-      this.sceneOverrides = normalizeOverrides(parsed.overrides);
-      this.paramsVersion += 1;
-      this.syncLayersOptimistically();
-      this.updateCacheForCurrent(paramsChanged);
-      this.broadcastToIframes({ type: 'ls-set-overrides', overrides: this.sceneOverrides });
-      if (paramsChanged) this.scheduleHtmlRefresh(localTimeSec);
-      this.scheduleSaveRecipe();
-    } catch {
-      // ignore
-    }
+  /** Applique une nouvelle couche de retouches partout : store, cache, iframe et enregistrement. */
+  private commitOverrides(next: LiveSceneOverrides): void {
+    this.sceneOverrides = next;
+    this.paramsVersion += 1;
+    this.mp4Dirty = true;
+    this.syncLayersOptimistically();
+    this.updateCacheForCurrent(false);
+    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
+    this.scheduleSaveRecipe();
   }
 
-  redo(localTimeSec = 0): void {
-    if (this.redoStack.length === 0) return;
-    const current = this.snapshotForUndo();
-    const next = this.redoStack[this.redoStack.length - 1];
-    this.redoStack = this.redoStack.slice(0, -1);
-    this.undoStack = [...this.undoStack.slice(-39), current];
-    try {
-      const parsed = JSON.parse(next) as { params: JsonObj; overrides: LiveSceneOverrides };
-      const paramsChanged = JSON.stringify(parsed.params) !== JSON.stringify(this.params);
-      this.params = parsed.params;
-      this.sceneOverrides = normalizeOverrides(parsed.overrides);
-      this.paramsVersion += 1;
-      this.syncLayersOptimistically();
-      this.updateCacheForCurrent(paramsChanged);
-      this.broadcastToIframes({ type: 'ls-set-overrides', overrides: this.sceneOverrides });
-      if (paramsChanged) this.scheduleHtmlRefresh(localTimeSec);
-      this.scheduleSaveRecipe();
-    } catch {
-      // ignore
-    }
+  undo(): void {
+    void studio.undo();
+  }
+
+  redo(): void {
+    void studio.redo();
   }
 
   private updateCacheForCurrent(markHtmlStale = false): void {
@@ -554,8 +260,10 @@ class LiveSceneStore {
       overrides: JSON.parse(JSON.stringify(this.sceneOverrides)) as LiveSceneOverrides,
       html: this.liveHtml,
       htmlStale: markHtmlStale,
+      mp4Dirty: this.mp4Dirty,
       linkedSfxClipIds: [...this.linkedSfxClipIds],
     });
+    this.cacheVersion += 1;
   }
 
   private prefetchAdjacentLiveScenes(currentClipId: string): void {
@@ -600,10 +308,12 @@ class LiveSceneStore {
               overrides: normalizeOverrides(res.sceneOverrides),
               html: res.html,
               htmlStale: false,
+              mp4Dirty: Boolean(res.mp4Dirty),
               linkedSfxClipIds: Array.isArray(res.linkedSfxClipIds)
                 ? (res.linkedSfxClipIds as string[])
                 : [],
             });
+            this.cacheVersion += 1;
           }
         })
         .catch(() => undefined)
@@ -624,7 +334,7 @@ class LiveSceneStore {
         clipId: targetClipId,
         component: this.component,
         durationSec: Math.max(0.8, Math.min(20, Number(this.durationSec) || 3)),
-        params: this.sanitizeParams(this.params),
+        params: sanitizeSceneParams(this.params),
         sceneOverrides: this.sceneOverrides,
         initialTimeSec: Math.max(0, initialTimeSec),
         interactive: true,
@@ -648,6 +358,8 @@ class LiveSceneStore {
     const pid = app.activeProject.projectId;
     const cid = studio.activeCompId || null;
     if (!pid || !targetClipId) return;
+    // Une retouche en attente appartient à la scène quittée : on l'écrit avant de changer de paramètres.
+    if (this.clipId && this.clipId !== targetClipId) untrack(() => void this.flushPendingSave());
     const cacheKey = `${cid ?? ''}::${targetClipId}`;
     const currentRev = studio.activeComp?.revision ?? null;
     let cached = !force ? this.sceneCache.get(cacheKey) : undefined;
@@ -665,6 +377,7 @@ class LiveSceneStore {
       const sameClip = this.clipId === targetClipId;
       this.clipId = targetClipId;
       this.compositionId = cid;
+      this.sceneProjectId = pid;
       this.hasRecipe = true;
       this.component = cached.component;
       this.durationSec = cached.durationSec;
@@ -674,13 +387,13 @@ class LiveSceneStore {
       this.params = JSON.parse(JSON.stringify(cached.params)) as JsonObj;
       this.sceneOverrides = JSON.parse(JSON.stringify(cached.overrides)) as LiveSceneOverrides;
       this.linkedSfxClipIds = [...cached.linkedSfxClipIds];
+      this.mp4Dirty = Boolean(cached.mp4Dirty);
       this.loadedRev = cached.compositionRevision;
       this.liveHtml = cached.html;
       if (!sameClip) {
         this.selectedElementId = null;
+        this.hoveredElementId = null;
         this.layers = [];
-        this.undoStack = [];
-        this.redoStack = [];
       }
       this.loadError = null;
       this.paramsVersion += 1;
@@ -697,12 +410,15 @@ class LiveSceneStore {
     }
     if (this.clipId !== targetClipId) {
       this.selectedElementId = null;
+      this.hoveredElementId = null;
       this.layers = [];
-      this.undoStack = [];
-      this.redoStack = [];
+      // Jamais la scène précédente sous le nom de la nouvelle : le MP4 reste visible en attendant.
+      this.liveHtml = null;
+      this.mp4Dirty = Boolean(this.liveSceneIndex[targetClipId]?.mp4Dirty);
     }
     this.clipId = targetClipId;
     this.compositionId = cid;
+    this.sceneProjectId = pid;
 
     const clipRef = studio.allClips.find((c) => c.clipId === targetClipId);
     const clipDurSec = Number(((clipRef?.durationUs ?? 3_000_000) / 1_000_000).toFixed(3));
@@ -718,8 +434,8 @@ class LiveSceneStore {
       });
       if (seq !== this.loadSeq || (recheck && this.hasUnsavedEdits)) return;
       if (res?.found && typeof res.html === 'string' && res.html.length > 0) {
-        const signature = () => `${this.component}|${this.durationSec}|${this.snapshotForUndo()}`;
-        const before = signature();
+        const sceneBefore = this.sceneSignature();
+        const overridesBefore = JSON.stringify(this.sceneOverrides);
         this.hasRecipe = true;
         this.component = String(res.component ?? 'clean_typo_punch');
         this.durationSec = Number(res.durationSec ?? clipDurSec);
@@ -735,10 +451,15 @@ class LiveSceneStore {
           ? (res.linkedSfxClipIds as string[])
           : [];
         this.mp4Dirty = Boolean(res.mp4Dirty);
-        // Scène inchangée (simple retouche de la timeline) : on ne recharge pas l'iframe.
-        if (!recheck || signature() !== before) {
+        if (!recheck || this.sceneSignature() !== sceneBefore) {
           this.liveHtml = res.html;
           this.paramsVersion += 1;
+        } else if (JSON.stringify(this.sceneOverrides) !== overridesBefore) {
+          // Annulation d'une retouche : l'iframe la rejoue sur place, sans se recharger.
+          this.paramsVersion += 1;
+          this.syncLayersOptimistically();
+          this.broadcastToIframes({ type: 'ls-set-overrides', overrides: this.sceneOverrides });
+          this.broadcastToIframes({ type: 'ls-seek', timeSec: Math.max(0, initialTimeSec) });
         }
         this.updateCacheForCurrent(false);
         this.prefetchAdjacentLiveScenes(targetClipId);
@@ -766,19 +487,6 @@ class LiveSceneStore {
     }
   }
 
-  private sanitizeParams(raw: JsonObj): JsonObj {
-    const clean = JSON.parse(JSON.stringify(raw)) as JsonObj;
-    const bd = clean.backdrop as JsonObj | undefined;
-    if (bd && (!bd.mediaPath || String(bd.mediaPath).trim() === '')) {
-      delete clean.backdrop;
-    }
-    const sp = clean.speakerOverlay as JsonObj | undefined;
-    if (sp && (sp.enabled === false || !sp.name || String(sp.name).trim() === '')) {
-      delete clean.speakerOverlay;
-    }
-    return clean;
-  }
-
   private scheduleSaveRecipe(): void {
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
     const targetClipId = this.clipId;
@@ -787,6 +495,17 @@ class LiveSceneStore {
       this.saveTimer = null;
       void this.saveRecipeNow(targetClipId);
     }, 200);
+  }
+
+  /** Écrit sans attendre une retouche encore en minuterie : sinon elle effacerait l'annulation qui suit. */
+  async flushPendingSave(): Promise<void> {
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      if (this.clipId) await this.saveRecipeNow(this.clipId);
+    } else if (this.saveInFlight) {
+      await this.saveInFlight;
+    }
   }
 
   private scheduleHtmlRefresh(initialTimeSec: number): void {
@@ -801,9 +520,16 @@ class LiveSceneStore {
 
   async saveRecipeNow(targetClipId?: string): Promise<void> {
     const cidClip = targetClipId ?? this.clipId;
-    const pid = app.activeProject.projectId;
-    const compId = studio.activeCompId;
+    const pid = this.sceneProjectId || app.activeProject.projectId;
+    const compId = this.compositionId || studio.activeCompId;
     if (!pid || !cidClip) return;
+    const run = this.persistRecipe(pid, compId, cidClip);
+    this.saveInFlight = run;
+    await run;
+    if (this.saveInFlight === run) this.saveInFlight = null;
+  }
+
+  private async persistRecipe(pid: string, compId: string, cidClip: string): Promise<void> {
     this.saving = true;
     try {
       workspaceLeases.touchHumanActivity(pid, 'timeline_all', compId || '*');
@@ -813,17 +539,21 @@ class LiveSceneStore {
         clipId: cidClip,
         component: this.component,
         durationSec: Math.max(0.8, Math.min(20, Number(this.durationSec) || 3)),
-        params: this.sanitizeParams(this.params),
+        params: sanitizeSceneParams(this.params),
         sceneOverrides: this.sceneOverrides,
       });
-      this.hasRecipe = true;
-      this.mp4Dirty = true;
+      if (this.clipId === cidClip) {
+        this.hasRecipe = true;
+        this.mp4Dirty = true;
+      }
       const saved = res?.composition;
-      if (saved) {
+      if (saved && pid === app.activeProject.projectId) {
         // Seule cette scène a changé : les autres copies à jour suivent la nouvelle révision.
         for (const b of this.sceneCache.values()) {
           if (b.clipId === cidClip || b.compositionRevision === saved.revision - 1) b.compositionRevision = saved.revision;
+          if (b.clipId === cidClip) b.mp4Dirty = true;
         }
+        this.cacheVersion += 1;
         if (this.clipId === cidClip) this.loadedRev = saved.revision;
         studio.replaceComposition(saved, { activate: false });
       }
@@ -831,6 +561,7 @@ class LiveSceneStore {
       app.notify('error', err instanceof Error ? err.message : 'Sauvegarde recette impossible.');
     } finally {
       this.saving = false;
+      this.pendingGestureUndoPushed = false;
     }
   }
 
@@ -845,7 +576,7 @@ class LiveSceneStore {
         clipId: targetClipId,
         component: this.component,
         durationSec: Math.max(0.8, Math.min(20, Number(this.durationSec) || 3)),
-        params: this.sanitizeParams(this.params),
+        params: sanitizeSceneParams(this.params),
         sceneOverrides: this.sceneOverrides,
         initialTimeSec: Math.max(0, initialTimeSec),
         interactive: true,
@@ -867,9 +598,9 @@ class LiveSceneStore {
   }
 
   /** Modifie un élément EN DIRECT (0 rechargement d'iframe, 60fps synchrone dans la sous-timeline, persistance auto). */
-  patchElementOverride(elementId: string, patch: Partial<LiveElementOverride>, skipUndo = false): void {
+  patchElementOverride(elementId: string, patch: Partial<LiveElementOverride>): void {
     if (!elementId) return;
-    if (!skipUndo) this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     const addedIdx = next.added.findIndex((a) => a.id === elementId);
     if (addedIdx >= 0) {
@@ -885,13 +616,7 @@ class LiveSceneStore {
       }
       next.elements[elementId] = cur;
     }
-    this.sceneOverrides = next;
-    this.paramsVersion += 1;
-    this.mp4Dirty = true;
-    this.syncLayersOptimistically();
-    this.updateCacheForCurrent(false);
-    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
-    this.scheduleSaveRecipe();
+    this.commitOverrides(next);
   }
 
   /** Édite le texte ou chiffre d'un élément directement depuis l'Inspecteur `Élément`. */
@@ -916,7 +641,7 @@ class LiveSceneStore {
   }
 
   addElement(kind: 'text' | 'badge' | 'image' | 'arrow', extra?: Partial<LiveAddedElement>): string {
-    this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     const id = `added_${kind}_${Date.now().toString(36)}`;
     const next = normalizeOverrides(this.sceneOverrides);
     const defaults: Record<typeof kind, Partial<LiveAddedElement>> = {
@@ -939,14 +664,8 @@ class LiveSceneStore {
       item.imageUrl = bridge.mediaUrl(item.imagePath);
     }
     next.added.push(item);
-    this.sceneOverrides = next;
-    this.paramsVersion += 1;
-    this.mp4Dirty = true;
-    this.syncLayersOptimistically();
-    this.updateCacheForCurrent(false);
-    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
+    this.commitOverrides(next);
     this.selectElement(id);
-    this.scheduleSaveRecipe();
     return id;
   }
 
@@ -976,7 +695,7 @@ class LiveSceneStore {
   }
 
   removeOrHideElement(elementId: string): void {
-    this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     const idx = next.added.findIndex((a) => a.id === elementId);
     if (idx >= 0) {
@@ -986,13 +705,7 @@ class LiveSceneStore {
       const cur = next.elements[elementId] ?? {};
       next.elements[elementId] = { ...cur, hidden: !cur.hidden };
     }
-    this.sceneOverrides = next;
-    this.paramsVersion += 1;
-    this.mp4Dirty = true;
-    this.syncLayersOptimistically();
-    this.updateCacheForCurrent(false);
-    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
-    this.scheduleSaveRecipe();
+    this.commitOverrides(next);
   }
 
   toggleLayerLocked(elementId: string): void {
@@ -1007,20 +720,30 @@ class LiveSceneStore {
   }
 
   resetElementOverride(elementId: string): void {
-    this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     delete next.elements[elementId];
-    this.sceneOverrides = next;
-    this.paramsVersion += 1;
-    this.mp4Dirty = true;
-    this.syncLayersOptimistically();
-    this.updateCacheForCurrent(false);
-    this.broadcastToIframes({ type: 'ls-set-overrides', overrides: next });
-    this.scheduleSaveRecipe();
+    this.commitOverrides(next);
+  }
+
+  /** Oublie les retouches dont l'élément n'existe plus dans la scène régénérée. */
+  clearOrphanedOverrides(): void {
+    if (!this.sceneOverrides.orphanedElements) return;
+    this.ensureGestureUndoSnapshot();
+    const next = normalizeOverrides(this.sceneOverrides);
+    delete next.orphanedElements;
+    this.commitOverrides(next);
+  }
+
+  /** Survol depuis la sous-timeline : n'écrit à l'iframe que si l'élément change. */
+  hoverElement(id: string | null): void {
+    if (this.hoveredElementId === id) return;
+    this.hoveredElementId = id;
+    this.broadcastToIframes({ type: 'ls-hover', elementId: id });
   }
 
   resetBoxOffsets(localTimeSec = 0): void {
-    this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     const nextParams = JSON.parse(JSON.stringify(this.params)) as JsonObj;
     delete nextParams.boxOffsets;
     this.params = nextParams;
@@ -1035,7 +758,7 @@ class LiveSceneStore {
   }
 
   setParamsFromInspector(nextParams: JsonObj, localTimeSec = 0): void {
-    this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     this.params = JSON.parse(JSON.stringify(nextParams)) as JsonObj;
     this.paramsVersion += 1;
     this.mp4Dirty = true;
@@ -1048,7 +771,7 @@ class LiveSceneStore {
   }
 
   setComponentFromInspector(nextComp: string, localTimeSec = 0): void {
-    this.pushUndoCheckpoint();
+    this.ensureGestureUndoSnapshot();
     this.component = nextComp;
     if (!this.hasRecipe || nextComp === 'custom_html') {
       this.params = defaultParamsForComponent(nextComp);
@@ -1063,6 +786,7 @@ class LiveSceneStore {
   }
 
   setDurationFromInspector(nextDuration: number): void {
+    this.ensureGestureUndoSnapshot();
     this.durationSec = Math.max(0.8, Math.min(20, Number(nextDuration) || 3));
     this.mp4Dirty = true;
     this.updateCacheForCurrent(true);
@@ -1081,12 +805,28 @@ class LiveSceneStore {
     }
     if (type === 'ls-select') {
       this.selectedElementId = typeof data.elementId === 'string' ? data.elementId : null;
+      // `byUser` : un écho de nos propres `ls-select` ne doit pas voler la sélection d'un autre clip.
+      if (this.selectedElementId && this.clipId && data.byUser === true) {
+        if (studio.selectedClipId !== this.clipId) studio.selectClip(this.clipId);
+        studioSelectionSync.selectFromPreview(this.clipId, this.selectedElementId);
+        revealClipInTimeline(this.clipId);
+      }
+      return;
+    }
+    if (type === 'ls-hover') {
+      const id = typeof data.elementId === 'string' ? data.elementId : null;
+      this.hoveredElementId = id;
+      studioSelectionSync.setHovered(
+        id && this.clipId ? { clipId: this.clipId, subElementId: id, origin: 'preview' } : null,
+      );
       return;
     }
     if (type === 'ls-override-patch') {
-      this.pushUndoCheckpoint();
+      this.ensureGestureUndoSnapshot();
       if (data.overrides) {
+        const orphanedElements = this.sceneOverrides.orphanedElements;
         this.sceneOverrides = normalizeOverrides(data.overrides);
+        if (orphanedElements) this.sceneOverrides.orphanedElements = orphanedElements;
       }
       if (Array.isArray(data.layers)) {
         this.layers = data.layers as LiveSceneLayerInfo[];
@@ -1098,7 +838,7 @@ class LiveSceneStore {
       return;
     }
     if (type === 'ls-text-patch') {
-      this.pushUndoCheckpoint();
+      this.ensureGestureUndoSnapshot();
       if (typeof data.numPath === 'string') {
         const num = Number(data.value);
         if (Number.isFinite(num)) {
@@ -1122,7 +862,7 @@ class LiveSceneStore {
       return;
     }
     if (type === 'ls-target-rect-patch' && typeof data.slideIndex === 'number') {
-      this.pushUndoCheckpoint();
+      this.ensureGestureUndoSnapshot();
       const next = JSON.parse(JSON.stringify(this.params)) as JsonObj;
       const slides = Array.isArray(next.slides) ? [...(next.slides as JsonObj[])] : [];
       if (slides[data.slideIndex]) {
@@ -1142,10 +882,13 @@ class LiveSceneStore {
 
   async bakeMp4(opts?: { syncSfx?: boolean; forceRerender?: boolean; localTimeSec?: number }): Promise<boolean> {
     if (!this.clipId || this.baking) return false;
+    const hadPendingEdit = this.saveTimer !== null;
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+    // La cuisson enregistre aussi la retouche en attente : le geste a déjà son instantané.
+    const recordUndo = !this.pendingGestureUndoPushed;
     this.baking = true;
     this.statusMessage = null;
     const targetClipId = this.clipId;
@@ -1158,15 +901,17 @@ class LiveSceneStore {
       const payload: Record<string, unknown> = {
         clipId: targetClipId,
         component: this.component,
-        params: this.sanitizeParams(this.params),
+        params: sanitizeSceneParams(this.params),
         sceneOverrides: this.sceneOverrides,
+        // L'écran montre déjà l'état voulu par l'humain : on l'écrit tel quel, retouches retirées comprises.
+        overridePolicy: 'reset_all',
         syncSfx: opts?.syncSfx ?? true,
         forceRerender: opts?.forceRerender ?? false,
       };
       if (durChanged) {
         payload.durationSec = Math.max(0.8, Math.min(20, Number(this.durationSec) || 3));
       }
-      const res = (await studio.mutate('studio.motion.craft.update_clip', payload)) as Record<
+      const res = (await studio.mutate('studio.motion.craft.update_clip', payload, recordUndo)) as Record<
         string,
         unknown
       > | null;
@@ -1175,9 +920,11 @@ class LiveSceneStore {
         this.mp4Dirty = false;
         this.originalDurationSec = this.durationSec;
         this.statusMessage = 'Rendu MP4 mis à jour.';
+        this.pendingGestureUndoPushed = false;
         await this.refreshLiveHtmlNow(targetClipId, opts?.localTimeSec ?? 0);
         return true;
       }
+      if (hadPendingEdit && this.clipId === targetClipId) this.scheduleSaveRecipe();
       return false;
     } finally {
       this.baking = false;
@@ -1186,11 +933,7 @@ class LiveSceneStore {
 
   async unpackToNativeLayers(keepSourceClip = true): Promise<boolean> {
     if (!this.clipId || this.unpacking) return false;
-    if (this.saveTimer !== null) {
-      window.clearTimeout(this.saveTimer);
-      this.saveTimer = null;
-      await this.saveRecipeNow(this.clipId);
-    }
+    await this.flushPendingSave();
     this.unpacking = true;
     this.statusMessage = null;
     const targetClipId = this.clipId;
@@ -1220,3 +963,4 @@ class LiveSceneStore {
 }
 
 export const motionCraftLive = new LiveSceneStore();
+studio.registerPendingEditFlush(() => motionCraftLive.flushPendingSave());

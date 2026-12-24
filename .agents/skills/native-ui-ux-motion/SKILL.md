@@ -4,6 +4,8 @@ description: >-
   Redesign, document, or implement UI/UX and interface motion for Track Content's native Rust desktop app.
   Inventory real screens and controls, create faithful page-by-page mockups, and guide implementation,
   code audit, and visual-fidelity review. This is for software interfaces, not video motion graphics.
+metadata:
+  source: track-content-repo
 ---
 
 # Native UI/UX and interface motion

@@ -149,6 +149,28 @@ impl EmbeddedWebViewHost {
         was_active
     }
 
+    /// État publié dans la session live : le moteur de rendu y lit sa cible hôte.
+    pub fn canvas_renderer_state(&self) -> serde_json::Value {
+        let local = self.cef_views.get(&Surface::CanvasRenderer);
+        serde_json::json!({
+            "canvas_renderer_target_id": local.and_then(crate::sites::CefLocalSurface::target_id),
+            "canvas_renderer_error": local.and_then(crate::sites::CefLocalSurface::failure),
+        })
+    }
+
+    pub fn canvas_renderer_failed(&self) -> bool {
+        self.cef_views
+            .get(&Surface::CanvasRenderer)
+            .is_some_and(|local| local.failure().is_some())
+    }
+
+    pub fn take_canvas_renderer_acks(&mut self) -> Vec<(String, Result<(), String>)> {
+        self.cef_views
+            .get_mut(&Surface::CanvasRenderer)
+            .map(crate::sites::CefLocalSurface::take_authorization_acks)
+            .unwrap_or_default()
+    }
+
     pub fn set_offscreen_renderer_authorization(
         &self,
         request_id: String,

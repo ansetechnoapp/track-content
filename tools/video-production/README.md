@@ -120,7 +120,7 @@ Pour les archives documentaires, musées CC0, NASA, Internet Archive, Library of
 - `pnpm run video:archive-search --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|iconify|wikipedia|loc> --query "<termes>" [--kind image|video|svg] [--pick <id1,id2> --manifest project/<folderId>/production/<nom>.json [--append] | --output-svg medias/<folderId>/01_sources/images/<nom>.svg]`
 - Pour le traitement média permanent en Python (`.venv-web-research`) : `.venv-web-research\Scripts\python.exe tools/scene_media_processor.py <clip-video|clean-aroll|inspect-sheet> ...` (remplace tout script Python jetable dans `%TEMP%`).
 - Pour la recherche web (`ddgs` + `trafilatura`), les transcriptions YouTube (`yt-dlp` + `youtube-transcript-api`), le pHash et la détection de scènes : initialiser `.venv-web-research` avec `pnpm run video:web-research-setup`, puis exécuter `.venv-web-research\Scripts\python.exe tools/web_research_py.py <yt-search|yt-info|yt-transcript|web-search|web-extract|image-phash|scene-detect> ...`.
-- Les skills complets pour les agents sont sous `.agents/skills/web-media-research-router/` et `.agents/skills/search-*/`, exposés également dans **VUES DU STUDIO → Visuels → Skills**.
+- Les skills complets pour les agents sont sous `.agents/skills/tc-domain-media-research/references/`, exposés également dans **VUES DU STUDIO → Visuels → Skills**.
 
 Les commandes enregistrées **video.media-research-review** et **video.media-research-gallery** contrôlent les médias sélectionnés et ouvrent leur galerie locale. Raccourcis : `pnpm run video:media-research --manifest <recherche.json> --local-project-id <folderId>` (ajouter `--acquire` pour les fichiers manquants depuis des URL publiques observées), puis `pnpm run video:media-gallery --manifest <recherche.json>`. Le [manifeste d’acquisition v1](media-acquisition-manifest.example.json) complète le relevé éditorial par beat. L’outil produit dimensions, durées, SHA-256, aperçus, SRT structurés et propositions de coupes sous ordonnanceur; les binaires et aperçus sont dans le hub, les rapports restent textuels et CapCut n’est pas modifié. La galerie sert uniquement les fichiers du rapport sur 127.0.0.1:3777 et reste accessible tant que son processus tourne.
 
@@ -584,7 +584,7 @@ Ces actions utilisent des dossiers fixes sous `work/`, le verrou `heavy-render` 
 
 ## Orchestration Script → Vidéo, contrôle qualité et preview borné
 
-Le pipeline complet est documenté dans [`memory/agents/13-pipeline-script-vers-video.md`](../../memory/agents/13-pipeline-script-vers-video.md) et [`.agents/skills/script-to-video-pipeline/SKILL.md`](../../.agents/skills/script-to-video-pipeline/SKILL.md) :
+Le pipeline complet est documenté dans [`memory/agents/13-pipeline-script-vers-video.md`](../../memory/agents/13-pipeline-script-vers-video.md) et [`.agents/skills/tc-domain-pipeline-and-audit/references/script_to_video_pipeline.md`](../../.agents/skills/tc-domain-pipeline-and-audit/references/script_to_video_pipeline.md) :
 
 - **Routage et ingestion multi-sources** : `node tools/script-visuals-orchestrator.mjs plan-route` et `ingest-acquired` (enregistrés dans `tools/agent-script-registry.mjs` sous `video.script-visuals-route` et `video.script-visuals-ingest`, script `pnpm run video:visuals-orchestrate`).
 - **Collecte Google Flow CEF** : `node native/track-content-desktop/agent-control.mjs flow-batch-plan --from-routing <routing.json>` puis `node native/track-content-desktop/agent-control.mjs flow-collect <collect.json>`.

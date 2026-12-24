@@ -58,6 +58,9 @@ pub struct MotionCraftClipRecipe {
     /// Sans elle, chaque moitié rejouerait la scène entière en accéléré.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene_duration_sec: Option<f64>,
+    /// La recette a changé depuis la dernière cuisson : le MP4 du clip est périmé.
+    #[serde(default)]
+    pub mp4_dirty: bool,
 }
 
 fn is_zero(value: &f64) -> bool {
@@ -421,6 +424,7 @@ mod tests {
             updated_at_ms: 1_700_000_000_000,
             source_in_sec: 0.0,
             scene_duration_sec: None,
+            mp4_dirty: false,
         };
 
         store.upsert("p1", "c1", "clip_1", &recipe).unwrap();

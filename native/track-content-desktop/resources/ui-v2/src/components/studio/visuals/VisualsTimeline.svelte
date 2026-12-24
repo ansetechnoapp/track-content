@@ -6,6 +6,7 @@
   import UnifiedTimelineToolbar from '../timeline/UnifiedTimelineToolbar.svelte';
   import UnifiedTimelineRuler from '../timeline/UnifiedTimelineRuler.svelte';
   import TimelineCanvasSurface from '../timeline/TimelineCanvasSurface.svelte';
+  import { studioSelectionSync } from '../../../lib/studio/studioSelectionSync.svelte';
   import { handleCanvasTimelineWheel, observeTimelineHeadWidth, observeTimelineViewportSize } from '../timeline/timelineCanvasWheel';
   import { computeMajorStepSec } from '../timeline/timelineHelpers';
   import { getCachedWaveform, requestAudioWaveform } from '../timeline/timelineMediaVisuals';
@@ -56,6 +57,7 @@
 
   let restored = false;
   $effect(() => { if (scrollEl && !restored) { restored = true; if (timelineViewport.scrollLeft > 0) { scrollEl.scrollLeft = timelineViewport.scrollLeft; syncScroll(); } } });
+  $effect(() => timelineViewport.registerCanvasTracks(scrollEl, () => headWidth, syncScroll, () => canvasTracks));
   $effect(() => observeTimelineHeadWidth(rootEl, (w) => (headWidth = w)));
   $effect(() => observeTimelineViewportSize(scrollEl, () => headWidth, (w, h) => { viewportW = w; viewportH = h; }));
   $effect(() => attachNonPassiveWheel(scrollEl, (e) => handleCanvasTimelineWheel(e, scrollEl, headWidth, syncScroll)));
@@ -129,6 +131,7 @@
             onDragStart={(t, ev) => { if (studio.toolMode === 'split') return; const n = startVisualsDragFromHit({ target: t, clientX: ev.clientX, scriptTrackLocked: visuals.scriptTrackLocked, researchTrackLocked: visuals.researchTrackLocked, timedPassages, placements, tracks, allClips: studio.allClips }); if (n) { studio.setTimelineDragActive(true); dragging = n; } }}
             onDragMove={(_t, ev) => { if (!dragging) return; if (app.activeProject.projectId) workspaceLeases.touchHumanActivity(app.activeProject.projectId, dragging.kind === 'clip' ? 'timeline_all' : 'visuals', dragging.kind === 'clip' ? (studio.activeCompId || '*') : (app.activeProject.projectId || '*')); dragging = stepVisualsDrag(dragging, ev.clientX, px, snap); }}
             onDragEnd={() => { snapGuideUs = null; studio.setTimelineDragActive(false); const d = dragging; dragging = null; commitVisualsDrag(d); }}
+            onDragCancel={() => { snapGuideUs = null; dragging = null; studio.setTimelineDragActive(false); }} revealHalo={studioSelectionSync.revealHalo}
             onContextMenu={(t, ev) => { if (t?.clipId && t.trackId === '__prep_research__') { visuals.selectPlacement(t.clipId); ctxMenu = { x: ev.clientX, y: ev.clientY, placementId: t.clipId }; } }}
             onDragOverMedia={(_t, e) => { if (e.dataTransfer?.types.includes(VIS_DRAG_MIME)) e.preventDefault(); }}
             onDropMedia={(t, ev) => handleVisualsCanvasDrop(t, ev, timedPassages, tracks, snap, () => (snapGuideUs = null))}

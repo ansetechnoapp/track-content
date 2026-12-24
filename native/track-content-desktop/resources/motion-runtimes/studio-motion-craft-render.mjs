@@ -3,6 +3,8 @@
  * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit
  * (Lots MC1 + MC2 + MC3 + LS4-A + LS4-A.1 Edge Isolation + LS4-B sourceInSec).
  * Zero external dependencies: Node 22 built-ins + isolated headless Edge/Chrome CDP + embedded ffmpeg.exe.
+ * Mode images fixes : --single-frame-sec <s> --out-png <fichier>, ou --single-frames-json '[{"sec":1,"outPng":"…"}]'
+ * (liste vide = seulement la liste des éléments). Ni FFmpeg ni audit de mise en page.
  * Exit codes: 0 = rendered, 1 = engine failure, 2 = DOM audit refused, 3 = scene script error.
  */
 import fs from 'node:fs';
@@ -14,16 +16,39 @@ import { spawn, spawnSync } from 'node:child_process';
 
 const TEMP_PROFILE_PREFIX = 'tc-mc-cdp-';
 
+const ARG_KEYS = {
+  '--job': 'job',
+  '--single-frame-sec': 'singleFrameSec',
+  '--out-png': 'outPng',
+  '--single-frames-json': 'singleFramesJson',
+};
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--job' && i + 1 < argv.length) {
-      out.job = argv[i + 1];
+    const key = ARG_KEYS[a];
+    if (key && i + 1 < argv.length) {
+      out[key] = argv[i + 1];
       i += 1;
     }
   }
   return out;
+}
+
+/** Images fixes demandées, ou null pour un rendu vidéo complet. */
+function parseSingleFrames(args) {
+  let frames = null;
+  if (args.singleFramesJson !== undefined) {
+    frames = JSON.parse(args.singleFramesJson);
+  } else if (args.singleFrameSec !== undefined || args.outPng !== undefined) {
+    frames = [{ sec: Number(args.singleFrameSec), outPng: args.outPng }];
+  }
+  if (frames === null) return null;
+  const valid = Array.isArray(frames)
+    && frames.every((f) => Number.isFinite(f?.sec) && f.sec >= 0 && typeof f.outPng === 'string' && f.outPng);
+  if (!valid) throw new Error('Images fixes invalides : chaque entrée exige sec (≥ 0) et outPng.');
+  return frames;
 }
 
 function getFreePort() {
@@ -353,18 +378,128 @@ function reportScriptErrors(scriptErrors) {
   process.exitCode = 3;
 }
 
+/** Éléments éditables réellement présents, pour rattacher les retouches humaines après une régénération. */
+async function collectDomElements(cdp) {
+  const res = await cdp.send('Runtime.evaluate', {
+    expression: `(() => {
+      const seen = new Set();
+      const out = [];
+      for (const el of document.querySelectorAll('[data-tc-id]:not([data-tc-added="1"])')) {
+        const id = el.getAttribute('data-tc-id');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push({
+          id,
+          kind: el.getAttribute('data-tc-kind') || el.tagName.toLowerCase(),
+          label: el.getAttribute('data-tc-label') || '',
+          text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 240),
+        });
+        if (out.length >= 500) break;
+      }
+      return out;
+    })()`,
+    returnByValue: true,
+  });
+  return Array.isArray(res?.result?.value) ? res.result.value : [];
+}
+
+/** Capture quelques instants de la scène, sans vidéo : environ une demi-seconde par image. */
+async function captureSingleFrames(cdp, frames) {
+  for (const frame of frames) {
+    await cdp.send('Runtime.evaluate', {
+      expression: `window.__tcSeek(${frame.sec.toFixed(6)}); true;`,
+      returnByValue: true,
+    });
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    fs.mkdirSync(path.dirname(path.resolve(frame.outPng)), { recursive: true });
+    fs.writeFileSync(frame.outPng, Buffer.from(shot.data, 'base64'));
+  }
+}
+
+// Scène libre livrée comme une boîte noire : l'humain ne pourrait rien y retoucher.
+const EDITABILITY_CODES = new Set(['DUPLICATE_TC_ID', 'UNEDITABLE_CUSTOM_HTML']);
+
+/**
+ * Audit « zéro boîte noire » d'une scène custom_html. Les blocs nommés d'office par le runtime
+ * (data-tc-auto) et les éléments ajoutés à la main ne comptent pas comme balisage de l'auteur.
+ */
+async function auditEditability(cdp, auditTimesSec, width, height) {
+  const issues = new Map();
+  for (const t of auditTimesSec) {
+    const res = await cdp.send('Runtime.evaluate', {
+      expression: `(() => {
+        window.__tcSeek(${Number(t).toFixed(4)});
+        const stage = document.getElementById('stage');
+        const stageArea = ${width} * ${height};
+        const authored = '[data-tc-id]:not([data-tc-auto="1"]):not([data-tc-added="1"])';
+        const nodes = Array.from(stage.querySelectorAll(authored));
+        const found = [];
+        const counts = new Map();
+        nodes.forEach((el) => {
+          const id = el.getAttribute('data-tc-id');
+          counts.set(id, (counts.get(id) || 0) + 1);
+        });
+        counts.forEach((n, id) => {
+          if (n > 1) found.push({ code: 'DUPLICATE_TC_ID', box: id, detail: 'data-tc-id "' + id + '" présent ' + n + ' fois' });
+        });
+        if (nodes.length === 0) {
+          found.push({ code: 'UNEDITABLE_CUSTOM_HTML', box: 'stage', detail: 'Aucun élément [data-tc-id] : ajoute-en un sur chaque texte, carte et image' });
+          return found;
+        }
+        const area = (el) => { const r = el.getBoundingClientRect(); return Math.max(0, r.width) * Math.max(0, r.height); };
+        const opacity = (el) => {
+          let value = 1;
+          for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+            const cs = getComputedStyle(n);
+            if (cs.display === 'none' || cs.visibility === 'hidden') return 0;
+            value *= parseFloat(cs.opacity || '1');
+          }
+          return value;
+        };
+        const hasOwnText = (el) => Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+        const all = Array.from(stage.querySelectorAll('*')).filter((el) => !['STYLE', 'SCRIPT', 'BR'].includes(el.tagName));
+        const isBlock = (el) => {
+          if (el instanceof SVGElement && el.tagName !== 'svg') return false;
+          if (hasOwnText(el) || ['IMG', 'VIDEO', 'svg'].includes(el.tagName)) return true;
+          const cs = getComputedStyle(el);
+          return cs.backgroundImage !== 'none' || parseFloat(cs.borderTopWidth) > 0
+            || !['rgba(0, 0, 0, 0)', 'transparent'].includes(cs.backgroundColor);
+        };
+        if (nodes.length === 1 && area(nodes[0]) > 0.85 * stageArea) {
+          const blocks = all.filter((el) => el !== nodes[0] && nodes[0].contains(el) && isBlock(el) && area(el) > 0);
+          if (blocks.length >= 2) {
+            found.push({ code: 'UNEDITABLE_CUSTOM_HTML', box: nodes[0].getAttribute('data-tc-id'), detail: 'Un seul conteneur couvre toute la scène et cache ' + blocks.length + ' blocs : donne un data-tc-id à chacun' });
+          }
+        }
+        all.forEach((el) => {
+          if (!hasOwnText(el) || area(el) === 0) return;
+          if (parseFloat(getComputedStyle(el).fontSize) < 14 || opacity(el) <= 0.05) return;
+          const owner = el.closest(authored);
+          if (owner && area(owner) < 0.7 * stageArea) return;
+          const text = el.textContent.replace(/\\s+/g, ' ').trim().slice(0, 40);
+          found.push({ code: 'UNEDITABLE_CUSTOM_HTML', box: text, detail: 'Texte « ' + text + ' » hors de tout [data-tc-id] de moins de 70 % de la scène' });
+        });
+        return found;
+      })()`,
+      returnByValue: true,
+    });
+    for (const issue of res?.result?.value || []) {
+      const key = `${issue.code}:${issue.box}`;
+      if (!issues.has(key)) issues.set(key, { timeSec: t, ...issue });
+    }
+  }
+  return [...issues.values()];
+}
+
 // Défauts de mise en page qu'une retouche humaine peut assumer. Tout autre code, dont BROKEN_IMAGE, bloque toujours.
 const HUMAN_ACCEPTABLE_CODES = new Set(['OUT_OF_FRAME', 'BOTTOM_SAFE_ZONE_INTRUSION', 'BOX_COLLISION']);
 
 async function runDomPreRenderAudit(
   cdp,
   auditTimesSec,
-  width,
-  height,
-  bottomSafeZonePx,
-  allowHumanOverrideWarnings
+  { width, height, bottomSafeZonePx, allowHumanOverrideWarnings, isCustomHtml, strictEditability }
 ) {
-  const issues = [];
+  const issues = isCustomHtml ? await auditEditability(cdp, auditTimesSec, width, height) : [];
 
   // MC3: blocking check that every image with a src actually decoded (no silent empty panels)
   const imgCheck = await cdp.send('Runtime.evaluate', {
@@ -457,12 +592,15 @@ async function runDomPreRenderAudit(
       });
     }
   }
-  const isWarning = (issue) => allowHumanOverrideWarnings && HUMAN_ACCEPTABLE_CODES.has(issue.code);
+  const isWarning = (issue) => (EDITABILITY_CODES.has(issue.code)
+    ? !strictEditability
+    : allowHumanOverrideWarnings && HUMAN_ACCEPTABLE_CODES.has(issue.code));
   const blockingIssues = issues.filter((issue) => !isWarning(issue));
   const warnings = issues.filter(isWarning);
   return {
     passed: blockingIssues.length === 0,
     allowHumanOverrideWarnings,
+    strictEditability,
     checkedTimesSec: auditTimesSec,
     issues: blockingIssues,
     warnings,
@@ -474,6 +612,7 @@ async function main() {
   if (!args.job || !fs.existsSync(args.job)) {
     throw new Error('Paramètre --job <job.json> requis.');
   }
+  const singleFrames = parseSingleFrames(args);
   const job = JSON.parse(fs.readFileSync(args.job, 'utf8'));
   const width = Number(job.width || 1920);
   const height = Number(job.height || 1080);
@@ -491,7 +630,7 @@ async function main() {
 
   const browserExe = detectBrowserExe(job.browserPath);
   const ffmpegExe = job.ffmpegPath && fs.existsSync(job.ffmpegPath) ? job.ffmpegPath : 'ffmpeg';
-  const codec = detectH264Codec(ffmpegExe);
+  const codec = singleFrames ? null : detectH264Codec(ffmpegExe);
   const port = await getFreePort();
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), TEMP_PROFILE_PREFIX));
   seedIsolatedProfilePreferences(profileDir);
@@ -549,14 +688,26 @@ async function main() {
       return;
     }
 
-    const audit = await runDomPreRenderAudit(
-      cdp,
-      auditTimesSec,
+    const domElements = await collectDomElements(cdp);
+    if (singleFrames) {
+      await captureSingleFrames(cdp, singleFrames);
+      const frameErrors = await collectScriptErrors(cdp, cdpExceptions);
+      if (frameErrors.length > 0) {
+        reportScriptErrors(frameErrors);
+        return;
+      }
+      console.log(JSON.stringify({ ok: true, mode: 'single_frame', width, height, frames: singleFrames, domElements }));
+      return;
+    }
+
+    const audit = await runDomPreRenderAudit(cdp, auditTimesSec, {
       width,
       height,
       bottomSafeZonePx,
-      allowHumanOverrideWarnings
-    );
+      allowHumanOverrideWarnings,
+      isCustomHtml: job.component === 'custom_html',
+      strictEditability: Boolean(job.strictEditability),
+    });
     // L'audit parcourt la scène : une erreur de script peut n'apparaître qu'ici.
     const seekErrors = await collectScriptErrors(cdp, cdpExceptions);
     if (seekErrors.length > 0) {
@@ -643,6 +794,7 @@ async function main() {
         width,
         height,
         outputMp4Path: job.outputMp4Path,
+        domElements,
         audit,
       })
     );

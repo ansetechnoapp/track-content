@@ -10,7 +10,7 @@ use crate::editing_studio::stage_director::{
 };
 use crate::editing_studio::stage_puppet::{CharacterBodyRig, evaluate_puppet_action_delta};
 use crate::editing_studio::{Composition, StudioStore};
-use crate::ui_bridge::cli_notify::notify_composition_changed;
+use crate::editing_studio::write_guard::commit_agent_write;
 use crate::ui_bridge::studio_stage_compose::{
     ComposeShotRequest, apply_compose_shot_to_comp, apply_rig_auto_fit_to_comp,
     apply_rig_set_to_comp,
@@ -155,8 +155,7 @@ fn save_and_notify(comp: &mut Composition) -> Result<u64, String> {
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
     let mut store = StudioStore::open()?;
-    let saved = store.save_composition(comp)?;
-    notify_composition_changed(&comp.project_id, &comp.composition_id, saved.revision, false);
+    let saved = commit_agent_write(&mut store, comp, "Mise en scène")?;
     Ok(saved.revision)
 }
 

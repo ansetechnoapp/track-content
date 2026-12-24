@@ -1,5 +1,6 @@
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
+import { timelineViewport } from './studio/timelineViewport.svelte';
 import { settingsStore } from './settings.svelte';
 import { activePlanner } from './activePlanner.svelte';
 import { workspaceHub } from './workspaceHub.svelte';
@@ -362,6 +363,12 @@ export function installCaptureHook(): void {
         workPanelDock: app.effectiveDock,
         workPanelExpanded: app.workPanelExpanded,
         leftTab: studio.leftTab,
+        compositionId: studio.activeCompId,
+        revision: studio.activeComp?.revision ?? null,
+        selectedClipId: studio.selectedClipId,
+        selectedClipIds: [...studio.selectedClipIds],
+        playheadSec: studio.playheadUs / 1_000_000,
+        timelinePxPerSec: timelineViewport.pxPerSec,
         libraryDrawerOpen: studio.libraryDrawerOpen,
         settingsTab: settingsStore.activeTab,
         theme: document.documentElement.getAttribute('data-theme'),

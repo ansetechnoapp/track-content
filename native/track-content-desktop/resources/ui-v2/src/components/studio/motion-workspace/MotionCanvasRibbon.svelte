@@ -143,8 +143,8 @@
       <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.addElement('badge')}>+ Badge</button>
       <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.addElement('arrow')}>+ Flèche</button>
       <span class="motion-ribbon-sep"></span>
-      <button type="button" class="motion-mini-btn" disabled={!motionCraftLive.canUndo} onclick={() => motionCraftLive.undo(liveLocalTimeSec)} title="Annuler (Ctrl+Z)">↶</button>
-      <button type="button" class="motion-mini-btn" disabled={!motionCraftLive.canRedo} onclick={() => motionCraftLive.redo(liveLocalTimeSec)} title="Rétablir (Ctrl+Y)">↷</button>
+      <button type="button" class="motion-mini-btn" disabled={!motionCraftLive.canUndo} onclick={() => motionCraftLive.undo()} title="Annuler (Ctrl+Z)">↶</button>
+      <button type="button" class="motion-mini-btn" disabled={!motionCraftLive.canRedo} onclick={() => motionCraftLive.redo()} title="Rétablir (Ctrl+Y)">↷</button>
       {#if motionCraftLive.hasOverrides}
         <button type="button" class="motion-mini-btn" onclick={() => motionCraftLive.resetBoxOffsets(liveLocalTimeSec)}>Réinit.</button>
       {/if}

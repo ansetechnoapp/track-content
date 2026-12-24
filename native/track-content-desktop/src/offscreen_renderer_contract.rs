@@ -6,6 +6,14 @@
 
 use std::collections::BTreeMap;
 
+/// Page hôte ouverte au démarrage. Le composant CEF n'accepte ici que ce
+/// document inerte exact : il crée lui-même la cible windowless
+/// (`about:blank#track-content-offscreen-renderer-v1`). Lui passer cette
+/// dernière le fait sortir aussitôt en code 2.
+pub const CANVAS_RENDERER_HOST_URL: &str = "about:blank";
+/// Profil lu par `browser cdp` pour trouver le moteur : une seule source.
+pub const CANVAS_RENDERER_PROFILE: &str = "canvas-renderer-cef-profile";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OffscreenRendererUrlClaims {
     pub canonical_url: String,

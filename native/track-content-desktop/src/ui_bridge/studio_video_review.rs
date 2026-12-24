@@ -9,6 +9,7 @@
 
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
+use crate::editing_studio::targeted_edits::TargetedEditRequest;
 use crate::editing_studio::{
     CommentDraft, FrameIndex, FramePoint, StudioStore, Version, import_request_cancellable,
     inspect_media_cancellable, save_frame_proof,
@@ -967,6 +968,30 @@ pub fn handle_share_instant(project_id: &str, params: &Value) -> RpcResult {
         "clipboardText": receipt.clipboard_text,
         "targetLabel": receipt.target_label,
     }))
+}
+
+/// Bouton « ✦ Retoucher » de l'aperçu : met la demande dans la file lue par les agents.
+pub fn handle_submit_targeted(
+    project_id: &str,
+    params: &Value,
+    events: &mut Vec<PushEvent>,
+) -> RpcResult {
+    let mut payload = params.clone();
+    if let Some(fields) = payload.as_object_mut() {
+        fields
+            .entry("projectId")
+            .or_insert_with(|| json!(project_id));
+    }
+    let request: TargetedEditRequest = serde_json::from_value(payload)
+        .map_err(|error| ("invalid_params", format!("Retouche ciblée invalide : {error}")))?;
+    let receipt = StudioStore::open()
+        .and_then(|mut store| store.submit_targeted_edit(&request))
+        .map_err(|error| ("targeted_edit_error", error))?;
+    events.push(PushEvent::new(
+        "studio.corrections.updated",
+        json!({ "projectId": request.project_id, "pendingCount": receipt.pending_count }),
+    ));
+    Ok(json!(receipt))
 }
 
 /// Point d’entrée unique des méthodes `studio.video_review.*` (`handlers::dispatch`).

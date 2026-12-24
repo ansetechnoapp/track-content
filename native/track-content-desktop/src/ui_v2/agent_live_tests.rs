@@ -77,6 +77,11 @@
             1.0,
         );
         assert_eq!(snapshot["live_contract_revision"], 1);
+        let published = super::with_canvas_renderer_state(
+            snapshot.clone(),
+            &serde_json::json!({ "canvas_renderer_target_id": "T1", "canvas_renderer_error": null }),
+        );
+        assert_eq!(published["browser_workspaces"]["canvas_renderer_target_id"], "T1");
         assert_eq!(snapshot["ui_host"], "ui_v2_tao");
         assert!(snapshot.get("project_id").is_some());
         assert!(snapshot.get("studio").is_some());

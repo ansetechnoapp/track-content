@@ -1,6 +1,8 @@
 ---
 name: studio-montage-depannage
 description: "Diagnostique vite une panne du Studio pendant un montage : écran qui ne montre pas une écriture CLI, vue lente avec appels en boucle, erreur « duplicate column name », rendu Motion Craft refusé. Utiliser quand : le résultat à l'écran ne correspond pas à ce que l'agent vient d'écrire, ou le Studio se comporte anormalement."
+metadata:
+  source: track-content-repo
 ---
 
 # Dépannage du Studio pendant un montage

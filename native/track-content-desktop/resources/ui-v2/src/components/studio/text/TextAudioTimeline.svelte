@@ -13,6 +13,7 @@
   import UnifiedTimelineToolbar from '../timeline/UnifiedTimelineToolbar.svelte';
   import UnifiedTimelineRuler from '../timeline/UnifiedTimelineRuler.svelte';
   import TimelineCanvasSurface from '../timeline/TimelineCanvasSurface.svelte';
+  import { studioSelectionSync } from '../../../lib/studio/studioSelectionSync.svelte';
   import type { CanvasHitTarget } from '../timeline/timelineCanvasTypes';
   import { handleCanvasTimelineWheel, observeTimelineHeadWidth, observeTimelineViewportSize } from '../timeline/timelineCanvasWheel';
   import { computeMajorStepSec, trackControlsVisibility } from '../timeline/timelineHelpers';
@@ -45,6 +46,7 @@
 
   let restored = false;
   $effect(() => { if (laneEl && !restored) { restored = true; if (timelineViewport.scrollLeft > 0) { laneEl.scrollLeft = timelineViewport.scrollLeft; syncScroll(); } } });
+  $effect(() => timelineViewport.registerCanvasTracks(laneEl, () => headWidth, syncScroll, () => canvasTracks));
   $effect(() => observeTimelineHeadWidth(rootEl, (w) => (headWidth = w)));
   $effect(() => observeTimelineViewportSize(laneEl, () => headWidth, (w, h) => { viewportW = w; viewportH = h; }));
   $effect(() => attachNonPassiveWheel(laneEl, (e) => handleCanvasTimelineWheel(e, laneEl, headWidth, syncScroll)));
@@ -78,9 +80,9 @@
     dragPreview = next;
   }
 
+  const onDragCancel = () => { dragPreview = null; studio.setTimelineDragActive(false); };
   function onDragEnd(): void {
-    studio.setTimelineDragActive(false);
-    const d = dragPreview; dragPreview = null;
+    const d = dragPreview; onDragCancel();
     if (d && (d.nextStartUs !== d.originalStartUs || d.nextDurationUs !== d.originalDurationUs)) {
       void studio.moveOrTrimClip(d.clipId, { startUs: Math.round(d.nextStartUs), durationUs: Math.round(d.nextDurationUs) });
     }
@@ -140,7 +142,7 @@
           <TimelineCanvasSurface
             tracks={canvasTracks} pixelsPerSecond={px} scrollLeftPx={scrollLeft} scrollTopPx={scrollTop}
             playheadUs={studio.playheadUs} gridStepSeconds={majorStepSec} splitMode={studio.toolMode === 'split'}
-            {onSelect} {onDragStart} {onDragEnd}
+            {onSelect} {onDragStart} {onDragEnd} {onDragCancel} revealHalo={studioSelectionSync.revealHalo}
             onDragMove={(_t, ev) => { if (dragPreview) dragPreview = updateTextAudioDrag(dragPreview, ev.clientX, px, studio.autoSnap ? TEXT_AUDIO_LAYOUT.snappingPx : 0); }}
             onContextMenu={(t, ev) => { const p = t?.trackId === '__passages__' && t.clipId ? passages.find((x) => x.passage_id === t.clipId) : null; if (p) { studio.selectClip(null); textAudio.selectPassage(p.passage_id); contextMenu = { x: ev.clientX, y: ev.clientY, passage: p }; } }}
             onDropMedia={(t, ev) => { const preset = ev.dataTransfer?.getData('application/x-tc-text-preset'); dropActive = false; if (preset) void studio.addTextPreset(preset, t?.timeUs ?? studio.playheadUs, undefined, true).then(() => textAudio.refresh()); }}

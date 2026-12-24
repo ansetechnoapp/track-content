@@ -62,7 +62,6 @@ pub(super) fn dispatch(
             let clip_id = opt_str(params, "clipId", "clip_id");
             let ok =
                 resolve_agent_checkpoint_diff(None, &mut comp, &cp_id, &action, clip_id.as_deref())?;
-            comp.revision = comp.revision.saturating_add(1);
             let saved = store.save_composition(&comp)?;
             events.push(PushEvent::new(
                 "studio.composition.updated",

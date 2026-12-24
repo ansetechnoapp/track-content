@@ -260,3 +260,7 @@ project/**/.track-content-preview.lock
 bridge-report.md
 codebase-snapshot.md
 repomix-output*
+
+# Sauvegardes QA volumineuses de compositions.
+medias/*/qa/composition_*_before_*.json
+medias/*/qa/*_backup_*.json

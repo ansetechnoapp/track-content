@@ -3,6 +3,7 @@ use crate::agent_cli::print_json;
 use crate::editing_studio::{
     Composition, CompositionAspectRatio, CompositionAssetKind, QuizClip, StudioStore,
 };
+use crate::editing_studio::write_guard::commit_agent_write;
 use crate::quiz_video::Draft;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -94,7 +95,7 @@ pub fn apply(request_path: &str) -> Result<(), String> {
     }
     composition.validate()?;
 
-    let saved = store.save_composition(&composition)?;
+    let saved = commit_agent_write(&mut store, &composition, "Édition du quiz")?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,

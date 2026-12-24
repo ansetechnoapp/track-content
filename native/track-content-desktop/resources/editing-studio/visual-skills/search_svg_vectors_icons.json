@@ -9,7 +9,7 @@
     "json": "search_svg_vectors_icons.json",
     "md": "search_svg_vectors_icons.md"
   },
-  "prompt_template_fr": "Applique le skill 'Icônes & Vecteurs SVG' : lis .agents/skills/search-svg-vectors-icons/SKILL.md. Cherche via node tools/media-archive-search.mjs --provider iconify --query \"<terme>\" puis télécharge et nettoie via --pick <prefix:name> --output-svg medias/<folderId>/01_sources/images/<nom>.svg (SVGO vérifié sans script ni URL distante). Vérifie la licence (MIT/Apache/CC0 vs CC BY) et intègre dans la composition.",
+  "prompt_template_fr": "Applique le skill 'Icônes & Vecteurs SVG' : lis .agents/skills/tc-domain-media-research/references/search_svg_vectors_icons.md. Cherche via node tools/media-archive-search.mjs --provider iconify --query \"<terme>\" puis télécharge et nettoie via --pick <prefix:name> --output-svg medias/<folderId>/01_sources/images/<nom>.svg (SVGO vérifié sans script ni URL distante). Vérifie la licence (MIT/Apache/CC0 vs CC BY) et intègre dans la composition.",
   "not_when_fr": "Ne pas utiliser pour des photographies ou vidéos réelles (utiliser search_stock_video_public ou search_wikimedia_archives).",
   "entry_command": "editing-studio script-visuals check"
 }

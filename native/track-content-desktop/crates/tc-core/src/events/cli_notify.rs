@@ -2,6 +2,15 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
+/// Ce que l'interface doit montrer après une écriture agent.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ChangeFocus<'a> {
+    pub timecode_us: Option<i64>,
+    pub summary: Option<&'a str>,
+    pub agent_label: Option<&'a str>,
+    pub affected_clip_ids: &'a [String],
+}
+
 pub fn notify_composition_changed(
     project_id: &str,
     composition_id: &str,
@@ -13,9 +22,7 @@ pub fn notify_composition_changed(
         composition_id,
         revision,
         deleted,
-        None,
-        None,
-        None,
+        &ChangeFocus::default(),
     );
 }
 
@@ -24,9 +31,7 @@ pub fn notify_composition_changed_with_focus(
     composition_id: &str,
     revision: u64,
     deleted: bool,
-    focus_timecode_us: Option<i64>,
-    summary: Option<&str>,
-    agent_label: Option<&str>,
+    focus: &ChangeFocus<'_>,
 ) {
     if project_id.trim().is_empty() || composition_id.trim().is_empty() {
         return;
@@ -63,14 +68,20 @@ pub fn notify_composition_changed_with_focus(
         "source": "cli",
     });
     if let Some(object) = payload.as_object_mut() {
-        if let Some(timecode) = focus_timecode_us {
+        if let Some(timecode) = focus.timecode_us {
             object.insert("focusTimecodeUs".to_owned(), serde_json::json!(timecode));
         }
-        if let Some(summary) = summary.filter(|value| !value.trim().is_empty()) {
+        if let Some(summary) = focus.summary.filter(|value| !value.trim().is_empty()) {
             object.insert("summary".to_owned(), serde_json::json!(summary));
         }
-        if let Some(label) = agent_label.filter(|value| !value.trim().is_empty()) {
+        if let Some(label) = focus.agent_label.filter(|value| !value.trim().is_empty()) {
             object.insert("agentLabel".to_owned(), serde_json::json!(label));
+        }
+        if !focus.affected_clip_ids.is_empty() {
+            object.insert(
+                "affectedClipIds".to_owned(),
+                serde_json::json!(focus.affected_clip_ids),
+            );
         }
     }
     if let Ok(port_u16) = u16::try_from(port) {

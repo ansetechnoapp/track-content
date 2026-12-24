@@ -6,6 +6,9 @@
   import { autopilot } from '../lib/autopilot.svelte';
   import { workspaceLayout } from '../lib/workspaceLayout.svelte';
   import { WORK_PANEL_TABS } from '../lib/catalog';
+  import { studioLiveSync } from '../lib/studioLiveSync.svelte';
+  import { targetedEdits } from '../lib/studio/targetedEdits.svelte';
+  import AgentActivityList from './studio/AgentActivityList.svelte';
 
   const loadNavigatorWorkspace = () => import('./browser/NavigatorWorkspace.svelte');
   const loadWorkPanelDossier = () => import('./WorkPanelDossier.svelte');
@@ -259,9 +262,16 @@
           </button>
         </div>
 
-        {#if (app.homeSummary?.operations.length ?? 0) === 0 && (app.homeSummary?.scriptRuns.length ?? 0) === 0}
+        {#if studioLiveSync.projectActivity.length > 0}
+          <AgentActivityList limit={5} />
+        {/if}
+        {#if targetedEdits.badgeCount > 0}
+          <div class="wp-retouch"><span class="badge accent">✦ {targetedEdits.badgeCount}</span> retouche(s) en attente d’un agent</div>
+        {/if}
+
+        {#if (app.homeSummary?.operations.length ?? 0) === 0 && (app.homeSummary?.scriptRuns.length ?? 0) === 0 && studioLiveSync.projectActivity.length === 0}
           <div class="empty-box">Aucune activité récente enregistrée pour ce projet.</div>
-        {:else}
+        {:else if (app.homeSummary?.operations.length ?? 0) > 0}
           <div class="wp-activity-list">
             {#each (app.homeSummary?.operations ?? []).slice(0, 5) as op (op.operation_id)}
               <div class="studio-card">
@@ -397,6 +407,7 @@
     text-transform: uppercase;
     color: var(--text-muted);
   }
+  .wp-retouch { font-size: 11.5px; color: var(--text-secondary); }
   .wp-section-head {
     display: flex;
     align-items: center;

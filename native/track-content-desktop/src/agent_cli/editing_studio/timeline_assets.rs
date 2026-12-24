@@ -127,7 +127,7 @@ pub fn replace_asset(request_path: &str) -> Result<(), String> {
     #[cfg(not(test))]
     let write_guard = {
         let comp = find_composition(&store, &request.project_id, &request.composition_id)?;
-        super::timeline::begin_timeline_write(&request.project_id, &comp, "Remplacement média")?
+        crate::editing_studio::write_guard::begin_timeline_write(&request.project_id, &comp, "Remplacement média")?
     };
     let report = replace_composition_asset_from_store(
         &mut store,
@@ -150,9 +150,12 @@ pub fn replace_asset(request_path: &str) -> Result<(), String> {
         &report.composition_id,
         report.revision,
         false,
-        report.first_clip_start_us,
-        Some(&summary),
-        Some("Agent Studio"),
+        &crate::events::cli_notify::ChangeFocus {
+            timecode_us: report.first_clip_start_us,
+            summary: Some(&summary),
+            agent_label: Some("Agent Studio"),
+            affected_clip_ids: &[],
+        },
     );
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
@@ -283,7 +286,7 @@ pub fn sync_assets(args: &[String]) -> Result<(), String> {
     #[cfg(not(test))]
     let write_guard = if !dry_run {
         let comp = find_composition(&store, project_id, composition_id)?;
-        Some(super::timeline::begin_timeline_write(
+        Some(crate::editing_studio::write_guard::begin_timeline_write(
             project_id,
             &comp,
             "Synchronisation des médias",
@@ -313,9 +316,12 @@ pub fn sync_assets(args: &[String]) -> Result<(), String> {
             &report.composition_id,
             report.revision,
             false,
-            report.first_focus_timecode_us,
-            Some(&summary),
-            Some("Agent Studio"),
+            &crate::events::cli_notify::ChangeFocus {
+                timecode_us: report.first_focus_timecode_us,
+                summary: Some(&summary),
+                agent_label: Some("Agent Studio"),
+                affected_clip_ids: &[],
+            },
         );
     }
     print_json(&json!({

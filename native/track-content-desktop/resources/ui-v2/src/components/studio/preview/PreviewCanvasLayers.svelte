@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { bridge } from '../../../lib/ipc';
   import { studio } from '../../../lib/studio.svelte';
   import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
@@ -47,6 +48,7 @@
     layerTransformStyle,
     overlayKeyframeStyle,
     isVideoLayerMuted,
+    sceneLayer,
   }: {
     comp: ExtendedComposition;
     playheadUs: number;
@@ -76,6 +78,8 @@
     layerTransformStyle: (layer: StageVisualLayer) => string;
     overlayKeyframeStyle: (clipId: string, startUs: number, trackId: string) => string;
     isVideoLayerMuted: (layer: StageVisualLayer) => boolean;
+    /** Scène vivante, empilée ici parmi les médias pour respecter l'ordre réel des pistes. */
+    sceneLayer?: Snippet;
   } = $props();
 
   let webglCanvasEl: HTMLCanvasElement | undefined = $state();
@@ -201,6 +205,8 @@
       ></video>
     {/if}
   {/each}
+
+  {@render sceneLayer?.()}
 
   {#if maxVignette > 0}
     <div class="stage-vignette-overlay" style="opacity:{maxVignette}"></div>

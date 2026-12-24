@@ -23,6 +23,8 @@ export interface SkillsSyncReport {
   outDir: string;
   dryRun: boolean;
   totalExported: number;
+  routerCount: number;
+  referenceFiles: number;
   written: number;
   unchanged: number;
   removedStale: number;
@@ -257,7 +259,7 @@ class SkillsHubStore {
       const prefix = dryRun ? 'Vérification SKILL.md' : 'Synchronisation .agents/skills/';
       app.notify(
         'success',
-        `${prefix} : ${report.totalExported} skills (${report.written} écrits, ${report.unchanged} inchangés, ${report.removedStale} nettoyés).`,
+        `${prefix} : ${report.totalExported} skills dans ${report.routerCount} domaines (${report.written} écrits, ${report.unchanged} inchangés, ${report.removedStale} nettoyés).`,
       );
     } catch (error) {
       app.notify('error', `Erreur sync agentskills.io : ${String(error)}`);

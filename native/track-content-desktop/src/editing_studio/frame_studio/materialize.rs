@@ -340,7 +340,6 @@ pub fn materialize_document_into_store(
         comp.stage_camera.focus_mode = StageFocusMode::Clip { clip_id: cid };
     }
 
-    comp.revision = comp.revision.saturating_add(1);
     let saved = studio_store.save_composition(&comp)?;
 
     let subproject_id = if req.as_subproject && !created_clip_ids.is_empty() {

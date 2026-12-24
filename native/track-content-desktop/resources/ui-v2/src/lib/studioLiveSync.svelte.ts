@@ -1,28 +1,35 @@
 import { bridge } from './ipc';
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
+import { revealClipInTimeline } from './studio/studioSelectionSync.svelte';
 
 export interface StudioAgentActivity {
+  id: string;
   projectId: string;
   compositionId: string;
   revision: number;
   agentLabel: string;
   summary: string;
   focusTimecodeUs: number | null;
+  affectedClipIds: string[];
   atMs: number;
 }
 
 const RESYNC_THROTTLE_MS = 2000;
+const ACTIVITY_HISTORY_MAX = 20;
 
 class StudioLiveSyncStore {
   followAgent = $state(true);
   pausedByUser = $state(false);
   lastActivity = $state<StudioAgentActivity | null>(null);
+  /** 20 dernières actions par projet, les plus récentes d'abord. */
+  activityHistory = $state.raw<StudioAgentActivity[]>([]);
 
   #hideTimer: ReturnType<typeof setTimeout> | null = null;
   #seekTimer: ReturnType<typeof setTimeout> | null = null;
   #initialized = false;
   #lastResyncMs = 0;
+  #activitySeq = 0;
 
   constructor() {
     this.#init();
@@ -30,6 +37,11 @@ class StudioLiveSyncStore {
 
   get isActivelyFollowing(): boolean {
     return this.followAgent && !this.pausedByUser;
+  }
+
+  get projectActivity(): StudioAgentActivity[] {
+    const projectId = app.activeProject?.projectId ?? '';
+    return this.activityHistory.filter((item) => item.projectId === projectId);
   }
 
   get recentActivityForActiveComp(): StudioAgentActivity | null {
@@ -91,15 +103,22 @@ class StudioLiveSyncStore {
           ? data.summary.trim()
           : 'Timeline mise à jour';
 
-      this.lastActivity = {
-        projectId,
+      const affectedClipIds = Array.isArray(data.affectedClipIds)
+        ? data.affectedClipIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      const activity: StudioAgentActivity = {
+        id: `${Date.now()}-${++this.#activitySeq}`,
+        projectId: projectId || activeProjectId,
         compositionId: compositionId || activeCompId,
         revision,
         agentLabel,
         summary,
         focusTimecodeUs,
+        affectedClipIds,
         atMs: Date.now(),
       };
+      this.lastActivity = activity;
+      this.#remember(activity);
 
       if (this.#hideTimer) clearTimeout(this.#hideTimer);
       this.#hideTimer = setTimeout(() => {
@@ -153,6 +172,32 @@ class StudioLiveSyncStore {
   resumeFollow(): void {
     this.followAgent = true;
     this.pausedByUser = false;
+  }
+
+  #remember(activity: StudioAgentActivity): void {
+    let kept = 0;
+    this.activityHistory = [activity, ...this.activityHistory].filter(
+      (item) => item.projectId !== activity.projectId || ++kept <= ACTIVITY_HISTORY_MAX,
+    );
+  }
+
+  /** Ouvre l'endroit exact d'une modification : chronologie, instant, clip. */
+  async openActivity(item: StudioAgentActivity): Promise<void> {
+    if (!app.isStudio) app.openScreen('editing_studio');
+    if (item.compositionId && item.compositionId !== studio.activeComp?.composition_id) {
+      if (!studio.compositions.some((c) => c.composition_id === item.compositionId)) {
+        app.notify('error', 'Cette chronologie n’existe plus.');
+        return;
+      }
+      await studio.selectComposition(item.compositionId);
+    }
+    this.pauseByUser();
+    if (item.focusTimecodeUs !== null) studio.seek(item.focusTimecodeUs);
+    const clipId = item.affectedClipIds.find((id) => studio.allClips.some((c) => c.clipId === id));
+    if (clipId) {
+      studio.selectClip(clipId);
+      revealClipInTimeline(clipId);
+    }
   }
 
   jumpToLastActivity(): void {

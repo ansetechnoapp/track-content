@@ -2,7 +2,30 @@ import { bridge } from './ipc';
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
 import { timelineViewport } from './studio/timelineViewport.svelte';
+import { revealClipInTimeline } from './studio/studioSelectionSync.svelte';
 import { comparison } from './comparison.svelte';
+import { handleStudioScriptVisualsControl } from './agentScriptVisuals';
+import { COMPOSITION_LIBRARY_TAB, COMPOSITION_TABS } from './catalog';
+
+/** Clés du contrat Rust (`studio_panels.composition_panel`) → libellés réels des onglets. */
+const COMPOSITION_PANEL_TABS: Record<string, (typeof COMPOSITION_TABS)[number]> = {
+  media: 'Médias',
+  audio: 'Son',
+  text: 'Texte',
+  texte: 'Texte',
+  captions: 'Légendes',
+  transitions: 'Transitions',
+  effects: 'Effets',
+  filters: 'Filtres',
+  adjustment: 'Ajustement',
+  template: 'Modèles & Worlds',
+  templates: 'Modèles & Worlds',
+  quiz: 'Modèles & Worlds',
+  sequences: 'Séquences',
+  skills: 'Skills',
+  library: COMPOSITION_LIBRARY_TAB,
+};
+const SKILL_SECTIONS = ['video_montage', 'text_motion', 'audio'] as const;
 
 export function normalizeWorkPanelTab(tab: string | undefined): string {
   const raw = (tab ?? '').trim();
@@ -43,6 +66,7 @@ async function handleWorkPanelCommand(cmd: Record<string, unknown>) {
     const folderId = typeof cmd.folder_id === 'string' ? cmd.folder_id : undefined;
     if (folderId) await app.loadDossier(folderId);
     const activeDoc = typeof cmd.active_document === 'string' ? cmd.active_document.trim() : '';
+    if (activeDoc) app.activeDossierDocument = activeDoc;
     return { folder_id: folderId ?? null, active_document: activeDoc || null };
   }
   if (action === 'select_document') {
@@ -54,6 +78,7 @@ async function handleWorkPanelCommand(cmd: Record<string, unknown>) {
           : '';
     if (!doc) throw new Error('Document manquant pour select_document.');
     app.openWorkPanelTab('dossier');
+    app.activeDossierDocument = doc;
     return { document: doc };
   }
   if (action === 'open_media') {
@@ -108,14 +133,19 @@ async function handleStudioTimeline(cmd: Record<string, unknown>) {
         throw new Error(`Clip introuvable: ${id}`);
       }
     }
-    if (ids.length > 0) {
-      studio.selectClip(ids[0]);
+    if (ids.length === 0) {
+      studio.selectClip(null);
+    } else {
+      studio.setSelection(ids);
+      studio.selectedClipId = ids[0];
+      revealClipInTimeline(ids[0]);
     }
   } else if (typeof cmd.clip_id === 'string') {
     if (!studio.allClips.some((c) => c.clipId === cmd.clip_id)) {
       throw new Error(`Clip introuvable: ${cmd.clip_id}`);
     }
     studio.selectClip(cmd.clip_id);
+    revealClipInTimeline(cmd.clip_id);
   }
   if (typeof cmd.snap_enabled === 'boolean') {
     studio.autoSnap = cmd.snap_enabled;
@@ -182,7 +212,7 @@ async function handleStudioTimelineAction(cmd: Record<string, unknown>) {
   else if (op === 'seek_end') studio.seek(studio.durationUs);
   else if (op === 'step_frames') {
     const frames = typeof params.frames === 'number' ? params.frames : 1;
-    studio.seek(Math.max(0, studio.playheadUs + Math.round((frames * 1_000_000) / 30)));
+    studio.stepFrame(frames);
   } else if (op === 'step_seconds') {
     const sec = typeof params.seconds === 'number' ? params.seconds : 1;
     studio.seek(Math.max(0, studio.playheadUs + Math.round(sec * 1_000_000)));
@@ -208,7 +238,12 @@ async function handleStudioTimelineAction(cmd: Record<string, unknown>) {
 
 function handleStudioPanels(cmd: Record<string, unknown>) {
   if (typeof cmd.composition_panel === 'string') {
-    studio.leftTab = cmd.composition_panel as typeof studio.leftTab;
+    const key = cmd.composition_panel.trim();
+    const tab =
+      COMPOSITION_PANEL_TABS[key.toLowerCase()] ?? COMPOSITION_TABS.find((label) => label === key);
+    if (!tab) throw new Error(`Panneau de composition inconnu: ${key}`);
+    // `setLeftTab` bascule le tiroir Bibliothèque : ne jamais refermer un tiroir déjà ouvert.
+    if (tab !== COMPOSITION_LIBRARY_TAB || !studio.libraryDrawerOpen) studio.setLeftTab(tab);
   }
   if (typeof cmd.workspace_panel_open === 'boolean') {
     studio.timelineWorkspaceOpen = cmd.workspace_panel_open;
@@ -228,7 +263,7 @@ async function handleStudioReviewControl(cmd: Record<string, unknown>) {
   return { status: 'applied' };
 }
 
-function handleStudioSkillsControl(cmd: Record<string, unknown>) {
+async function handleStudioSkillsControl(cmd: Record<string, unknown>) {
   const op = (
     cmd.operation && typeof cmd.operation === 'object' ? cmd.operation : cmd
   ) as Record<string, unknown>;
@@ -240,8 +275,17 @@ function handleStudioSkillsControl(cmd: Record<string, unknown>) {
   if (sub === 'open_guide') {
     const skillId = typeof op.skill_id === 'string' ? op.skill_id : typeof cmd.skill_id === 'string' ? cmd.skill_id : '';
     if (!skillId) throw new Error('skill_id manquant pour open_guide.');
-    studio.leftTab = 'skills';
-    return { skill_id: skillId };
+    const asked = typeof op.section === 'string' ? op.section : '';
+    const sections = asked ? [asked] : SKILL_SECTIONS;
+    for (const section of sections) {
+      await studio.loadSkillsSection(section);
+      const skill = studio.skillsPayload(section)?.items.find((item) => item.id === skillId);
+      if (!skill) continue;
+      studio.setLeftTab('Skills');
+      studio.skillGuideModal = skill;
+      return { skill_id: skillId, section };
+    }
+    throw new Error(`Skill introuvable: ${skillId}`);
   }
   throw new Error(`Action skills inconnue: ${sub}`);
 }
@@ -286,8 +330,8 @@ export async function dispatchAgentControlEvent(event: string, payload: unknown)
       else if (action === 'studio_timeline_action') res = await handleStudioTimelineAction(cmd);
       else if (action === 'studio_panels') res = handleStudioPanels(cmd);
       else if (action === 'studio_review_control') res = handleStudioReviewControl(cmd);
-      else if (action === 'studio_skills_control') res = handleStudioSkillsControl(cmd);
-      else if (action === 'studio_script_visuals_control') res = { status: 'applied' };
+      else if (action === 'studio_skills_control') res = await handleStudioSkillsControl(cmd);
+      else if (action === 'studio_script_visuals_control') res = await handleStudioScriptVisualsControl(cmd);
       else throw new Error(`Commande studio.control inconnue: ${action}`);
       ack(requestId, true, res);
     } catch (e) {

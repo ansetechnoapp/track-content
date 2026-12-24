@@ -5,7 +5,7 @@ pub mod voice_ops;
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::{StudioStore, build_track_ducking_edits, load_project_audio_results};
-use crate::events::cli_notify::notify_composition_changed;
+use crate::editing_studio::write_guard::commit_agent_write;
 use serde_json::{Value, json};
 
 fn read_json_file(path: &str) -> Result<Value, String> {
@@ -85,8 +85,7 @@ pub fn handle_audio_cli(args: &[String]) -> Result<(), String> {
                 comp.apply_text_audio_edit(edit)?;
             }
             comp.validate()?;
-            let saved = store.save_composition(&comp)?;
-            notify_composition_changed(project_id, &saved.composition_id, saved.revision, false);
+            let saved = commit_agent_write(&mut store, &comp, "Atténuation de la musique")?;
             print_json(&json!({ "ok": true, "revision": saved.revision, "edits": edits }))
         }
         [sub, req_path] if sub == "track-flags" => {
@@ -120,8 +119,7 @@ pub fn handle_audio_cli(args: &[String]) -> Result<(), String> {
                 track.locked = l;
             }
             comp.validate()?;
-            let saved = store.save_composition(&comp)?;
-            notify_composition_changed(project_id, &saved.composition_id, saved.revision, false);
+            let saved = commit_agent_write(&mut store, &comp, "Réglages de piste")?;
             print_json(&json!({ "ok": true, "track_id": track_id, "revision": saved.revision }))
         }
         [sub, req_path] if sub == "clip-update" => {
@@ -161,8 +159,7 @@ pub fn handle_audio_cli(args: &[String]) -> Result<(), String> {
                 clip.fade_out_us = fo;
             }
             comp.validate()?;
-            let saved = store.save_composition(&comp)?;
-            notify_composition_changed(project_id, &saved.composition_id, saved.revision, false);
+            let saved = commit_agent_write(&mut store, &comp, "Réglage de clip audio")?;
             print_json(&json!({ "ok": true, "clip_id": clip_id, "revision": saved.revision }))
         }
         _ => Err(

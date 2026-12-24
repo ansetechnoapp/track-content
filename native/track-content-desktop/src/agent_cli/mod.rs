@@ -180,6 +180,9 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, action, rest @ ..] if command == "agent" && action == "suggest" => {
             print_json(&crate::agent_registry::cli_suggest(rest)?)
         }
+        [command, action, rest @ ..] if command == "agent" && action == "resolve" => {
+            print_json(&crate::agent_registry::resolve::cli_resolve(rest)?)
+        }
         [command, action, rest @ ..] if command == "agent" && action == "history" => {
             print_json(&crate::agent_registry::cli_history(rest)?)
         }
@@ -194,12 +197,12 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
                 && identifier != "show"
                 && !identifier.starts_with('-') =>
         {
-            schemas::show(identifier)
+            schemas::show(identifier, &[])
         }
-        [command, group, action, identifier]
+        [command, group, action, identifier, options @ ..]
             if command == "agent" && group == "schema" && action == "show" =>
         {
-            schemas::show(identifier)
+            schemas::show(identifier, options)
         }
         [command, group, rest @ ..] if command == "editing-studio" && group == "audio" => {
             editing_studio::audio_ops::handle_audio_cli(rest)
@@ -295,10 +298,10 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         {
             editing_studio::timeline_list(project_id)
         }
-        [command, group, action, project_id, composition_id]
+        [command, group, action, project_id, composition_id, options @ ..]
             if command == "editing-studio" && group == "timeline" && action == "show" =>
         {
-            editing_studio::timeline_show(project_id, composition_id)
+            editing_studio::timeline_show(project_id, composition_id, options)
         }
         [command, group, action, request_path]
             if command == "editing-studio" && group == "timeline" && action == "create" =>
@@ -741,6 +744,13 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
             if command == "editing-studio" && group == "corrections" && action == "submit" =>
         {
             editing_studio::submit(request_path)
+        }
+        [command, group, action, request_path]
+            if command == "editing-studio"
+                && group == "corrections"
+                && action == "submit-targeted" =>
+        {
+            editing_studio::submit_targeted(request_path)
         }
         [command, group, action, project_id]
             if command == "editing-studio" && group == "design" && action == "board" =>
@@ -1223,7 +1233,7 @@ fn print_agent_capabilities(
 
 const AGENT_SCHEMA_COMMANDS: &[&str] = &[
     "agent schema list",
-    "agent schema show <schema-id-or-filename>",
+    "agent schema show <schema-id-or-filename> [--action <name> | --pointer </$defs/...>]",
 ];
 
 const AGENT_DISCOVERY_COMMANDS: &[&str] = &[
@@ -1231,6 +1241,7 @@ const AGENT_DISCOVERY_COMMANDS: &[&str] = &[
     "agent index",
     "agent search [query] [filters]",
     "agent suggest [--project-id <id>]",
+    "agent resolve --task <intention> [--project-id <id>]",
     "agent history [--limit <n>]",
     "agent shortcuts",
     "agent schema list",
@@ -1355,9 +1366,10 @@ fn print_help() {
   agent index\n\
   agent search [query] [--domain <d>] [--category <c>] [--surface <s>] [--risk <r>] [--executable-now] [--limit <n>]\n\
   agent suggest [--project-id <id>] [--agent-id <id>] [--limit <n>]\n\
+  agent resolve --task \"<intention>\" [--project-id <id>]\n\
   agent history [--agent-id <id>] [--limit <n>]\n\
   agent schema list\n\
-  agent schema show <schema-id-or-filename>\n\
+  agent schema show <schema-id-or-filename> [--action <name> | --pointer </$defs/...>]\n\
   agent shortcuts\n\
   benchmark summary|blueprint|list|create|evaluate|delete|gaps\n\
   autopilot status|runs|run|decisions|next-action\n\
@@ -1396,7 +1408,7 @@ fn print_help() {
   editing-studio frames <project-id> <version-id> <offset> <limit>\n\
   editing-studio present <request.json>\n\
   editing-studio timeline list <project-id>\n\
-  editing-studio timeline show <project-id> <composition-id>\n\
+  editing-studio timeline show <project-id> <composition-id> [--summary] [--window-sec <start:end>] [--track <id>] [--clip <id>] [--include-recipes]\n\
   editing-studio timeline create <request.json>\n\
   editing-studio timeline edit <request.json>\n\
   editing-studio timeline sequence <request.json>\n\
@@ -1423,6 +1435,7 @@ fn print_help() {
   editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
   editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
   editing-studio corrections submit <result.json>\n\
+  editing-studio corrections submit-targeted <request.json>\n\
   editing-studio design board <project-id>\n\
   editing-studio design require-approved <project-id>\n\
   editing-studio design plan|present <request.json>\n\

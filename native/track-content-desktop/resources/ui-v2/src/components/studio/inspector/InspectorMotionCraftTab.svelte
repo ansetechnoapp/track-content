@@ -35,6 +35,9 @@
   const durationSec = $derived(motionCraftLive.durationSec);
   const params = $derived(motionCraftLive.params);
   const unpacking = $derived(motionCraftLive.unpacking);
+  const orphanCount = $derived(
+    isSynced ? Object.keys(motionCraftLive.sceneOverrides.orphanedElements ?? {}).length : 0,
+  );
 
   $effect(() => {
     const id = selectedId;
@@ -151,6 +154,18 @@
       </button>
     {/if}
   </div>
+
+  {#if orphanCount > 0}
+    <div class="mc-orphans" title="L’élément retouché n’existe plus dans la scène régénérée par l’agent.">
+      <span>{orphanCount} retouche{orphanCount > 1 ? 's' : ''} humaine{orphanCount > 1 ? 's' : ''} non rattachée{orphanCount > 1 ? 's' : ''}</span>
+      <button
+        type="button"
+        class="btn xs"
+        disabled={selectedTrackLocked}
+        onclick={() => motionCraftLive.clearOrphanedOverrides()}
+      >Nettoyer</button>
+    </div>
+  {/if}
 
   {#if loading}
     <div class="insp-hint">Chargement de la scène vivante…</div>
@@ -395,6 +410,7 @@
   .mc-seg-btn { border: none; background: transparent; color: var(--text-muted); font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 4px; cursor: pointer; }
   .mc-seg-btn.active { background: var(--accent-soft); color: var(--accent); }
   .mc-live-pill { font-size: 10.5px; color: var(--accent); padding: 4px 7px; border-radius: 5px; background: var(--accent-soft); }
+  .mc-orphans { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 7px; border-radius: 5px; font-size: 10.5px; color: var(--warning); background: var(--warning-soft); }
   .mc-check { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-primary); }
   .mc-subcard { display: flex; flex-direction: column; gap: 5px; padding: 7px; }
   .mc-subhead { font-size: 10.5px; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }

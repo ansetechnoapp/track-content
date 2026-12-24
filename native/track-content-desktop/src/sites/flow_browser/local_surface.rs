@@ -77,6 +77,8 @@ pub(crate) struct CefLocalSurface {
     restart_blocked: bool,
     closing: bool,
     pending_open: Option<PendingOpen>,
+    /// Accusés d'autorisation reçus du moteur : `(request_id, résultat)`.
+    authorization_acks: Vec<(String, Result<(), String>)>,
 }
 
 struct PendingOpen {
@@ -344,7 +346,24 @@ impl CefLocalSurface {
                 self.error = Some(error.clone());
                 return Err(error);
             }
-            let _ = component.take_surface_events();
+            for event in component.take_surface_events() {
+                if let embed::protocol::Event::OffscreenRendererAuthorizationResult {
+                    request_id,
+                    accepted,
+                    error,
+                    ..
+                } = event
+                {
+                    let outcome = if accepted {
+                        Ok(())
+                    } else {
+                        Err(error.unwrap_or_else(|| {
+                            "Le moteur CEF a refusé l’autorisation CanvasRenderer.".to_owned()
+                        }))
+                    };
+                    self.authorization_acks.push((request_id, outcome));
+                }
+            }
         }
 
         if let Some(exit_detail) = self.poll_exit() {
@@ -400,7 +419,25 @@ impl CefLocalSurface {
         !self.closing && (self.component.is_some() || self.start_receiver.is_some())
     }
 
-    #[cfg(test)]
+    pub fn take_authorization_acks(&mut self) -> Vec<(String, Result<(), String>)> {
+        std::mem::take(&mut self.authorization_acks)
+    }
+
+    /// Cible DevTools de la page hôte ; absente tant que le moteur démarre ou se ferme.
+    pub fn target_id(&self) -> Option<&str> {
+        if self.closing {
+            return None;
+        }
+        let component = self.component.as_ref().filter(|c| c.process_is_alive())?;
+        let active = component.active_page_id()?;
+        component
+            .pages()
+            .iter()
+            .find(|page| page.id == active)?
+            .target_id
+            .as_deref()
+    }
+
     pub fn failure(&self) -> Option<&str> {
         self.restart_blocked
             .then_some(self.error.as_deref())

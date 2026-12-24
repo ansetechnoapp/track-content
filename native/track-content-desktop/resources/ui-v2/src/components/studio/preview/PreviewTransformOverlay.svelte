@@ -2,6 +2,7 @@
   import Icon from '../../Icon.svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
+  import { studioSelectionSync } from '../../../lib/studio/studioSelectionSync.svelte';
   import {
     computeHandleResize,
     computeRotationDegrees,
@@ -22,6 +23,8 @@
     editingTextClipId,
     snapGuidesEnabled = true,
     expandedMode = false,
+    occludedBelowZ = null,
+    activeDragMode = $bindable(null),
     onDraftChange,
     onSnapGuidesChange,
     onCommitTransform,
@@ -37,6 +40,9 @@
     editingTextClipId: string | null;
     snapGuidesEnabled?: boolean;
     expandedMode?: boolean;
+    /** Rang de la scène vivante qui reçoit les clics : les calques placés dessous ne les interceptent pas. */
+    occludedBelowZ?: number | null;
+    activeDragMode?: 'move' | 'resize' | 'rotate' | null;
     onDraftChange: (draft: LiveTransformDraft | null) => void;
     onSnapGuidesChange: (guides: SnapGuideLine[]) => void;
     onCommitTransform: (draft: LiveTransformDraft) => Promise<void>;
@@ -46,7 +52,6 @@
   } = $props();
 
   let boxEl = $state<HTMLDivElement | null>(null);
-  let activeDragMode = $state<'move' | 'resize' | 'rotate' | null>(null);
   let hudText = $state<string>('');
   let inlineDraftText = $state('');
   let inlineFinalized = false;
@@ -69,6 +74,24 @@
       inlineFinalized = false;
     }
   });
+
+  const timelineHoverId = $derived(
+    studioSelectionSync.hovered?.origin === 'timeline' ? studioSelectionSync.hovered.clipId : null,
+  );
+
+  function hoverFromPreview(clipId: string | null): void {
+    studioSelectionSync.setHovered(clipId ? { clipId, subElementId: null, origin: 'preview' } : null);
+  }
+
+  /** Un calque qui disparaît sous la souris n'émet pas `pointerleave`. */
+  function clearHoverOnRemove(_node: HTMLElement, clipId: string) {
+    return {
+      destroy() {
+        const cur = studioSelectionSync.hovered;
+        if (cur?.origin === 'preview' && cur.clipId === clipId) hoverFromPreview(null);
+      },
+    };
+  }
 
   function focusSelect(node: HTMLTextAreaElement) {
     node.focus();
@@ -423,9 +446,15 @@
 </script>
 
 {#each boxes as box (box.clipId)}
+  {#if occludedBelowZ === null || box.zIndex > occludedBelowZ}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div
     class="stage-hit-box"
+    class:is-hovered-from-timeline={timelineHoverId === box.clipId}
+    data-hit-clip-id={box.clipId}
+    use:clearHoverOnRemove={box.clipId}
+    onpointerenter={() => hoverFromPreview(box.clipId)}
+    onpointerleave={() => hoverFromPreview(null)}
     style="
       left:{(box.centerX / Math.max(1, comp.width)) * 100}%;
       top:{(box.centerY / Math.max(1, comp.height)) * 100}%;
@@ -445,6 +474,19 @@
       }
     }}
   ></div>
+  {:else if timelineHoverId === box.clipId}
+    <div
+      class="stage-hover-outline is-hovered-from-timeline"
+      style="
+        left:{(box.centerX / Math.max(1, comp.width)) * 100}%;
+        top:{(box.centerY / Math.max(1, comp.height)) * 100}%;
+        width:{(box.width / Math.max(1, comp.width)) * 100}%;
+        height:{(box.height / Math.max(1, comp.height)) * 100}%;
+        z-index:{20 + box.zIndex};
+        transform: translate(-50%, -50%) rotate({box.rotationDeg}deg);
+      "
+    ></div>
+  {/if}
 {/each}
 
 {#if selectedBox && editingTextClipId !== selectedBox.clipId}
@@ -533,3 +575,8 @@
     onblur={() => finishInlineEdit(editingTextClip.clip_id, true)}
   ></textarea>
 {/if}
+
+<style>
+  .stage-hover-outline { position: absolute; pointer-events: none; }
+  .is-hovered-from-timeline { outline: 1.5px dashed var(--accent); outline-offset: -1px; }
+</style>

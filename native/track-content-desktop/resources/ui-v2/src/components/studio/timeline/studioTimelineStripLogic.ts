@@ -356,3 +356,22 @@ export function zoomStripAtPlayhead(params: {
     onSync();
   });
 }
+
+/** Zone de travail calée sur le clip sélectionné, ou sur celui sous la tête de lecture. */
+export function workAreaForCurrentClip(
+  view: { selectedClip: UnifiedClipRef | null; allClips: UnifiedClipRef[]; playheadUs: number },
+  alignUs: (us: number) => number,
+): { inUs: number; outUs: number } | null {
+  const at = view.playheadUs;
+  const clip =
+    view.selectedClip ?? view.allClips.find((c) => at >= c.startUs && at < c.startUs + c.durationUs) ?? null;
+  if (!clip) return null;
+  const inUs = alignUs(clip.startUs);
+  const outUs = alignUs(clip.startUs + clip.durationUs);
+  return outUs > inUs ? { inUs, outUs } : null;
+}
+
+/** Défilement qui place la tête de lecture au milieu de la zone visible. */
+export function centeredScrollLeft(playheadUs: number, pxPerSec: number, clientWidth: number, headW: number): number {
+  return Math.max(0, (playheadUs / 1_000_000) * pxPerSec - Math.max(200, clientWidth - headW) / 2);
+}

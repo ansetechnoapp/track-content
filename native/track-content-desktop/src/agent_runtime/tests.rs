@@ -688,7 +688,10 @@ fn studio_reveal_and_panel_commands_cover_every_real_view() {
         assert!(validator.is_valid(&value), "schema rejects view {view}: {value}");
     }
 
-    for panel in ["sequences", "media", "text", "texte", "skills", "effects", "quiz", "template"] {
+    for panel in [
+        "sequences", "media", "audio", "text", "texte", "captions", "transitions", "effects",
+        "filters", "adjustment", "template", "templates", "quiz", "skills", "library",
+    ] {
         let mut req = request("studio-panel", "window-a");
         req.command = Command::StudioPanels {
             project_id: "project-a".into(),

@@ -22,6 +22,7 @@
   const playheadPct = $derived((localTimeSec / Math.max(0.1, clipDurSec)) * 100);
   const layers = $derived(motionCraftLive.layers);
   const selectedElementId = $derived(motionCraftLive.selectedElementId);
+  const hoveredElementId = $derived(motionCraftLive.hoveredElementId);
 
   let loopScene = $state(true);
   let voicePeaks = $state<number[]>([]);
@@ -303,7 +304,6 @@
     const startX = e.clientX;
     const origStart = layer.startSec;
     const origDur = layer.durationSec;
-    let firstMove = true;
 
     const onMove = (me: PointerEvent) => {
       const deltaSec = ((me.clientX - startX) / laneW) * clipDurSec;
@@ -319,12 +319,7 @@
       } else {
         nextDur = Math.max(0.15, Math.min(clipDurSec - origStart, snap(origDur + deltaSec)));
       }
-      motionCraftLive.patchElementOverride(
-        layer.id,
-        { startSec: nextStart, durationSec: nextDur },
-        !firstMove,
-      );
-      firstMove = false;
+      motionCraftLive.patchElementOverride(layer.id, { startSec: nextStart, durationSec: nextDur });
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
@@ -396,7 +391,14 @@
         {@const widthPct = Math.max(4, (Math.min(layer.durationSec, clipDurSec - layer.startSec) / clipDurSec) * 100)}
         {@const endSec = Math.min(clipDurSec, layer.startSec + layer.durationSec)}
         {@const isSel = selectedElementId === layer.id}
-        <div class="ls-tl-row" class:is-selected={isSel}>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="ls-tl-row"
+          class:is-selected={isSel}
+          class:is-hovered={hoveredElementId === layer.id}
+          onpointerenter={() => motionCraftLive.hoverElement(layer.id)}
+          onpointerleave={() => motionCraftLive.hoverElement(null)}
+        >
           <button
             type="button"
             class="ls-row-head ls-row-head-btn"
@@ -439,6 +441,7 @@
   .ls-tl-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
   .ls-tl-tracks-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; }
   .ls-tl-row { display: flex; align-items: stretch; height: 28px; border-bottom: 1px solid var(--separator); }
+  .ls-tl-row.is-hovered { background: var(--bg-hover); }
   .ls-tl-row.is-selected { background: var(--accent-soft); }
   .ls-ruler-row { height: 24px; background: var(--bg-surface); }
   .ls-voice-row { height: 42px; background: var(--bg-app); }

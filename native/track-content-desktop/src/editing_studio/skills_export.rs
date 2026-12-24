@@ -1,3 +1,6 @@
+//! Export des skills du Studio au format `agentskills.io` : six routeurs courts, chargés en
+//! permanence par les agents, et une fiche complète par skill, lue seulement au besoin.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -7,12 +10,138 @@ use super::skill_catalog::{SkillCatalogsState, SkillSection, all_skill_sections,
 use super::skills_edit::{base_skills_for_section, load_soft_deleted};
 use super::text_motion_templates::MotionSkillItem;
 
+/// Marque les fichiers générés ici, seuls que la purge a le droit de supprimer.
+const MANAGED_MARKER: &str = "source: track-content-desktop";
+const REFERENCES_DIR: &str = "references";
+const WHEN_CELL_CHARS: usize = 60;
+
+struct SkillRouter {
+    dir_name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    /// Accueille les skills de cette section qu'aucun routeur ne nomme.
+    default_for: Option<SkillSection>,
+    skill_ids: &'static [&'static str],
+}
+
+const ROUTERS: [SkillRouter; 6] = [
+    SkillRouter {
+        dir_name: "tc-domain-pipeline-and-audit",
+        title: "Pipeline & audit",
+        description: "Du script à la vidéo, dialogue à deux voix, audit rétention et bilan de skill.",
+        default_for: None,
+        skill_ids: &[
+            "script_to_video_pipeline",
+            "duo_dialogue_script",
+            "ypp_retention_anti_slop_audit",
+            "skill_postmortem_evolution",
+        ],
+    },
+    SkillRouter {
+        dir_name: "tc-domain-live-scene-and-motion",
+        title: "LiveScene & motion",
+        description: "Scènes LiveScene, titres animés, mondes 2.5D, transitions et étalonnage.",
+        default_for: Some(SkillSection::TextMotion),
+        skill_ids: &[
+            "visual_production_director",
+            "webgl2_transitions_luts_grade",
+            "frame_design_parallax_studio",
+            "stage_director_25d_worlds",
+            "split_screen_title",
+            "framed_card",
+            "kinetic_word_2d",
+            "sequenced_list",
+        ],
+    },
+    SkillRouter {
+        dir_name: "tc-domain-timeline-editing",
+        title: "Montage timeline",
+        description: "Couper, zoomer, insérer du B-roll, enchaîner, ralentir et masquer un sujet.",
+        default_for: Some(SkillSection::VideoMontage),
+        skill_ids: &[
+            "jump_cut_silence",
+            "punch_in_zoom",
+            "broll_insert",
+            "match_cut_transition",
+            "speed_ramp_freeze",
+            "split_screen_ab",
+            "subject_mask_behind_reframe",
+            "studio_catalog_subprojects_intellisearch",
+            "organic_affiliate_sponsor_slot",
+        ],
+    },
+    SkillRouter {
+        dir_name: "tc-domain-voice-and-audio",
+        title: "Voix & audio",
+        description: "Voix Gemini, balises expressives, ducking, loudness, SFX, silences, légendes.",
+        default_for: Some(SkillSection::Audio),
+        skill_ids: &[
+            "human_voice_direction",
+            "gemini_tts_voice",
+            "audio_expressive_tags",
+            "audio_ducking_auto",
+            "audio_normalization_lufs",
+            "audio_sfx_placement",
+            "audio_silence_cleaner",
+            "auto_captions_transcript_edit",
+        ],
+    },
+    SkillRouter {
+        dir_name: "tc-domain-media-research",
+        title: "Recherche de médias",
+        description: "Trouver vidéos, archives, musées, icônes, transcriptions et sources vérifiées.",
+        default_for: Some(SkillSection::VisualResearch),
+        skill_ids: &[
+            "web_media_research_router",
+            "search_stock_video_public",
+            "search_wikimedia_archives",
+            "search_internet_archive",
+            "search_open_museums_science",
+            "search_svg_vectors_icons",
+            "search_youtube_transcripts_clips",
+            "search_web_factcheck_press",
+        ],
+    },
+    SkillRouter {
+        dir_name: "tc-domain-packaging-and-niche",
+        title: "Packaging & niche",
+        description: "Miniatures avec détourage du sujet et lancement d'une chaîne de niche.",
+        default_for: Some(SkillSection::WorkflowDelivery),
+        skill_ids: &["thumbnail_studio_subject_cutout", "niche_bootstrap_factory"],
+    },
+];
+
+fn router_for(section: SkillSection, skill_id: &str) -> &'static SkillRouter {
+    ROUTERS
+        .iter()
+        .find(|router| router.skill_ids.contains(&skill_id))
+        .or_else(|| {
+            ROUTERS
+                .iter()
+                .find(|router| router.default_for == Some(section))
+        })
+        .unwrap_or(&ROUTERS[0])
+}
+
+/// Chemin de la fiche complète d'un skill, depuis la racine du dépôt.
+pub fn skill_reference_path(section: SkillSection, skill_id: &str) -> String {
+    format!(
+        ".agents/skills/{}/{REFERENCES_DIR}/{}",
+        router_for(section, skill_id).dir_name,
+        reference_file_name(skill_id)
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkillsSyncReport {
     pub out_dir: String,
     pub dry_run: bool,
+    /// Skills actifs exportés.
     pub total_exported: usize,
+    pub router_count: usize,
+    pub reference_files: usize,
+    /// Fichiers écrits, routeurs et fiches confondus.
     pub written: usize,
     pub unchanged: usize,
     pub removed_stale: usize,
@@ -27,9 +156,7 @@ pub fn sync_agent_standard_skills(
     let catalogs = load_skill_catalogs()?;
     let mut soft_deleted = BTreeMap::new();
     for (section, _) in all_skill_sections() {
-        if section_filter.is_none() || section_filter == Some(section) {
-            soft_deleted.insert(section, load_soft_deleted(section)?);
-        }
+        soft_deleted.insert(section, load_soft_deleted(section)?);
     }
     let target_dir = match out_dir {
         Some(path) => path.to_path_buf(),
@@ -53,91 +180,121 @@ pub fn sync_agent_standard_from_catalogs(
     section_filter: Option<SkillSection>,
     out_dir: &Path,
 ) -> Result<SkillsSyncReport, String> {
-    let mut expected_dirs = BTreeSet::new();
-    let mut skill_dirs = Vec::new();
-    let mut total_exported = 0usize;
-    let mut written = 0usize;
-    let mut unchanged = 0usize;
-
-    if !dry_run {
-        std::fs::create_dir_all(out_dir).map_err(|error| {
-            format!(
-                "Impossible de créer le dossier de sortie `{}` : {error}",
-                out_dir.display()
-            )
-        })?;
-    }
-
+    // Un routeur mélange plusieurs sections : son sommaire est toujours bâti sur tout le catalogue,
+    // même quand seules les fiches d'une section sont demandées.
+    let mut routed: BTreeMap<&'static str, Vec<(SkillSection, &'static str, MotionSkillItem)>> =
+        BTreeMap::new();
     for (section, section_key) in all_skill_sections() {
-        if let Some(filter) = section_filter
-            && filter != section
-        {
-            continue;
-        }
         let deleted = soft_deleted.get(&section);
-        let merged = catalogs.merge(section, base_skills_for_section(section));
-        for skill in merged {
+        for skill in catalogs.merge(section, base_skills_for_section(section)) {
             if deleted.is_some_and(|set| set.contains(&skill.id)) {
                 continue;
             }
-            let dir_name = agent_skill_dir_name(&skill.id);
-            let content = render_agent_skill_md(section_key, &dir_name, &skill);
-            let skill_dir = out_dir.join(&dir_name);
-            let skill_file = skill_dir.join("SKILL.md");
-
-            let is_unchanged = std::fs::read_to_string(&skill_file)
-                .map(|existing| existing == content)
-                .unwrap_or(false);
-
-            if is_unchanged {
-                unchanged += 1;
-            } else {
-                if !dry_run {
-                    std::fs::create_dir_all(&skill_dir).map_err(|error| {
-                        format!(
-                            "Impossible de créer le dossier `{}` : {error}",
-                            skill_dir.display()
-                        )
-                    })?;
-                    std::fs::write(&skill_file, content.as_bytes()).map_err(|error| {
-                        format!(
-                            "Impossible d'écrire `{}` : {error}",
-                            skill_file.display()
-                        )
-                    })?;
-                }
-                written += 1;
-            }
-
-            expected_dirs.insert(dir_name.clone());
-            skill_dirs.push(dir_name);
-            total_exported += 1;
+            routed
+                .entry(router_for(section, &skill.id).dir_name)
+                .or_default()
+                .push((section, section_key, skill));
         }
     }
 
-    let mut removed_stale = 0usize;
-    if section_filter.is_none()
-        && let Ok(entries) = std::fs::read_dir(out_dir)
-    {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
+    let mut report = SkillsSyncReport {
+        out_dir: out_dir.display().to_string(),
+        dry_run,
+        total_exported: 0,
+        router_count: 0,
+        reference_files: 0,
+        written: 0,
+        unchanged: 0,
+        removed_stale: 0,
+        skill_dirs: Vec::new(),
+    };
+    let mut expected_references = BTreeSet::new();
+    for router in &ROUTERS {
+        let Some(skills) = routed.get_mut(router.dir_name) else {
+            continue;
+        };
+        let wanted = |section: SkillSection| section_filter.is_none_or(|filter| filter == section);
+        if !skills.iter().any(|(section, _, _)| wanted(*section)) {
+            continue;
+        }
+        // L'ordre éditorial du routeur, puis les skills ajoutés par l'utilisateur.
+        skills.sort_by_key(|(_, _, skill)| {
+            let rank = router.skill_ids.iter().position(|id| *id == skill.id);
+            (rank.unwrap_or(usize::MAX), skill.id.clone())
+        });
+        let router_dir = out_dir.join(router.dir_name);
+        sync_file(
+            &router_dir.join("SKILL.md"),
+            &render_router_md(router, skills),
+            &mut report,
+        )?;
+        report.router_count += 1;
+        report.skill_dirs.push(router.dir_name.to_owned());
+        for (section, section_key, skill) in skills.iter() {
+            if !wanted(*section) {
                 continue;
             }
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if !name.starts_with("tc-") || expected_dirs.contains(name) {
-                continue;
-            }
-            let skill_md = path.join("SKILL.md");
-            let is_managed = std::fs::read_to_string(&skill_md)
-                .map(|text| text.contains("source: track-content-desktop"))
-                .unwrap_or(false);
-            if !is_managed {
-                continue;
-            }
-            if !dry_run {
+            let path = router_dir
+                .join(REFERENCES_DIR)
+                .join(reference_file_name(&skill.id));
+            sync_file(&path, &render_reference_md(section_key, skill), &mut report)?;
+            expected_references.insert(path);
+            report.reference_files += 1;
+            report.total_exported += 1;
+        }
+    }
+
+    if section_filter.is_none() {
+        prune_stale(out_dir, &expected_references, &mut report)?;
+    }
+    Ok(report)
+}
+
+/// Écrit un fichier seulement si son contenu change.
+fn sync_file(path: &Path, content: &str, report: &mut SkillsSyncReport) -> Result<(), String> {
+    if std::fs::read_to_string(path).is_ok_and(|existing| existing == content) {
+        report.unchanged += 1;
+        return Ok(());
+    }
+    if !report.dry_run {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "Impossible de créer le dossier `{}` : {error}",
+                    parent.display()
+                )
+            })?;
+        }
+        std::fs::write(path, content)
+            .map_err(|error| format!("Impossible d'écrire `{}` : {error}", path.display()))?;
+    }
+    report.written += 1;
+    Ok(())
+}
+
+fn is_managed(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text.contains(MANAGED_MARKER))
+}
+
+/// Retire les anciens dossiers `tc-*` et les fiches de skills disparus. Un dossier ou un fichier
+/// sans la marque de l'export appartient à quelqu'un d'autre : il n'est jamais touché.
+fn prune_stale(
+    out_dir: &Path,
+    expected_references: &BTreeSet<PathBuf>,
+    report: &mut SkillsSyncReport,
+) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(out_dir) else {
+        return Ok(());
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !path.is_dir() || !name.starts_with("tc-") || !is_managed(&path.join("SKILL.md")) {
+            continue;
+        }
+        if !report.skill_dirs.iter().any(|dir| dir == name) {
+            if !report.dry_run {
                 std::fs::remove_dir_all(&path).map_err(|error| {
                     format!(
                         "Impossible de supprimer le skill obsolète `{}` : {error}",
@@ -145,89 +302,104 @@ pub fn sync_agent_standard_from_catalogs(
                     )
                 })?;
             }
-            removed_stale += 1;
+            report.removed_stale += 1;
+            continue;
+        }
+        let Ok(references) = std::fs::read_dir(path.join(REFERENCES_DIR)) else {
+            continue;
+        };
+        for reference in references.flatten().map(|entry| entry.path()) {
+            if expected_references.contains(&reference) || !is_managed(&reference) {
+                continue;
+            }
+            if !report.dry_run {
+                std::fs::remove_file(&reference).map_err(|error| {
+                    format!(
+                        "Impossible de supprimer la fiche obsolète `{}` : {error}",
+                        reference.display()
+                    )
+                })?;
+            }
+            report.removed_stale += 1;
         }
     }
-
-    Ok(SkillsSyncReport {
-        out_dir: out_dir.display().to_string(),
-        dry_run,
-        total_exported,
-        written,
-        unchanged,
-        removed_stale,
-        skill_dirs,
-    })
+    Ok(())
 }
 
-fn agent_skill_dir_name(id: &str) -> String {
-    let kebab: String = id
+fn reference_file_name(skill_id: &str) -> String {
+    let name: String = skill_id
         .to_ascii_lowercase()
         .chars()
-        .map(|c| if c == '_' { '-' } else { c })
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         .collect();
-    let trimmed = kebab.trim_matches('-');
-    if trimmed.is_empty() {
-        "tc-skill".to_owned()
-    } else {
-        format!("tc-{trimmed}")
-    }
+    format!("{}.md", if name.is_empty() { "skill" } else { &name })
 }
 
-fn yaml_escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace(['\r', '\n'], " ")
-        .trim()
-        .to_owned()
+/// Une cellule de tableau Markdown tient sur une ligne et ne contient pas de séparateur.
+fn table_cell(value: &str, max_chars: usize) -> String {
+    let flat = value
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('|', "/");
+    if flat.chars().count() <= max_chars {
+        return flat;
+    }
+    let cut: String = flat.chars().take(max_chars).collect();
+    format!("{}…", cut.trim_end())
 }
 
-fn compact_description(summary_fr: &str, use_when_fr: &str) -> String {
-    let combined = format!("{} Utiliser quand : {}", summary_fr.trim(), use_when_fr.trim());
-    let cleaned = yaml_escape(&combined);
-    let mut out = String::new();
-    for ch in cleaned.chars().take(317) {
-        out.push(ch);
-    }
-    if cleaned.chars().count() > 317 {
-        out.push_str("...");
-    }
-    out
-}
-
-fn render_agent_skill_md(section_key: &str, dir_name: &str, skill: &MotionSkillItem) -> String {
-    let desc = compact_description(&skill.summary_fr, &skill.use_when_fr);
-    let entry_cmd = yaml_escape(&skill.entry_command);
+fn render_router_md(
+    router: &SkillRouter,
+    skills: &[(SkillSection, &'static str, MotionSkillItem)],
+) -> String {
     let mut md = format!(
-        "---\n\
-         name: {dir_name}\n\
-         description: \"{desc}\"\n\
-         metadata:\n\
-           source: track-content-desktop\n\
-           section: {section_key}\n\
-           skill_id: {}\n\
-           entry_command: \"{entry_cmd}\"\n\
-         ---\n\n\
+        "---\nname: {}\ndescription: \"{}\"\nmetadata:\n  {MANAGED_MARKER}\n---\n\n\
          # {}\n\n\
+         Lire uniquement la fiche du skill utile.\n\n\
+         | Skill ID | Quand utiliser | Commande CLI | Fiche |\n|---|---|---|---|\n",
+        router.dir_name, router.description, router.title
+    );
+    for (_, _, skill) in skills {
+        let command = table_cell(&skill.entry_command, usize::MAX);
+        md.push_str(&format!(
+            "| `{}` | {} | {} | [fiche]({REFERENCES_DIR}/{}) |\n",
+            skill.id,
+            table_cell(&skill.use_when_fr, WHEN_CELL_CHARS),
+            if command.is_empty() {
+                "—".to_owned()
+            } else {
+                format!("`{command}`")
+            },
+            reference_file_name(&skill.id)
+        ));
+    }
+    md
+}
+
+fn render_reference_md(section_key: &str, skill: &MotionSkillItem) -> String {
+    let mut md = format!(
+        "<!-- {MANAGED_MARKER} · section: {section_key} · skill_id: {} -->\n\n\
+         # {}\n\n\
+         {}\n\n\
          ## Intention\n\n\
          {}\n\n\
-         ## Quand l'utiliser\n\n\
+         ## Quand utiliser\n\n\
          {}\n",
         skill.id,
         skill.name_fr.trim(),
+        skill.summary_fr.trim(),
         skill.intent_fr.trim(),
         skill.use_when_fr.trim(),
     );
 
     if !skill.not_when_fr.trim().is_empty() {
-        md.push_str("\n## Quand ne pas l'utiliser\n\n");
+        md.push_str("\n## Quand ne pas utiliser\n\n");
         md.push_str(skill.not_when_fr.trim());
         md.push('\n');
     }
 
-    md.push_str("\n## Commande CLI d'entrée\n\n```text\n");
+    md.push_str("\n## Commande CLI\n\n```text\n");
     if !skill.entry_command.trim().is_empty() {
         md.push_str("track-content-desktop --compact ");
         md.push_str(skill.entry_command.trim());
@@ -264,14 +436,11 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_reports_all_39_skills_without_writing_files() {
+    fn dry_run_reports_all_skills_in_six_routers_without_writing_files() {
         let out_dir = temp_test_dir("dry_run");
-        let catalogs = SkillCatalogsState::default();
-        let soft_deleted = BTreeMap::new();
-
         let report = sync_agent_standard_from_catalogs(
-            &catalogs,
-            &soft_deleted,
+            &SkillCatalogsState::default(),
+            &BTreeMap::new(),
             true,
             None,
             &out_dir,
@@ -280,53 +449,70 @@ mod tests {
 
         assert!(report.dry_run);
         assert_eq!(report.total_exported, 39);
-        assert_eq!(report.written, 39);
+        assert_eq!(report.router_count, 6);
+        assert_eq!(report.reference_files, report.total_exported);
+        assert_eq!(report.written, 45);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
 
     #[test]
-    fn sync_writes_valid_agentskills_frontmatter_and_is_idempotent() {
+    fn sync_writes_compact_routers_with_full_references_and_is_idempotent() {
         let out_dir = temp_test_dir("idempotent");
         let catalogs = SkillCatalogsState::default();
-        let soft_deleted = BTreeMap::new();
+        let sync = || {
+            sync_agent_standard_from_catalogs(&catalogs, &BTreeMap::new(), false, None, &out_dir)
+                .unwrap()
+        };
+        let first = sync();
+        assert_eq!((first.written, first.unchanged), (45, 0));
 
-        let first = sync_agent_standard_from_catalogs(
-            &catalogs,
-            &soft_deleted,
-            false,
-            None,
-            &out_dir,
+        let mut linked = 0;
+        for router in &ROUTERS {
+            let dir = out_dir.join(router.dir_name);
+            let md = std::fs::read_to_string(dir.join("SKILL.md")).unwrap();
+            let frontmatter = md[4..].split("\n---\n").next().unwrap();
+            assert!(frontmatter.len() < 240, "{}: {}", router.dir_name, frontmatter.len());
+            assert!(frontmatter.contains(&format!("name: {}", router.dir_name)));
+            assert!(frontmatter.contains(MANAGED_MARKER));
+            assert!(md.len() < 2_600, "{}: {} o", router.dir_name, md.len());
+            for skill_id in router.skill_ids {
+                assert!(md.contains(&format!("`{skill_id}`")), "{skill_id} absent");
+                assert!(dir.join("references").join(format!("{skill_id}.md")).is_file());
+                linked += 1;
+            }
+        }
+        assert_eq!(linked, 39, "chaque skill du catalogue est rangé explicitement");
+
+        let card = std::fs::read_to_string(
+            out_dir.join("tc-domain-pipeline-and-audit/references/ypp_retention_anti_slop_audit.md"),
         )
         .unwrap();
-        assert_eq!(first.total_exported, 39);
-        assert_eq!(first.written, 39);
-        assert_eq!(first.unchanged, 0);
+        for heading in [
+            "## Intention",
+            "## Quand utiliser",
+            "## Commande CLI",
+            "## Consigne agent",
+            "## Procédure détaillée",
+        ] {
+            assert!(card.contains(heading), "{heading} absent");
+        }
 
-        let sample_md = std::fs::read_to_string(
-            out_dir.join("tc-ypp-retention-anti-slop-audit").join("SKILL.md"),
-        )
-        .unwrap();
-        assert!(sample_md.contains("name: tc-ypp-retention-anti-slop-audit"));
-        assert!(sample_md.contains("description: \""));
-        assert!(sample_md.contains("source: track-content-desktop"));
-        assert!(sample_md.contains("## Intention"));
-        assert!(sample_md.contains("## Quand l'utiliser"));
-        assert!(sample_md.contains("## Commande CLI d'entrée"));
-
-        let second = sync_agent_standard_from_catalogs(
-            &catalogs,
-            &soft_deleted,
-            false,
-            None,
-            &out_dir,
-        )
-        .unwrap();
-        assert_eq!(second.total_exported, 39);
-        assert_eq!(second.written, 0);
-        assert_eq!(second.unchanged, 39);
+        let second = sync();
+        assert_eq!((second.written, second.unchanged), (0, 45));
 
         let _ = std::fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn unlisted_skills_follow_their_section_and_none_is_lost() {
+        assert_eq!(
+            skill_reference_path(SkillSection::Audio, "mon_skill_voix"),
+            ".agents/skills/tc-domain-voice-and-audio/references/mon_skill_voix.md"
+        );
+        for (section, _) in all_skill_sections() {
+            assert!(ROUTERS.iter().any(|router| router.default_for == Some(section)));
+        }
     }
 
     #[test]
@@ -359,6 +545,20 @@ mod tests {
         .unwrap();
 
         assert_eq!(report.removed_stale, 1);
+        let router = out_dir.join("tc-domain-voice-and-audio/references");
+        std::fs::write(router.join("ancien.md"), format!("<!-- {MANAGED_MARKER} -->")).unwrap();
+        std::fs::write(router.join("notes.md"), "Notes personnelles").unwrap();
+        let report = sync_agent_standard_from_catalogs(
+            &catalogs,
+            &soft_deleted,
+            false,
+            None,
+            &out_dir,
+        )
+        .unwrap();
+        assert_eq!(report.removed_stale, 1);
+        assert!(!router.join("ancien.md").exists());
+        assert!(router.join("notes.md").exists());
         assert!(!stale_dir.exists());
         assert!(foreign_dir.join("SKILL.md").exists());
 
@@ -381,8 +581,15 @@ mod tests {
         .unwrap();
 
         assert_eq!(report.total_exported, 5);
-        assert_eq!(report.written, 5);
-        assert!(out_dir.join("tc-thumbnail-studio-subject-cutout").join("SKILL.md").exists());
+        assert_eq!(report.reference_files, 5);
+        let packaging = out_dir.join("tc-domain-packaging-and-niche");
+        assert!(packaging.join("references/thumbnail_studio_subject_cutout.md").exists());
+        // Le sommaire reste complet, même pour un export partiel.
+        let audit = std::fs::read_to_string(
+            out_dir.join("tc-domain-pipeline-and-audit").join("SKILL.md"),
+        )
+        .unwrap();
+        assert!(audit.contains("`duo_dialogue_script`"));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }

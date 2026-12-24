@@ -6,6 +6,7 @@ use crate::editing_studio::{
     frame_to_us, import_recap_media, plan_recap_shots, recap_composition_name, render_recap,
     storyboard_recap, us_to_frame,
 };
+use crate::editing_studio::write_guard::commit_agent_write;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::atomic::AtomicBool};
@@ -101,9 +102,9 @@ pub fn generate(request_path: &str) -> Result<(), String> {
         };
         let receipt = prepared.apply_to_composition(&mut composition, plan.insertion_start_us)?;
 
-        // save_composition validates and commits one revision-checked SQLite transaction.
+        // The guarded save validates and commits one revision-checked SQLite transaction.
         // Its CAS check also catches edits made after the initial expected_revision check.
-        let saved = store.save_composition(&composition)?;
+        let saved = commit_agent_write(&mut store, &composition, "Récap inséré")?;
         imported_copy = None;
         Ok::<_, String>((saved, receipt, baked, frames.len()))
     })();

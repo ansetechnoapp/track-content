@@ -8,7 +8,10 @@ use crate::editing_studio::auto_captions::{
     generate_auto_captions_with_options, probe_whisper_runtime,
 };
 use crate::editing_studio::copyright_audit::run_copyright_audit;
-use crate::editing_studio::StudioStore;
+use crate::editing_studio::{Composition, StudioStore};
+use crate::editing_studio::write_guard::{
+    begin_timeline_write, commit_agent_write, notify_agent_write,
+};
 use crate::editing_studio::transcript_edit::{
     run_transcript_delete_ripple, run_transcript_list, run_transcript_update,
 };
@@ -45,6 +48,22 @@ fn resolve_project_id(args: &[String]) -> Result<String, String> {
     Err("Aucun projet actif trouvé (préciser --project <id>).".to_string())
 }
 
+fn find_target_composition(
+    store: &StudioStore,
+    project_id: &str,
+    composition_id: Option<&str>,
+) -> Result<Composition, String> {
+    let mut compositions = store.list_compositions(project_id)?.into_iter();
+    match composition_id {
+        Some(id) => compositions
+            .find(|composition| composition.composition_id == id)
+            .ok_or_else(|| format!("Composition introuvable: {id}")),
+        None => compositions
+            .next()
+            .ok_or_else(|| format!("Aucune composition trouvée pour {project_id}")),
+    }
+}
+
 pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
     let Some(sub) = args.first().map(String::as_str) else {
         return Err("Usage: editing-studio captions <probe|generate|style-batch|export-srt> ...".to_string());
@@ -64,25 +83,23 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
             let max_chars = take_flag(rest, "--max-chars").and_then(|s| s.parse().ok()).unwrap_or(36);
             let clip_id = take_flag(rest, "--clip-id");
             let sidecar_only = has_flag(rest, "--sidecar-only");
+            let store = StudioStore::open()?;
+            let before = find_target_composition(&store, &project_id, composition_id.as_deref())?;
+            let guard = begin_timeline_write(&project_id, &before, "Génération des légendes")?;
             let res = generate_auto_captions_with_options(
                 &project_id,
-                composition_id.as_deref(),
+                Some(&before.composition_id),
                 &language,
                 style,
                 max_chars,
                 clip_id.as_deref(),
                 sidecar_only,
             )?;
-            if let Some(composition) = res.get("composition")
-                && let Some(cid) = composition.get("composition_id").and_then(|v| v.as_str())
-                && let Some(revision) = composition.get("revision").and_then(|v| v.as_u64())
+            if let Some(saved) = store.get_composition(&project_id, &before.composition_id)?
+                && saved.revision != before.revision
             {
-                crate::events::cli_notify::notify_composition_changed(
-                    &project_id,
-                    cid,
-                    revision,
-                    false,
-                );
+                guard.finish(&saved);
+                notify_agent_write(Some(&before), &saved, "Légendes générées", None);
             }
             print_json(&res)?;
             Ok(())
@@ -105,20 +122,10 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
             let style = CaptionStylePreset::from_str_opt(take_flag(rest, "--style").as_deref());
             let track_id = take_flag(rest, "--track-id");
             let mut store = StudioStore::open()?;
-            let comps = store.list_compositions(&project_id)?;
-            let mut comp = if let Some(cid) = composition_id.as_deref() {
-                comps.into_iter().find(|c| c.composition_id == cid).ok_or_else(|| format!("Composition introuvable: {cid}"))?
-            } else {
-                comps.into_iter().next().ok_or_else(|| format!("Aucune composition trouvée pour {project_id}"))?
-            };
+            let mut comp =
+                find_target_composition(&store, &project_id, composition_id.as_deref())?;
             let updated = apply_caption_style_batch(&mut comp, style, track_id.as_deref())?;
-            let saved = store.save_composition(&comp)?;
-            crate::events::cli_notify::notify_composition_changed(
-                &project_id,
-                &saved.composition_id,
-                saved.revision,
-                false,
-            );
+            let saved = commit_agent_write(&mut store, &comp, "Style des légendes")?;
             print_json(&json!({ "ok": true, "updatedCount": updated, "style": style.as_str(), "composition": saved }))?;
             Ok(())
         }

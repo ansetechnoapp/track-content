@@ -2,10 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "track-content://schemas/editing-studio-correction-submit.v1",
   "title": "Editing Studio correction result submission",
+  "description": "Review batches submit version_id + results; a targeted edit (kind: targeted_edit) submits outcome + explanation, without any render version.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "project_id", "batch_id", "agent_id", "version_id", "results"],
+  "required": ["schema_version", "project_id", "batch_id", "agent_id"],
+  "oneOf": [
+    { "required": ["version_id", "results"] },
+    { "required": ["outcome", "explanation"] }
+  ],
   "properties": {
+    "outcome": { "enum": ["corrected", "blocked"] },
+    "explanation": { "type": "string", "minLength": 1 },
     "schema_version": { "const": 1 },
     "project_id": { "type": "string", "minLength": 1 },
     "batch_id": { "type": "string", "minLength": 1 },

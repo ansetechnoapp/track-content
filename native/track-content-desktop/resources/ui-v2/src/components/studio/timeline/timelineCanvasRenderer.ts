@@ -18,6 +18,9 @@ export interface TimelineRenderOptions {
   palette: ResolvedTimelinePalette;
   selectionRect?: CanvasSelectionRect | null;
   gridStepSeconds?: number;
+  hoveredClipId?: string | null;
+  revealHalo?: { clipId: string; startedAtMs: number; untilMs: number } | null;
+  nowMs?: number;
   onImageReady?: () => void;
 }
 
@@ -235,6 +238,38 @@ function drawClip(
   ctx.restore();
 }
 
+/** Contour net du clip survolé, puis lueur amortie du clip qu'on vient de montrer. */
+function drawClipEmphasis(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  palette: ResolvedTimelinePalette,
+  hovered: boolean,
+  haloStrength: number,
+): void {
+  if (!hovered && haloStrength <= 0) return;
+  ctx.save();
+  ctx.strokeStyle = palette.accent;
+  if (haloStrength > 0) {
+    ctx.shadowColor = palette.accent;
+    ctx.shadowBlur = 14 * haloStrength;
+    ctx.globalAlpha = 0.35 + 0.65 * haloStrength;
+    ctx.lineWidth = 1.5 + 2 * haloStrength;
+    drawRoundedRect(ctx, x, y, w, h, 4);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+  if (hovered) {
+    ctx.lineWidth = 1.5;
+    drawRoundedRect(ctx, x, y, w, h, 4);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderTimelineCanvas(options: TimelineRenderOptions): void {
   const {
     ctx,
@@ -248,8 +283,15 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
     palette,
     selectionRect,
     gridStepSeconds = 1,
+    hoveredClipId = null,
+    revealHalo = null,
+    nowMs = 0,
     onImageReady,
   } = options;
+  const haloStrength =
+    revealHalo && nowMs < revealHalo.untilMs
+      ? Math.min(1, (revealHalo.untilMs - nowMs) / Math.max(1, revealHalo.untilMs - revealHalo.startedAtMs))
+      : 0;
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, widthPx, heightPx);
@@ -339,6 +381,16 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
           pixelsPerSecond,
           scrollLeftPx,
           onImageReady,
+        );
+        drawClipEmphasis(
+          ctx,
+          cx,
+          trackY + 3,
+          cw,
+          Math.max(8, h - 6),
+          palette,
+          clip.id === hoveredClipId,
+          clip.id === revealHalo?.clipId ? haloStrength : 0,
         );
       }
     }

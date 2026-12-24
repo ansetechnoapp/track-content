@@ -89,6 +89,8 @@ export class AppState {
   browserReturnScreen = $state<ScreenId>('editing_studio');
   studioView = $state<string>('montage_video');
   studioViewOverrides = $state<StudioViewOverrides>({});
+  /** Document demandé par un agent dans le dossier du panneau ; consommé à l'affichage. */
+  activeDossierDocument = $state<string | null>(null);
   openTabs = $state<ScreenId[]>(['editing_studio']);
 
   // Sidebar (épinglée + ouverture temporaire au survol 180 ms)

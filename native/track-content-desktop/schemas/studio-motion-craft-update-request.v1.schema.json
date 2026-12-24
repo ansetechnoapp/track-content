@@ -34,6 +34,12 @@
     "sceneOverrides": { "type": "object" },
     "designTokensOverride": { "type": "object" },
     "syncSfx": { "type": "boolean", "default": true },
-    "forceRerender": { "type": "boolean", "default": false }
+    "forceRerender": { "type": "boolean", "default": false },
+    "overridePolicy": {
+      "type": "string",
+      "enum": ["preserve_human", "merge_patch", "reset_all"],
+      "default": "preserve_human",
+      "description": "Sort des retouches humaines : preserve_human les garde au-dessus (un élément envoyé à null est réinitialisé), merge_patch applique les champs envoyés, reset_all remplace tout."
+    }
   }
 }

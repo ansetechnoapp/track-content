@@ -23,7 +23,7 @@
   } from './timeline/timelineDrag';
   import { handleTimelineKeyDown } from './timeline/timelineShortcuts';
   import {
-    alignUsToCompFrame, applyUnmovedClipClick, buildExternalDropState, buildNewTrackMovingGhosts,
+    alignUsToCompFrame, applyUnmovedClipClick, centeredScrollLeft, workAreaForCurrentClip, buildExternalDropState, buildNewTrackMovingGhosts,
     computeClipDragPill, computeFitZoomPx, computeHiddenTrackIds, computeWorkAreaSummary,
     computeWorkHandlePatch, createInitialClipDrag, handleStripWheelEvent, prefetchClipMediaVisuals,
     resolveEffectiveBoundsForClip, resolveEffectiveTrackForClip, stepAutoScrollContainer, zoomStripAtPlayhead,
@@ -31,6 +31,7 @@
   import { app } from '../../lib/state.svelte';
   import { studio, type UnifiedClipRef } from '../../lib/studio.svelte';
   import { attachNonPassiveWheel } from '../../lib/timelineWheel';
+  import { registerMontageScrollHost } from './timeline/montageScrollHost';
 
   let {
     expandedTimeline = false, rhythmView = false, motionMode = false, timelineHeightPx: controlledTimelineHeight,
@@ -101,6 +102,8 @@
   const activeSnapGuideUs = $derived(clipDrag?.snapGuideUs ?? externalDrop?.snapGuideUs ?? null);
   const dragPill = $derived(clipDrag?.moved ? computeClipDragPill(clipDrag, tracksScrollEl, formatDeltaSeconds) : null);
 
+  $effect(() => registerMontageScrollHost(tracksScrollEl, () => headW, () => hiddenTrackIds, syncHScroll));
+
   function clipAssetPath(c: UnifiedClipRef): string | null { return c.assetId ? (comp?.assets.find((a) => a.asset_id === c.assetId)?.path ?? null) : null; }
 
   $effect(() => prefetchClipMediaVisuals({ allClips: studio.allClips, clipAssetPath, audioWaveforms, videoThumbs, onWaveform: (p, peaks) => (audioWaveforms = { ...audioWaveforms, [p]: peaks }), onThumb: (p, url) => (videoThumbs = { ...videoThumbs, [p]: url }) }));
@@ -112,17 +115,14 @@
   const clientXToUs = (x: number, el: HTMLElement) => Math.max(0, Math.round((Math.max(0, x - el.getBoundingClientRect().left) / pxPerSec) * 1_000_000));
   const seekFromPointer = (ev: MouseEvent) => { if (!clipDrag?.moved && !shareRangeDrag) studio.seek(clientXToUs(ev.clientX, ev.currentTarget as HTMLElement)); };
   const fitZoom = () => { pxPerSec = computeFitZoomPx(tracksScrollEl, headW, studio.durationUs); if (tracksScrollEl) tracksScrollEl.scrollLeft = 0; syncHScroll(); };
-  const recenterOnPlayhead = () => { if (!tracksScrollEl) return; tracksScrollEl.scrollLeft = Math.max(0, (studio.playheadUs / 1_000_000) * pxPerSec - Math.max(200, tracksScrollEl.clientWidth - headW) / 2); syncHScroll(); };
+  const recenterOnPlayhead = () => { if (!tracksScrollEl) return; tracksScrollEl.scrollLeft = centeredScrollLeft(studio.playheadUs, pxPerSec, tracksScrollEl.clientWidth, headW); syncHScroll(); };
   const zoomAtPlayhead = (factor: number) => zoomStripAtPlayhead({ factor, pxPerSec, playheadUs: studio.playheadUs, tracksScrollEl, setPx: (n) => (pxPerSec = n), onSync: syncHScroll });
 
   const alignUs = (us: number) => alignUsToCompFrame(us, comp, studio.durationUs);
   const setWorkAreaIn = () => { const i = alignUs(studio.playheadUs); const o = studio.workArea.outUs; studio.workArea = { inUs: i, outUs: o !== null && o > i ? o : null, trackIds: studio.workArea.trackIds }; };
   const setWorkAreaOut = () => { const o = alignUs(studio.playheadUs); const i = studio.workArea.inUs; studio.workArea = { inUs: i !== null && i < o ? i : null, outUs: o, trackIds: studio.workArea.trackIds }; };
   const clearWorkArea = () => { studio.workArea = { inUs: null, outUs: null, trackIds: null }; quickActionsOpen = false; };
-  function markWorkAreaOnSelectedClip(): void {
-    const c = studio.selectedClip ?? studio.allClips.find((x) => studio.playheadUs >= x.startUs && studio.playheadUs < x.startUs + x.durationUs) ?? null;
-    if (c) { const i = alignUs(c.startUs); const o = alignUs(c.startUs + c.durationUs); if (o > i) studio.workArea = { inUs: i, outUs: o, trackIds: studio.workArea.trackIds }; }
-  }
+  const markWorkAreaOnSelectedClip = () => { const area = workAreaForCurrentClip(studio, alignUs); if (area) studio.workArea = { ...studio.workArea, ...area }; };
   const snapUs = (us: number, id?: string) => snapTimelineUs(us, fps, studio.autoSnap, pxPerSec, studio.playheadUs, comp?.timeline_markers ?? [], studio.allClips, id);
   const snapWithGuide = (us: number, bypass: boolean, ids?: Set<string>) => computeSnapWithGuide(us, fps, studio.autoSnap, bypass, pxPerSec, studio.playheadUs, comp?.timeline_markers ?? [], studio.allClips, ids);
   const sourceLimitUs = (id: string) => sourceLimitForClip(id, studio.allClips, comp?.assets ?? []);
@@ -205,11 +205,11 @@
     if (shareRangeDrag) { const { startUs, currentUs } = shareRangeDrag; shareRangeDrag = null; studio.setTimelineDragActive(false); if (Math.abs(currentUs - startUs) >= 100_000) studio.addShareRange(startUs, currentUs); return; }
     if (scrubbingPlayhead) scrubbingPlayhead = false;
     if (!clipDrag) return;
-    const d = clipDrag; clipDrag = null; studio.setTimelineDragActive(false);
+    const d = clipDrag; clipDrag = null; if (!d.moved || d.targetTrackLocked) studio.setTimelineDragActive(false);
     suppressNextClipClick = true; window.setTimeout(() => (suppressNextClipClick = false), 140);
     if (!d.moved) { applyUnmovedClipClick(d, studio.selectedClipIds, (id, add) => studio.selectClip(id, add)); return; }
     if (d.targetTrackLocked) { app.notify('info', 'Piste verrouillée : déplacement ignoré.'); return; }
-    void commitClipDragAction(d, studio);
+    void commitClipDragAction(d, studio).finally(() => studio.setTimelineDragActive(false));
   }
   async function onLinkButton(): Promise<void> {
     if (studio.linkPendingClipId) { studio.linkPendingClipId = null; app.notify('info', 'Liaison annulée.'); return; }

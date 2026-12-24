@@ -1,6 +1,8 @@
 ---
 name: quiz-video-generator
 description: Create and update quiz scenes in Track Content as editable native timeline clips using TemplateManifest recipes. Use when an agent needs to insert quiz or title templates into an existing composition.
+metadata:
+  source: track-content-repo
 ---
 
 # Quiz video generator

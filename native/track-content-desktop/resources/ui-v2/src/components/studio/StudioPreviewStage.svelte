@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { audioEngine } from '../../lib/audioEngine';
   import { bridge } from '../../lib/ipc';
   import { app } from '../../lib/state.svelte';
@@ -12,6 +12,9 @@
   import PreviewMotionCraftLiveLayer from './preview/PreviewMotionCraftLiveLayer.svelte';
   import { isMotionCraftHaystack, motionCraftLive } from '../../lib/studio/motionCraftLive.svelte';
   import PreviewTransformOverlay from './preview/PreviewTransformOverlay.svelte';
+  import PreviewPickingHud from './preview/PreviewPickingHud.svelte';
+  import PreviewFloatingContextBar from './preview/PreviewFloatingContextBar.svelte';
+  import { captureDesktopPreviewPng } from './preview/previewDesktopSnapshot';
   import type { LiveCamera25dPreview } from './motion-workspace/motionSuperpowersHelpers';
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
   import type { CompositionClipMask, VectorRigSpec } from '../../lib/types';
@@ -93,6 +96,10 @@
   let draftEpoch = 0;
   let snapGuides = $state<SnapGuideLine[]>([]);
   let editingTextClipId = $state<string | null>(null);
+  let activeDragMode = $state<'move' | 'resize' | 'rotate' | null>(null);
+  let pickingHud = $state<ReturnType<typeof PreviewPickingHud> | null>(null);
+  /** Le temps d'une photo de la fenêtre, l'aperçu cache ses poignées et ses barres. */
+  let hideOverlaysForSnapshot = $state(false);
 
   function setLiveDraft(draft: LiveTransformDraft | null, bumpEpoch = false) {
     if (bumpEpoch) draftEpoch += 1;
@@ -147,7 +154,9 @@
       } catch {
         // ignore
       }
-      isPanning = true;
+      // Alt : simple clic = calque suivant sous le curseur ; glisser au-delà de 3 px = déplacer la vue.
+      const altPick = e.button === 0 && e.altKey && !effectivePanTool;
+      isPanning = !altPick;
       const sx = e.clientX;
       const sy = e.clientY;
       const ox = panX;
@@ -156,13 +165,16 @@
       const onMove = (me: PointerEvent) => {
         const dx = me.clientX - sx;
         const dy = me.clientY - sy;
-        if (Math.hypot(dx, dy) > 2) moved = true;
+        if (Math.hypot(dx, dy) > (altPick ? 3 : 2)) moved = true;
+        if (altPick && !moved) return;
+        isPanning = true;
         panX = ox + dx;
         panY = oy + dy;
       };
-      const onUp = () => {
+      const onUp = (ue: PointerEvent) => {
         isPanning = false;
-        if (moved || effectivePanTool) {
+        if (altPick && !moved && ue.type === 'pointerup') pickingHud?.cyclePickAtClientPoint(sx, sy);
+        if (moved || effectivePanTool || altPick) {
           suppressNextFrameClick = true;
           window.setTimeout(() => (suppressNextFrameClick = false), 80);
         }
@@ -190,6 +202,12 @@
       studio.selectClip(null);
       editingTextClipId = null;
     }
+  }
+
+  function handleStageContextMenu(e: MouseEvent): void {
+    if (!interactiveCanvas || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return;
+    e.preventDefault();
+    pickingHud?.openMenuAtClientPoint(e.clientX, e.clientY);
   }
 
   $effect(() => {
@@ -376,6 +394,7 @@
         clipId: vclip.clip_id,
         startUs: vclip.start_us,
         durationUs: vclip.duration_us,
+        zIndex: trackZIndex(vclip.track_id),
         trackLocked,
         isSelected,
       };
@@ -393,8 +412,28 @@
       interactive:
         interactiveCanvas &&
         !studio.playing &&
-        activeLiveSceneUnderPlayhead.isSelected &&
+        !hideOverlaysForSnapshot &&
         !activeLiveSceneUnderPlayhead.trackLocked,
+    };
+  });
+
+  const sceneLayerMounted = $derived(
+    !isSuspendedByExpanded &&
+      !wireframeMode &&
+      (activeLiveMotionCraft !== null || Object.keys(motionCraftLive.liveSceneIndex).length > 0),
+  );
+
+  /** Scène éditable sous le curseur, vue par le choix de calque et la barre flottante. */
+  const livePickContext = $derived.by(() => {
+    const live = activeLiveMotionCraft;
+    if (!live?.interactive || motionCraftLive.clipId !== live.clipId || !motionCraftLive.hasRecipe) return null;
+    return {
+      clipId: live.clipId,
+      zIndex: live.zIndex,
+      localTimeSec: Math.max(0, (studio.playheadUs - live.startUs) / 1_000_000),
+      sceneWidth: motionCraftLive.sceneWidth,
+      sceneHeight: motionCraftLive.sceneHeight,
+      layers: motionCraftLive.layers,
     };
   });
 
@@ -672,6 +711,20 @@
 
   async function captureFramePngBase64(): Promise<string | null> {
     if (!comp || !stageFrameEl) return null;
+    if (activeLiveMotionCraft && motionCraftLive.isSceneDirty(activeLiveMotionCraft.clipId)) {
+      // Le MP4 de cette scène est périmé : on photographie l'aperçu affiché, sans ses poignées.
+      hideOverlaysForSnapshot = true;
+      try {
+        await tick();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return await captureDesktopPreviewPng();
+      } catch (err) {
+        app.notify('error', err instanceof Error ? err.message : 'Capture de l’aperçu impossible.');
+        return null;
+      } finally {
+        hideOverlaysForSnapshot = false;
+      }
+    }
     return captureStageFramePng({
       comp,
       stageFrameEl,
@@ -744,7 +797,7 @@
     </span>
     <div class="mc-strip-actions">
       {#if liveOn && motionCraftLive.canUndo}
-        <button type="button" class="btn xs" onclick={() => motionCraftLive.undo(Math.max(0, (studio.playheadUs - mcClip.startUs) / 1_000_000))} title="Annuler (Ctrl+Z)">↶</button>
+        <button type="button" class="btn xs" onclick={() => motionCraftLive.undo()} title="Annuler (Ctrl+Z)">↶</button>
       {/if}
       <button
         type="button"
@@ -773,6 +826,7 @@
   class:is-panning={isPanning}
   onwheel={handleViewportWheel}
   onpointerdown={handleViewportPointerDown}
+  oncontextmenu={handleStageContextMenu}
   ondragover={(e) => e.preventDefault()}
   ondrop={onStageDrop}
 >
@@ -803,11 +857,11 @@
           }
         }}
         onclick={() => {
-          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft?.interactive) return;
+          if (effectivePanTool || suppressNextFrameClick || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || livePickContext) return;
           studio.togglePlay();
         }}
         ondblclick={() => {
-          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || activeLiveMotionCraft?.interactive) return;
+          if (effectivePanTool || editingTextClipId || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive || livePickContext) return;
           if (!expandedMode) studio.expandedPreviewOpen = true;
         }}
         style={ratioClass === 'custom'
@@ -845,22 +899,8 @@
           {layerTransformStyle}
           {overlayKeyframeStyle}
           {isVideoLayerMuted}
+          sceneLayer={sceneLayerMounted ? sceneLayer : undefined}
         />
-
-        {#if activeLiveMotionCraft}
-          {@const liveMc = activeLiveMotionCraft}
-          <PreviewMotionCraftLiveLayer
-            clipId={liveMc.clipId}
-            clipStartUs={liveMc.startUs}
-            clipDurationUs={liveMc.durationUs}
-            playheadUs={studio.playheadUs}
-            compWidth={comp.width}
-            compHeight={comp.height}
-            {stageScale}
-            interactive={liveMc.interactive}
-            trackLocked={liveMc.trackLocked}
-          />
-        {/if}
 
         {#if wireframeMode && interactiveCanvas}
           <div class="stage-wireframe-layer">
@@ -903,13 +943,15 @@
           />
         {/if}
 
-        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive && !activeLiveMotionCraft?.interactive}
+        {#if interactiveCanvas && !effectivePanTool && !isDrawToolActive && !isVectorOverlayActive && !isMaskOverlayActive && !hideOverlaysForSnapshot}
           <PreviewTransformOverlay
             {comp}
             {stageFrameEl}
             {stageScale}
             boxes={canvasBoxes}
-            selectedBox={selectedCanvasBox}
+            selectedBox={livePickContext && selectedCanvasBox?.clipId === livePickContext.clipId ? null : selectedCanvasBox}
+            occludedBelowZ={livePickContext?.zIndex ?? null}
+            bind:activeDragMode
             {editingTextClipId}
             snapGuidesEnabled={overlayPrefs.snapGuidesEnabled}
             {expandedMode}
@@ -919,6 +961,15 @@
             onStartInlineTextEdit={(id) => (editingTextClipId = id)}
             onCommitInlineText={handleCommitInlineText}
             onCancelInlineText={() => (editingTextClipId = null)}
+          />
+          <PreviewFloatingContextBar
+            {comp}
+            {stageFrameEl}
+            {stageScale}
+            selectedBox={selectedCanvasBox}
+            live={livePickContext}
+            suppressed={studio.playing || activeDragMode !== null || editingTextClipId !== null || isPanning}
+            onEditText={(id) => (editingTextClipId = id)}
           />
         {/if}
 
@@ -933,8 +984,36 @@
         {/if}
       </div>
     </div>
+    {#if interactiveCanvas && !hideOverlaysForSnapshot}
+      <PreviewPickingHud
+        bind:this={pickingHud}
+        {comp}
+        boxes={canvasBoxes}
+        live={livePickContext}
+        {stageFrameEl}
+        keepSelectionOnBackground={isLiveSceneWorkspace}
+      />
+    {/if}
   {/if}
 </div>
+
+{#snippet sceneLayer()}
+  <PreviewMotionCraftLiveLayer
+    clipId={activeLiveMotionCraft?.clipId ?? null}
+    clipStartUs={activeLiveMotionCraft?.startUs ?? 0}
+    clipDurationUs={activeLiveMotionCraft?.durationUs ?? 0}
+    playheadUs={studio.playheadUs}
+    playing={studio.playing}
+    compWidth={comp?.width ?? 1920}
+    {stageScale}
+    zIndex={activeLiveMotionCraft?.zIndex ?? 1}
+    interactive={activeLiveMotionCraft?.interactive ?? false}
+    trackLocked={activeLiveMotionCraft?.trackLocked ?? false}
+    onBackgroundClick={(x, y) => pickingHud?.pickBelowScene(x, y)}
+    onAltPick={(x, y) => pickingHud?.cyclePickAtRatio(x, y)}
+    onContextMenuAt={(x, y) => pickingHud?.openMenuAtRatio(x, y)}
+  />
+{/snippet}
 
 {#if expandedMode}
   <AsyncView loader={loadExpandedPreviewScrubber} props={{ fps }} compact />

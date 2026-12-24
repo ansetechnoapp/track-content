@@ -16,7 +16,7 @@ pub fn catalog() -> Value {
         "endpoint_discovery_command": "browser cdp",
         "port_assignment": "automatic_per_surface",
         "surfaces": ["canvas_renderer", "editing_studio", "chrome_sites"],
-        "canvas_renderer": {"mode":"lazy_render_worker","engine":"CEF windowless/WebCodecs","profile":"canvas-renderer-cef-profile","route":"local render server only"},
+        "canvas_renderer": {"mode":"lazy_render_worker","engine":"CEF windowless/WebCodecs","profile":crate::offscreen_renderer_contract::CANVAS_RENDERER_PROFILE,"route":"local render server only"},
         "editing_studio": {"mode":"when_open","engine":"WebView2","profile":"dedicated"},
         "chrome_sites": {"mode":"explicit_media_mode","manual_sign_in":"cdp_disabled"}
     })
@@ -33,7 +33,7 @@ pub fn status() -> Result<Value, String> {
             surface_status(
                 &data_dir,
                 "canvas_renderer",
-                "canvas-renderer-cef-profile",
+                crate::offscreen_renderer_contract::CANVAS_RENDERER_PROFILE,
                 "CEF windowless/WebCodecs",
                 true,
             ),

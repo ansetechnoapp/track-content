@@ -90,6 +90,20 @@ impl AgentLiveBridge {
             }
         }
 
+        #[cfg(windows)]
+        let canvas_renderer_state = {
+            for (request_id, outcome) in webview_host.take_canvas_renderer_acks() {
+                bridge.record_live_ack(
+                    request_id,
+                    outcome.map(|()| json!({ "disposition": "confirmed_by_engine" })),
+                );
+            }
+            self.osr_leases.poll_expiry(webview_host);
+            webview_host.canvas_renderer_state()
+        };
+        #[cfg(not(windows))]
+        let canvas_renderer_state = Value::Null;
+
         let mut cached_snapshot: Option<Value> = None;
 
         if let Some((generation, pending)) = self.workspace.pending_actor_decision.take()
@@ -101,8 +115,31 @@ impl AgentLiveBridge {
         }
 
             if let Some((req, expires_at_ms)) = self.deferred_ui_request.take() {
+                let waits_for_engine = matches!(
+                    req.command,
+                    Command::CanvasRendererAuthorize { .. } | Command::CanvasRendererRelease { .. }
+                );
                 if let Some(outcome) = bridge.take_ui_live_ack(&req.request_id) {
+                    #[cfg(windows)]
+                    if waits_for_engine && outcome.is_err() {
+                        self.osr_leases.discard_engine(webview_host);
+                    }
                     self.workspace.pending_completion = Some((req, outcome));
+                } else if waits_for_engine
+                    && let Some(error) = canvas_renderer_state["canvas_renderer_error"].as_str()
+                {
+                    self.workspace.pending_completion = Some((req, Err(error.to_owned())));
+                } else if waits_for_engine && now_unix_ms() > expires_at_ms {
+                    #[cfg(windows)]
+                    self.osr_leases.discard_engine(webview_host);
+                    self.workspace.pending_completion = Some((
+                        req,
+                        Err(super::agent_live_studio::refusal_error(
+                            "ENGINE_ACK_TIMEOUT",
+                            "Le moteur de rendu CEF n’a pas confirmé la commande à temps ; il a été fermé.",
+                            Some("desktop status"),
+                        )),
+                    ));
                 } else if now_unix_ms() > expires_at_ms {
                     self.workspace.pending_completion = Some((
                         req,
@@ -124,7 +161,10 @@ impl AgentLiveBridge {
 
         if should_poll && let Some(actor) = self.workspace.actor.as_ref() {
                 let snapshot = cached_snapshot.get_or_insert_with(|| {
-                    build_live_state_snapshot(bridge, sites, host_rect, pixels_per_point)
+                    with_canvas_renderer_state(
+                        build_live_state_snapshot(bridge, sites, host_rect, pixels_per_point),
+                        &canvas_renderer_state,
+                    )
                 });
             let _ = actor.poll(
                 snapshot.clone(),
@@ -216,11 +256,14 @@ impl AgentLiveBridge {
                 } => {
                     if generation == self.workspace.actor_generation {
                         let snapshot = cached_snapshot.get_or_insert_with(|| {
-                            build_live_state_snapshot(
-                                bridge,
-                                sites,
-                                host_rect,
-                                pixels_per_point,
+                            with_canvas_renderer_state(
+                                build_live_state_snapshot(
+                                    bridge,
+                                    sites,
+                                    host_rect,
+                                    pixels_per_point,
+                                ),
+                                &canvas_renderer_state,
                             )
                         });
                         let decision = execute_live_request(
@@ -359,6 +402,16 @@ pub(super) fn build_live_state_snapshot(
         host_rect,
         pixels_per_point,
     )
+}
+
+/// Ajoute la cible CEF du moteur de rendu, lue par `tools/canvas-desktop-browser.mjs`.
+pub(super) fn with_canvas_renderer_state(mut snapshot: Value, state: &Value) -> Value {
+    if let Some(object) = snapshot.as_object_mut()
+        && state.is_object()
+    {
+        object.insert("browser_workspaces".to_owned(), state.clone());
+    }
+    snapshot
 }
 
 fn dispatch_bridge_rpc(
@@ -724,7 +777,7 @@ pub(super) fn execute_live_request(
         | Command::CanvasRendererAuthorize { .. }
         | Command::CanvasRendererRelease { .. }
         | Command::CanvasRendererQuarantine { .. }) => {
-            super::agent_live_osr::dispatch_osr_command(
+            match super::agent_live_osr::dispatch_osr_command(
                 osr_leases,
                 &request_id,
                 cmd,
@@ -734,7 +787,17 @@ pub(super) fn execute_live_request(
                 window.map(|w| w as &dyn wry::raw_window_handle::HasWindowHandle),
                 pixels_per_point,
                 wakeup,
-            )
+            ) {
+                Ok(outcome) if outcome.awaits_engine => {
+                    *deferred_ui_request = Some((request, expires_at_ms));
+                    return UiDecision::Deferred {
+                        request_id,
+                        blocks_queue: true,
+                    };
+                }
+                Ok(outcome) => Ok(outcome.value),
+                Err(error) => Err(error),
+            }
         }
         cmd @ (Command::StudioRenderControl { .. }
         | Command::StudioSilenceControl { .. }
@@ -754,10 +817,7 @@ pub(super) fn execute_live_request(
                     operation: crate::agent_runtime::contract::StudioSkillsOperation::OpenGuide { .. }
                         | crate::agent_runtime::contract::StudioSkillsOperation::CloseGuide {},
                     ..
-                } | Command::StudioScriptVisualsControl {
-                    operation: crate::agent_runtime::contract::StudioScriptVisualsOperation::Select { .. },
-                    ..
-                }
+                } | Command::StudioScriptVisualsControl { .. }
             );
             if should_defer {
                 let payload = json!({

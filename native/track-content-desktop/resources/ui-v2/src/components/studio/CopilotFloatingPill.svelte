@@ -4,6 +4,7 @@
   import { studio } from '../../lib/studio.svelte';
   import { autopilot } from '../../lib/autopilot.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
+  import { targetedEdits } from '../../lib/studio/targetedEdits.svelte';
   import { tooltip } from '../../lib/tooltip';
 
   const visible = $derived(!app.workPanelVisible && !studio.expandedPreviewOpen);
@@ -47,6 +48,9 @@
       <Icon name="sparkles" size={13} />
       <span>Copilote</span>
     {/if}
+    {#if targetedEdits.badgeCount > 0}
+      <span class="pill-retouch" title="Retouches en attente d’un agent">✦ {targetedEdits.badgeCount}</span>
+    {/if}
   </button>
 {/if}
 
@@ -70,6 +74,14 @@
     font-weight: 600;
     cursor: pointer;
     transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .pill-retouch {
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10.5px;
   }
 
   .copilot-floating-pill:hover {

@@ -1,4 +1,5 @@
-// Scénarios e2e 2 à 5 (gestes du Studio) et deux non-régressions que check et build ne voient pas.
+// Scénarios e2e 2 à 5 (gestes du Studio), retouche humaine et pilotage agent, et deux non-régressions
+// que check et build ne voient pas.
 // Lancer avec le scénario 1 : pnpm run desktop:e2e. Chaque scénario a son profil jetable et
 // génère ses médias; ffmpeg doit être dans le PATH (scénario 2).
 import { test } from 'node:test';
@@ -298,5 +299,342 @@ test('une relecture arrivée en retard n’efface pas un push CLI', async (t) =>
     await session.cdp.evaluate('window.__releaseBootstrap()');
     await sleep(1500);
     assert.deepEqual(await names(), ['Alpha', 'Bêta renommée'], 'la réponse périmée a réaffiché l’ancien nom');
+  });
+});
+
+// --- Retouche humaine et pilotage agent --------------------------------------------------------
+
+/** Garde la connexion de la page pour y livrer un événement, comme le ferait le moteur. */
+const EXPOSE_SOCKET = `
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) { super(...args); window.__tcSocket = this; }
+  };
+`;
+
+const exposeSocket = (session) => session.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: EXPOSE_SOCKET });
+
+const deliver = (session, event, payload) => session.cdp.evaluate(
+  `window.__tcSocket.onmessage(new MessageEvent('message', { data: ${JSON.stringify(JSON.stringify({ event, payload }))} }))`,
+);
+
+const agentControl = (session, command) => deliver(session, 'agent.studio.control', { command });
+
+const inspect = (session) => session.cdp.evaluate('window.__TC_CAPTURE__.inspect()');
+
+const waitState = (session, condition, label, timeoutMs) => session.waitFor(
+  `(() => { const s = window.__TC_CAPTURE__.inspect(); return ${condition} ? s : null; })()`, label, timeoutMs,
+);
+
+function editTimeline(session, composition, operations) {
+  return session.cli(['editing-studio', 'timeline', 'edit'], {
+    project_id: PROJECT_ID,
+    composition_id: composition.composition_id,
+    expected_revision: composition.revision,
+    operations,
+  }).composition;
+}
+
+const readTimeline = (session, compositionId) => session.cli(
+  ['editing-studio', 'timeline', 'show', PROJECT_ID, compositionId],
+).composition;
+
+const textClip = (clipId, trackId, startSec, durationSec, extra = {}) => ({
+  action: 'add_text_clip',
+  clip_id: clipId,
+  track_id: trackId,
+  start_us: Math.round(startSec * 1e6),
+  duration_us: Math.round(durationSec * 1e6),
+  text: `Texte ${clipId}`,
+  ...extra,
+});
+
+/** Point d'une piste de montage à un instant donné, dans la fenêtre. */
+async function trackPoint(session, trackId, sec) {
+  const lane = await box(session, `.tl-lane[data-track-id="${trackId}"]`, `piste ${trackId} absente`);
+  const { timelinePxPerSec } = await inspect(session);
+  return { x: lane.x + sec * timelinePxPerSec, y: lane.cy };
+}
+
+async function press(session, key, code, windowsVirtualKeyCode) {
+  const event = { key, code, windowsVirtualKeyCode, modifiers: 2 };
+  await session.cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
+  await session.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+}
+
+async function drag(session, from, dx, dy) {
+  await session.mouse('mouseMoved', from.x, from.y, { buttons: 0 });
+  await session.mouse('mousePressed', from.x, from.y);
+  for (let step = 1; step <= 6; step += 1) {
+    await session.mouse('mouseMoved', from.x + (dx * step) / 6, from.y + (dy * step) / 6);
+    await sleep(30);
+  }
+}
+
+const renderScene = (session, composition) => session.rpc('studio.motion.craft.render', {
+  component: 'clean_typo_punch',
+  compositionId: composition.composition_id,
+  durationSec: 4,
+  fps: 24,
+  width: 640,
+  height: 360,
+  params: { lines: ['SCENE E2E'] },
+  insertOnTimeline: true,
+});
+
+const LIVE_FRAME = '.mc-live-overlay.is-ready iframe';
+
+/** Boîte d'un élément de la scène vivante, ramenée aux coordonnées de la fenêtre. */
+async function sceneElementBox(session, elementId) {
+  const frame = await box(session, LIVE_FRAME, 'scène vivante absente');
+  const { frameTree } = await session.cdp.send('Page.getFrameTree');
+  const childIds = new Set((frameTree.childFrames ?? []).map((child) => child.frame.id));
+  const expression = `(() => {
+    const r = document.querySelector('[data-tc-id="${elementId}"]')?.getBoundingClientRect();
+    return r ? { x: r.x, y: r.y, w: r.width, h: r.height, viewW: innerWidth } : null;
+  })()`;
+  for (const context of session.contexts.filter((c) => c.auxData?.isDefault && childIds.has(c.auxData.frameId)).reverse()) {
+    // Un contexte détruit par un rechargement de l'iframe répond par une erreur : on passe au suivant.
+    const reply = await session.cdp.send('Runtime.evaluate', { expression, contextId: context.id, returnByValue: true })
+      .catch(() => null);
+    const r = reply?.result?.value;
+    if (!r) continue;
+    const scale = frame.w / r.viewW;
+    return { cx: frame.x + (r.x + r.w / 2) * scale, cy: frame.y + (r.y + r.h / 2) * scale };
+  }
+  return null;
+}
+
+async function waitSceneElement(session, elementId, accept, label) {
+  let last = null;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    last = await sceneElementBox(session, elementId);
+    if (last && accept(last)) return last;
+    await sleep(100);
+  }
+  assert.fail(`${label} — dernière position : ${JSON.stringify(last)}`);
+}
+
+test('e2e-ls-undo-unified : Ctrl+Z dans la scène puis Ctrl+Y dans la timeline', { timeout: 300_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const composition = createTimeline(session, 'Motion');
+    await renderScene(session, composition);
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+    const { trackId } = await session.waitFor(`(() => {
+      const lane = document.querySelector('.tl-lane'); return lane ? { trackId: lane.dataset.trackId } : null;
+    })()`, 'piste absente');
+
+    const clipPoint = await trackPoint(session, trackId, 2);
+    await session.click(clipPoint.x, clipPoint.y);
+    await waitState(session, 's.selectedClipId', 'scène non sélectionnée');
+    const ruler = await box(session, '.tl-ruler', 'règle absente');
+    const rulerX = ruler.x + 2 * (await inspect(session)).timelinePxPerSec;
+    await session.click(rulerX, ruler.cy);
+    await session.waitFor(`Boolean(document.querySelector('.mc-live-overlay.is-ready.is-interactive iframe'))`,
+      'scène vivante jamais interactive', 30_000);
+    await sleep(600);
+
+    const before = await waitSceneElement(session, 'line_0', () => true, 'élément line_0 absent');
+    const near = (at) => Math.abs(at.cx - before.cx) < 4 && Math.abs(at.cy - before.cy) < 4;
+    const moved = (at) => Math.abs(at.cx - before.cx) > 25;
+    const { revision: initial } = await inspect(session);
+
+    await drag(session, { x: before.cx, y: before.cy }, 60, 40);
+    await session.mouse('mouseReleased', before.cx + 60, before.cy + 40);
+    await waitSceneElement(session, 'line_0', moved, 'le glissement n’a pas déplacé l’élément');
+    const edited = await waitState(session, `s.revision > ${initial}`, 'retouche jamais enregistrée');
+
+    // Le clavier est encore dans l'iframe : aucun clic hors de la scène avant Ctrl+Z.
+    assert.equal(await session.cdp.evaluate('document.activeElement?.tagName'), 'IFRAME', 'la scène devait garder le focus');
+    await press(session, 'z', 'KeyZ', 90);
+    await waitSceneElement(session, 'line_0', near, 'Ctrl+Z n’a pas ramené l’élément');
+    const undone = await waitState(session, `s.revision > ${edited.revision}`, 'l’annulation n’a pas créé de révision');
+
+    await session.click(rulerX, ruler.cy);
+    await press(session, 'y', 'KeyY', 89);
+    await waitSceneElement(session, 'line_0', moved, 'Ctrl+Y n’a pas rétabli la retouche');
+    const redone = await waitState(session, `s.revision > ${undone.revision}`, 'le rétablissement n’a pas créé de révision');
+    await sleep(1500);
+    assert.equal(readTimeline(session, composition.composition_id).revision, (await inspect(session)).revision,
+      `révision enregistrée et révision affichée divergent (après ${redone.revision})`);
+  });
+});
+
+test('e2e-ls-zorder-native-above : un texte posé au-dessus d’une scène reste cliquable', { timeout: 300_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const composition = createTimeline(session, 'Superposition');
+    const { insertedClipId } = await renderScene(session, composition);
+    // En haut de la timeline, donc devant la scène.
+    editTimeline(session, readTimeline(session, composition.composition_id), [
+      { action: 'add_track', track_id: 'piste-texte', name: 'Texte' },
+      { action: 'move_track', track_id: 'piste-texte', index: 0 },
+      textClip('texte-devant', 'piste-texte', 0, 4),
+    ]);
+    const saved = readTimeline(session, composition.composition_id);
+    const sceneTrack = [...saved.video_clips].find((clip) => clip.clip_id === insertedClipId).track_id;
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+
+    const scene = await trackPoint(session, sceneTrack, 2);
+    await session.click(scene.x, scene.y);
+    await waitState(session, `s.selectedClipId === ${JSON.stringify(insertedClipId)}`, 'scène non sélectionnée');
+    await session.waitFor(`Boolean(document.querySelector('.mc-live-overlay.is-ready.is-interactive iframe'))`,
+      'scène vivante jamais interactive', 30_000);
+
+    const text = await box(session, '.stage-hit-box[data-hit-clip-id="texte-devant"]', 'texte absent de l’aperçu');
+    await session.click(text.cx, text.cy);
+    await waitState(session, `s.selectedClipId === 'texte-devant'`, 'l’iframe a masqué le texte au clic', 5000);
+  });
+});
+
+test('e2e-reveal-in-timeline-xy : une sélection hors champ ramène le clip à l’écran', { timeout: 180_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const composition = createTimeline(session, 'Dix pistes');
+    // Hauteur minimale : la piste 9 doit commencer sous le bord de la timeline.
+    await session.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('tc_ui_v2_timeline_height', '180')" });
+    editTimeline(session, composition, [
+      ...Array.from({ length: 9 }, (_, i) => ({ action: 'add_track', track_id: `piste-${i + 2}`, name: `Piste ${i + 2}` })),
+      textClip('debut', 'piste-2', 0, 2),
+      textClip('loin', 'piste-9', 45, 2),
+    ]);
+    await exposeSocket(session);
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+
+    const VISIBLE = `(() => {
+      const scroll = document.querySelector('.tl-tracks-scroll');
+      const lane = document.querySelector('.tl-lane[data-track-id="piste-9"]');
+      if (!scroll || !lane) return null;
+      const s = scroll.getBoundingClientRect(); const l = lane.getBoundingClientRect();
+      const x = l.x + 45 * window.__TC_CAPTURE__.inspect().timelinePxPerSec;
+      return { top: scroll.scrollTop, left: scroll.scrollLeft, 
+        inY: l.top >= s.top - 1 && l.bottom <= s.bottom + 1, inX: x >= s.left && x < s.right };
+    })()`;
+    const before = await session.waitFor(VISIBLE, 'timeline absente');
+    assert.deepEqual(before, { top: 0, left: 0, inY: false, inX: false }, 'le clip devait partir hors champ');
+
+    await agentControl(session, { action: 'studio_timeline', clip_id: 'loin' });
+    const after = await session.waitFor(`(() => { const v = ${VISIBLE}; return v && v.inX && v.inY ? v : null; })()`,
+      'le clip n’est pas revenu dans le champ', 5000);
+    assert.ok(after.top > 0, 'la timeline devait défiler verticalement');
+    assert.ok(after.left > 0, 'la timeline devait défiler horizontalement');
+    assert.equal((await inspect(session)).selectedClipId, 'loin');
+  });
+});
+
+test('e2e-agent-control-7-fixes : le pilotage agent produit l’effet demandé', { timeout: 180_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const composition = createTimeline(session, 'Vingt-quatre images');
+    editTimeline(session, composition, [
+      { action: 'set_frame_rate', fps_num: 24, fps_den: 1 },
+      textClip('c1', composition.tracks[0].track_id, 0, 2),
+      textClip('c2', composition.tracks[0].track_id, 3, 2),
+    ]);
+    await exposeSocket(session);
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+
+    await agentControl(session, { action: 'studio_timeline', playhead_us: 0, selected_clip_ids: ['c1', 'c2'] });
+    const picked = await waitState(session, 's.selectedClipIds.length === 2', 'les deux clips devaient être sélectionnés', 5000);
+    assert.deepEqual([...picked.selectedClipIds].sort(), ['c1', 'c2']);
+
+    await agentControl(session, { action: 'studio_timeline_action', live_action: { step_frames: { frames: 24 } } });
+    await waitState(session, 'Math.abs(s.playheadSec - 1) < 0.001', '24 images à 24 i/s devaient faire une seconde', 5000);
+
+    await agentControl(session, { action: 'studio_panels', composition_panel: 'effects' });
+    await waitState(session, `s.leftTab === 'Effets'`, 'le panneau Effets devait s’ouvrir', 5000);
+
+    await agentControl(session, { action: 'studio_skills_control', operation: { action: 'open_guide', skill_id: 'jump_cut_silence' } });
+    await waitState(session, `s.leftTab === 'Skills'`, 'l’onglet Skills devait s’ouvrir', 8000);
+    const title = await session.waitFor(`document.querySelector('.skill-modal-title')?.textContent.trim()`, 'guide du skill absent');
+    await session.waitFor(`[...document.querySelectorAll('.studio-island-body')].some((el) => el.innerText.includes(${JSON.stringify(title)}))`,
+      `l’onglet Skills ne liste pas « ${title} »`);
+  });
+});
+
+test('e2e-revision-monotonic-and-pointercancel : un geste coupé ne bloque rien, un retard n’écrase rien', { timeout: 180_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const created = createTimeline(session, 'Révision N');
+    const trackId = created.tracks[0].track_id;
+    const stale = editTimeline(session, created, [textClip('glisse', trackId, 0, 3)]);
+    session.announceBridge();
+    await exposeSocket(session);
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+    await waitState(session, `s.revision === ${stale.revision}`, 'révision de départ absente');
+
+    const grab = await trackPoint(session, trackId, 1.5);
+    await drag(session, grab, 90, 0);
+    await session.cdp.evaluate(`document.querySelector('.timeline-canvas-surface')
+      .dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1 }))`);
+
+    // Le geste humain réserve la timeline quelques secondes : l'agent est refusé, puis réessaie.
+    assert.throws(() => renameTimeline(session, stale, 'Révision N+1'), /Zone tenue par l'utilisateur/);
+    await sleep(5500);
+    const fresh = renameTimeline(session, stale, 'Révision N+1').composition;
+    await waitState(session, `s.revision === ${fresh.revision}`, 'le geste interrompu bloque encore les mises à jour', 5000);
+    await session.mouse('mouseReleased', grab.x + 90, grab.y);
+    await sleep(500);
+    assert.equal((await inspect(session)).revision, fresh.revision, 'un geste annulé ne doit rien écrire');
+
+    await deliver(session, 'studio.composition.updated', { projectId: PROJECT_ID, composition: stale, source: 'ui' });
+    await sleep(800);
+    assert.equal((await inspect(session)).revision, fresh.revision, 'une révision périmée a écrasé la plus récente');
+    assert.deepEqual((await session.cdp.evaluate(TABS)).map((tab) => tab.name), ['Révision N+1']);
+  });
+});
+
+test('e2e-hover-zero-rpc : survoler les clips n’appelle jamais le moteur', { timeout: 180_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const composition = createTimeline(session, 'Survol');
+    const tracks = ['s1', 's2', 's3'];
+    editTimeline(session, composition, [
+      ...tracks.map((id) => ({ action: 'add_track', track_id: id, name: id })),
+      ...tracks.flatMap((id, row) => Array.from({ length: 5 }, (_, i) => textClip(`${id}-${i}`, id, i * 2, 2, {
+        x_percent: 50, y_percent: 25 + row * 25,
+      }))),
+    ]);
+    let calls = new Map();
+    session.cdp.on('Network.webSocketFrameSent', ({ response }) => {
+      const { method } = JSON.parse(response.payloadData);
+      if (method) calls.set(method, (calls.get(method) ?? 0) + 1);
+    });
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+    // La première entrée donne le focus à la fenêtre, ce qui resynchronise le Studio : hors mesure.
+    await session.mouse('mouseMoved', 5, 5, { button: 'none', buttons: 0 });
+    // Ce chargement appelle beaucoup le moteur : on attend deux secondes de calme.
+    let quiet = false;
+    for (let attempt = 0; attempt < 20 && !quiet; attempt += 1) {
+      calls = new Map();
+      await sleep(2000);
+      quiet = calls.size === 0;
+    }
+    assert.ok(quiet, `l’interface au repos appelle sans cesse le moteur : ${JSON.stringify([...calls])}`);
+
+    const stops = [];
+    for (const id of tracks) for (let i = 0; i < 5; i += 1) stops.push(await trackPoint(session, id, i * 2 + 1));
+    calls = new Map();
+    for (const { x, y } of stops) {
+      await session.mouse('mouseMoved', x, y, { button: 'none', buttons: 0 });
+      await sleep(70);
+    }
+    const first = await trackPoint(session, 's1', 1);
+    await session.mouse('mouseMoved', first.x, first.y, { button: 'none', buttons: 0 });
+    await session.waitFor(`Boolean(document.querySelector('.is-hovered-from-timeline'))`,
+      'le survol de la timeline devait se voir dans l’aperçu', 3000);
+
+    const hits = await session.cdp.evaluate(`[...document.querySelectorAll('.stage-hit-box')].map((el) => {
+      const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })`);
+    assert.ok(hits.length >= 3, `trois textes attendus dans l’aperçu, vus : ${hits.length}`);
+    for (let pass = 0; pass < 4; pass += 1) {
+      for (const { x, y } of hits) {
+        await session.mouse('mouseMoved', x, y, { button: 'none', buttons: 0 });
+        await sleep(70);
+      }
+    }
+    await sleep(300);
+    assert.deepEqual([...calls], [], 'le survol a déclenché des appels au moteur');
   });
 });

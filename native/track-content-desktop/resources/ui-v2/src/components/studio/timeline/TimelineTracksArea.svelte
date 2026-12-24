@@ -6,6 +6,7 @@
   import { computeMajorStepSec, openMenuPosition, type CtxMenuState } from './timelineHelpers';
   import { detectExternalDragKind, type ClipDragState, type ExternalDropPreview } from './timelineDrag';
   import { timelineViewport } from '../../../lib/studio/timelineViewport.svelte';
+  import { studioSelectionSync } from '../../../lib/studio/studioSelectionSync.svelte';
   import TimelineCanvasSurface from './TimelineCanvasSurface.svelte';
   import type { CanvasHitTarget, CanvasTimelineClip } from './timelineCanvasTypes';
   import { MONTAGE_TRACK_HEIGHT_PX, projectMontageToCanvasTracks } from './montageTimelineAdapter';
@@ -191,8 +192,10 @@
         snapLineUs={activeSnapGuideUs} {previewAxisUs} splitMode={studio.toolMode === 'split'}
         onSelect={onCanvasSelect} onLassoSelect={onCanvasLasso}
         onContextMenu={onCanvasContextMenu}
-        onPointerHover={(_t, ev) => handleLanesPointerMove(ev)}
-        onPointerLeave={() => (previewAxisUs = null)}
+        hoveredClipId={studioSelectionSync.hovered?.clipId ?? null} revealHalo={studioSelectionSync.revealHalo}
+        onPointerHover={(target, ev) => { studioSelectionSync.hoverFromTimeline(target?.clipId ?? null); handleLanesPointerMove(ev); }}
+        onPointerLeave={() => { previewAxisUs = null; studioSelectionSync.hoverFromTimeline(null); }}
+        onDragCancel={() => studio.setTimelineDragActive(false)}
         onDragOverMedia={onCanvasDragOver} onDropMedia={onCanvasDrop}
       />
     </div>

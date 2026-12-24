@@ -1,6 +1,8 @@
 ---
 name: gimp-image-treatment
 description: Prepare generated or sourced still images for Track Content in GIMP. Use when an agent must retouch images, create image derivatives for ImageMagick, or prepare a context-aware batch for a video project.
+metadata:
+  source: track-content-repo
 ---
 
 # Retouche contextuelle avec GIMP

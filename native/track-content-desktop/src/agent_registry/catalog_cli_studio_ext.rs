@@ -166,7 +166,7 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "editing-studio template show <template-id>", &["template show"], &["template", "show"],
             None, R::Read, H::None, true, false, &[], &["cli.editing_studio.template.list"], &[], "track-content-desktop --compact editing-studio template show tpl_1"),
         cli("cli.editing_studio.template.apply", Montage, Edit, "Appliquer Template Studio",
-            "Applique un template sur la timeline.",
+            "[LEGACY/GELÉ — préférer LiveScene] Applique un template sur la timeline.",
             "editing-studio template apply <request.json>", &["template apply"], &["template", "apply"],
             None, R::Write, H::None, false, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.template.list"], &[], "track-content-desktop --compact editing-studio template apply req.json"),
         cli("cli.editing_studio.template.save_custom", Montage, Manage, "Sauvegarder Template Custom",

@@ -485,10 +485,14 @@ fn dispatch_script_visuals(
 ) -> Result<Value, String> {
     match operation {
         StudioScriptVisualsOperation::ReloadDocument { .. }
-        | StudioScriptVisualsOperation::SaveDraft { .. } => {
+        | StudioScriptVisualsOperation::SaveDraft { .. }
+        | StudioScriptVisualsOperation::Refresh {} => {
             studio_visuals::handle_visuals_state(project_id, &json!({})).map_err(|(_, msg)| msg)
         }
-        StudioScriptVisualsOperation::Select { .. } => Ok(json!({ "disposition": "applied" })),
+        StudioScriptVisualsOperation::Select { .. }
+        | StudioScriptVisualsOperation::SelectShot { .. }
+        | StudioScriptVisualsOperation::SelectScene { .. }
+        | StudioScriptVisualsOperation::Seek { .. } => Ok(json!({ "disposition": "applied" })),
     }
 }
 

@@ -15,8 +15,10 @@ pub mod catalog_cli_visual_formats;
 pub mod catalog_cli_voice;
 pub mod catalog_cli_workspace;
 pub mod catalog_live;
+pub mod catalog_live_scenes;
 pub mod catalog_scripts;
 pub mod history;
+pub mod resolve;
 pub mod search;
 pub mod suggest;
 

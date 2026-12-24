@@ -9,7 +9,7 @@
     "json": "search_internet_archive.json",
     "md": "search_internet_archive.md"
   },
-  "prompt_template_fr": "Applique le skill 'Internet Archive & Prelinger' : lis .agents/skills/search-internet-archive/SKILL.md. Cherche via node tools/media-archive-search.mjs --provider internet-archive --collection prelinger --query \"<termes>\", vérifie licenseurl/rights Public Domain, puis extrais uniquement un segment court (3 à 6 s) par FFmpeg HTTP range (-ss <t> -t 4 -c:v libopenh264 -an) vers medias/<folderId>/01_sources/b-roll/.",
+  "prompt_template_fr": "Applique le skill 'Internet Archive & Prelinger' : lis .agents/skills/tc-domain-media-research/references/search_internet_archive.md. Cherche via node tools/media-archive-search.mjs --provider internet-archive --collection prelinger --query \"<termes>\", vérifie licenseurl/rights Public Domain, puis extrais uniquement un segment court (3 à 6 s) par FFmpeg HTTP range (-ss <t> -t 4 -c:v libopenh264 -an) vers medias/<folderId>/01_sources/b-roll/.",
   "not_when_fr": "Ne pas utiliser pour des B-rolls modernes 4K (utiliser search_stock_video_public).",
   "entry_command": "editing-studio script-visuals check"
 }

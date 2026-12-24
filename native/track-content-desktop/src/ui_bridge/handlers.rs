@@ -310,6 +310,17 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                 crate::agent_registry::rpc_suggest(&request.params, &runtime_ctx)
                     .map_err(|e| ("registry_error", e))
             }
+            "agent.registry.resolve" => {
+                let project_override = request
+                    .params
+                    .get("projectId")
+                    .or_else(|| request.params.get("project_id"))
+                    .and_then(Value::as_str);
+                let runtime_ctx =
+                    super::inspect::runtime_context_from_bridge(context, project_override);
+                crate::agent_registry::resolve::rpc_resolve(&request.params, &runtime_ctx)
+                    .map_err(|e| ("registry_error", e))
+            }
             "window.command" => shell_handlers::handle_window_command(&request.params, context),
             "navigation.set_screen" => {
                 shell_handlers::handle_set_screen(&request.params, context, &mut events)

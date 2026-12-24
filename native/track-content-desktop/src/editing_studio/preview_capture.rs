@@ -65,6 +65,12 @@ pub struct PreviewCaptureReport {
     /// LiveScenes visibles sur la capture dont le MP4 ne reflète pas encore la recette.
     #[serde(default)]
     pub unbaked_live_scene_clip_ids: Vec<String>,
+    /// Parmi elles, celles dont la capture montre les vraies images, retouches comprises.
+    #[serde(default)]
+    pub live_rasterized_clip_ids: Vec<String>,
+    /// LiveScenes dont les vraies images n'ont pas pu être produites, avec la cause.
+    #[serde(default)]
+    pub live_raster_warnings: Vec<String>,
     pub frames: Vec<PreviewCaptureFrameInfo>,
 }
 
@@ -127,12 +133,13 @@ pub fn capture_composition_preview_from_store(
         RgbaImage::new(out_w, out_h)
     };
 
+    let live = rasterize_visible_live_scenes(&comp, &timecodes_us);
     let mut frames = Vec::with_capacity(timecodes_us.len());
     let mut missing_asset_count = 0usize;
     let mut visible_script_text_overlay_frames = 0usize;
 
     for (idx, tc_us) in timecodes_us.iter().copied().enumerate() {
-        let (tile_img, info) = render_frame_at(&comp, tc_us, tile_w, tile_h);
+        let (tile_img, info) = render_frame_at(&comp, tc_us, tile_w, tile_h, &live.frames);
         missing_asset_count += info.missing_asset_paths.len();
         if info.visible_script_text_overlay {
             visible_script_text_overlay_frames += 1;
@@ -190,8 +197,53 @@ pub fn capture_composition_preview_from_store(
         decoded_video_frame_count,
         placeholder_video_frame_count,
         unbaked_live_scene_clip_ids,
+        live_rasterized_clip_ids: live.clip_ids,
+        live_raster_warnings: live.warnings,
         frames,
     })
+}
+
+/// Vraies images des LiveScenes dont le MP4 est périmé, par clip et par instant de capture.
+#[derive(Default)]
+struct LiveRasters {
+    frames: HashMap<(String, i64), RgbaImage>,
+    clip_ids: Vec<String>,
+    warnings: Vec<String>,
+}
+
+/// Une seule ouverture du navigateur par scène, pour tous les instants où elle est visible.
+fn rasterize_visible_live_scenes(comp: &Composition, timecodes_us: &[i64]) -> LiveRasters {
+    let mut rasters = LiveRasters::default();
+    for clip in &comp.video_clips {
+        let hidden = comp.disabled_clip_ids.contains(&clip.clip_id)
+            || !comp
+                .tracks
+                .iter()
+                .any(|track| track.track_id == clip.track_id && track.visible);
+        let times: Vec<i64> = timecodes_us
+            .iter()
+            .copied()
+            .filter(|tc| *tc >= clip.start_us && *tc < clip.start_us + clip.duration_us)
+            .collect();
+        if hidden || times.is_empty() {
+            continue;
+        }
+        let offsets: Vec<i64> = times.iter().map(|tc| tc - clip.start_us).collect();
+        match super::motion_craft::rasterize_dirty_live_scene(comp, clip, &offsets) {
+            Ok(Some(images)) => {
+                rasters.clip_ids.push(clip.clip_id.clone());
+                rasters.frames.extend(
+                    times
+                        .into_iter()
+                        .zip(images)
+                        .map(|(tc, image)| ((clip.clip_id.clone(), tc), image)),
+                );
+            }
+            Ok(None) => {}
+            Err(error) => rasters.warnings.push(format!("{} : {error}", clip.clip_id)),
+        }
+    }
+    rasters
 }
 
 fn visible_unbaked_live_scenes(
@@ -308,6 +360,7 @@ fn render_frame_at(
     tc_us: i64,
     w: u32,
     h: u32,
+    live_frames: &HashMap<(String, i64), RgbaImage>,
 ) -> (RgbaImage, PreviewCaptureFrameInfo) {
     let mut img = paint_stage_background(comp, w, h);
 
@@ -375,8 +428,13 @@ fn render_frame_at(
             }
             VisualLayer::Video(clip) => {
                 active_visual_clip_ids.push(clip.clip_id.clone());
+                let live_frame = live_frames.get(&(clip.clip_id.clone(), tc_us));
                 if let Some(asset) = assets_by_id.get(clip.asset_id.as_str()) {
                     active_visual_asset_names.push(asset.name.clone());
+                }
+                if let Some(frame) = live_frame {
+                    compose_fitted(&mut img, frame);
+                } else if let Some(asset) = assets_by_id.get(clip.asset_id.as_str()) {
                     let path = Path::new(&asset.path);
                     let media_us = clip.source_in_us.max(0) + (tc_us - clip.start_us).max(0);
                     if let Some(frame) =
@@ -1127,7 +1185,7 @@ mod tests {
                 duration_us: 1_000_000,
                 source_in_us,
             });
-            render_frame_at(&comp, tc_us, 320, 180)
+            render_frame_at(&comp, tc_us, 320, 180, &HashMap::new())
         };
 
         // Milieu du clip, puis toute dernière fraction de seconde (repli de 0,15 s).

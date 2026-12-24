@@ -77,10 +77,10 @@
       + Flèche
     </button>
     {#if motionCraftLive.canUndo || motionCraftLive.canRedo}
-      <button type="button" class="icon-btn" style="width:24px;height:22px;" disabled={!motionCraftLive.canUndo} onclick={() => motionCraftLive.undo(localTimeSec)} use:tooltip={{ label: 'Annuler', shortcut: 'Ctrl+Z' }}>
+      <button type="button" class="icon-btn" style="width:24px;height:22px;" disabled={!motionCraftLive.canUndo} onclick={() => motionCraftLive.undo()} use:tooltip={{ label: 'Annuler', shortcut: 'Ctrl+Z' }}>
         <Icon name="undo" size={12} />
       </button>
-      <button type="button" class="icon-btn" style="width:24px;height:22px;" disabled={!motionCraftLive.canRedo} onclick={() => motionCraftLive.redo(localTimeSec)} use:tooltip={{ label: 'Rétablir', shortcut: 'Ctrl+Y' }}>
+      <button type="button" class="icon-btn" style="width:24px;height:22px;" disabled={!motionCraftLive.canRedo} onclick={() => motionCraftLive.redo()} use:tooltip={{ label: 'Rétablir', shortcut: 'Ctrl+Y' }}>
         <Icon name="redo" size={12} />
       </button>
     {/if}

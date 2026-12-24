@@ -5,7 +5,8 @@
 //! without reading the source tree.
 
 use super::print_json;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 pub(crate) struct SchemaFile {
     pub(crate) filename: &'static str,
@@ -50,6 +51,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("dynamic-text-render-request.v1.schema.json"),
     schema!("dynamic-text-request.v1.schema.json"),
     schema!("editing-studio-correction-submit.v1.schema.json"),
+    schema!("editing-studio-targeted-edit.v1.schema.json"),
     schema!("editing-studio-present.v1.schema.json"),
     schema!("frame-review-thumbnail-export.v1.schema.json"),
     schema!("frame-studio-decompose.v1.schema.json"),
@@ -192,21 +194,154 @@ pub(crate) fn list() -> Result<(), String> {
     }))
 }
 
-pub(crate) fn show(identifier: &str) -> Result<(), String> {
+/// Objets du schéma qui décrivent une action ou une commande nommée.
+fn collect_action_variants<'a>(node: &'a Value, out: &mut Vec<(&'a str, &'a Value)>) {
+    match node {
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| collect_action_variants(item, out)),
+        Value::Object(fields) => {
+            for keyword in ["oneOf", "anyOf"] {
+                for variant in fields.get(keyword).and_then(Value::as_array).into_iter().flatten() {
+                    for key in ["action", "command"] {
+                        let rule = &variant["properties"][key];
+                        let names = rule["enum"].as_array().into_iter().flatten();
+                        out.extend(
+                            names
+                                .chain(rule.get("const"))
+                                .filter_map(Value::as_str)
+                                .map(|name| (name, variant)),
+                        );
+                    }
+                }
+            }
+            fields
+                .values()
+                .for_each(|item| collect_action_variants(item, out));
+        }
+        _ => {}
+    }
+}
+
+fn collect_def_names(node: &Value, out: &mut BTreeSet<String>) {
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| collect_def_names(item, out)),
+        Value::Object(fields) => {
+            if let Some(name) = fields
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|target| target.strip_prefix("#/$defs/"))
+            {
+                out.insert(name.split('/').next().unwrap_or(name).to_owned());
+            }
+            fields.values().for_each(|item| collect_def_names(item, out));
+        }
+        _ => {}
+    }
+}
+
+/// Les seules définitions nécessaires au fragment, y compris celles qu'elles citent entre elles.
+fn referenced_defs(schema: &Value, fragment: &Value) -> Map<String, Value> {
+    let mut pending = BTreeSet::new();
+    collect_def_names(fragment, &mut pending);
+    let mut defs = Map::new();
+    while let Some(name) = pending.pop_first() {
+        if defs.contains_key(&name) {
+            continue;
+        }
+        if let Some(definition) = schema["$defs"].get(&name) {
+            collect_def_names(definition, &mut pending);
+            defs.insert(name, definition.clone());
+        }
+    }
+    defs
+}
+
+fn slice_by_action(schema: &Value, action: &str) -> Result<Value, String> {
+    let mut variants = Vec::new();
+    collect_action_variants(schema, &mut variants);
+    let mut matches: Vec<&Value> = Vec::new();
+    for (name, variant) in &variants {
+        if *name == action && !matches.contains(variant) {
+            matches.push(variant);
+        }
+    }
+    match matches.as_slice() {
+        [] => {
+            let names: BTreeSet<&str> = variants.iter().map(|(name, _)| *name).collect();
+            Err(if names.is_empty() {
+                "Ce schéma ne distingue aucune action : retire --action ou utilise --pointer.".into()
+            } else {
+                format!(
+                    "Action inconnue : {action}. Actions disponibles : {}.",
+                    names.into_iter().collect::<Vec<_>>().join(", ")
+                )
+            })
+        }
+        [variant] => Ok((*variant).clone()),
+        several => Ok(json!({ "oneOf": several })),
+    }
+}
+
+fn slice_by_pointer(schema: &Value, pointer: &str) -> Result<Value, String> {
+    let path = pointer.strip_prefix('#').unwrap_or(pointer);
+    schema.pointer(path).cloned().ok_or_else(|| {
+        let mut known: Vec<String> = schema["$defs"]
+            .as_object()
+            .into_iter()
+            .flat_map(|defs| defs.keys().map(|name| format!("/$defs/{name}")))
+            .collect();
+        known.push("/properties".to_owned());
+        format!(
+            "Pointeur introuvable : {pointer}. Points d'entrée : {}.",
+            known.join(", ")
+        )
+    })
+}
+
+pub(crate) fn show(identifier: &str, options: &[String]) -> Result<(), String> {
     let file = find(identifier)?;
     let schema = serde_json::from_str::<Value>(file.content)
         .map_err(|error| format!("Le schéma {} est illisible : {error}", file.filename))?;
-    print_json(&json!({
+    let mut response = json!({
         "schema_version": 1,
         "id": schema_id(file.filename),
         "filename": file.filename,
-        "schema": schema,
-    }))
+    });
+    let fragment = match options {
+        [] => {
+            response["schema"] = schema;
+            return print_json(&response);
+        }
+        [flag, action] if flag == "--action" => {
+            response["action"] = json!(action);
+            slice_by_action(&schema, action)?
+        }
+        [flag, pointer] if flag == "--pointer" => {
+            response["pointer"] = json!(pointer);
+            slice_by_pointer(&schema, pointer)?
+        }
+        _ => {
+            return Err(
+                "Usage : agent schema show <id> [--action <nom> | --pointer </$defs/...>].".into(),
+            );
+        }
+    };
+    let defs = referenced_defs(&schema, &fragment);
+    response["schema"] = fragment;
+    if !defs.is_empty() {
+        response["$defs"] = Value::Object(defs);
+    }
+    // Une tranche sert à économiser du contexte : pas d'indentation.
+    println!("{response}");
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SCHEMAS, find, schema_id};
+    use super::{
+        SCHEMAS, Value, find, referenced_defs, schema_id, slice_by_action, slice_by_pointer,
+    };
     use std::collections::BTreeSet;
 
     #[test]
@@ -228,6 +363,24 @@ mod tests {
             on_disk, indexed,
             "every *.schema.json under native/track-content-desktop/schemas must be declared in SCHEMAS"
         );
+    }
+
+    #[test]
+    fn schema_show_action_returns_one_variant_and_only_its_definitions() {
+        let file = find("desktop-command.v1").unwrap();
+        let schema: Value = serde_json::from_str(file.content).unwrap();
+        let variant = slice_by_action(&schema, "studio_reveal").unwrap();
+        assert_eq!(variant["properties"]["action"]["const"], "studio_reveal");
+        let defs = referenced_defs(&schema, &variant);
+        assert!(defs.contains_key("id"));
+        assert!(!defs.contains_key("studioRenderOperation"));
+        assert!(variant.to_string().len() < 4_096);
+
+        let error = slice_by_action(&schema, "inconnue").unwrap_err();
+        assert!(error.contains("studio_reveal"));
+        let nested = slice_by_pointer(&schema, "#/$defs/studioRenderOperation").unwrap();
+        assert!(nested.is_object());
+        assert!(slice_by_pointer(&schema, "/absent").unwrap_err().contains("/$defs/id"));
     }
 
     #[test]
@@ -702,6 +855,10 @@ mod tests {
                 serde_json::json!({"action": "reload_document", "confirm_discard_dirty": true}),
             ),
             visuals(serde_json::json!({"action": "save_draft"})),
+            visuals(serde_json::json!({"action": "select_shot", "shot_id": "place-1"})),
+            visuals(serde_json::json!({"action": "select_scene", "scene_id": "passage-1"})),
+            visuals(serde_json::json!({"action": "seek", "playhead_us": 1_500_000})),
+            visuals(serde_json::json!({"action": "refresh"})),
         ] {
             assert!(
                 validator.is_valid(&valid),
