@@ -10,6 +10,7 @@ use crate::editing_studio::video_capture::{
     extract_project_video_frames, list_project_video_captures, purge_project_video_captures,
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::Path;
 
 type RpcResult = Result<Value, (&'static str, String)>;
@@ -201,12 +202,25 @@ pub fn handle_timeline_images_list(project_id: &str, params: &Value) -> RpcResul
     }))
 }
 
+/// Ajoute une source sauf si son chemin (sans égard à la casse ni au séparateur) est déjà listé.
+fn push_unique_source(
+    sources: &mut Vec<Value>,
+    seen: &mut HashSet<String>,
+    label: String,
+    path: &str,
+) {
+    if seen.insert(path.to_lowercase().replace('\\', "/")) {
+        sources.push(json!({ "label": label, "path": path }));
+    }
+}
+
 pub fn handle_capture_sources(project_id: &str, _params: &Value) -> RpcResult {
     let store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
     let compositions = store
         .list_compositions(project_id)
         .map_err(|error| ("compositions_load_failed", error))?;
     let mut sources = Vec::new();
+    let mut seen = HashSet::new();
     for composition in compositions {
         for asset in composition.assets {
             let path = Path::new(&asset.path);
@@ -215,7 +229,8 @@ pub fn handle_capture_sources(project_id: &str, _params: &Value) -> RpcResult {
                     matches!(extension.to_string_lossy().to_lowercase().as_str(), "mp4" | "mov" | "webm")
                 });
             if is_video && path.is_file() {
-                sources.push(json!({ "label": format!("{} (Médias)", asset.name), "path": asset.path }));
+                let label = format!("{} (Médias)", asset.name);
+                push_unique_source(&mut sources, &mut seen, label, &asset.path);
             }
         }
     }
@@ -224,10 +239,8 @@ pub fn handle_capture_sources(project_id: &str, _params: &Value) -> RpcResult {
             if let Some(version) = render.latest_version
                 && Path::new(&version.storage_path).is_file()
             {
-                sources.push(json!({
-                    "label": format!("{} v{} (Rendu)", render.name, version.version_number),
-                    "path": version.storage_path,
-                }));
+                let label = format!("{} v{} (Rendu)", render.name, version.version_number);
+                push_unique_source(&mut sources, &mut seen, label, &version.storage_path);
             }
         }
     }
@@ -308,4 +321,26 @@ pub fn handle_thumbnail_export(project_id: &str, params: &Value) -> RpcResult {
     let result = export_project_thumbnail(&req, dry_run)
         .map_err(|error| ("thumbnail_export_failed", error))?;
     Ok(json!(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_sources_are_unique_by_case_insensitive_path() {
+        let mut sources = Vec::new();
+        let mut seen = HashSet::new();
+        for (label, path) in [
+            ("Média", r"C:\Medias\Clip.mp4"),
+            ("Autre composition", r"c:\medias\clip.MP4"),
+            ("Rendu", "C:/Medias/Clip.mp4"),
+            ("Second", r"C:\Medias\Other.mp4"),
+        ] {
+            push_unique_source(&mut sources, &mut seen, label.to_owned(), path);
+        }
+        let labels: Vec<_> = sources.iter().map(|source| source["label"].as_str()).collect();
+        assert_eq!(labels, [Some("Média"), Some("Second")]);
+        assert_eq!(sources[0]["path"], r"C:\Medias\Clip.mp4");
+    }
 }

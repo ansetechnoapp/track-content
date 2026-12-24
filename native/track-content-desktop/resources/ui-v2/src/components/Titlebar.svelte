@@ -46,7 +46,9 @@
   );
 
   $effect(() => {
-    workspaceLayout.recordStudioView(app.studioView);
+    const view = app.studioView;
+    // recordStudioView lit puis réécrit lastPillarView : sans untrack, l'effet boucle.
+    untrack(() => workspaceLayout.recordStudioView(view));
   });
 
   $effect(() => {

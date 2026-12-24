@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
   import FrameReviewThumbnailComposer from './FrameReviewThumbnailComposer.svelte';
+  import FrameReviewClipVideo from './FrameReviewClipVideo.svelte';
+  import { focusedClipId, formatTime, imageEntryAt, mergePlans, sourceTimeSec, videoPlans, type VideoPlan } from './frameReviewVisuals';
   import FrameDesignStudioWorkspace from '../frame-design/FrameDesignStudioWorkspace.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
   import { frameDesign } from '../../../lib/frameDesignStore.svelte';
@@ -20,14 +22,51 @@
   const totalBoardFrames = $derived(
     frameReview.board?.scenes.reduce((count, scene) => count + scene.frames.length, 0) ?? 0,
   );
-  const totalTrackImages = $derived(
-    frameReview.timelineTracks.reduce((count, track) => count + track.image_count, 0),
+  const totalTrackPlans = $derived(
+    frameReview.timelineTracks.reduce((count, track) => count + track.image_count + track.video_clip_count, 0),
   );
-  const timelineEmpty = $derived(
-    frameReview.rightTab === 'timeline_images' && frameReview.timelineEntries.length === 0,
+  const timelineVisuals = $derived(
+    mergePlans(studio.activeComp, frameReview.timelineEntries, {
+      trackId: frameReview.selectedTrackId,
+      visibleTracksOnly: frameReview.visibleTracksOnly,
+      query: frameReview.timelineQuery,
+      sort: frameReview.timelineSort,
+    }),
+  );
+  const planFiltersActive = $derived(
+    Boolean(frameReview.selectedTrackId || frameReview.visibleTracksOnly || frameReview.timelineQuery),
   );
 
+  // Dernier geste : un clic sur un clip l'emporte jusqu'au prochain déplacement de la tête de lecture.
+  let justSelected = $state(false);
+  $effect(() => {
+    void studio.selectedClipId;
+    justSelected = true;
+  });
+  $effect(() => {
+    void studio.playheadUs;
+    justSelected = false;
+  });
+
+  const focusedId = $derived(
+    focusedClipId(studio.activeComp, studio.playheadUs, studio.selectedClipId, justSelected),
+  );
+  const activeVideo = $derived(
+    frameReview.rightTab === 'timeline_images'
+      ? (videoPlans(studio.activeComp).find((plan) => plan.clip.clip_id === focusedId) ?? null)
+      : null,
+  );
+  const timelineEmpty = $derived(
+    frameReview.rightTab === 'timeline_images' && timelineVisuals.length === 0 && !activeVideo,
+  );
+
+  $effect(() => {
+    const entry = imageEntryAt(frameReview.timelineEntries, focusedId, studio.playheadUs);
+    if (entry) untrack(() => (frameReview.selectedTimelineItem = entry));
+  });
+
   const activeThumbnailSource = $derived.by((): { url: string | null; localPath: string | null; label: string } => {
+    if (activeVideo) return { url: null, localPath: null, label: '' };
     if (frameReview.rightTab === 'timeline_images' && frameReview.selectedTimelineItem) {
       return {
         url: previewUrl(frameReview.selectedTimelineItem.asset_path),
@@ -98,7 +137,7 @@
         pid,
         cid,
         studio.playheadUs / 1_000_000,
-        activeThumbnailSource.localPath ?? undefined,
+        activeVideo ? undefined : (activeThumbnailSource.localPath ?? undefined),
       );
     }
   }
@@ -154,16 +193,27 @@
 
   function openSelectedInMontage(): void {
     const item = frameReview.selectedTimelineItem;
-    if (item) {
+    if (item && !activeVideo) {
       studio.seek(item.start_us);
     }
     app.openStudioView('montage_video');
   }
 
-  function formatTime(us: number): string {
-    const seconds = Math.max(0, us) / 1_000_000;
-    const minutes = Math.floor(seconds / 60);
-    return `${String(minutes).padStart(2, '0')}:${(seconds - minutes * 60).toFixed(1).padStart(4, '0')}`;
+  function selectPlan(clipId: string, startUs: number): void {
+    studio.selectClip(clipId);
+    studio.seek(startUs);
+  }
+
+  function capturesForClip(plan: VideoPlan): void {
+    const wanted = plan.asset.path.toLowerCase().replaceAll('\\', '/');
+    const source = frameReview.captureSources.find((s) => s.path.toLowerCase().replaceAll('\\', '/') === wanted);
+    frameReview.selectCaptureSource(source?.path ?? plan.asset.path);
+    frameReview.rightTab = 'video_captures';
+    void frameReview.refreshCaptures();
+  }
+
+  function addClipMarker(plan: VideoPlan): void {
+    void frameReview.addMarkerAt(studio.playheadUs, plan.asset.name);
   }
 </script>
 
@@ -198,6 +248,10 @@
                 <span class="meta-inline mono">{frameReview.selectedRevision.width}×{frameReview.selectedRevision.height} · v{frameReview.selectedRevision.revision_number}</span>
               {/if}
               <button type="button" class="btn xs" onclick={() => void frameReview.refreshBoard()}>{frameReview.loading ? '…' : 'Actualiser'}</button>
+            {:else if activeVideo}
+              <strong>VIDÉO TIMELINE</strong>
+              <span class="meta-inline mono">{activeVideo.trackName} · {formatTime(studio.playheadUs)}</span>
+              <button type="button" class="btn xs" title="Ouvrir ce clip dans Montage vidéo" onclick={openSelectedInMontage}>Montage</button>
             {:else if frameReview.rightTab === 'timeline_images'}
               <strong>IMAGE TIMELINE</strong>
               {#if frameReview.selectedTimelineItem}
@@ -260,6 +314,15 @@
               {:else}
                 <div class="empty-preview">{frameReview.loading ? 'Chargement…' : 'Aperçu disponible dès qu’une frame est sélectionnée.'}</div>
               {/if}
+            {:else if activeVideo}
+              {#key activeVideo.asset.path}
+                <FrameReviewClipVideo
+                  path={activeVideo.asset.path}
+                  targetSec={sourceTimeSec(activeVideo.clip, studio.playheadUs)}
+                  playing={studio.playing && studio.playheadUs >= activeVideo.startUs && studio.playheadUs < activeVideo.startUs + activeVideo.clip.duration_us}
+                  zoom={frameReview.zoom}
+                />
+              {/key}
             {:else if frameReview.rightTab === 'timeline_images'}
               {#if frameReview.selectedTimelineItem}
                 <img
@@ -291,7 +354,28 @@
               <strong>{frameReview.rightTab === 'timeline_images' ? 'Repères & informations' : 'Commentaires · Facultatif'}</strong>
               {#if frameReview.rightTab !== 'timeline_images'}<span class="badge mono">{frameReview.comments.length}</span>{/if}
             </div>
-            {#if frameReview.rightTab === 'timeline_images'}
+            {#if activeVideo}
+              <div class="timeline-info-block">
+                <div class="details-grid">
+                  <div><span>Piste</span><strong>{activeVideo.trackName}</strong></div>
+                  <div><span>Plage</span><strong class="mono">{formatTime(activeVideo.startUs)}–{formatTime(activeVideo.startUs + activeVideo.clip.duration_us)}</strong></div>
+                  <div><span>Durée</span><strong class="mono">{(activeVideo.clip.duration_us / 1_000_000).toFixed(1)} s</strong></div>
+                  <div><span>Entrée source</span><strong class="mono">{formatTime(activeVideo.clip.source_in_us)}</strong></div>
+                  <div><span>Format</span><strong class="mono">{activeVideo.asset.width}×{activeVideo.asset.height}</strong></div>
+                </div>
+                <div class="asset-path mono" title={activeVideo.asset.path}>{activeVideo.asset.path}</div>
+                <button type="button" class="btn sm" onclick={() => capturesForClip(activeVideo)}>Extraire captures de ce clip</button>
+                <div class="marker-row">
+                  <input
+                    class="text-input"
+                    bind:value={frameReview.markerLabelDraft}
+                    placeholder="Marqueur à la tête de lecture…"
+                    onkeydown={(e) => e.key === 'Enter' && addClipMarker(activeVideo)}
+                  />
+                  <button type="button" class="btn sm" onclick={() => addClipMarker(activeVideo)}>+ Marqueur</button>
+                </div>
+              </div>
+            {:else if frameReview.rightTab === 'timeline_images'}
               {#if frameReview.selectedTimelineItem}
                 <div class="timeline-info-block">
                   <div class="details-grid">
@@ -371,7 +455,7 @@
       <section class="frame-review-right">
         <div class="right-tabs">
           <button type="button" class:active={frameReview.rightTab === 'timeline_images'} onclick={() => (frameReview.rightTab = 'timeline_images')}>
-            Images ({frameReview.timelineEntries.length})
+            Plans ({timelineVisuals.length})
           </button>
           <button type="button" class:active={frameReview.rightTab === 'design_board'} onclick={() => (frameReview.rightTab = 'design_board')}>
             Planche ({totalBoardFrames})
@@ -383,7 +467,7 @@
 
         {#if frameReview.rightTab === 'timeline_images'}
           <div class="timeline-tab">
-            {#if frameReview.timelineEntries.length > 0}
+            {#if timelineVisuals.length > 0 || planFiltersActive}
               <div class="track-chips">
                 <button
                   type="button"
@@ -391,7 +475,7 @@
                   class:active={frameReview.selectedTrackId === ''}
                   onclick={() => selectTrackFilter('')}
                 >
-                  Toutes ({totalTrackImages || frameReview.timelineEntries.length})
+                  Toutes ({totalTrackPlans || timelineVisuals.length})
                 </button>
                 {#each frameReview.timelineTracks as track (track.track_id)}
                   <button
@@ -400,7 +484,7 @@
                     class:active={frameReview.selectedTrackId === track.track_id}
                     onclick={() => selectTrackFilter(track.track_id)}
                   >
-                    {track.track_name} ({track.image_count})
+                    {track.track_name} ({track.image_count + track.video_clip_count})
                   </button>
                 {/each}
               </div>
@@ -441,27 +525,45 @@
               </div>
             {/if}
             <div class="timeline-grid" style={`--grid-scale:${frameReview.gridZoom}`}>
-              {#each frameReview.timelineEntries as entry (entry.item_key)}
-                <button
-                  type="button"
-                  class="timeline-card"
-                  class:selected={frameReview.selectedTimelineItem?.item_key === entry.item_key}
-                  onclick={() => {
-                    frameReview.selectedTimelineItem = entry;
-                    studio.seek(entry.start_us);
-                  }}
-                >
-                  <img src={previewUrl(entry.asset_path)} alt={entry.asset_name} />
-                  <div class="card-meta">
-                    <strong class="card-name" title={entry.asset_name}>{entry.asset_name}</strong>
-                    <span class="card-sub mono">{entry.track_name} · {formatTime(entry.start_us)} · {(entry.duration_us / 1_000_000).toFixed(1)} s</span>
-                  </div>
-                  {#if entry.disabled}<b>Désactivée</b>{/if}
-                  {#if entry.effect_count > 0}<b>{entry.effect_count} {entry.effect_count <= 1 ? 'effet' : 'effets'}</b>{/if}
-                </button>
+              {#each timelineVisuals as plan (plan.key)}
+                {#if plan.kind === 'image'}
+                  {@const entry = plan.entry}
+                  <button
+                    type="button"
+                    class="timeline-card"
+                    class:selected={!activeVideo && frameReview.selectedTimelineItem?.item_key === entry.item_key}
+                    onclick={() => {
+                      frameReview.selectedTimelineItem = entry;
+                      selectPlan(entry.select_clip_id, entry.start_us);
+                    }}
+                  >
+                    <img src={previewUrl(entry.asset_path)} alt={entry.asset_name} />
+                    <div class="card-meta">
+                      <strong class="card-name" title={entry.asset_name}>{entry.asset_name}</strong>
+                      <span class="card-sub mono">{entry.track_name} · {formatTime(entry.start_us)} · {(entry.duration_us / 1_000_000).toFixed(1)} s</span>
+                    </div>
+                    <b>IMAGE</b>
+                    {#if entry.disabled}<b>Désactivée</b>{/if}
+                    {#if entry.effect_count > 0}<b>{entry.effect_count} {entry.effect_count <= 1 ? 'effet' : 'effets'}</b>{/if}
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="timeline-card"
+                    class:selected={activeVideo?.clip.clip_id === plan.clip.clip_id}
+                    onclick={() => selectPlan(plan.clip.clip_id, plan.startUs)}
+                  >
+                    <video src={`${previewUrl(plan.asset.path)}#t=${plan.clip.source_in_us / 1_000_000}`} muted playsinline preload="metadata"></video>
+                    <div class="card-meta">
+                      <strong class="card-name" title={plan.asset.name}>{plan.asset.name}</strong>
+                      <span class="card-sub mono">{plan.trackName} · {formatTime(plan.startUs)} · {(plan.clip.duration_us / 1_000_000).toFixed(1)} s</span>
+                    </div>
+                    <b>VIDÉO</b>
+                  </button>
+                {/if}
               {:else}
                 <div class="empty-action-box">
-                  <div class="empty-action-title">Aucune image sur la timeline</div>
+                  <div class="empty-action-title">Aucun plan à afficher</div>
                   <p class="empty-action-desc">Ajoute des visuels sur la timeline pour les inspecter, créer des miniatures ou ouvrir l’Atelier Instant t.</p>
                   <div class="empty-action-btns">
                     <button type="button" class="btn sm primary" onclick={() => app.openStudioView('montage_video')}>
@@ -527,16 +629,21 @@
         {:else}
           <div class="captures-tab">
             <div class="tab-toolbar">
-              <select class="text-select" bind:value={frameReview.selectedVideoPath} onchange={() => void frameReview.refreshCaptures()}>
-                {#each frameReview.captureSources as source (source.path)}
+              <select class="text-select" bind:value={frameReview.selectedVideoPath} onchange={() => {
+                frameReview.selectCaptureSource(frameReview.selectedVideoPath);
+                void frameReview.refreshCaptures();
+              }}>
+                {#each frameReview.captureSources as source, idx (`${source.path}::${idx}`)}
                   <option value={source.path}>{source.label}</option>
+                {:else}
+                  <option value="" disabled>Aucune vidéo source</option>
                 {/each}
               </select>
               <select class="text-select" bind:value={frameReview.captureMode}>
                 <option value="intelligent">Intelligent (anti-flou)</option>
                 <option value="every_second">1 s fixe</option>
               </select>
-              <button type="button" class="btn sm primary" disabled={frameReview.extracting} onclick={() => void frameReview.extractCaptures()}>
+              <button type="button" class="btn sm primary" disabled={!frameReview.selectedVideoPath || frameReview.extracting} onclick={() => void frameReview.extractCaptures()}>
                 {frameReview.extracting ? 'Extraction…' : 'Extraire les frames'}
               </button>
             </div>
@@ -545,7 +652,7 @@
               <button type="button" class="btn xs" onclick={() => void frameReview.purgeCaptures()}>Vider</button>
             </div>
             <div class="capture-grid">
-              {#each frameReview.captureFrames as frame, index (frame.sha256)}
+              {#each frameReview.captureFrames as frame, index (`${frame.frame_number}:${frame.timestamp_us}:${frame.sha256}:${index}`)}
                 <button type="button" class:selected={frameReview.selectedCaptureIndex === index} onclick={() => (frameReview.selectedCaptureIndex = index)}>
                   <img src={previewUrl(frame.file_path)} alt={frame.timecode_str} />
                   <span class="mono">{frame.timecode_str}</span>
@@ -656,7 +763,7 @@
   .timeline-grid,.capture-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(calc(144px * var(--grid-scale, 1)),1fr)); gap:8px; }
   .timeline-card,.capture-grid button,.board-grid button,.fullscreen-board button { border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-primary); border-radius:7px; overflow:hidden; padding:0; text-align:left; cursor:pointer; }
   .timeline-card.selected,.capture-grid button.selected,.board-grid button.selected { outline:2px solid var(--accent); background:var(--bg-selection); }
-  .timeline-card img,.capture-grid img,.board-grid img,.fullscreen-board img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; }
+  .timeline-card img,.timeline-card video,.capture-grid img,.board-grid img,.fullscreen-board img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; }
   .card-meta { padding:6px 7px; display:flex; flex-direction:column; gap:2px; }
   .card-name { font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .card-sub { font-size:10px; color:var(--text-muted); }

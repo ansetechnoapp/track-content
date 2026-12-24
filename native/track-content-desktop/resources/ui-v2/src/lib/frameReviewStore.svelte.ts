@@ -146,6 +146,7 @@ export class FrameReviewStore {
     const key = `${pid}::${compositionId || ''}`;
     const cached = this.cache.get(key);
     if (key !== this.activeKey) {
+      const projectChanged = !this.activeKey.startsWith(`${pid}::`);
       this.activeKey = key;
       this.error = null;
       if (cached) {
@@ -161,6 +162,14 @@ export class FrameReviewStore {
         ) {
           this.selectedTimelineItem = cached.timelineEntries[0];
         }
+        if (projectChanged && !cached.captureSources.some((s) => s.path === this.selectedVideoPath)) {
+          this.selectCaptureSource(cached.captureSources[0]?.path ?? '');
+        }
+      } else if (projectChanged) {
+        this.selectCaptureSource('');
+        this.selectedTimelineItem = null;
+        this.selectedFrameId = '';
+        this.selectedRevisionId = '';
       }
     }
 
@@ -256,14 +265,18 @@ export class FrameReviewStore {
 
   async addMarkerForSelected(): Promise<void> {
     const item = this.selectedTimelineItem;
-    const compId = studio.activeCompId;
-    if (!item || !compId) return;
-    const label = this.markerLabelDraft.trim() || item.asset_name || 'Repère';
+    if (item) await this.addMarkerAt(item.start_us, item.asset_name);
+  }
+
+  async addMarkerAt(timeUs: number, defaultLabel: string): Promise<void> {
+    const compId = studio.activeCompId || studio.activeComp?.composition_id;
+    if (!compId) return;
+    const label = this.markerLabelDraft.trim() || defaultLabel || 'Repère';
     try {
       await bridge.call('studio.composition.add_marker', {
         projectId: this.projectId,
         compositionId: compId,
-        timeUs: item.start_us,
+        timeUs,
         label,
       });
       this.markerLabelDraft = '';
@@ -278,22 +291,32 @@ export class FrameReviewStore {
       'studio.frame_review.captures.sources',
       { projectId: this.projectId },
     );
-    this.captureSources = result.sources;
-    if (!this.selectedVideoPath && result.sources[0]) {
-      this.selectedVideoPath = result.sources[0].path;
+    const deduped = [...new Map(result.sources.map((source) => [source.path, source])).values()];
+    this.captureSources = deduped;
+    if (!deduped.some((source) => source.path === this.selectedVideoPath)) {
+      this.selectCaptureSource(deduped[0]?.path ?? '');
       await this.refreshCaptures();
     }
   }
 
+  /** Change de vidéo source et oublie les captures de la précédente. */
+  selectCaptureSource(path: string): void {
+    this.selectedVideoPath = path;
+    this.captureFrames = [];
+    this.selectedCaptureIndex = null;
+  }
+
   async refreshCaptures(): Promise<void> {
-    if (!this.selectedVideoPath) return;
+    const videoPath = this.selectedVideoPath;
+    if (!videoPath) return;
     const result = await bridge.call<{
       total_cache_bytes: number;
       frames: VideoCaptureFrame[];
     }>('studio.frame_review.captures.list', {
       projectId: this.projectId,
-      videoPath: this.selectedVideoPath,
+      videoPath,
     });
+    if (videoPath !== this.selectedVideoPath) return;
     this.totalCacheBytes = result.total_cache_bytes;
     this.captureFrames = result.frames;
     if (result.frames.length > 0 && this.selectedCaptureIndex === null) {
