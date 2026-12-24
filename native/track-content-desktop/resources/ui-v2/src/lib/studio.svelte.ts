@@ -1,6 +1,7 @@
 import { bridge } from './ipc';
 import { app } from './state.svelte';
 import { studioProxies } from './studio/studioProxies.svelte';
+import { studioLiveSync } from './studioLiveSync.svelte';
 import type {
   Composition,
   CompositionSaveStatus,
@@ -252,7 +253,7 @@ export class StudioState {
   inspectorDomainTab = $state(0);
   timelineDragActive = $state(false);
 
-  private deferredComposition: Composition | null = null;
+  private deferredComposition: { composition: Composition; fromCli: boolean } | null = null;
   private playback = new StudioPlaybackController();
   pollTimer: number | null = null;
   private initialized = false;
@@ -274,7 +275,7 @@ export class StudioState {
     if (!active && this.deferredComposition) {
       const pending = this.deferredComposition;
       this.deferredComposition = null;
-      this.replaceComposition(pending);
+      this.applyPushedComposition(pending.composition, pending.fromCli);
     }
   }
 
@@ -287,12 +288,12 @@ export class StudioState {
     });
     bridge.onEvent((event, payload) => {
       if (event === 'studio.composition.updated' && payload && typeof payload === 'object') {
-        const msg = payload as { projectId?: string; composition?: Composition };
+        const msg = payload as { projectId?: string; composition?: Composition; source?: string };
         if (msg.composition && (!msg.projectId || msg.projectId === app.activeProject.projectId)) {
           if (this.timelineDragActive) {
-            this.deferredComposition = msg.composition;
+            this.deferredComposition = { composition: msg.composition, fromCli: msg.source === 'cli' };
           } else {
-            this.replaceComposition(msg.composition);
+            this.applyPushedComposition(msg.composition, msg.source === 'cli');
           }
         }
       } else if (event === 'studio.compositions.reordered' && payload && typeof payload === 'object') {
@@ -555,8 +556,19 @@ export class StudioState {
     this.undoStack = this.undoStack.slice(0, -1);
   }
 
-  replaceComposition(next: Composition): void {
+  /** Une écriture CLI sur une autre chronologie ne change l'écran que si l'on suit l'agent. */
+  private applyPushedComposition(next: Composition, fromCli: boolean): void {
+    const elsewhere = next.composition_id !== this.activeComp?.composition_id;
+    this.replaceComposition(next, {
+      activate: !(fromCli && elsewhere) || studioLiveSync.isActivelyFollowing,
+    });
+  }
+
+  replaceComposition(next: Composition, opts: { activate?: boolean } = {}): void {
     if (!this.data) return;
+    // Lu avant l'insertion : sans identifiant actif, l'écran montre la tête de liste.
+    const shownId = this.activeComp?.composition_id;
+    const activate = (opts.activate ?? true) || !shownId;
     const prev = this.data.compositions.find((c) => c.composition_id === next.composition_id);
     const idx = this.data.compositions.findIndex((c) => c.composition_id === next.composition_id);
     if (idx >= 0) {
@@ -566,11 +578,20 @@ export class StudioState {
     } else {
       this.data = { ...this.data, compositions: [next, ...this.data.compositions] };
     }
-    if (prev && prev.revision !== next.revision && this.shareTargets.length > 0) {
+    if (
+      next.composition_id === shownId &&
+      prev &&
+      prev.revision !== next.revision &&
+      this.shareTargets.length > 0
+    ) {
       this.shareTargets = [];
       if (this.shareSelectionEnabled) {
         app.notify('info', 'Le montage a été modifié : la sélection à partager a été effacée.');
       }
+    }
+    if (!activate) {
+      this.activeCompId = shownId ?? '';
+      return;
     }
     this.activeCompId = next.composition_id;
     this.dirty = false;
