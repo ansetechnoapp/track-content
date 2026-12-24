@@ -20,8 +20,8 @@
   const loadCapabilityGapDrawer = () => import('./CapabilityGapDrawer.svelte');
 
   const effectiveTimelineHeight = $derived.by(() => {
-    const maxForViewport = Math.max(185, Math.min(460, rootHeight - 250));
-    return Math.max(185, Math.min(maxForViewport, Math.round(comparison.timelineHeight)));
+    const maxForViewport = Math.max(175, Math.min(440, rootHeight - 260));
+    return Math.max(175, Math.min(maxForViewport, Math.round(comparison.timelineHeight)));
   });
 
   $effect(() => {
@@ -87,8 +87,8 @@
   function moveHorizontal(event: PointerEvent): void {
     if (!horizontalDrag) return;
     const delta = horizontalDrag.startY - event.clientY;
-    const maxForViewport = Math.max(185, Math.min(460, rootHeight - 250));
-    comparison.timelineHeight = Math.max(185, Math.min(maxForViewport, horizontalDrag.startHeight + delta));
+    const maxForViewport = Math.max(175, Math.min(440, rootHeight - 260));
+    comparison.timelineHeight = Math.max(175, Math.min(maxForViewport, horizontalDrag.startHeight + delta));
   }
 
   function stopHorizontal(event?: PointerEvent): void {
@@ -138,7 +138,7 @@
         onclick={() => void comparison.refreshCatalog()}
       >
         <Icon name="refresh" size={12} />
-        <span>Médias</span>
+        <span class="cmp-hide-narrow">Médias</span>
       </button>
     </div>
 
@@ -187,7 +187,7 @@
         onclick={() => void comparison.playPauseArmed()}
       >
         <Icon name={comparison.anyArmedPlaying ? 'pause' : 'play'} size={12} />
-        <span>{comparison.anyArmedPlaying ? 'Pause sél.' : 'Lire sél.'}</span>
+        <span class="cmp-hide-narrow">{comparison.anyArmedPlaying ? 'Pause' : 'Lire sél.'}</span>
       </button>
       <button
         type="button"
@@ -226,19 +226,18 @@
         }}
       >
         <Icon name={comparison.allPlaying ? 'pause' : 'play'} size={12} />
-        <span>{comparison.allPlaying ? 'Tout pause' : 'Tout lire'}</span>
+        <span class="cmp-hide-narrow">{comparison.allPlaying ? 'Tout pause' : 'Tout lire'}</span>
+      </button>
+      <button
+        type="button"
+        class="cmp-action"
+        disabled={comparison.top3ReferenceIds.length === 0}
+        use:tooltip={'Charger les 3 vidéos de référence récentes de la niche'}
+        onclick={() => comparison.loadTop3NicheReferences()}
+      >
+        Top 3 Niche
       </button>
     </div>
-
-    <button
-      type="button"
-      class="cmp-action"
-      disabled={comparison.top3ReferenceIds.length === 0}
-      use:tooltip={'Charger les 3 vidéos de référence récentes de la niche (YouTube sans téléchargement)'}
-      onclick={() => comparison.loadTop3NicheReferences()}
-    >
-      Top 3 Niche
-    </button>
 
     <div class="cmp-bar-spacer"></div>
 
@@ -308,16 +307,17 @@
     <div class="cmp-main">
       <div
         class="cmp-upper"
-        style="grid-template-columns: minmax(260px, {comparison.splitRatio}fr) 10px minmax(260px, {1 - comparison.splitRatio}fr);"
+        style="grid-template-columns: minmax(280px, {comparison.splitRatio}fr) 10px minmax(260px, {1 - comparison.splitRatio}fr);"
       >
-        <section class="cmp-montage">
+        <section class="cmp-montage cmp-montage-fill">
           <StudioPreviewStage compactMode={true} />
         </section>
 
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
         <div
           class="cmp-v-resizer"
           role="separator"
+          tabindex="0"
           aria-orientation="vertical"
           aria-label="Redimensionner le lecteur Montage et les exemples"
           title="Glisser pour redimensionner · Double-clic pour réinitialiser"
@@ -325,7 +325,11 @@
           onpointermove={moveVertical}
           onpointerup={stopVertical}
           onpointercancel={stopVertical}
-          ondblclick={() => (comparison.splitRatio = 0.45)}
+          ondblclick={() => (comparison.splitRatio = 0.48)}
+          onkeydown={(e) => {
+            if (e.key === 'ArrowLeft') comparison.splitRatio = Math.max(0.3, comparison.splitRatio - 0.04);
+            if (e.key === 'ArrowRight') comparison.splitRatio = Math.min(0.7, comparison.splitRatio + 0.04);
+          }}
         ></div>
 
         <section class="cmp-examples">
@@ -354,10 +358,11 @@
         </section>
       </div>
 
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="cmp-h-resizer"
         role="separator"
+        tabindex="0"
         aria-orientation="horizontal"
         aria-label="Redimensionner la hauteur de la timeline"
         title="Glisser pour redimensionner · Double-clic pour réinitialiser"
@@ -365,7 +370,11 @@
         onpointermove={moveHorizontal}
         onpointerup={stopHorizontal}
         onpointercancel={stopHorizontal}
-        ondblclick={() => (comparison.timelineHeight = 238)}
+        ondblclick={() => (comparison.timelineHeight = 232)}
+        onkeydown={(e) => {
+          if (e.key === 'ArrowUp') comparison.timelineHeight = Math.min(440, comparison.timelineHeight + 16);
+          if (e.key === 'ArrowDown') comparison.timelineHeight = Math.max(175, comparison.timelineHeight - 16);
+        }}
       ></div>
 
       <div class="cmp-timeline" style="height:{effectiveTimelineHeight}px">
@@ -384,7 +393,9 @@
 <style>
   .cmp-workspace { display:flex; flex:1; min-width:0; min-height:0; gap:8px; overflow:hidden; }
   .cmp-main { display:flex; flex:1; min-width:0; min-height:0; flex-direction:column; gap:6px; }
+  .cmp-montage-fill { display:flex; flex-direction:column; min-height:0; height:100%; }
   .cmp-capability-drawer { flex:0 0 min(360px, 32vw); min-width:280px; min-height:0; overflow:hidden; }
+  @media (max-width:1120px) { .cmp-hide-narrow { display:none; } }
   @media (max-width:1050px) { .cmp-capability-drawer { flex-basis:300px; min-width:260px; } }
   @media (max-width:760px) { .cmp-workspace { flex-direction:column; overflow:auto; } .cmp-main { min-height:500px; } .cmp-capability-drawer { flex:0 0 auto; min-width:0; min-height:320px; } }
 </style>

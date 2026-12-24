@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from '../../Icon.svelte';
+  import { tooltip } from '../../../lib/tooltip';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import { motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
@@ -6,6 +8,7 @@
   const comp = $derived(studio.activeComp);
   const layers = $derived(motionCraftLive.layers);
   const selectedId = $derived(motionCraftLive.selectedElementId);
+  const activeSceneId = $derived(motionWorkspace.activeLiveSceneClipId ?? motionCraftLive.clipId);
   const allLiveScenes = $derived(
     Object.values(motionCraftLive.liveSceneIndex).sort((a, b) => a.startUs - b.startUs),
   );
@@ -25,14 +28,14 @@
   <div class="ls-panel-head">
     <span class="ls-panel-title">Calques ({layers.length})</span>
     <div class="ls-add-bar">
-      <button type="button" class="btn xs" title="Ajouter un texte" onclick={() => motionCraftLive.addElement('text')}>+T</button>
-      <button type="button" class="btn xs" title="Ajouter un badge" onclick={() => motionCraftLive.addElement('badge')}>+B</button>
-      <button type="button" class="btn xs" title="Ajouter une flèche" onclick={() => motionCraftLive.addElement('arrow')}>+→</button>
+      <button type="button" class="btn xs" use:tooltip={{ label: 'Ajouter un texte libre' }} onclick={() => motionCraftLive.addElement('text')}>+ Texte</button>
+      <button type="button" class="btn xs" use:tooltip={{ label: 'Ajouter un badge' }} onclick={() => motionCraftLive.addElement('badge')}>+ Badge</button>
+      <button type="button" class="btn xs" use:tooltip={{ label: 'Ajouter une flèche' }} onclick={() => motionCraftLive.addElement('arrow')}>+ →</button>
     </div>
   </div>
 
   <div class="ls-layers-list">
-    {#if !motionWorkspace.activeLiveSceneClipId}
+    {#if !activeSceneId}
       <div class="ls-empty">
         Sélectionne une scène ci-dessous ou double-clique un clip Motion Craft dans la timeline.
       </div>
@@ -59,29 +62,31 @@
             <button
               type="button"
               class="ls-icon-btn"
-              title={item.hidden ? 'Afficher' : 'Masquer'}
+              class:is-active={item.hidden}
+              use:tooltip={{ label: item.hidden ? 'Afficher' : 'Masquer' }}
               onclick={(e) => {
                 e.stopPropagation();
                 motionCraftLive.removeOrHideElement(item.id);
               }}
             >
-              {item.hidden ? '○' : '●'}
+              <Icon name="eye" size={11.5} />
             </button>
             <button
               type="button"
               class="ls-icon-btn"
-              title={item.locked ? 'Déverrouiller' : 'Verrouiller'}
+              class:is-active={item.locked}
+              use:tooltip={{ label: item.locked ? 'Déverrouiller' : 'Verrouiller' }}
               onclick={(e) => {
                 e.stopPropagation();
                 motionCraftLive.toggleLayerLocked(item.id);
               }}
             >
-              {item.locked ? '■' : '□'}
+              <Icon name="lock" size={11.5} />
             </button>
             <button
               type="button"
               class="ls-icon-btn"
-              title="Monter"
+              use:tooltip={{ label: 'Monter au premier plan' }}
               onclick={(e) => {
                 e.stopPropagation();
                 motionCraftLive.reorderLayerZ(item.id, 1);
@@ -92,13 +97,13 @@
             <button
               type="button"
               class="ls-icon-btn"
-              title="Dupliquer"
+              use:tooltip={{ label: 'Dupliquer' }}
               onclick={(e) => {
                 e.stopPropagation();
                 motionCraftLive.duplicateElement(item.id);
               }}
             >
-              +
+              <Icon name="copy" size={11.5} />
             </button>
           </div>
         </div>
@@ -114,7 +119,7 @@
           <button
             type="button"
             class="ls-scene-pill"
-            class:is-active={motionWorkspace.activeLiveSceneClipId === sc.clipId}
+            class:is-active={activeSceneId === sc.clipId}
             onclick={() => motionWorkspace.focusLiveSceneClip(sc.clipId)}
             title={sceneDisplayLabel(sc.clipId, sc.component)}
           >
@@ -144,14 +149,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 10px;
+    padding: 7px 8px;
     border-bottom: 1px solid var(--separator);
     background: var(--bg-surface);
+    gap: 4px;
   }
   .ls-panel-title {
     font-size: 11.5px;
     font-weight: 700;
     color: var(--text-primary);
+    white-space: nowrap;
   }
   .ls-add-bar {
     display: inline-flex;
@@ -201,8 +208,11 @@
     flex-shrink: 0;
     background: var(--accent);
   }
+  .ls-kind-dot[data-kind='text'] { background: var(--track-text); }
+  .ls-kind-dot[data-kind='image'] { background: var(--track-visual); }
+  .ls-kind-dot[data-kind='badge'] { background: var(--warning); }
   .ls-layer-meta {
-    flex: 1 1 0;
+    flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -219,48 +229,60 @@
   .ls-layer-sub {
     font-size: 9.5px;
     color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
   .ls-row-actions {
     display: inline-flex;
+    align-items: center;
     gap: 2px;
     flex-shrink: 0;
+    opacity: 0.72;
+  }
+  .ls-layer-row:hover .ls-row-actions,
+  .ls-layer-row.is-selected .ls-row-actions {
+    opacity: 1;
   }
   .ls-icon-btn {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     border: none;
     border-radius: 4px;
     background: transparent;
-    color: var(--text-muted);
-    font-size: 10px;
-    cursor: pointer;
+    color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    font-size: 10px;
+    cursor: pointer;
+    padding: 0;
   }
   .ls-icon-btn:hover {
-    background: var(--bg-panel);
+    background: var(--bg-surface-hover);
     color: var(--text-primary);
+  }
+  .ls-icon-btn.is-active {
+    color: var(--accent);
+    background: var(--accent-soft);
   }
   .ls-scenes-foot {
     border-top: 1px solid var(--separator);
+    background: var(--bg-surface);
     padding: 6px;
-    max-height: 155px;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    background: var(--bg-surface);
+    max-height: 150px;
+    overflow-y: auto;
   }
   .ls-foot-title {
     font-size: 10px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     color: var(--text-muted);
     padding: 0 2px;
   }
   .ls-scenes-list {
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -271,21 +293,25 @@
     gap: 6px;
     padding: 4px 6px;
     border-radius: 5px;
-    border: 1px solid var(--separator);
+    border: 1px solid transparent;
     background: var(--bg-panel);
-    color: var(--text-primary);
+    color: var(--text-secondary);
     font-size: 10.5px;
     cursor: pointer;
     text-align: left;
   }
+  .ls-scene-pill:hover {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
   .ls-scene-pill.is-active {
-    border-color: var(--accent);
+    border-color: var(--accent-stroke);
     background: var(--accent-soft);
     color: var(--accent);
-    font-weight: 700;
+    font-weight: 600;
   }
   .ls-scene-name {
-    flex: 1 1 0;
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -293,6 +319,7 @@
   }
   .ls-scene-t {
     font-size: 9.5px;
-    color: var(--text-muted);
+    opacity: 0.75;
+    flex-shrink: 0;
   }
 </style>

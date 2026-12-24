@@ -32,7 +32,6 @@
   } from './preview/previewStageModel';
   import {
     computeClipCurrentFrame,
-    formatZoomLabel,
     readPreviewOverlayPrefs,
     writePreviewOverlayPrefs,
     type LiveTransformDraft,
@@ -261,16 +260,16 @@
 
   const isLiveSceneWorkspace = $derived(motionWorkspaceMode && motionWorkspace.workspaceMode === 'live_scene');
   const isDrawToolActive = $derived(
-    motionWorkspaceMode && !isLiveSceneWorkspace && activeCanvasTool === 'text'
+    motionWorkspaceMode && !isLiveSceneWorkspace && activeCanvasTool === 'text',
   );
   const isVectorOverlayActive = $derived(
-    motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && ['shape', 'pen', 'node'].includes(activeCanvasTool)
+    motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && ['shape', 'pen', 'node'].includes(activeCanvasTool),
   );
   const isMaskOverlayActive = $derived(
-    motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && activeCanvasTool === 'mask'
+    motionWorkspaceMode && !isLiveSceneWorkspace && interactiveCanvas && activeCanvasTool === 'mask',
   );
   const effectivePanTool = $derived(
-    panToolActive || (motionWorkspaceMode && activeCanvasTool === 'hand')
+    panToolActive || (motionWorkspaceMode && activeCanvasTool === 'hand'),
   );
 
   const trackCount = $derived(comp?.tracks.length ?? 0);
@@ -342,14 +341,11 @@
 
   const primaryVisual = $derived(activeVisualLayers[activeVisualLayers.length - 1] ?? null);
 
-  // LS1/LS2: 1 seule vérité vivante à 60 fps — tout clip LiveScene sous la tête de lecture
-  // reste vivant (sélectionné, désélectionné ou en lecture), et devient interactif dès qu'il est ciblé.
   const activeLiveSceneUnderPlayhead = $derived.by(() => {
     if (!comp || isSuspendedByExpanded || wireframeMode) return null;
     if (motionWorkspaceMode && !isLiveSceneWorkspace) return null;
     if (effectivePanTool || isDrawToolActive || isVectorOverlayActive || isMaskOverlayActive) return null;
 
-    // 1. Si on est dans l'atelier Scène vivante, priorité au clip ciblé s'il est sous le playhead
     const preferredIds: string[] = [];
     if (isLiveSceneWorkspace && motionWorkspace.activeLiveSceneClipId) {
       preferredIds.push(motionWorkspace.activeLiveSceneClipId);
@@ -937,20 +933,21 @@
         {/if}
       </div>
     </div>
-
-    {#if viewportZoom !== 'fit' || hasPanOffset}
-      <button type="button" class="stage-view-reset-pill mono" onclick={resetView}>
-        {formatZoomLabel(viewportZoom)} · Réinitialiser
-      </button>
-    {/if}
   {/if}
 </div>
 
 {#if expandedMode}
   <AsyncView loader={loadExpandedPreviewScrubber} props={{ fps }} compact />
 {/if}
-<PreviewTransportBar {expandedMode} {expandedTimeline} {compactMode} {fps} />
-
+<PreviewTransportBar
+  {expandedMode}
+  {expandedTimeline}
+  {compactMode}
+  {fps}
+  {viewportZoom}
+  {hasPanOffset}
+  onResetView={resetView}
+/>
 
 <style>
   .mc-live-strip {

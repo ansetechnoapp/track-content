@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { bridge, rpc } from '../../../lib/ipc';
+  import { studio } from '../../../lib/studio.svelte';
   import { videoReview, formatTimestamp } from '../../../lib/videoReviewStore.svelte';
   import { VIDEO_REVIEW_FILTERS, VIDEO_REVIEW_STATUS_LABELS } from '../../../lib/catalog';
   import type { ReviewComment, ReviewFilter } from '../../../lib/videoReviewTypes';
@@ -15,6 +16,10 @@
 
   function canReopen(comment: ReviewComment): boolean {
     return ['resolved', 'blocked', 'to_verify'].includes(comment.status);
+  }
+
+  function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
   }
 
   type ReviewRoute = 'timeline_fix' | 'project_skill' | 'niche_skill' | 'software_gap';
@@ -56,7 +61,7 @@
         promotedNicheSkills?: number;
         loggedSoftwareGaps?: number;
       };
-      planBatchSummary = `Plan: ${res.reopenedSteps ?? 0} rouverte(s), ${res.insertedSteps ?? 0} insérée(s) · Skills: ${res.createdProjectSkills ?? 0} projet, ${res.promotedNicheSkills ?? 0} chaîne · Gaps: ${res.loggedSoftwareGaps ?? 0}`;
+      planBatchSummary = `Plan : ${plural(res.reopenedSteps ?? 0, 'rouverte')}, ${plural(res.insertedSteps ?? 0, 'insérée')} · Skills : ${res.createdProjectSkills ?? 0} projet, ${res.promotedNicheSkills ?? 0} chaîne · Gaps : ${res.loggedSoftwareGaps ?? 0}`;
     } catch (err) {
       planBatchSummary = `Erreur : ${err instanceof Error ? err.message : String(err)}`;
     } finally {
@@ -66,12 +71,13 @@
 
   const selectedCount = $derived(videoReview.selectedForBatch.length);
   const editing = $derived(videoReview.editingComment);
+  const currentTimecodeLabel = $derived(formatTimestamp(studio.playheadUs / 1_000_000));
 </script>
 
 <section class="vr-review-panel">
   <header class="vr-review-head">
     <h2>Commentaires</h2>
-    <span class="vr-count">{videoReview.comments.length}</span>
+    <span class="vr-count mono">{videoReview.comments.length}</span>
   </header>
 
   {#if videoReview.error}
@@ -84,6 +90,7 @@
   <nav class="vr-filters" aria-label="Filtres des commentaires">
     {#each VIDEO_REVIEW_FILTERS as filter (filter.id)}
       <button
+        type="button"
         class="vr-filter"
         class:active={videoReview.filter === filter.id}
         onclick={() => (videoReview.filter = filter.id as ReviewFilter)}
@@ -98,7 +105,7 @@
       <div class="vr-correction-card">
         <div class="vr-correction-head">
           <h3>Correction proposée</h3>
-          <button class="vr-btn ghost" onclick={() => void videoReview.returnToCorrectionOrigin()}>
+          <button type="button" class="vr-btn ghost" onclick={() => void videoReview.returnToCorrectionOrigin()}>
             Retour aux remarques
           </button>
         </div>
@@ -126,6 +133,7 @@
             </button>
           {/if}
           <button
+            type="button"
             class="vr-btn"
             disabled={videoReview.mutationPending}
             onclick={() => void videoReview.resolveComment(videoReview.correctionReview!.sourceComment)}
@@ -133,6 +141,7 @@
             Valider la correction
           </button>
           <button
+            type="button"
             class="vr-btn ghost"
             disabled={videoReview.mutationPending}
             onclick={() => void videoReview.reopenComment(videoReview.correctionReview!.sourceComment)}
@@ -146,7 +155,7 @@
         <p class="vr-empty">
           {videoReview.hasActiveSource
             ? 'Aucun commentaire pour cette source.'
-            : 'Ajoutez du contenu dans la timeline ou ouvrez un rendu pour rédiger des remarques.'}
+            : 'Ajoute du contenu dans la timeline ou ouvre un rendu pour rédiger des remarques.'}
         </p>
       {:else if videoReview.visibleComments.length === 0}
         <p class="vr-empty">Aucune remarque ne correspond à ce filtre.</p>
@@ -167,13 +176,13 @@
               aria-label="Sélectionner pour une demande groupée"
               onchange={() => void videoReview.toggleBatchSelection(comment)}
             />
-            <button class="vr-time-link mono" onclick={() => videoReview.selectCommentAtPlayhead(comment)}>
+            <button type="button" class="vr-time-link mono" onclick={() => videoReview.selectCommentAtPlayhead(comment)}>
               {#if comment.meta?.isGlobal}
                 Global
               {:else if comment.meta?.endTimestampUs && comment.meta.endTimestampUs > comment.timestamp_us}
                 {formatTimestamp(comment.timestamp_us / 1_000_000)} → {formatTimestamp(comment.meta.endTimestampUs / 1_000_000)}
               {:else}
-                {formatTimestamp(comment.timestamp_us / 1_000_000)} · image {comment.frame_index + 1}
+                {formatTimestamp(comment.timestamp_us / 1_000_000)} · img {comment.frame_index + 1}
               {/if}
             </button>
             {#if comment.meta?.categoryTag}
@@ -183,7 +192,7 @@
               <span class="vr-badge">{comment.meta.targetClipId}</span>
             {/if}
             {#if shapesCount > 0}
-              <span class="vr-badge">{shapesCount} tracé(s)</span>
+              <span class="vr-badge">{plural(shapesCount, 'tracé')}</span>
             {/if}
             <span class="vr-status" class:verify={comment.status === 'to_verify'}>
               {statusLabel(comment.status)}
@@ -193,6 +202,7 @@
           <div class="vr-card-main">
             {#if comment.meta?.annotatedProofPath ?? comment.proof_path}
               <button
+                type="button"
                 class="vr-proof"
                 title="Revenir à cette image"
                 onclick={() => videoReview.selectCommentAtPlayhead(comment)}
@@ -213,15 +223,16 @@
                   oninput={(event) => videoReview.setEditingBody(event.currentTarget.value)}
                 ></textarea>
 
-              <div class="vr-card-actions">
+                <div class="vr-card-actions">
                   <button
-                    class="vr-btn"
+                    type="button"
+                    class="vr-btn primary"
                     disabled={videoReview.mutationPending}
                     onclick={() => void videoReview.saveCommentEdit()}
                   >
-                    Enregistrer la modification
+                    Enregistrer
                   </button>
-                  <button class="vr-btn ghost" onclick={() => videoReview.cancelCommentEdit()}>
+                  <button type="button" class="vr-btn ghost" onclick={() => videoReview.cancelCommentEdit()}>
                     Annuler
                   </button>
                 </div>
@@ -233,7 +244,7 @@
                 {#if comment.correction.result_status === 'corrected'}
                   <p class="vr-caption">{comment.correction.explanation ?? 'Correction proposée.'}</p>
                   {#if comment.status === 'to_verify'}
-                    <button class="vr-btn" onclick={() => void videoReview.openCorrection(comment)}>
+                    <button type="button" class="vr-btn" onclick={() => void videoReview.openCorrection(comment)}>
                       Voir la correction
                     </button>
                   {/if}
@@ -263,15 +274,16 @@
 
               <div class="vr-card-actions">
                 {#if !editing || editing.commentId !== comment.comment_id}
-                  <button class="vr-btn xs" onclick={() => videoReview.startCommentEdit(comment)}>
+                  <button type="button" class="vr-btn xs" onclick={() => videoReview.startCommentEdit(comment)}>
                     Modifier
                   </button>
                 {/if}
-                <button class="vr-btn xs ghost" onclick={() => void videoReview.openHistory(comment)}>
+                <button type="button" class="vr-btn xs ghost" onclick={() => void videoReview.openHistory(comment)}>
                   Historique
                 </button>
                 {#if canReopen(comment)}
                   <button
+                    type="button"
                     class="vr-btn xs"
                     disabled={videoReview.mutationPending}
                     onclick={() => void videoReview.reopenComment(comment)}
@@ -281,15 +293,17 @@
                 {/if}
                 {#if comment.status === 'to_verify'}
                   <button
-                    class="vr-btn xs"
+                    type="button"
+                    class="vr-btn xs primary"
                     disabled={videoReview.mutationPending}
                     onclick={() => void videoReview.resolveComment(comment)}
                   >
-                    Valider la correction
+                    Valider
                   </button>
                 {/if}
                 {#if comment.status !== 'withdrawn'}
                   <button
+                    type="button"
                     class="vr-btn xs ghost"
                     disabled={videoReview.mutationPending}
                     onclick={() => void videoReview.withdrawComment(comment)}
@@ -308,14 +322,14 @@
       <div class="vr-composer">
         <h3>{videoReview.draftAnchor ? 'Ajouter un commentaire' : 'Préparer l’image de référence'}</h3>
         {#if videoReview.proofLoading}
-          <div class="vr-inline-status"><i class="vr-spinner" aria-hidden="true"></i> FFmpeg prépare l’image exacte…</div>
+          <div class="vr-inline-status"><i class="vr-spinner" aria-hidden="true"></i> Préparation de l’image exacte…</div>
         {:else if videoReview.draftAnchor}
           <p class="vr-caption mono">
             Ancrage figé · {formatTimestamp(videoReview.draftAnchor.timestampUs / 1_000_000)} · image
             {videoReview.draftAnchor.frameIndex + 1}
           </p>
-          <img class="vr-proof-large" src={proofUrl(videoReview.draftAnchor.proofPath)} alt="Preuve exacte FFmpeg" />
-          <button class="vr-btn xs ghost" onclick={() => void videoReview.useCurrentFrameImage()}>
+          <img class="vr-proof-large" src={proofUrl(videoReview.draftAnchor.proofPath)} alt="Preuve exacte" />
+          <button type="button" class="vr-btn xs ghost" onclick={() => void videoReview.useCurrentFrameImage()}>
             Utiliser l’image courante
           </button>
         {:else if videoReview.proofError}
@@ -359,7 +373,7 @@
         {/if}
         <textarea
           rows="3"
-          placeholder="Écrivez votre remarque sur cette image…"
+          placeholder="Écris ta remarque sur cette image…"
           aria-label="Nouveau commentaire"
           bind:value={videoReview.draftText}
           disabled={videoReview.mutationPending}
@@ -373,7 +387,7 @@
         ></textarea>
         {#if videoReview.draftShapes.length > 0}
           <div class="vr-composer-proof">
-            <span>{videoReview.draftShapes.length} annotation(s) prête(s)</span>
+            <span>{plural(videoReview.draftShapes.length, 'annotation')} prête{videoReview.draftShapes.length > 1 ? 's' : ''}</span>
             <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.undoLastShape()}>
               Annuler trait
             </button>
@@ -419,37 +433,41 @@
             <span>Dictée (V)</span>
           </button>
           <button
-            class="vr-btn"
+            type="button"
+            class="vr-btn primary"
             disabled={!videoReview.canSaveComment}
             onclick={() => void videoReview.saveComment()}
           >
-            Enregistrer le commentaire
+            Enregistrer
           </button>
           {#if videoReview.draftSaveError}
             <span class="vr-inline-error">
-              Échec de sauvegarde du brouillon : {videoReview.draftSaveError}
+              Échec : {videoReview.draftSaveError}
             </span>
-            <button class="vr-btn xs ghost" onclick={() => videoReview.retryDraftSave()}>Réessayer</button>
+            <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.retryDraftSave()}>Réessayer</button>
           {:else if videoReview.draftSaving}
-            <span class="vr-caption">Sauvegarde du brouillon en cours…</span>
+            <span class="vr-caption">Sauvegarde…</span>
           {:else if videoReview.draftDirty}
-            <span class="vr-caption">Brouillon à sauvegarder…</span>
+            <span class="vr-caption">À sauvegarder…</span>
           {:else if videoReview.draftAnchor}
             <span class="vr-caption">Brouillon à jour.</span>
           {/if}
         </div>
       </div>
     {:else if videoReview.hasActiveSource}
-      <button class="vr-btn composer-trigger" onclick={() => videoReview.beginComment()}>
-        ＋ Ajouter un commentaire · C
+      <button type="button" class="vr-btn primary composer-trigger" onclick={() => videoReview.beginComment()}>
+        ＋ Commenter à <span class="mono">{currentTimecodeLabel}</span> · C
       </button>
     {/if}
   </div>
 
   <footer class="vr-batch">
     <h3>Demande groupée</h3>
-    <p class="vr-caption">{selectedCount} remarque(s) sélectionnée(s) pour cette version</p>
+    <p class="vr-caption">
+      {selectedCount <= 1 ? `${selectedCount} remarque sélectionnée` : `${selectedCount} remarques sélectionnées`} pour cette version
+    </p>
     <button
+      type="button"
       class="vr-btn primary"
       disabled={selectedCount === 0}
       onclick={() => (videoReview.batchDialogOpen = true)}
@@ -481,12 +499,13 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 14px;
+    padding: 12px 14px;
     background: var(--bg-panel);
     box-shadow: var(--shadow-island);
     border-radius: var(--radius-panel);
     border: none;
     overflow: hidden;
+    font-variant-numeric: tabular-nums;
   }
   .vr-review-head {
     display: flex;
@@ -496,11 +515,11 @@
   }
   .vr-review-head h2 {
     margin: 0;
-    font-size: 15px;
+    font-size: 14.5px;
     font-weight: 700;
   }
   .vr-count {
-    padding: 3px 10px;
+    padding: 2px 9px;
     border-radius: 6px;
     background: var(--accent-soft);
     color: var(--accent);
@@ -509,25 +528,30 @@
   }
   .vr-filters {
     display: flex;
-    gap: 3px;
+    gap: 4px;
     flex-wrap: wrap;
     border-bottom: 1px solid var(--separator);
-    padding-bottom: 6px;
+    padding-bottom: 7px;
   }
   .vr-filter {
-    height: 25px;
+    height: 24px;
     padding: 0 8px;
-    font-size: 11.5px;
+    font-size: 11px;
     border: 1px solid transparent;
-    border-radius: 5px;
+    border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
   }
-  .vr-filter.active {
+  .vr-filter:hover {
     color: var(--text-primary);
-    border-color: var(--separator);
-    background: var(--bg-surface);
+    background: var(--bg-surface-hover);
+  }
+  .vr-filter.active {
+    color: var(--accent);
+    border-color: var(--accent-stroke);
+    background: var(--accent-soft);
+    font-weight: 600;
   }
   .vr-review-body {
     flex: 1;
@@ -539,9 +563,9 @@
     padding-right: 2px;
   }
   .vr-comment-card {
-    border: 1px solid var(--separator);
-    border-radius: 6px;
-    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    background: var(--bg-surface);
     padding: 8px;
     display: flex;
     flex-direction: column;
@@ -565,18 +589,26 @@
     cursor: pointer;
     text-decoration: underline dotted;
   }
+  .vr-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+  }
   .vr-status {
     margin-left: auto;
     font-size: 10px;
     padding: 2px 8px;
-    border-radius: 5px;
-    border: 1px solid var(--separator);
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-subtle);
     background: var(--bg-panel);
     color: var(--warning);
   }
   .vr-status.verify {
     color: var(--accent);
-    border-color: var(--accent-soft);
+    border-color: var(--accent-stroke);
   }
   .vr-card-main {
     display: flex;
@@ -588,10 +620,10 @@
     width: 76px;
     height: 50px;
     padding: 0;
-    border: 1px solid var(--separator);
+    border: 1px solid var(--border-subtle);
     border-radius: 5px;
     overflow: hidden;
-    background: #0f1415;
+    background: var(--bg-canvas);
     cursor: pointer;
   }
   .vr-proof img {
@@ -624,18 +656,27 @@
     color: var(--warning);
   }
   .vr-card-actions,
-  .vr-composer-actions {
+  .vr-composer-actions,
+  .vr-cat-chips,
+  .vr-composer-proof {
     display: flex;
     align-items: center;
     gap: 5px;
     flex-wrap: wrap;
   }
+  .vr-global-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
   .vr-btn {
     min-height: 26px;
     padding: 2px 9px;
-    font-size: 12px;
-    border: 1px solid var(--separator);
-    border-radius: 5px;
+    font-size: 11.5px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
     background: var(--bg-surface);
     color: var(--text-primary);
     cursor: pointer;
@@ -649,8 +690,10 @@
     background: transparent;
   }
   .vr-btn.primary {
-    border-color: var(--accent);
+    border-color: var(--accent-stroke);
+    background: var(--accent-soft);
     color: var(--accent);
+    font-weight: 600;
   }
   .vr-btn:hover:not(:disabled) {
     border-color: var(--accent);
@@ -663,13 +706,13 @@
     align-self: flex-start;
   }
   .vr-composer {
-    border: 1px solid var(--accent);
-    border-radius: 7px;
+    border: 1px solid var(--accent-stroke);
+    border-radius: 8px;
     padding: 10px;
     display: flex;
     flex-direction: column;
     gap: 7px;
-    background: var(--bg-app);
+    background: var(--bg-surface);
   }
   .vr-composer h3 {
     margin: 0;
@@ -680,7 +723,7 @@
     max-height: 140px;
     object-fit: contain;
     align-self: flex-start;
-    border: 1px solid var(--separator);
+    border: 1px solid var(--border-subtle);
     border-radius: 5px;
   }
   .vr-composer textarea,
@@ -688,11 +731,11 @@
     width: 100%;
     box-sizing: border-box;
     resize: vertical;
-    background: var(--bg-panel);
+    background: var(--bg-app);
     color: var(--text-primary);
-    border: 1px solid var(--separator);
+    border: 1px solid var(--border-subtle);
     border-radius: 5px;
-    padding: 6px 7px;
+    padding: 6px 8px;
     font-size: 12px;
     font-family: inherit;
   }
@@ -724,7 +767,7 @@
   .vr-empty {
     margin: 0;
     font-size: 11.5px;
-    color: var(--text-secondary);
+    color: var(--text-muted);
   }
   .vr-batch {
     border-top: 1px solid var(--separator);
@@ -735,7 +778,7 @@
   }
   .vr-batch h3 {
     margin: 0;
-    font-size: 12.5px;
+    font-size: 12px;
   }
   .vr-route-chips {
     display: flex;
@@ -744,7 +787,8 @@
     margin-top: 4px;
   }
   .vr-route-chips .vr-btn.active {
-    border-color: var(--accent);
+    border-color: var(--accent-stroke);
+    background: var(--accent-soft);
     color: var(--accent);
   }
   .vr-correction-card {
@@ -771,10 +815,10 @@
     width: 130px;
     height: 86px;
     object-fit: contain;
-    border: 1px solid var(--separator);
+    border: 1px solid var(--border-subtle);
     border-radius: 5px;
   }
   .mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family: var(--font-mono);
   }
 </style>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
+  import ScrubNumber from '../../common/ScrubNumber.svelte';
   import StudioInspector from '../StudioInspector.svelte';
   import MotionVectorAppearanceCard from './MotionVectorAppearanceCard.svelte';
   import MotionSuperpowersCard from './MotionSuperpowersCard.svelte';
@@ -10,10 +11,10 @@
   const comp = $derived(studio.activeComp);
   const selectedClipId = $derived(studio.selectedClipId);
   const selectedGraphic = $derived(
-    comp?.graphic_clips.find((g) => g.clip_id === selectedClipId) ?? null
+    comp?.graphic_clips.find((g) => g.clip_id === selectedClipId) ?? null,
   );
   const selectedImage = $derived(
-    comp?.image_clips.find((im) => im.clip_id === selectedClipId) ?? null
+    comp?.image_clips.find((im) => im.clip_id === selectedClipId) ?? null,
   );
   const selectedImageSvgAsset = $derived.by(() => {
     if (!comp || !selectedImage) return null;
@@ -29,11 +30,11 @@
           comp.image_clips.some((c) => c.clip_id === selectedClipId) ||
           comp.text_clips.some((c) => c.clip_id === selectedClipId) ||
           comp.graphic_clips.some((c) => c.clip_id === selectedClipId) ||
-          comp.quiz_clips.some((c) => c.clip_id === selectedClipId))
-    )
+          comp.quiz_clips.some((c) => c.clip_id === selectedClipId)),
+    ),
   );
   const currentMask = $derived<CompositionClipMask | null>(
-    comp && selectedClipId ? (comp.clip_masks?.[selectedClipId] ?? null) : null
+    comp && selectedClipId ? (comp.clip_masks?.[selectedClipId] ?? null) : null,
   );
 
   function updateMaskField(patch: Partial<CompositionClipMask>): void {
@@ -113,7 +114,7 @@
       class:active={motionWorkspace.rightInspectorTab === 'design'}
       onclick={() => (motionWorkspace.rightInspectorTab = 'design')}
     >
-      Design & Propriétés
+      Design
     </button>
     <button
       type="button"
@@ -121,7 +122,7 @@
       class:active={motionWorkspace.rightInspectorTab === 'layers'}
       onclick={() => (motionWorkspace.rightInspectorTab = 'layers')}
     >
-      Pile Calques (Z)
+      Calques (Z)
     </button>
     <button
       type="button"
@@ -155,7 +156,7 @@
                 durationUs: selectedImage.duration_us,
               })}
           >
-            Convertir en Calque Vectoriel modifiable
+            Convertir en calque vectoriel modifiable
           </button>
         </section>
       {/if}
@@ -163,7 +164,7 @@
       {#if isVisualClip && selectedClipId}
         <section class="motion-card">
           <div class="motion-card-head">
-            <span class="motion-card-title">Masque du calque</span>
+            <span class="motion-card-title">Masque</span>
             <button
               type="button"
               class="motion-mini-btn"
@@ -201,81 +202,13 @@
                 />
               </label>
             </div>
-            <div class="motion-field-row">
-              <label class="motion-field">
-                <span>X %</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={currentMask.x_percent}
-                  onchange={(e) =>
-                    updateMaskField({ x_percent: Number((e.currentTarget as HTMLInputElement).value) })}
-                />
-              </label>
-              <label class="motion-field">
-                <span>Y %</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={currentMask.y_percent}
-                  onchange={(e) =>
-                    updateMaskField({ y_percent: Number((e.currentTarget as HTMLInputElement).value) })}
-                />
-              </label>
-              <label class="motion-field">
-                <span>L %</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={currentMask.width_percent}
-                  onchange={(e) =>
-                    updateMaskField({
-                      width_percent: Number((e.currentTarget as HTMLInputElement).value),
-                    })}
-                />
-              </label>
-              <label class="motion-field">
-                <span>H %</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={currentMask.height_percent}
-                  onchange={(e) =>
-                    updateMaskField({
-                      height_percent: Number((e.currentTarget as HTMLInputElement).value),
-                    })}
-                />
-              </label>
-            </div>
-            <div class="motion-field-row">
-              <label class="motion-field">
-                <span>Rayon</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="200"
-                  value={currentMask.corner_radius_px}
-                  onchange={(e) =>
-                    updateMaskField({
-                      corner_radius_px: Number((e.currentTarget as HTMLInputElement).value),
-                    })}
-                />
-              </label>
-              <label class="motion-field">
-                <span>Adoucir</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="60"
-                  value={currentMask.feather_px}
-                  onchange={(e) =>
-                    updateMaskField({ feather_px: Number((e.currentTarget as HTMLInputElement).value) })}
-                />
-              </label>
+            <div class="motion-mask-grid2">
+              <ScrubNumber label="X" unit="%" min={0} max={100} step={1} value={currentMask.x_percent} defaultValue={50} onchange={(v) => updateMaskField({ x_percent: v })} />
+              <ScrubNumber label="Y" unit="%" min={0} max={100} step={1} value={currentMask.y_percent} defaultValue={50} onchange={(v) => updateMaskField({ y_percent: v })} />
+              <ScrubNumber label="L" unit="%" min={1} max={100} step={1} value={currentMask.width_percent} defaultValue={70} onchange={(v) => updateMaskField({ width_percent: v })} />
+              <ScrubNumber label="H" unit="%" min={1} max={100} step={1} value={currentMask.height_percent} defaultValue={70} onchange={(v) => updateMaskField({ height_percent: v })} />
+              <ScrubNumber label="Rayon" unit="px" min={0} max={200} step={1} value={currentMask.corner_radius_px} defaultValue={14} onchange={(v) => updateMaskField({ corner_radius_px: v })} />
+              <ScrubNumber label="Adoucir" unit="px" min={0} max={60} step={1} value={currentMask.feather_px} defaultValue={0} onchange={(v) => updateMaskField({ feather_px: v })} />
             </div>
           {/if}
         </section>
@@ -440,3 +373,12 @@
     {/if}
   </div>
 </aside>
+
+<style>
+  .motion-mask-grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    margin-top: 6px;
+  }
+</style>

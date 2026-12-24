@@ -20,7 +20,6 @@
 
   const comp = $derived(studio.activeComp);
 
-  /** Ratio pris en charge (`CompositionAspectRatio`) ou format personnalisé conservé. */
   const currentAspect = $derived.by<'16:9' | '9:16' | null>(() => {
     if (!comp) return null;
     const ratio = String(comp.aspect_ratio ?? '');
@@ -30,7 +29,6 @@
     return null;
   });
 
-  /** `flat_ui::project_details` : éléments timeline hors clips graphiques. */
   const timelineElementCount = $derived.by(() =>
     !comp
       ? 0
@@ -41,7 +39,6 @@
         comp.quiz_clips.length,
   );
 
-  /** Ressources uniques des pistes vidéo, image et audio. */
   const usedMediaCount = $derived.by(() => {
     if (!comp) return 0;
     const ids = new Set<string>();
@@ -51,7 +48,6 @@
     return ids.size;
   });
 
-  /** `Durée totale` au format MM:SS.mmm de `project_details`. */
   const totalDuration = $derived.by(() => {
     const seconds = studio.durationUs / 1_000_000;
     const mins = Math.floor(seconds / 60);
@@ -61,9 +57,11 @@
 </script>
 
 {#if comp}
-  <!-- Vue « Détails » : miroir de `flat_ui::project_details`. -->
   <div class="flat-section-title first">Spécifications</div>
-  <div class="flat-row"><span class="k">Nom</span><span class="v">{app.activeProject.title || comp.name}</span></div>
+  <div class="flat-row">
+    <span class="k">Nom</span>
+    <span class="v" title={app.activeProject.title || comp.name}>{app.activeProject.title || comp.name}</span>
+  </div>
   <div class="flat-row">
     <span class="k">Format &amp; Ratio</span>
     <span class="v" style="display:flex; align-items:center; gap:4px;">
@@ -71,12 +69,12 @@
         class="seg-btn"
         class:active={currentAspect === '16:9'}
         onclick={() => void studio.setAspectRatio('16:9')}
-      >16:9 Paysage</button>
+      >16:9</button>
       <button
         class="seg-btn"
         class:active={currentAspect === '9:16'}
         onclick={() => void studio.setAspectRatio('9:16')}
-      >9:16 Vertical</button>
+      >9:16</button>
     </span>
   </div>
   {#if currentAspect === null}
@@ -89,14 +87,17 @@
   <div class="flat-row"><span class="k">Espace couleur</span><span class="v">Rec. 709 SDR</span></div>
 
   <div class="flat-section-title">Ressources &amp; Structure</div>
-  <div class="flat-row"><span class="k">Pistes configurées</span><span class="v">{comp.tracks.length} pistes</span></div>
-  <div class="flat-row"><span class="k">Éléments timeline</span><span class="v">{timelineElementCount} éléments</span></div>
-  <div class="flat-row"><span class="k">Rushs &amp; Médias</span><span class="v">{usedMediaCount} utilisés</span></div>
+  <div class="flat-row"><span class="k">Pistes</span><span class="v mono">{comp.tracks.length}</span></div>
+  <div class="flat-row"><span class="k">Éléments</span><span class="v mono">{timelineElementCount}</span></div>
+  <div class="flat-row"><span class="k">Médias utilisés</span><span class="v mono">{usedMediaCount}</span></div>
   <div class="flat-row"><span class="k">Durée totale</span><span class="v mono">{totalDuration}</span></div>
-  <div class="flat-row"><span class="k">Moteur de rendu</span><span class="v">Moteur natif Studio (WebGL 2)</span></div>
+  <div class="flat-row">
+    <span class="k">Moteur rendu</span>
+    <span class="v" title="Moteur natif Studio (WebGL 2)">Studio natif (WebGL 2)</span>
+  </div>
   <div class="flat-row">
     <span class="k">Proxy vidéo</span>
-    <span class="v proxy-badge">{proxyBadgeText}</span>
+    <span class="v proxy-badge mono">{proxyBadgeText}</span>
   </div>
   <div class="flat-row">
     <span class="k">Lecture proxy</span>
@@ -132,6 +133,7 @@
 {/if}
 
 <StudioRetentionDashboardCard />
+
 <style>
   .insp-hint {
     font-size: 10.5px;

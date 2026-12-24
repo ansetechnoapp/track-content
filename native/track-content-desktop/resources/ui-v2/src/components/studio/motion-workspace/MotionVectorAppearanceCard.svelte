@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrubNumber from '../../common/ScrubNumber.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import type { GraphicClip, VectorRigElement } from '../../../lib/types';
   import {
@@ -16,6 +17,13 @@
     Math.max(0, Math.min(elements.length - 1, motionWorkspace.selectedVectorElementIndex)),
   );
   const activeEl = $derived<VectorRigElement | null>(elements[elIdx] ?? null);
+
+  const COLOR_TOKENS = [
+    { id: 'accent', label: 'Accent' },
+    { id: 'surface', label: 'Surface' },
+    { id: 'text', label: 'Texte' },
+    { id: 'none', label: 'Aucun' },
+  ] as const;
 
   function commitRig(nextElements: VectorRigElement[]): void {
     void motionWorkspace.updateGraphic(selectedGraphic.clip_id, {
@@ -79,7 +87,7 @@
 </script>
 
 <section class="motion-card">
-  <div class="motion-card-title">Apparence Vectorielle</div>
+  <div class="motion-card-title">Apparence vectorielle</div>
   <label class="motion-field">
     <span>Libellé</span>
     <input
@@ -92,9 +100,9 @@
     />
   </label>
 
-  <div class="motion-field-row">
+  <div class="vec-grid3">
     <label class="motion-field">
-      <span>Couleur</span>
+      <span>Teinte</span>
       <input
         type="color"
         value={selectedGraphic.color_hex}
@@ -104,34 +112,35 @@
           })}
       />
     </label>
-    <label class="motion-field">
-      <span>L %</span>
-      <input
-        type="number"
-        min="1"
-        max="100"
-        value={selectedGraphic.box_style?.width_percent ?? 28}
-        onchange={(e) =>
-          motionWorkspace.updateGraphic(selectedGraphic.clip_id, {
-            boxStyle: { widthPercent: Number((e.currentTarget as HTMLInputElement).value) },
-          })}
-      />
-    </label>
-    <label class="motion-field">
-      <span>H %</span>
-      <input
-        type="number"
-        min="1"
-        max="100"
-        value={selectedGraphic.box_style?.height_percent ?? 28}
-        onchange={(e) =>
-          motionWorkspace.updateGraphic(selectedGraphic.clip_id, {
-            boxStyle: { heightPercent: Number((e.currentTarget as HTMLInputElement).value) },
-          })}
-      />
-    </label>
+    <ScrubNumber
+      label="L"
+      unit="%"
+      min={1}
+      max={100}
+      step={1}
+      value={selectedGraphic.box_style?.width_percent ?? 28}
+      defaultValue={28}
+      onchange={(v) =>
+        motionWorkspace.updateGraphic(selectedGraphic.clip_id, {
+          boxStyle: { widthPercent: v },
+        })}
+    />
+    <ScrubNumber
+      label="H"
+      unit="%"
+      min={1}
+      max={100}
+      step={1}
+      value={selectedGraphic.box_style?.height_percent ?? 28}
+      defaultValue={28}
+      onchange={(v) =>
+        motionWorkspace.updateGraphic(selectedGraphic.clip_id, {
+          boxStyle: { heightPercent: v },
+        })}
+    />
   </div>
 
+  <div class="vec-sublabel">Éléments du tracé ({elements.length})</div>
   <div class="motion-field-row" style="flex-wrap:wrap;">
     {#each elements as el, i (i)}
       <div class="motion-el-chip" style="display:inline-flex;align-items:center;gap:2px;">
@@ -147,7 +156,7 @@
           <button
             type="button"
             class="motion-mini-btn"
-            title="Supprimer l'élément"
+            title="Supprimer l’élément"
             onclick={() => removeElement(i)}
           >
             ×
@@ -155,6 +164,8 @@
         {/if}
       </div>
     {/each}
+  </div>
+  <div class="motion-field-row" style="flex-wrap:wrap;">
     <button type="button" class="motion-mini-btn" onclick={() => addPrimitive('rect')}>+ Rect</button>
     <button type="button" class="motion-mini-btn" onclick={() => addPrimitive('circle')}>+ Cercle</button>
     <button type="button" class="motion-mini-btn" onclick={() => addPrimitive('line')}>+ Ligne</button>
@@ -162,9 +173,10 @@
   </div>
 
   {#if activeEl}
+    <div class="vec-sublabel">Surface &amp; Contour</div>
     <div class="motion-field-row" style="flex-wrap:wrap;">
       {#if 'fill' in activeEl}
-        <label class="motion-field">
+        <label class="motion-field" style="flex:1 1 100%;">
           <span>Fond</span>
           <div style="display:flex;gap:4px;align-items:center;">
             <input
@@ -178,15 +190,22 @@
               onchange={(e) => updateColorField('fill', (e.currentTarget as HTMLInputElement).value)}
             />
           </div>
-          <div style="display:flex;gap:2px;flex-wrap:wrap;margin-top:2px;">
-            {#each ['accent', 'surface', 'text', 'none'] as token (token)}
-              <button type="button" class="motion-mini-btn" onclick={() => updateColorField('fill', token)}>{token}</button>
+          <div style="display:flex;gap:3px;flex-wrap:wrap;margin-top:3px;">
+            {#each COLOR_TOKENS as tk (tk.id)}
+              <button
+                type="button"
+                class="motion-mini-btn"
+                class:active={(activeEl.fill ?? 'none') === tk.id}
+                onclick={() => updateColorField('fill', tk.id)}
+              >
+                {tk.label}
+              </button>
             {/each}
           </div>
         </label>
       {/if}
       {#if 'stroke' in activeEl}
-        <label class="motion-field">
+        <label class="motion-field" style="flex:1 1 100%;">
           <span>Contour</span>
           <div style="display:flex;gap:4px;align-items:center;">
             <input
@@ -200,139 +219,145 @@
               onchange={(e) => updateColorField('stroke', (e.currentTarget as HTMLInputElement).value)}
             />
           </div>
-          <div style="display:flex;gap:2px;flex-wrap:wrap;margin-top:2px;">
-            {#each ['accent', 'surface', 'text', 'none'] as token (token)}
-              <button type="button" class="motion-mini-btn" onclick={() => updateColorField('stroke', token)}>{token}</button>
+          <div style="display:flex;gap:3px;flex-wrap:wrap;margin-top:3px;">
+            {#each COLOR_TOKENS as tk (tk.id)}
+              <button
+                type="button"
+                class="motion-mini-btn"
+                class:active={(activeEl.stroke ?? 'none') === tk.id}
+                onclick={() => updateColorField('stroke', tk.id)}
+              >
+                {tk.label}
+              </button>
             {/each}
           </div>
         </label>
       {/if}
+    </div>
+
+    <div class="vec-grid2">
       {#if 'stroke_width' in activeEl}
-        <label class="motion-field">
-          <span>Épaisseur</span>
-          <input
-            type="number"
-            min="0"
-            max="32"
-            step="0.5"
-            value={activeEl.stroke_width ?? 2}
-            onchange={(e) => {
-              const base = structuredClone($state.snapshot(elements));
-              (base[elIdx] as { stroke_width?: number }).stroke_width = Number((e.currentTarget as HTMLInputElement).value);
-              commitRig(base);
-            }}
-          />
-        </label>
+        <ScrubNumber
+          label="Épaiss."
+          unit="px"
+          min={0}
+          max={32}
+          step={0.5}
+          precision={1}
+          value={activeEl.stroke_width ?? 2}
+          defaultValue={2}
+          onchange={(v) => {
+            const base = structuredClone($state.snapshot(elements));
+            (base[elIdx] as { stroke_width?: number }).stroke_width = v;
+            commitRig(base);
+          }}
+        />
       {/if}
       {#if activeEl.kind === 'rect'}
-        <label class="motion-field">
-          <span>Rayon coins</span>
-          <input
-            type="number"
-            min="0"
-            max="50"
-            step="1"
-            value={activeEl.rx ?? 0}
-            onchange={(e) => {
-              const base = structuredClone($state.snapshot(elements));
-              const el = base[elIdx];
-              if (el.kind === 'rect') {
-                el.rx = Number((e.currentTarget as HTMLInputElement).value);
-                commitRig(base);
-              }
-            }}
-          />
-        </label>
-      {/if}
-      {#if activeEl.kind === 'path'}
-        <label class="motion-field">
-          <span>Capuchon</span>
-          <select
-            value={activeEl.line_cap ?? 'round'}
-            onchange={(e) => {
-              const base = structuredClone($state.snapshot(elements));
-              const el = base[elIdx];
-              if (el.kind === 'path') {
-                el.line_cap = (e.currentTarget as HTMLSelectElement).value as 'round' | 'butt' | 'square';
-                commitRig(base);
-              }
-            }}
-          >
-            <option value="round">round</option>
-            <option value="butt">butt</option>
-            <option value="square">square</option>
-          </select>
-        </label>
+        <ScrubNumber
+          label="Arrondi"
+          unit="px"
+          min={0}
+          max={50}
+          step={1}
+          value={activeEl.rx ?? 0}
+          defaultValue={6}
+          onchange={(v) => {
+            const base = structuredClone($state.snapshot(elements));
+            const el = base[elIdx];
+            if (el.kind === 'rect') {
+              el.rx = v;
+              commitRig(base);
+            }
+          }}
+        />
       {/if}
       {#if 'alpha' in activeEl && (typeof activeEl.alpha === 'number' || activeEl.alpha === undefined)}
-        <label class="motion-field">
-          <span>Opacité (0–1)</span>
-          <input
-            type="number"
-            min="0"
-            max="1"
-            step="0.05"
-            value={activeEl.alpha ?? 1}
-            onchange={(e) => {
-              const base = structuredClone($state.snapshot(elements));
-              (base[elIdx] as { alpha?: number }).alpha = Math.max(0, Math.min(1, Number((e.currentTarget as HTMLInputElement).value)));
-              commitRig(base);
-            }}
-          />
-        </label>
+        <ScrubNumber
+          label="Opacité"
+          unit="%"
+          min={0}
+          max={100}
+          step={2}
+          value={Math.round((activeEl.alpha ?? 1) * 100)}
+          defaultValue={100}
+          onchange={(v) => {
+            const base = structuredClone($state.snapshot(elements));
+            (base[elIdx] as { alpha?: number }).alpha = Math.max(0, Math.min(1, v / 100));
+            commitRig(base);
+          }}
+        />
       {/if}
     </div>
 
     {#if activeEl.kind === 'path'}
-      <div class="motion-field-row">
+      <label class="motion-field" style="margin-top:4px;">
+        <span>Extrémité du tracé</span>
+        <select
+          value={activeEl.line_cap ?? 'round'}
+          onchange={(e) => {
+            const base = structuredClone($state.snapshot(elements));
+            const el = base[elIdx];
+            if (el.kind === 'path') {
+              el.line_cap = (e.currentTarget as HTMLSelectElement).value as 'round' | 'butt' | 'square';
+              commitRig(base);
+            }
+          }}
+        >
+          <option value="round">Arrondi</option>
+          <option value="butt">Plat</option>
+          <option value="square">Carré</option>
+        </select>
+      </label>
+
+      <div class="vec-sublabel">Animation du tracé</div>
+      <div class="motion-field-row" style="flex-wrap:wrap;">
         <button type="button" class="motion-mini-btn" onclick={() => setTrimPreset('static')}>Statique</button>
         <button type="button" class="motion-mini-btn" onclick={() => setTrimPreset('intro')}>Intro 0→1</button>
         <button type="button" class="motion-mini-btn" onclick={() => setTrimPreset('outro')}>Outro 1→0</button>
         <button type="button" class="motion-mini-btn" onclick={() => setTrimPreset('wave')}>Onde</button>
       </div>
       {#if typeof activeEl.trim_start === 'number' && typeof activeEl.trim_end === 'number'}
-        <div class="motion-field-row">
-          <label class="motion-field">
-            <span>Trim Début</span>
-            <input
-              type="number"
-              min="0"
-              max="1"
-              step="0.05"
-              value={activeEl.trim_start}
-              onchange={(e) => {
-                const base = structuredClone($state.snapshot(elements));
-                const el = base[elIdx];
-                if (el.kind === 'path') {
-                  el.trim_start = Math.max(0, Math.min(1, Number((e.currentTarget as HTMLInputElement).value)));
-                  commitRig(base);
-                }
-              }}
-            />
-          </label>
-          <label class="motion-field">
-            <span>Trim Fin</span>
-            <input
-              type="number"
-              min="0"
-              max="1"
-              step="0.05"
-              value={activeEl.trim_end}
-              onchange={(e) => {
-                const base = structuredClone($state.snapshot(elements));
-                const el = base[elIdx];
-                if (el.kind === 'path') {
-                  el.trim_end = Math.max(0, Math.min(1, Number((e.currentTarget as HTMLInputElement).value)));
-                  commitRig(base);
-                }
-              }}
-            />
-          </label>
+        <div class="vec-grid2">
+          <ScrubNumber
+            label="Début"
+            unit="%"
+            min={0}
+            max={100}
+            step={2}
+            value={Math.round(activeEl.trim_start * 100)}
+            defaultValue={0}
+            onchange={(v) => {
+              const base = structuredClone($state.snapshot(elements));
+              const el = base[elIdx];
+              if (el.kind === 'path') {
+                el.trim_start = Math.max(0, Math.min(1, v / 100));
+                commitRig(base);
+              }
+            }}
+          />
+          <ScrubNumber
+            label="Fin"
+            unit="%"
+            min={0}
+            max={100}
+            step={2}
+            value={Math.round(activeEl.trim_end * 100)}
+            defaultValue={100}
+            onchange={(v) => {
+              const base = structuredClone($state.snapshot(elements));
+              const el = base[elIdx];
+              if (el.kind === 'path') {
+                el.trim_end = Math.max(0, Math.min(1, v / 100));
+                commitRig(base);
+              }
+            }}
+          />
         </div>
       {:else if (typeof activeEl.trim_start === 'object' && activeEl.trim_start !== null && 'from' in activeEl.trim_start) || (typeof activeEl.trim_end === 'object' && activeEl.trim_end !== null && 'from' in activeEl.trim_end)}
         {@const rangeObj = (typeof activeEl.trim_end === 'object' && activeEl.trim_end !== null && 'from' in activeEl.trim_end) ? activeEl.trim_end : (activeEl.trim_start as { from: number; to: number; phase: string; easing?: string })}
         <label class="motion-field">
-          <span>Easing</span>
+          <span>Courbe</span>
           <select
             value={rangeObj.easing ?? 'ease_out'}
             onchange={(e) => {
@@ -350,14 +375,14 @@
               }
             }}
           >
-            <option value="linear">linear</option>
-            <option value="ease_out">ease_out</option>
-            <option value="snappy">snappy</option>
-            <option value="spring">spring</option>
+            <option value="linear">Linéaire</option>
+            <option value="ease_out">Fluide</option>
+            <option value="snappy">Nerveux</option>
+            <option value="spring">Ressort</option>
           </select>
         </label>
       {/if}
-      <div class="motion-field-row">
+      <div class="motion-field-row" style="margin-top:4px;">
         <button
           type="button"
           class="motion-mini-btn"
@@ -385,6 +410,7 @@
       <button
         type="button"
         class="motion-mini-btn"
+        style="margin-top:4px;"
         onclick={() => {
           const base = structuredClone($state.snapshot(elements));
           base[elIdx] = convertElementToEditablePath(base[elIdx]);
@@ -396,3 +422,29 @@
     {/if}
   {/if}
 </section>
+
+<style>
+  .vec-sublabel {
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px solid var(--separator);
+  }
+  .vec-grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    margin-top: 4px;
+  }
+  .vec-grid3 {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr;
+    gap: 5px;
+    align-items: end;
+    margin-top: 4px;
+  }
+</style>

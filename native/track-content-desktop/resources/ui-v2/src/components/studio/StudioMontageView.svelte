@@ -8,6 +8,7 @@
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
   import StudioSkillModals from './StudioSkillModals.svelte';
   import ZoneLockShield from './ZoneLockShield.svelte';
+  import '../../styles/studio-nle-overhaul.css';
   import {
     COMPOSITION_COMPACT_PANES,
     COMPOSITION_LIBRARY_TAB,
@@ -39,57 +40,61 @@
   let { mode = 'montage' }: { mode?: 'montage' | 'timeline' | 'rhythm' } = $props();
   const activeProjectId = $derived(app.activeProject.projectId);
   const projectChannel = $derived(
-    activeProjectId ? workspaceHub.channelForProject(activeProjectId) : null
+    activeProjectId ? workspaceHub.channelForProject(activeProjectId) : null,
   );
   const channelMismatch = $derived(
     Boolean(
       activeProjectId &&
-      workspaceHub.activeChannel &&
-      !workspaceHub.projectBelongsToActiveChannel(activeProjectId)
-    )
+        workspaceHub.activeChannel &&
+        !workspaceHub.projectBelongsToActiveChannel(activeProjectId),
+    ),
   );
   let rootEl = $state<HTMLElement | null>(null);
-  let rootWidth = $state(1200);
+  let rootWidth = $state(1280);
   let rootHeight = $state(900);
   let timelineResize = $state<{ startY: number; startHeight: number } | null>(null);
   let compactPane = $state('preview');
-  let tabbarEl = $state<HTMLDivElement | null>(null);
-  let canScrollLeft = $state(false);
-  let canScrollRight = $state(false);
+  let leftDrawerCollapsed = $state(false);
+  let rightInspectorCollapsed = $state(false);
 
-  function updateTabScroll(): void {
-    if (!tabbarEl) {
-      canScrollLeft = false;
-      canScrollRight = false;
-      return;
-    }
-    canScrollLeft = tabbarEl.scrollLeft > 2;
-    canScrollRight = tabbarEl.scrollLeft + tabbarEl.clientWidth < tabbarEl.scrollWidth - 2;
-  }
+  const PANEL_ICON_MAP: Record<string, string> = {
+    Médias: 'media',
+    Son: 'volume',
+    Texte: 'text',
+    Légendes: 'file',
+    Transitions: 'layout',
+    Effets: 'sparkles',
+    Filtres: 'image',
+    Ajustement: 'gauge',
+    'Modèles & Worlds': 'template',
+    Séquences: 'layers',
+    Skills: 'book',
+  };
 
-  function handleTabbarWheel(e: WheelEvent): void {
-    if (!tabbarEl) return;
-    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      e.preventDefault();
-      tabbarEl.scrollLeft += e.deltaY;
-      updateTabScroll();
-    }
-  }
-
-  $effect(() => {
-    const el = tabbarEl;
-    if (!el) return;
-    updateTabScroll();
-    const ro = new ResizeObserver(() => updateTabScroll());
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
   const timelineView = $derived(mode === 'timeline');
   const rhythmView = $derived(mode === 'rhythm');
 
   const projectAvailable = $derived((studio.data?.projectId ?? '').trim() !== '');
   const visibleTabs = $derived<string[]>([...COMPOSITION_PANELS]);
-  const compact = $derived(rootWidth < 980);
+  const compact = $derived(rootWidth < 920);
+  const isMediumTier = $derived(!compact && rootWidth < 1220);
+
+  // Enforce Viewer supremacy on medium/laptop widths: auto-collapse one dock if both are open
+  $effect(() => {
+    if (isMediumTier && !timelineView && !leftDrawerCollapsed && !rightInspectorCollapsed) {
+      rightInspectorCollapsed = true;
+    }
+  });
+
+  // When a clip is selected on medium tier, reveal the contextual inspector automatically
+  $effect(() => {
+    const sel = studio.selectedClipId;
+    if (isMediumTier && sel && rightInspectorCollapsed) {
+      rightInspectorCollapsed = false;
+      leftDrawerCollapsed = true;
+    }
+  });
+
   const widths = $derived.by(() =>
     timelineView
       ? resolveTimelineViewWidths(
@@ -119,9 +124,19 @@
     !timelineView ||
       (compact ? compactPane === 'inspector' : studio.timelineInspectorOpen),
   );
+
+  const effectiveLeftWidth = $derived(
+    !timelineView && !rhythmView && leftDrawerCollapsed ? 44 : widths.media,
+  );
+  const effectiveInspectorWidth = $derived(
+    !timelineView && rightInspectorCollapsed ? 38 : widths.inspector,
+  );
+
   const gridColumns = $derived.by(() => {
     if (compact) return 'minmax(0, 1fr)';
-    if (!timelineView) return `${widths.media}px minmax(${MONTAGE_PANEL_RESIZE.previewMin}px, 1fr) ${widths.inspector}px`;
+    if (!timelineView) {
+      return `${effectiveLeftWidth}px minmax(${MONTAGE_PANEL_RESIZE.previewMin}px, 1fr) ${effectiveInspectorWidth}px`;
+    }
     const columns: string[] = [];
     if (studio.timelineWorkspaceOpen) columns.push(`${widths.media}px`);
     columns.push(`minmax(${TIMELINE_VIEW_LAYOUT.previewMin}px, 1fr)`);
@@ -153,6 +168,25 @@
 
   function tabTooltip(tab: string): string {
     return COMPOSITION_TAB_TOOLTIPS[tab] ?? '';
+  }
+
+  function handleRailSelect(tab: string): void {
+    if (!studio.libraryDrawerOpen && studio.leftTab === tab && !leftDrawerCollapsed) {
+      leftDrawerCollapsed = true;
+      return;
+    }
+    studio.setLeftTab(tab);
+    leftDrawerCollapsed = false;
+    if (isMediumTier) {
+      rightInspectorCollapsed = true;
+    }
+  }
+
+  function toggleInspectorCollapsed(): void {
+    rightInspectorCollapsed = !rightInspectorCollapsed;
+    if (!rightInspectorCollapsed && isMediumTier) {
+      leftDrawerCollapsed = true;
+    }
   }
 
   function selectCompactPane(id: string): void {
@@ -313,128 +347,134 @@
     {#if showWorkspacePanel}
       <section
         class="studio-island"
+        class:studio-left-dock={!compact && !timelineView && !rhythmView}
         class:studio-col-hidden={compact && !timelineView && (compactPane === 'preview' || compactPane === 'inspector')}
       >
         {#if !compact && !timelineView && !rhythmView}
-          <div class="studio-tabbar-wrap">
-            {#if canScrollLeft}
-              <button
-                type="button"
-                class="studio-tab-scroll left"
-                aria-label="Défiler les onglets à gauche"
-                onclick={() => tabbarEl?.scrollBy({ left: -140, behavior: 'smooth' })}
-              >‹</button>
-            {/if}
-            <div
-              class="studio-tabbar"
-              bind:this={tabbarEl}
-              onscroll={updateTabScroll}
-              onwheel={handleTabbarWheel}
-            >
-              {#each visibleTabs as tab (tab)}
-                {#if tab === 'Séquences'}
-                  <span class="studio-tab-sep" aria-hidden="true"></span>
-                {/if}
-                <button
-                  type="button"
-                  class="studio-tab"
-                  class:active={!studio.libraryDrawerOpen && studio.leftTab === tab}
-                  use:tooltip={tabTooltip(tab)}
-                  onclick={() => studio.setLeftTab(tab)}
-                >
-                  {tab}
-                </button>
-              {/each}
-              {#if !app.sidebarOpen && projectAvailable}
-                <button
-                  type="button"
-                  class="icon-btn studio-tabbar-lib-btn"
-                  class:active={studio.libraryDrawerOpen}
-                  use:tooltip={libraryTabTooltip(studio.libraryDrawerOpen)}
-                  onclick={() => studio.setLeftTab(COMPOSITION_LIBRARY_TAB)}
-                >
-                  <Icon name="bookmark" size={13} />
-                </button>
+          <nav class="studio-nle-rail" aria-label="Catégories du montage">
+            {#each visibleTabs as tab (tab)}
+              {#if tab === 'Séquences'}
+                <div class="studio-rail-sep" aria-hidden="true"></div>
               {/if}
-            </div>
-            {#if canScrollRight}
               <button
                 type="button"
-                class="studio-tab-scroll right"
-                aria-label="Défiler les onglets à droite"
-                onclick={() => tabbarEl?.scrollBy({ left: 140, behavior: 'smooth' })}
-              >›</button>
+                class="studio-rail-btn"
+                class:active={!studio.libraryDrawerOpen && !leftDrawerCollapsed && studio.leftTab === tab}
+                aria-label={tab}
+                use:tooltip={{
+                  label: tab,
+                  detail: !leftDrawerCollapsed && studio.leftTab === tab
+                    ? `${tabTooltip(tab)} · Cliquer pour replier`
+                    : tabTooltip(tab),
+                }}
+                onclick={() => handleRailSelect(tab)}
+              >
+                <Icon name={PANEL_ICON_MAP[tab] ?? 'folder'} size={15} />
+              </button>
+            {/each}
+            <div class="studio-rail-spacer"></div>
+            {#if projectAvailable}
+              <button
+                type="button"
+                class="studio-rail-btn"
+                class:active={studio.libraryDrawerOpen}
+                aria-label="Bibliothèque du projet"
+                use:tooltip={{ label: 'Bibliothèque', detail: libraryTabTooltip(studio.libraryDrawerOpen) }}
+                onclick={() => studio.setLeftTab(COMPOSITION_LIBRARY_TAB)}
+              >
+                <Icon name="bookmark" size={15} />
+              </button>
             {/if}
-          </div>
+          </nav>
         {/if}
 
-        <div class="studio-island-body">
-          {#if rhythmView}
-            <AsyncView loader={loadRhythmGeneratorPanel} compact />
-          {:else if studio.leftTab === 'Séquences'}
-            <AsyncView loader={loadTabSequences} compact />
-          {:else if studio.leftTab === 'Médias'}
-            <TabMedia />
-          {:else if studio.leftTab === 'Son'}
-            <StudioAudioCatalogPanel />
-          {:else if studio.leftTab === 'Texte'}
-            <StudioCatalogBrowser
-              domain="text_styles"
-              title="Texte & Styles"
-              subtitle="Titres et cartels prêts à poser"
-              workshopView="text_audio_workshop"
-              workshopLabel="Atelier Texte & Script"
-            />
-          {:else if studio.leftTab === 'Légendes'}
-            <StudioCaptionsPanel />
-          {:else if studio.leftTab === 'Transitions'}
-            <StudioCatalogBrowser
-              domain="transitions"
-              title="Transitions"
-              subtitle="8 transitions pro posables sur les cuts"
-              workshopView="timeline"
-              workshopLabel="Atelier Motion & Vector"
-            />
-          {:else if studio.leftTab === 'Effets'}
-            <StudioSubjectReframeBar />
-            <StudioCatalogBrowser
-              domain="effects"
-              title="Effets vidéo"
-              subtitle="Effets appliqués au clip sélectionné"
-            />
-          {:else if studio.leftTab === 'Filtres'}
-            <StudioCatalogBrowser
-              domain="filters_worlds"
-              title="Filtres, LUTs & Worlds"
-              subtitle="8 LUTs cinéma et ambiances 2.5D"
-              workshopView="timeline"
-              workshopLabel="Mode Plateau 2.5D"
-            />
-          {:else if studio.leftTab === 'Ajustement'}
-            <StudioAdjustmentPanel />
-          {:else if studio.leftTab === 'Modèles & Worlds'}
-            <StudioCatalogBrowser
-              domain="templates"
-              title="Modèles & Worlds"
-              subtitle="Recettes de montage filtrées par niche"
-              workshopView="motion"
-              workshopLabel="Bibliothèque Motion"
-            />
-          {:else if studio.leftTab === 'Skills'}
-            <AsyncView loader={loadTabSkills} compact />
-          {/if}
-        </div>
+        {#if compact || timelineView || rhythmView || !leftDrawerCollapsed}
+          <div class="studio-left-pane">
+            {#if !compact && !timelineView && !rhythmView}
+              <div class="studio-left-pane-head">
+                <span class="studio-left-pane-title">{studio.leftTab}</span>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  style="width:22px;height:22px;"
+                  title="Replier le tiroir pour agrandir le lecteur"
+                  aria-label="Replier le tiroir"
+                  onclick={() => (leftDrawerCollapsed = true)}
+                >
+                  <Icon name="sidebar" size={12} />
+                </button>
+              </div>
+            {/if}
 
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="col-resizer right"
-          title="Glisser pour redimensionner · Double-clic pour réinitialiser"
-          onpointerdown={(event) => startResize('left', event)}
-          ondblclick={() =>
-            timelineView
-              ? studio.setTimelinePanelWidths(null, studio.timelineInspectorWidthOverride)
-              : studio.setColumnWidths(null, studio.inspectorWidthOverride)}
-        ></div>
+            <div class="studio-island-body">
+              {#if rhythmView}
+                <AsyncView loader={loadRhythmGeneratorPanel} compact />
+              {:else if studio.leftTab === 'Séquences'}
+                <AsyncView loader={loadTabSequences} compact />
+              {:else if studio.leftTab === 'Médias'}
+                <TabMedia />
+              {:else if studio.leftTab === 'Son'}
+                <StudioAudioCatalogPanel />
+              {:else if studio.leftTab === 'Texte'}
+                <StudioCatalogBrowser
+                  domain="text_styles"
+                  title="Texte & Styles"
+                  subtitle="Titres et cartels prêts à poser"
+                  workshopView="text_audio_workshop"
+                  workshopLabel="Atelier Texte & Script"
+                />
+              {:else if studio.leftTab === 'Légendes'}
+                <StudioCaptionsPanel />
+              {:else if studio.leftTab === 'Transitions'}
+                <StudioCatalogBrowser
+                  domain="transitions"
+                  title="Transitions"
+                  subtitle="8 transitions pro posables sur les cuts"
+                  workshopView="timeline"
+                  workshopLabel="Atelier Motion & Vector"
+                />
+              {:else if studio.leftTab === 'Effets'}
+                <StudioSubjectReframeBar />
+                <StudioCatalogBrowser
+                  domain="effects"
+                  title="Effets vidéo"
+                  subtitle="Effets appliqués au clip sélectionné"
+                />
+              {:else if studio.leftTab === 'Filtres'}
+                <StudioCatalogBrowser
+                  domain="filters_worlds"
+                  title="Filtres, LUTs & Worlds"
+                  subtitle="8 LUTs cinéma et ambiances 2.5D"
+                  workshopView="timeline"
+                  workshopLabel="Mode Plateau 2.5D"
+                />
+              {:else if studio.leftTab === 'Ajustement'}
+                <StudioAdjustmentPanel />
+              {:else if studio.leftTab === 'Modèles & Worlds'}
+                <StudioCatalogBrowser
+                  domain="templates"
+                  title="Modèles & Worlds"
+                  subtitle="Recettes de montage filtrées par niche"
+                  workshopView="motion"
+                  workshopLabel="Bibliothèque Motion"
+                />
+              {:else if studio.leftTab === 'Skills'}
+                <AsyncView loader={loadTabSkills} compact />
+              {/if}
+            </div>
+          </div>
+
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="col-resizer right"
+            title="Glisser pour redimensionner · Double-clic pour réinitialiser"
+            onpointerdown={(event) => startResize('left', event)}
+            ondblclick={() =>
+              timelineView
+                ? studio.setTimelinePanelWidths(null, studio.timelineInspectorWidthOverride)
+                : studio.setColumnWidths(null, studio.inspectorWidthOverride)}
+          ></div>
+        {/if}
       </section>
     {/if}
 
@@ -475,29 +515,43 @@
     {/if}
 
     {#if showInspectorPanel}
-      <section
-        class="studio-island"
-        style="position:relative;"
-        class:studio-col-hidden={compact && !timelineView && compactPane !== 'inspector'}
-      >
-        <ZoneLockShield
-          projectId={activeProjectId}
-          scope="timeline_all"
-          resourceId={studio.activeCompId || '*'}
-          zoneLabel="Inspecteur"
-        />
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="col-resizer left"
-          title="Glisser pour redimensionner · Double-clic pour réinitialiser"
-          onpointerdown={(event) => startResize('right', event)}
-          ondblclick={() =>
-            timelineView
-              ? studio.setTimelinePanelWidths(studio.timelineWorkspaceWidthOverride, null)
-              : studio.setColumnWidths(studio.mediaWidthOverride, null)}
-        ></div>
-        <StudioInspector />
-      </section>
+      {#if !compact && !timelineView && rightInspectorCollapsed}
+        <aside class="studio-inspector-rail" aria-label="Inspecteur replié">
+          <button
+            type="button"
+            class="studio-rail-btn"
+            aria-label="Ouvrir l’inspecteur"
+            use:tooltip={{ label: 'Inspecteur', detail: 'Ouvrir les propriétés du clip ou du projet' }}
+            onclick={toggleInspectorCollapsed}
+          >
+            <Icon name="rightPanel" size={15} />
+          </button>
+        </aside>
+      {:else}
+        <section
+          class="studio-island"
+          style="position:relative;"
+          class:studio-col-hidden={compact && !timelineView && compactPane !== 'inspector'}
+        >
+          <ZoneLockShield
+            projectId={activeProjectId}
+            scope="timeline_all"
+            resourceId={studio.activeCompId || '*'}
+            zoneLabel="Inspecteur"
+          />
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="col-resizer left"
+            title="Glisser pour redimensionner · Double-clic pour réinitialiser"
+            onpointerdown={(event) => startResize('right', event)}
+            ondblclick={() =>
+              timelineView
+                ? studio.setTimelinePanelWidths(studio.timelineWorkspaceWidthOverride, null)
+                : studio.setColumnWidths(studio.mediaWidthOverride, null)}
+          ></div>
+          <StudioInspector onCollapse={!compact && !timelineView ? toggleInspectorCollapsed : undefined} />
+        </section>
+      {/if}
     {/if}
   </div>
 

@@ -84,11 +84,11 @@
   }
 </script>
 
-<section class="gov-screen" aria-label="Gouvernance et Décisions">
+<section class="gov-screen gov-screen-centered" aria-label="Gouvernance et Décisions">
   <header class="gov-header">
     <div>
       <div class="gov-eyebrow">GOUVERNANCE · SUPERVISION AGENT</div>
-      <h1 class="gov-title">Gouvernance & Décisions</h1>
+      <h1 class="gov-title">Gouvernance &amp; Décisions</h1>
       <div class="gov-subtitle">
         Chaîne : <strong>{workspaceHub.activeChannel?.name ?? 'Aucune'}</strong>
         · Projet actif : <strong>{app.activeProject.title || 'Aucun projet'}</strong>
@@ -138,7 +138,7 @@
         Plan Projet
       </button>
 
-      <button type="button" class="btn ghost sm" onclick={refreshAll}>
+      <button type="button" class="btn sm" onclick={refreshAll}>
         Actualiser
       </button>
     </div>
@@ -155,7 +155,7 @@
           class:done={idx < effectiveStageIndex}
           class:active={idx === effectiveStageIndex}
         >
-          <span>{stage.num}</span>
+          <span class="mono">{stage.num}</span>
           <span>{stage.label}</span>
         </span>
       {/each}
@@ -185,9 +185,11 @@
       class:active={activeTab === 'rules'}
       onclick={() => (activeTab = 'rules')}
     >
-      <span>Règles & Cadence</span>
+      <span>Règles &amp; Cadence</span>
       {#if activeAgentLeasesCount > 0}
-        <span class="gov-badge accent">{activeAgentLeasesCount} actif(s)</span>
+        <span class="gov-badge accent">
+          {activeAgentLeasesCount} {activeAgentLeasesCount <= 1 ? 'actif' : 'actifs'}
+        </span>
       {/if}
     </button>
 
@@ -219,3 +221,12 @@
     <GovernanceHistoryPanel />
   {/if}
 </section>
+
+<style>
+  .gov-screen-centered {
+    max-width: 1120px;
+    width: 100%;
+    margin: 0 auto;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

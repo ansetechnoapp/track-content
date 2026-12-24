@@ -18,7 +18,11 @@
 
   let rootEl = $state<HTMLElement | null>(null);
   let rootWidth = $state(1200);
-  const timelineHeight = $derived(visuals.timelineHeightOverride ?? 260);
+  const timelineHeight = $derived(visuals.timelineHeightOverride ?? 250);
+
+  function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
+  }
 
   function startTimelineResize(e: PointerEvent): void {
     if (e.button !== 0) return;
@@ -46,7 +50,7 @@
     window.addEventListener('blur', cleanup);
   }
 
-  const compact = $derived(rootWidth < 876);
+  const compact = $derived(rootWidth < 940);
   const document = $derived(visuals.state?.document ?? null);
   const candidates = $derived(document?.candidates ?? []);
   const passages = $derived(document?.passages ?? []);
@@ -63,6 +67,14 @@
   const selectedTimelineClip = $derived(timelineVisualClips.find((item) => item.clipId === visuals.selectedTimelineClipId) ?? null);
   const selectedPassage = $derived(passages.find((item) => item.passage_id === visuals.selectedPassageId) ?? null);
   const selectedPlacement = $derived(placements.find((item) => item.placement_id === visuals.selectedPlacementId) ?? null);
+  const hasInspectorContent = $derived(
+    Boolean(
+      (visuals.galleryFilter === 'timeline' && selectedTimelineClip) ||
+        selectedCandidate ||
+        selectedPassage ||
+        selectedPlacement,
+    ),
+  );
 
   $effect(() => {
     const projectId = app.activeProject.projectId;
@@ -129,6 +141,7 @@
       },
     ]);
   }
+
   function onKeydown(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null;
     const editable =
@@ -174,18 +187,19 @@
 <div class="studio-root visuals-root" bind:this={rootEl} tabindex="-1" onkeydown={onKeydown}>
   <header class="visuals-header">
     <nav class="visuals-tabs" aria-label="Sections Visuels">
-      <button class:active={visuals.section === 'visuals'} onclick={() => selectSection('visuals')}>Visuels</button>
-      <button class:active={visuals.section === 'script_passages'} onclick={() => selectSection('script_passages')}>Script &amp; Passages</button>
-      <button class:active={visuals.section === 'skills'} onclick={() => selectSection('skills')}>Skills</button>
+      <button type="button" class:active={visuals.section === 'visuals'} onclick={() => selectSection('visuals')}>Visuels</button>
+      <button type="button" class:active={visuals.section === 'script_passages'} onclick={() => selectSection('script_passages')}>Script &amp; Passages</button>
+      <button type="button" class:active={visuals.section === 'skills'} onclick={() => selectSection('skills')}>Skills</button>
     </nav>
-    <div class="visuals-counts">
-      {visuals.state?.candidateCount ?? 0} propositions · {visuals.state?.placementCount ?? 0} placements · {visuals.state?.toIllustrateCount ?? 0} à illustrer
+    <div class="visuals-counts mono">
+      {plural(visuals.state?.candidateCount ?? 0, 'proposition')} · {plural(visuals.state?.placementCount ?? 0, 'placement')} · {visuals.state?.toIllustrateCount ?? 0} à illustrer
     </div>
     {#if directMontageMode}
       <div class="quality-badge neutral">
-        Montage direct · {timelineVisualCount} visuels
+        {plural(timelineVisualCount, 'visuel')} au montage
         {#if passages.length === 0 || visuals.state?.passagesDerived}
           <button
+            type="button"
             class="btn xs sync-inline-btn"
             disabled={visuals.busy}
             onclick={() => void visuals.syncFromScript()}
@@ -198,15 +212,15 @@
         class:bad={showQualityError}
         title={visuals.state?.check.errors.map((item) => item.message).join('\n') ?? 'Contrôle qualité'}
       >
-        Contrôle qualité{showQualityError && visuals.state?.check.errors?.length ? ` : ${visuals.state.check.errors.length} erreur(s)` : ' · OK'}
+        Contrôle qualité{showQualityError && visuals.state?.check.errors?.length ? ` · ${plural(visuals.state.check.errors.length, 'erreur')}` : ' · OK'}
       </div>
     {/if}
   </header>
 
   {#if visuals.externalRevisionPending}
     <div class="revision-banner">
-      Une révision externe est disponible; le brouillon local est conservé.
-      <button class="btn xs" onclick={() => { visuals.externalRevisionPending = false; void visuals.refresh(); }}>Recharger</button>
+      Une révision externe est disponible ; le brouillon local est conservé.
+      <button type="button" class="btn xs" onclick={() => { visuals.externalRevisionPending = false; void visuals.refresh(); }}>Recharger</button>
     </div>
   {/if}
 
@@ -214,8 +228,8 @@
     <div class="visuals-error-banner" role="alert">
       <span>{visuals.error}</span>
       <div class="visuals-error-actions">
-        <button class="btn xs" onclick={() => void visuals.refresh()}>Réessayer</button>
-        <button class="btn xs" onclick={() => (visuals.error = null)}>Fermer</button>
+        <button type="button" class="btn xs" onclick={() => void visuals.refresh()}>Réessayer</button>
+        <button type="button" class="btn xs" onclick={() => (visuals.error = null)}>Fermer</button>
       </div>
     </div>
   {/if}
@@ -225,13 +239,13 @@
   {:else if visuals.error && !visuals.state}
     <div class="empty-state error">
       <span>{visuals.error}</span>
-      <button class="btn xs" onclick={() => void visuals.refresh()}>Réessayer</button>
+      <button type="button" class="btn xs" onclick={() => void visuals.refresh()}>Réessayer</button>
     </div>
   {:else if visuals.section === 'visuals'}
     {#if compact}
       <div class="compact-tabs">
         {#each ['gallery', 'preview', 'inspector'] as pane}
-          <button class:active={visuals.compactPanel === pane} onclick={() => (visuals.compactPanel = pane as 'gallery' | 'preview' | 'inspector')}>
+          <button type="button" class:active={visuals.compactPanel === pane} onclick={() => (visuals.compactPanel = pane as 'gallery' | 'preview' | 'inspector')}>
             {pane === 'gallery' ? 'Galerie' : pane === 'preview' ? 'Lecteur' : 'Inspecteur'}
           </button>
         {/each}
@@ -247,30 +261,30 @@
         />
         <div class="panel-title">
           Galerie visuelle
-          <span class="count-sub">
-            {visuals.galleryFilter === 'timeline' ? `${timelineVisualCount} sur timeline` : `${candidates.length} visuel(s)`}
+          <span class="count-sub mono">
+            {visuals.galleryFilter === 'timeline' ? `${timelineVisualCount} sur timeline` : plural(candidates.length, 'visuel')}
           </span>
         </div>
         <div class="gallery-filters">
           {#each [
             ...(timelineVisualCount > 0 ? [{ id: 'timeline', label: `Sur la timeline (${timelineVisualCount})` }] : []),
-            { id: 'all', label: `Tout ${candidates.length}` },
+            { id: 'all', label: `Tout (${candidates.length})` },
             { id: 'media', label: 'Médias' },
             { id: 'web_references', label: 'Réf. web' },
             { id: 'agent', label: 'Agent' },
             { id: 'user_submitted', label: 'Mes médias' },
           ] as filter}
-            <button class:active={visuals.galleryFilter === filter.id} onclick={() => (visuals.galleryFilter = filter.id as typeof visuals.galleryFilter)}>{filter.label}</button>
+            <button type="button" class:active={visuals.galleryFilter === filter.id} onclick={() => (visuals.galleryFilter = filter.id as typeof visuals.galleryFilter)}>{filter.label}</button>
           {/each}
         </div>
-        <div class="gallery-search"><input class="text-input" placeholder="Rechercher…" bind:value={visuals.gallerySearch} /></div>
+        <div class="gallery-search"><input class="text-input" placeholder="Rechercher un visuel…" bind:value={visuals.gallerySearch} /></div>
         <div class="gallery-import">
-          <button class="btn sm" disabled={visuals.busy} onclick={() => void visuals.pickLocalMedia()}>
+          <button type="button" class="btn sm" disabled={visuals.busy} onclick={() => void visuals.pickLocalMedia()}>
             ＋ Importer un fichier
           </button>
           <div class="url-import">
             <input class="text-input" placeholder="https://…" bind:value={visuals.importUrlDraft} />
-            <button class="btn sm" disabled={visuals.busy || !visuals.importUrlDraft.trim()} onclick={() => void visuals.importUrl()}>
+            <button type="button" class="btn sm" disabled={visuals.busy || !visuals.importUrlDraft.trim()} onclick={() => void visuals.importUrl()}>
               Ajouter
             </button>
           </div>
@@ -298,7 +312,7 @@
                 </div>
                 <div class="candidate-body">
                   <strong class="candidate-title" title={clip.name}>{clip.name}</strong>
-                  <small class="candidate-origin">{clip.trackName} · {formatClock(clip.startUs)} ({formatClock(clip.durationUs)})</small>
+                  <small class="candidate-origin mono">{clip.trackName} · {formatClock(clip.startUs)} ({formatClock(clip.durationUs)})</small>
                 </div>
               </div>
             {/each}
@@ -343,6 +357,7 @@
                   <strong class="candidate-title" title={candidate.label}>{candidate.label}</strong>
                   <small class="candidate-origin">{originLabel(candidate.origin)}</small>
                   <button
+                    type="button"
                     class="btn xs place-btn"
                     disabled={visuals.busy || passages.length === 0}
                     onclick={(e) => {
@@ -368,6 +383,11 @@
 
       <section class="studio-island inspector" class:hidden-pane={compact && visuals.compactPanel !== 'inspector'}>
         <div class="panel-title">Détails du visuel</div>
+        {#if !hasInspectorContent}
+          <div class="empty-state">
+            Sélectionne un visuel dans la galerie ou un passage sur la timeline pour inspecter ses détails.
+          </div>
+        {/if}
         {#if visuals.galleryFilter === 'timeline' && selectedTimelineClip}
           {@const clipUrl = timelineClipThumb(selectedTimelineClip)}
           <div class="inspect-block">
@@ -380,11 +400,12 @@
             {/if}
             <strong class="inspect-name">{selectedTimelineClip.name}</strong>
             <div class="sec">Piste : {selectedTimelineClip.trackName}</div>
-            <div class="sec">Timecode : {formatClock(selectedTimelineClip.startUs)} · Durée : {formatClock(selectedTimelineClip.durationUs)}</div>
+            <div class="sec mono">Timecode : {formatClock(selectedTimelineClip.startUs)} · Durée : {formatClock(selectedTimelineClip.durationUs)}</div>
             {#if selectedTimelineClip.localPath}
               <div class="inspect-path mono" title={selectedTimelineClip.localPath}>{selectedTimelineClip.localPath}</div>
             {/if}
             <button
+              type="button"
               class="btn sm primary"
               style="margin-top:8px;"
               onclick={() => {
@@ -415,12 +436,13 @@
             {#if selectedCandidate.source_url}<small class="sec">{selectedCandidate.source_url}</small>{/if}
             {#if selectedCandidate && selectedPassage}
               <button
+                type="button"
                 class="btn sm primary"
                 style="margin-top:8px;"
                 disabled={visuals.busy}
                 onclick={() => placeCandidateOnTimeline(selectedCandidate)}
               >
-                Placer sur la piste active de la timeline
+                Placer sur la piste active
               </button>
             {/if}
           </div>
@@ -429,7 +451,7 @@
           <div class="inspect-block">
             <div class="panel-eyebrow">Passage lié</div>
             <p class="passage-preview">{selectedPassage.text}</p>
-            <div class="sec">{selectedPassage.timing_basis} · {formatSec(selectedPassage.start_us)} – {formatSec(selectedPassage.end_us)}</div>
+            <div class="sec mono">{selectedPassage.timing_basis} · {formatSec(selectedPassage.start_us)} – {formatSec(selectedPassage.end_us)}</div>
           </div>
         {/if}
         {#if selectedPlacement}
@@ -437,25 +459,28 @@
             <div class="panel-eyebrow">Synchroniser et transférer</div>
             <div class="inspect-actions">
               <button
+                type="button"
                 class="btn sm"
                 disabled={visuals.busy}
                 onclick={() => void visuals.apply([{ op: 'set_placement_review_state', placement_id: selectedPlacement!.placement_id, review_state: 'approved' }])}
               >
-                Valider ce placement
+                Valider
               </button>
               <button
+                type="button"
                 class="btn sm primary"
                 disabled={visuals.busy}
                 onclick={() => void visuals.transfer(selectedPlacement!.placement_id, visuals.targetTrackId || resolveDefaultTransferTrackId(studio.activeComp))}
               >
-                Transférer vers le montage
+                Transférer au montage
               </button>
               <button
-                class="btn sm"
+                type="button"
+                class="btn sm danger"
                 disabled={visuals.busy}
                 onclick={() => void visuals.deleteSelectedPlacement()}
               >
-                Supprimer ce placement
+                Supprimer
               </button>
             </div>
           </div>
@@ -472,8 +497,8 @@
       />
       <div class="panel-title">Script &amp; Passages ({passages.length})</div>
       {#each passages as passage (passage.passage_id)}
-        <button class="passage-row" class:selected={visuals.selectedPassageId === passage.passage_id} onclick={() => (visuals.selectedPassageId = passage.passage_id)}>
-          <strong>{passage.act_label || passage.act_id || 'Passage'} · {formatSec(passage.start_us)}–{formatSec(passage.end_us)}</strong>
+        <button type="button" class="passage-row" class:selected={visuals.selectedPassageId === passage.passage_id} onclick={() => (visuals.selectedPassageId = passage.passage_id)}>
+          <strong class="mono">{passage.act_label || passage.act_id || 'Passage'} · {formatSec(passage.start_us)}–{formatSec(passage.end_us)}</strong>
           <span>{passage.text}</span>
         </button>
       {/each}
@@ -490,7 +515,7 @@
     class="row-resizer"
     title="Glisser pour redimensionner la timeline (double-clic pour réinitialiser)"
     onpointerdown={startTimelineResize}
-    ondblclick={() => visuals.setTimelineHeight(260)}
+    ondblclick={() => visuals.setTimelineHeight(250)}
   ></div>
 
   <div class="visuals-timeline-wrap" style={`position:relative; height:${timelineHeight}px; flex:0 0 auto;`}>
@@ -525,25 +550,25 @@
     gap: 6px;
     flex: 0 0 auto;
   }
-  .visuals-root { display:flex; flex-direction:column; gap:6px; min-height:0; height:100%; padding:8px; }
-  .visuals-header { height:42px; flex:0 0 auto; display:flex; align-items:center; gap:10px; min-width:0; }
+  .visuals-root { display:flex; flex-direction:column; gap:6px; min-height:0; height:100%; font-variant-numeric:tabular-nums; }
+  .visuals-header { height:38px; flex:0 0 auto; display:flex; align-items:center; gap:10px; min-width:0; padding:0 4px; }
   .visuals-tabs { display:flex; gap:4px; }
-  .visuals-tabs button,.compact-tabs button { border:0; background:transparent; color:var(--text-secondary); padding:8px 10px; border-radius:6px; cursor:pointer; }
+  .visuals-tabs button,.compact-tabs button { border:0; background:transparent; color:var(--text-secondary); padding:6px 10px; border-radius:6px; font-size:12px; cursor:pointer; }
   .visuals-tabs button.active,.compact-tabs button.active { color:var(--accent); background:var(--bg-selection); font-weight:600; }
-  .visuals-counts { margin-left:auto; font-size:12px; color:var(--text-secondary); }
-  .quality-badge { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:5px 9px; background:color-mix(in srgb, var(--success) 16%, transparent); color:var(--success); font-size:11px; font-weight:600; }
-  .quality-badge.neutral { background:var(--bg-surface); color:var(--text-secondary); border:1px solid var(--border); }
+  .visuals-counts { margin-left:auto; font-size:11.5px; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .quality-badge { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:4px 9px; background:var(--success-soft); color:var(--success); font-size:11px; font-weight:600; flex-shrink:0; }
+  .quality-badge.neutral { background:var(--bg-surface); color:var(--text-secondary); border:1px solid var(--border-subtle); }
   .quality-badge.bad { background:var(--error-soft); color:var(--error); }
   .sync-inline-btn { margin-left:4px; }
-  .revision-banner { grid-row:1; grid-column:1/-1; position:absolute; z-index:20; left:16px; right:16px; top:58px; background:var(--bg-panel); border:1px solid var(--border); border-radius:8px; padding:8px 10px; }
-  .visuals-columns { display:grid; grid-template-columns:minmax(310px,.36fr) minmax(260px,1fr) minmax(300px,.30fr); gap:8px; flex:1 1 auto; min-height:0; }
+  .revision-banner { position:absolute; z-index:20; left:16px; right:16px; top:48px; background:var(--bg-panel); border:1px solid var(--border); border-radius:8px; padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .visuals-columns { display:grid; grid-template-columns:minmax(250px,.30fr) minmax(320px,1fr) minmax(240px,.26fr); gap:8px; flex:1 1 auto; min-height:0; }
   .visuals-columns.compact { grid-template-columns:minmax(0,1fr); }
-  .studio-island { background:var(--bg-panel); border:1px solid var(--border-subtle); border-radius:8px; min-height:0; overflow:auto; }
+  .studio-island { background:var(--bg-panel); border:1px solid var(--border-subtle); border-radius:var(--radius-panel); min-height:0; overflow:auto; }
   .gallery,.inspector { padding:10px; position:relative; }
   .preview { overflow:hidden; display:flex; flex-direction:column; }
   .hidden-pane { display:none; }
-  .compact-tabs { display:flex; gap:4px; height:38px; }
-  .panel-title { font-weight:700; margin-bottom:8px; display:flex; align-items:baseline; gap:8px; }
+  .compact-tabs { display:flex; gap:4px; height:36px; }
+  .panel-title { font-weight:700; font-size:12.5px; margin-bottom:8px; display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
   .count-sub { font-size:11px; font-weight:500; color:var(--text-muted); }
   .gallery-search { margin-bottom:8px; }
   .gallery-search .text-input { width:100%; }
@@ -551,31 +576,31 @@
   .url-import { display:flex; gap:6px; }
   .url-import .text-input { flex:1; min-width:0; }
   .gallery-filters { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px; }
-  .gallery-filters button { border:1px solid var(--border); border-radius:999px; background:var(--bg-surface); color:var(--text-secondary); padding:4px 8px; font-size:10.5px; cursor:pointer; }
-  .gallery-filters button.active { border-color:var(--accent); background:var(--bg-selection); color:var(--accent); font-weight:600; }
-  .gallery-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(136px,1fr)); gap:8px; }
-  .candidate-card { text-align:left; display:flex; flex-direction:column; border:1px solid var(--border); border-radius:8px; background:var(--bg-surface); color:var(--text-primary); overflow:hidden; cursor:pointer; }
-  .candidate-card.selected { border:2px solid var(--accent); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
-  .candidate-thumb { width:100%; aspect-ratio:16/9; background:var(--bg-app); overflow:hidden; display:grid; place-items:center; }
+  .gallery-filters button { border:1px solid var(--border-subtle); border-radius:999px; background:var(--bg-surface); color:var(--text-secondary); padding:3px 8px; font-size:10.5px; cursor:pointer; }
+  .gallery-filters button.active { border-color:var(--accent-stroke); background:var(--bg-selection); color:var(--accent); font-weight:600; }
+  .gallery-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(124px,1fr)); gap:7px; }
+  .candidate-card { text-align:left; display:flex; flex-direction:column; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-surface); color:var(--text-primary); overflow:hidden; cursor:pointer; }
+  .candidate-card.selected { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+  .candidate-thumb { width:100%; aspect-ratio:16/9; background:var(--bg-canvas); overflow:hidden; display:grid; place-items:center; }
   .candidate-thumb img, .candidate-thumb video { width:100%; height:100%; object-fit:cover; display:block; }
   .thumb-fallback { font-size:10px; text-transform:uppercase; color:var(--text-muted); }
   .candidate-body { padding:6px 7px; display:flex; flex-direction:column; gap:4px; }
-  .candidate-title { font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .candidate-title { font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .candidate-origin { font-size:10px; color:var(--text-muted); }
   .place-btn { width:100%; margin-top:2px; }
   .inspect-block { border-top:1px solid var(--separator); padding:10px 0; display:flex; flex-direction:column; gap:6px; }
   .inspect-block:first-of-type { border-top:none; padding-top:2px; }
-  .inspector-media { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; background:var(--bg-app); border:1px solid var(--border-subtle); }
+  .inspector-media { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:7px; background:var(--bg-canvas); border:1px solid var(--border-subtle); }
   .inspect-name { font-size:12.5px; word-break:break-word; }
   .inspect-path { font-size:10px; color:var(--text-muted); word-break:break-all; }
   .passage-preview { margin:0; font-size:12px; line-height:1.45; color:var(--text-primary); }
   .inspect-actions { display:flex; flex-wrap:wrap; gap:6px; }
   .sections-full { grid-row:auto; height:100%; padding:12px; }
-  .passage-row { width:100%; display:flex; flex-direction:column; gap:4px; text-align:left; margin:4px 0; border:1px solid var(--border); background:var(--bg-surface); color:var(--text-primary); border-radius:8px; padding:8px; cursor:pointer; }
-  .passage-row.selected { border:2px solid var(--accent); background:var(--bg-selection); box-shadow:0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
-  .row-resizer { height:5px; flex:0 0 auto; cursor:ns-resize; border-radius:4px; background:transparent; transition:background .15s; }
-  .row-resizer:hover { background:color-mix(in srgb, var(--accent) 35%, transparent); }
-  .visuals-timeline-wrap { min-height:190px; overflow:visible; display:flex; flex-direction:column; }
-  .empty-state { flex:1; display:grid; place-items:center; min-height:120px; color:var(--text-secondary); }
+  .passage-row { width:100%; display:flex; flex-direction:column; gap:4px; text-align:left; margin:4px 0; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-primary); border-radius:8px; padding:8px; cursor:pointer; }
+  .passage-row.selected { border-color:var(--accent); background:var(--bg-selection); }
+  .row-resizer { height:6px; flex:0 0 auto; cursor:ns-resize; border-radius:4px; background:transparent; transition:background .15s; }
+  .row-resizer:hover { background:var(--accent-soft); }
+  .visuals-timeline-wrap { min-height:170px; overflow:visible; display:flex; flex-direction:column; }
+  .empty-state { flex:1; display:grid; place-items:center; min-height:100px; text-align:center; padding:12px; font-size:11.5px; color:var(--text-muted); }
   .empty-state.error { color:var(--error); }
 </style>

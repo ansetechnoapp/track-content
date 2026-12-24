@@ -116,7 +116,7 @@
         {creatorsRadar.apiKeyConfigured ? 'API OK' : 'Clé API'}
       </button>
       {#if creatorsRadar.summary?.lastSyncedAtMs}
-        <span class="cr-sync-time">
+        <span class="cr-sync-time mono">
           Synchro : {new Date(creatorsRadar.summary.lastSyncedAtMs).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
         </span>
       {/if}
@@ -138,7 +138,7 @@
         {creatorsRadar.syncing ? 'Synchro…' : 'Synchroniser'}
       </button>
       {#if onOpenWorkshop}
-        <button type="button" class="btn ghost sm" onclick={onOpenWorkshop}>
+        <button type="button" class="btn sm" onclick={onOpenWorkshop}>
           Recettes rapides
         </button>
       {/if}
@@ -270,8 +270,17 @@
       {/each}
     </div>
   {:else if filteredVideos.length === 0}
-    <div class="cr-empty">
-      Aucune vidéo pour ces critères. Ajoutez une chaîne ou lancez une synchronisation.
+    <div class="cr-empty cr-empty-actionable">
+      <strong>Aucune vidéo pour ces critères</strong>
+      <p class="muted">Ajoute une chaîne de référence dans cette niche ou lance une synchronisation YouTube.</p>
+      <div class="cr-empty-btns">
+        <button type="button" class="btn primary sm" disabled={workspaceHub.locked} onclick={() => (drawerMode = 'add')}>
+          + Ajouter une chaîne
+        </button>
+        <button type="button" class="btn sm" disabled={creatorsRadar.syncing || workspaceHub.locked} onclick={() => void creatorsRadar.sync()}>
+          {creatorsRadar.syncing ? 'Synchro…' : 'Synchroniser'}
+        </button>
+      </div>
     </div>
   {:else}
     <div class="cr-grid">
@@ -287,10 +296,10 @@
               <img src={video.thumbnailUrl} alt="" loading="lazy" />
             {/if}
             {#if video.durationSec > 0}
-              <span class="cr-duration">{formatDuration(video.durationSec)}</span>
+              <span class="cr-duration mono">{formatDuration(video.durationSec)}</span>
             {/if}
             {#if video.outlierRatio >= 1.5}
-              <span class="cr-signal outlier">{video.outlierRatio.toFixed(1)}×</span>
+              <span class="cr-signal outlier mono">{video.outlierRatio.toFixed(1)}×</span>
             {:else if video.discoveryRatio >= 1.5}
               <span class="cr-signal discovery">Découverte</span>
             {/if}
@@ -300,13 +309,13 @@
             <h3 class="cr-card-title">{video.title}</h3>
             <div class="cr-card-meta">
               <span>{video.creatorTitle}</span>
-              <span>· {(video.viewCount ?? 0).toLocaleString('fr-FR')} vues</span>
+              <span class="mono">· {(video.viewCount ?? 0).toLocaleString('fr-FR')} vues</span>
             </div>
 
             <div class="cr-card-actions">
               <button
                 type="button"
-                class="btn primary xs"
+                class="btn xs active"
                 disabled={workspaceHub.locked || channelPlan.busyItemId === video.videoId}
                 onclick={() => void sendToChannelPlan(video)}
               >
@@ -353,3 +362,25 @@
 {#if drawerMode}
   <CreatorsRadarManageDrawer mode={drawerMode} onClose={() => (drawerMode = null)} />
 {/if}
+
+<style>
+  .cr-empty-actionable {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 28px 16px;
+    text-align: center;
+  }
+  .cr-empty-actionable p {
+    margin: 0;
+    font-size: 12px;
+  }
+  .cr-empty-btns {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+  }
+</style>

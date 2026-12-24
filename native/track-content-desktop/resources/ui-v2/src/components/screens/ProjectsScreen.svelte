@@ -46,7 +46,8 @@
       await rpc(archive ? 'projects.archive' : 'projects.unarchive', { projectId: pid });
     }
     selectedProjectIds = [];
-    startUndoTimer(`${ids.length} projet(s) ${archive ? 'archivé(s)' : 'désarchivé(s)'}`, ids, archive);
+    const suffix = ids.length <= 1 ? (archive ? 'projet archivé' : 'projet désarchivé') : (archive ? 'projets archivés' : 'projets désarchivés');
+    startUndoTimer(`${ids.length} ${suffix}`, ids, archive);
   }
 
   async function undoBulkArchive() {
@@ -120,238 +121,249 @@
   }
 </script>
 
-<div class="page-header">
-  <div>
-    <div class="panel-eyebrow">Registre Desktop</div>
-    <h1 class="page-title">Projets &amp; Médias</h1>
-    <p class="page-sub">
-      {app.activeProject.title || 'Aucun projet actif'} — gérez vos projets, médias locaux et imports.
-    </p>
+<div class="proj-shell">
+  <div class="page-header">
+    <div>
+      <div class="panel-eyebrow">Registre Desktop</div>
+      <h1 class="page-title">Projets &amp; Médias</h1>
+      <p class="page-sub">
+        {app.activeProject.title || 'Aucun projet actif'} — gère tes projets, médias locaux et imports.
+      </p>
+    </div>
+    <div class="proj-head-actions">
+      <button type="button" class="btn primary" onclick={() => { app.createModalOpen = true; }}>
+        + Nouveau projet
+      </button>
+    </div>
   </div>
-  <div style="display:flex; gap:8px;">
-    <button type="button" class="btn primary" onclick={() => { app.createModalOpen = true; }}>
-      + Nouveau projet
+
+  <div class="proj-tabs seg-group" role="tablist" aria-label="Sections Projets">
+    <button
+      type="button"
+      role="tab"
+      aria-selected={app.projectsScreenTab === 'projects'}
+      class="seg-btn"
+      class:active={app.projectsScreenTab === 'projects'}
+      onclick={() => {
+        app.projectsScreenTab = 'projects';
+      }}
+    >
+      Projets ({app.activeProjects.length})
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={app.projectsScreenTab === 'media'}
+      class="seg-btn"
+      class:active={app.projectsScreenTab === 'media'}
+      onclick={() => {
+        app.projectsScreenTab = 'media';
+      }}
+    >
+      Galerie médias
+    </button>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={app.projectsScreenTab === 'import'}
+      class="seg-btn"
+      class:active={app.projectsScreenTab === 'import'}
+      onclick={() => {
+        app.projectsScreenTab = 'import';
+      }}
+    >
+      Importer
     </button>
   </div>
-</div>
 
-<div class="proj-tabs" role="tablist">
-  <button
-    type="button"
-    role="tab"
-    aria-selected={app.projectsScreenTab === 'projects'}
-    class="btn sm"
-    class:primary={app.projectsScreenTab === 'projects'}
-    onclick={() => {
-      app.projectsScreenTab = 'projects';
-    }}
-  >
-    Projets ({app.activeProjects.length})
-  </button>
-  <button
-    type="button"
-    role="tab"
-    aria-selected={app.projectsScreenTab === 'media'}
-    class="btn sm"
-    class:primary={app.projectsScreenTab === 'media'}
-    onclick={() => {
-      app.projectsScreenTab = 'media';
-    }}
-  >
-    Galerie médias
-  </button>
-  <button
-    type="button"
-    role="tab"
-    aria-selected={app.projectsScreenTab === 'import'}
-    class="btn sm"
-    class:primary={app.projectsScreenTab === 'import'}
-    onclick={() => {
-      app.projectsScreenTab = 'import';
-    }}
-  >
-    Importer
-  </button>
-</div>
-
-{#if app.projectsScreenTab === 'projects'}
-  <div class="card" style="margin-bottom:12px;">
-    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+  {#if app.projectsScreenTab === 'projects'}
+    <div class="proj-toolbar">
       <input
-        class="text-input"
-        style="flex:1; min-width:200px;"
+        class="text-input proj-search"
         placeholder="Rechercher par titre ou dossier…"
         bind:value={projectSearch}
       />
-      <button
-        type="button"
-        class="btn sm"
-        class:primary={!showArchived}
-        onclick={() => {
-          showArchived = false;
-        }}
-      >
-        Actifs ({app.activeProjects.length})
-      </button>
-      <button
-        type="button"
-        class="btn sm"
-        class:primary={showArchived}
-        onclick={() => {
-          showArchived = true;
-        }}
-      >
-        Archivés ({app.archivedProjects.length})
-      </button>
+      <div class="seg-group">
+        <button
+          type="button"
+          class="seg-btn"
+          class:active={!showArchived}
+          onclick={() => {
+            showArchived = false;
+          }}
+        >
+          Actifs ({app.activeProjects.length})
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          class:active={showArchived}
+          onclick={() => {
+            showArchived = true;
+          }}
+        >
+          Archivés ({app.archivedProjects.length})
+        </button>
+      </div>
     </div>
-  </div>
 
-  {#if visibleProjects.length === 0}
-    <div class="card">
-      <div class="muted">Aucun projet correspondant.</div>
-    </div>
-  {:else}
-    <div style="display:flex; flex-direction:column; gap:8px;">
-      {#each visibleProjects as proj (proj.project_id)}
-        <div class="card proj-row">
-          <input
-            type="checkbox"
-            aria-label="Sélectionner"
-            checked={selectedProjectIds.includes(proj.project_id)}
-            onclick={(e) => e.stopPropagation()}
-            onchange={(e) => {
-              const checked = (e.currentTarget as HTMLInputElement).checked;
-              selectedProjectIds = checked
-                ? [...selectedProjectIds, proj.project_id]
-                : selectedProjectIds.filter((id) => id !== proj.project_id);
-            }}
-          />
-          <div style="min-width:0; flex:1;">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <strong style="font-size:13.5px;">{proj.title}</strong>
-              <span class="badge">{proj.link_status}</span>
-              {#if app.activeProject.projectId === proj.project_id}
-                <span class="badge" style="color:var(--accent);">Actif</span>
-              {/if}
-            </div>
-            <div class="muted mono" style="font-size:11px; margin-top:2px;">{proj.folder_id}</div>
-          </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            {#if !proj.archived}
-              <button
-                type="button"
-                class="btn sm primary"
-                onclick={() => void app.activateProject(proj.project_id)}
-              >
-                Activer dans le Studio
-              </button>
-              <button
-                type="button"
-                class="btn sm"
-                onclick={() => {
-                  if (app.activeProject.projectId !== proj.project_id) {
-                    void app.activateProject(proj.project_id).then(() => {
+    {#if visibleProjects.length === 0}
+      <div class="empty-box">Aucun projet correspondant.</div>
+    {:else}
+      <div class="proj-list">
+        {#each visibleProjects as proj (proj.project_id)}
+          {@const isActive = app.activeProject.projectId === proj.project_id}
+          <div class="proj-row" class:is-active={isActive}>
+            <input
+              type="checkbox"
+              aria-label={`Sélectionner ${proj.title}`}
+              checked={selectedProjectIds.includes(proj.project_id)}
+              onclick={(e) => e.stopPropagation()}
+              onchange={(e) => {
+                const checked = (e.currentTarget as HTMLInputElement).checked;
+                selectedProjectIds = checked
+                  ? [...selectedProjectIds, proj.project_id]
+                  : selectedProjectIds.filter((id) => id !== proj.project_id);
+              }}
+            />
+            <button
+              type="button"
+              class="proj-main-btn"
+              disabled={proj.archived}
+              onclick={() => {
+                if (!proj.archived) {
+                  void app.activateProject(proj.project_id);
+                  app.openScreen('editing_studio');
+                }
+              }}
+            >
+              <div class="proj-title-line">
+                <strong class="proj-title">{proj.title}</strong>
+                {#if isActive}
+                  <span class="badge accent">Actif</span>
+                {/if}
+                {#if proj.link_status && proj.link_status !== 'none'}
+                  <span class="badge">{proj.link_status}</span>
+                {/if}
+              </div>
+              <div class="muted mono proj-sub" title={proj.project_id}>Dossier {proj.folder_id}</div>
+            </button>
+            <div class="proj-row-actions">
+              {#if !proj.archived}
+                <button
+                  type="button"
+                  class="btn sm"
+                  class:active={isActive}
+                  onclick={() => {
+                    void app.activateProject(proj.project_id);
+                    app.openScreen('editing_studio');
+                  }}
+                >
+                  {isActive ? 'Studio' : 'Ouvrir'}
+                </button>
+                <button
+                  type="button"
+                  class="btn sm proj-sec-btn"
+                  onclick={() => {
+                    if (!isActive) {
+                      void app.activateProject(proj.project_id).then(() => {
+                        app.openProjectsTab('media');
+                      });
+                    } else {
                       app.openProjectsTab('media');
-                    });
-                  } else {
-                    app.openProjectsTab('media');
-                  }
-                }}
+                    }
+                  }}
+                >
+                  Médias
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="btn sm proj-sec-btn"
+                onclick={() => void bridge.call('projects.open_explorer', { folderId: proj.folder_id })}
               >
-                Médias
+                Dossier
               </button>
-            {/if}
-            <button
-              type="button"
-              class="btn sm"
-              onclick={() => void bridge.call('projects.open_explorer', { folderId: proj.folder_id })}
-            >
-              Dossier
-            </button>
-            <button
-              type="button"
-              class="btn sm"
-              onclick={() => void app.setProjectArchived(proj.project_id, !proj.archived)}
-            >
-              {proj.archived ? 'Désarchiver' : 'Archiver'}
-            </button>
+              <button
+                type="button"
+                class="btn sm proj-sec-btn"
+                onclick={() => void app.setProjectArchived(proj.project_id, !proj.archived)}
+              >
+                {proj.archived ? 'Désarchiver' : 'Archiver'}
+              </button>
+            </div>
           </div>
-        </div>
-      {/each}
-    </div>
-  {/if}
-{:else if app.projectsScreenTab === 'media'}
-  <div class="card" style="margin-bottom:12px;">
-    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        {/each}
+      </div>
+    {/if}
+  {:else if app.projectsScreenTab === 'media'}
+    <div class="proj-toolbar">
       <input
-        class="text-input"
-        style="flex:1; min-width:200px;"
+        class="text-input proj-search"
         placeholder="Filtrer les médias du projet…"
         bind:value={mediaSearch}
       />
-      {#each [
-        { id: 'all', label: 'Tous' },
-        { id: 'video', label: 'Vidéo' },
-        { id: 'image', label: 'Image' },
-        { id: 'audio', label: 'Audio' },
-      ] as opt (opt.id)}
-        <button
-          type="button"
-          class="btn sm"
-          class:primary={kindFilter === opt.id}
-          onclick={() => {
-            kindFilter = opt.id as typeof kindFilter;
-          }}
-        >
-          {opt.label}
-        </button>
-      {/each}
+      <div class="seg-group">
+        {#each [
+          { id: 'all', label: 'Tous' },
+          { id: 'video', label: 'Vidéo' },
+          { id: 'image', label: 'Image' },
+          { id: 'audio', label: 'Audio' },
+        ] as opt (opt.id)}
+          <button
+            type="button"
+            class="seg-btn"
+            class:active={kindFilter === opt.id}
+            onclick={() => {
+              kindFilter = opt.id as typeof kindFilter;
+            }}
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
       <button type="button" class="btn sm" onclick={() => void loadGallery()} disabled={loading}>
         {loading ? 'Chargement…' : 'Actualiser'}
       </button>
     </div>
-  </div>
 
-  {#if error}
-    <div class="card" style="color:var(--error); margin-bottom:12px;">{error}</div>
-  {/if}
+    {#if error}
+      <div class="proj-error" role="alert">{error}</div>
+    {/if}
 
-  {#if filteredEntries.length === 0}
-    <div class="card">
-      <div class="muted">
+    {#if filteredEntries.length === 0}
+      <div class="empty-box">
         {loading ? 'Chargement de la galerie…' : 'Aucun média trouvé pour ce projet.'}
       </div>
-    </div>
+    {:else}
+      <div class="proj-media-grid">
+        {#each filteredEntries as item (item.id)}
+          <div class="proj-media-card">
+            <div class="proj-media-head">
+              <strong class="proj-media-name" title={item.name}>{item.name}</strong>
+              <span class="badge">{item.kind}</span>
+            </div>
+            <div class="muted mono proj-media-path" title={item.local_path}>
+              {item.local_path}
+            </div>
+            <div class="proj-media-foot">
+              <button
+                type="button"
+                class="btn sm"
+                disabled={!item.exists}
+                onclick={() => void app.openMediaInWorkPanel(item.local_path, item.name, mapKind(item.kind))}
+              >
+                Ouvrir
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
   {:else}
-    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px;">
-      {#each filteredEntries as item (item.id)}
-        <div class="card" style="display:flex; flex-direction:column; gap:6px;">
-          <div style="display:flex; justify-content:space-between; gap:8px;">
-            <strong style="font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-              {item.name}
-            </strong>
-            <span class="badge">{item.kind}</span>
-          </div>
-          <div class="muted mono" style="font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-            {item.local_path}
-          </div>
-          <div style="display:flex; gap:6px; margin-top:auto;">
-            <button
-              type="button"
-              class="btn sm primary"
-              disabled={!item.exists}
-              onclick={() => void app.openMediaInWorkPanel(item.local_path, item.name, mapKind(item.kind))}
-            >
-              Ouvrir
-            </button>
-          </div>
-        </div>
-      {/each}
-    </div>
+    <ProjectsImportTab />
   {/if}
-{:else}
-  <ProjectsImportTab />
-{/if}
+</div>
 
 <BulkActionBar
   selectedCount={selectedProjectIds.length}
@@ -370,18 +382,147 @@
   onSelectAll={() => (selectedProjectIds = ((showArchived ? app.data?.projects?.archived : app.data?.projects?.active) ?? []).map((p) => p.project_id))}
   onClearSelection={() => (selectedProjectIds = [])}
 />
+
 <style>
-  .proj-tabs {
+  .proj-shell {
+    max-width: 1180px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .proj-head-actions {
     display: flex;
     gap: 8px;
-    margin-bottom: 14px;
+  }
+  .proj-tabs {
+    align-self: flex-start;
+  }
+  .proj-toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
     flex-wrap: wrap;
+    padding: 8px 10px;
+    border-radius: var(--radius-panel);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+  }
+  .proj-search {
+    flex: 1;
+    min-width: 200px;
+  }
+  .proj-list {
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius-panel);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
   }
   .proj-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--separator);
+    transition: background 110ms ease;
+  }
+  .proj-row:last-child {
+    border-bottom: none;
+  }
+  .proj-row:hover {
+    background: var(--bg-surface);
+  }
+  .proj-row.is-active {
+    background: var(--bg-selection);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .proj-main-btn {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    padding: 0;
+    cursor: pointer;
+  }
+  .proj-main-btn:disabled {
+    cursor: default;
+  }
+  .proj-title-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     flex-wrap: wrap;
+  }
+  .proj-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .proj-sub {
+    font-size: 10.5px;
+    margin-top: 2px;
+  }
+  .proj-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .proj-sec-btn {
+    background: transparent;
+    color: var(--text-secondary);
+  }
+  .proj-sec-btn:hover {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+  .proj-error {
+    padding: 10px 12px;
+    border-radius: var(--radius-panel);
+    background: var(--error-soft);
+    color: var(--error);
+    font-size: 12px;
+  }
+  .proj-media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
+  }
+  .proj-media-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 11px 12px;
+    border-radius: var(--radius-panel);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+  }
+  .proj-media-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .proj-media-name {
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .proj-media-path {
+    font-size: 10.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .proj-media-foot {
+    display: flex;
+    gap: 6px;
+    margin-top: auto;
   }
 </style>

@@ -3,7 +3,6 @@
     audio,
     faderToGain,
     formatGainShort,
-    gainToDb,
     gainToFader,
   } from '../../../lib/audio.svelte';
   import { DUCK_PRESETS, LOUDNESS_TARGET_PRESETS } from '../../../lib/audio.svelte';
@@ -66,7 +65,18 @@
     if (comparator === 'max') return value > target.maxTruePeak;
     return Math.abs(value - target.targetLufs) > 1;
   }
+
+  function onWindowKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && duckMenuOpen) duckMenuOpen = false;
+  }
 </script>
+
+<svelte:window
+  onkeydown={onWindowKeydown}
+  onclick={() => {
+    if (duckMenuOpen) duckMenuOpen = false;
+  }}
+/>
 
 <div class="mc-wrap">
   <div class="mc-strips" class:compact={!audio.composition}>
@@ -75,10 +85,10 @@
       <div class={`strip strip-${strip.id}`}>
         <div class="strip-label">{strip.label}</div>
         <button
+          type="button"
           class="strip-db mono"
           title="Double-clic pour revenir à 0.0 dB"
           ondblclick={() => resetBus(strip.id)}
-          onclick={() => resetBus(strip.id)}
         >{formatGainShort(gain)} dB</button>
         <div class="fader-zone">
           <div class="db-markers mono" aria-hidden="true">
@@ -100,6 +110,7 @@
             min="0"
             max="1"
             step="0.001"
+            aria-label={`Volume ${strip.label}`}
             value={gainToFader(gain)}
             oninput={(event) => setFader(strip.id, Number(event.currentTarget.value))}
           />
@@ -107,9 +118,10 @@
         <div class="strip-flags">
           {#if strip.id !== 'master'}
             <button
+              type="button"
               class="flag"
               class:on={audio.rowFlags?.[strip.id === 'voice' ? 'voice' : strip.id === 'music' ? 'music' : 'effects']?.muted}
-              title="Couper cette piste"
+              title="Couper cette piste (Muet)"
               onclick={() => {
                 const key = strip.id === 'voice' ? 'voice' : strip.id === 'music' ? 'music' : 'effects';
                 void audio.setTrackFlags(key, {
@@ -118,6 +130,7 @@
               }}
             >M</button>
             <button
+              type="button"
               class="flag"
               class:on={audio.rowFlags?.[strip.id === 'voice' ? 'voice' : strip.id === 'music' ? 'music' : 'effects']?.solo}
               title="Solo de cette piste"
@@ -136,9 +149,10 @@
           {#if strip.ducking}
             {@const duckEnabled = strip.id === 'music' ? audio.ducking.music : audio.ducking.effects}
             <button
+              type="button"
               class="duck-pill"
               class:on={duckEnabled}
-              title="S'efface sous la voix — clic droit pour le palier"
+              title="S'efface sous la voix — clic droit pour choisir le palier"
               onclick={() =>
                 void audio.duckTrack(
                   strip.id === 'music' ? 'music' : 'effects',
@@ -146,6 +160,7 @@
                 )}
               oncontextmenu={(event) => {
                 event.preventDefault();
+                event.stopPropagation();
                 duckMenuOpen = true;
               }}
             >{duckEnabled ? 'Duck ON' : 'Duck'}</button>
@@ -156,10 +171,11 @@
 
     {#if duckMenuOpen}
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-      <div class="duck-menu" onclick={(event) => event.stopPropagation()}>
+      <div class="duck-menu" role="menu" tabindex="-1" onclick={(event) => event.stopPropagation()}>
         <div class="duck-title">Atténuation sous la voix</div>
         {#each DUCK_PRESETS as preset (preset.id)}
           <button
+            type="button"
             class="duck-item"
             onclick={() => {
               duckMenuOpen = false;
@@ -169,6 +185,7 @@
           >{preset.label}</button>
         {/each}
         <button
+          type="button"
           class="duck-item danger"
           onclick={() => {
             duckMenuOpen = false;
@@ -184,6 +201,7 @@
       <div class="target-row">
         {#each LOUDNESS_TARGET_PRESETS as preset (preset.id)}
           <button
+            type="button"
             class="target-chip"
             class:active={loudnessTarget === preset.id}
             onclick={() => (loudnessTarget = preset.id)}
@@ -239,17 +257,19 @@
       </div>
       <div class="monitor-row">
         <button
+          type="button"
           class="mono-btn"
           class:on={audio.monitor.mono}
           onclick={() => void audio.setMonitor({ mono: !audio.monitor.mono })}
         >Mono</button>
         <button
+          type="button"
           class="mono-btn"
           class:on={audio.monitor.dim}
           onclick={() => void audio.setMonitor({ dim: !audio.monitor.dim })}
         >−12 dB</button>
         <label class="listen">
-          <span class="muted">Écoute {Math.round(audio.monitor.listenLevel * 100)} %</span>
+          <span class="muted mono">Écoute {Math.round(audio.monitor.listenLevel * 100)} %</span>
           <input
             type="range"
             min="0"
@@ -277,6 +297,7 @@
   .mc-wrap {
     position: relative;
     padding: 8px;
+    font-variant-numeric: tabular-nums;
   }
   .mc-strips {
     display: grid;
@@ -322,6 +343,9 @@
     cursor: pointer;
     padding: 0;
     white-space: nowrap;
+  }
+  .strip-db:hover {
+    color: var(--text-primary);
   }
   .fader-zone {
     flex: 0 0 112px;
@@ -442,8 +466,8 @@
   .duck-menu {
     position: absolute;
     z-index: 40;
-    top: 150px;
-    left: 120px;
+    top: 170px;
+    right: 10px;
     padding: 5px;
     min-width: 168px;
     border-radius: 7px;
@@ -482,9 +506,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 6px 7px;
+    padding: 8px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
   }
   .measures-head {
     font-size: 9.5px;
@@ -499,16 +524,17 @@
   }
   .target-chip {
     font-size: 9px;
-    padding: 2px 5px;
+    padding: 2px 6px;
     border-radius: 999px;
     border: 1px solid var(--border-subtle);
-    background: none;
+    background: var(--bg-panel);
     color: var(--text-secondary);
     cursor: pointer;
   }
   .target-chip.active {
-    color: var(--text-primary);
+    color: var(--accent);
     border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .measure-grid {
     display: grid;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Icon from '../Icon.svelte';
   import PlannerCanvasStage from './PlannerCanvasStage.svelte';
   import PlannerChannelPlanView from './PlannerChannelPlanView.svelte';
@@ -42,6 +42,10 @@
     })).filter((group) => group.steps.length > 0),
   );
 
+  function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
+  }
+
   function statusGlyph(status: string): string {
     if (status === 'done') return '✓';
     if (status === 'skipped') return '✓';
@@ -73,6 +77,13 @@
     if (isChannel) void channelPlan.loadBoard({ quiet: false });
   }
 
+  onMount(() => {
+    // M40: Give the DAG full canvas width when entering Planner on standard/compact windows.
+    if (typeof window !== 'undefined' && window.innerWidth < 1440 && app.workPanelVisible) {
+      app.closeWorkPanel();
+    }
+  });
+
   $effect(() => {
     const projectId = app.activeProject.projectId;
     const channelId = workspaceHub.activeChannel?.channelId ?? '';
@@ -101,7 +112,7 @@
         style="--pc-channel-accent:{channel?.accentColor || 'var(--accent)'};"
       ></span>
       <span class="pc-niche-name">{channel?.name || 'Aucune niche active'}</span>
-      <span class="pc-chip">{activePlanner.creators.length} chaîne(s)</span>
+      <span class="pc-chip">{plural(activePlanner.creators.length, 'chaîne')}</span>
     </div>
 
     <div class="pc-segmented" role="group" aria-label="Mode de travail">
@@ -124,11 +135,11 @@
 
     {#if isChannel}
       <div class="pc-pill-progress">
-        <span class="pc-chip">{channelPlan.summary?.totalItems ?? 0} sujet(s)</span>
-        <span class="pc-chip ok">{channelPlan.readyCount} prêt(s)</span>
+        <span class="pc-chip">{plural(channelPlan.summary?.totalItems ?? 0, 'sujet')}</span>
+        <span class="pc-chip ok">{plural(channelPlan.readyCount, 'prêt')}</span>
         <span class="pc-chip">{channelPlan.inProductionCount} en prod</span>
         {#if (channelPlan.summary?.openGapsCount ?? 0) > 0}
-          <span class="pc-chip warn">{channelPlan.summary?.openGapsCount ?? 0} gap(s)</span>
+          <span class="pc-chip warn">{plural(channelPlan.summary?.openGapsCount ?? 0, 'gap')}</span>
         {/if}
       </div>
     {:else if isForge}
@@ -143,7 +154,7 @@
             : `${forgeCreatorCount}/2 chaînes min.`}
         </span>
         <span class="pc-chip">
-          {activePlanner.forgeSkills.length} skill(s) · gabarit {activePlanner.template
+          {plural(activePlanner.forgeSkills.length, 'skill')} · gabarit {activePlanner.template
             ? 'v' + activePlanner.template.version
             : 'à compiler'}
         </span>
@@ -153,12 +164,12 @@
       </div>
     {:else}
       <div class="pc-pill-progress">
-        <span class="pc-progress-text">
+        <span class="pc-progress-text mono">
           {activePlanner.completedCount} / {activePlanner.totalCount} · {activePlanner.progressPct} %
         </span>
         <span class="pc-chip" class:warn={plan?.status === 'waiting_human'}>{planStatusLabel}</span>
         {#if activePlanner.projectSkills.length > 0}
-          <span class="pc-chip">{activePlanner.projectSkills.length} skill(s) projet</span>
+          <span class="pc-chip">{plural(activePlanner.projectSkills.length, 'skill')} projet</span>
         {/if}
       </div>
 
@@ -233,12 +244,12 @@
                   onclick={() => selectStep(step.stepId)}
                 >
                   <span class="pc-list-glyph">{statusGlyph(step.status)}</span>
-                  <span class="pc-list-num">{String(step.orderIndex).padStart(2, '0')}</span>
+                  <span class="pc-list-num mono">{String(step.orderIndex).padStart(2, '0')}</span>
                   <span class="pc-list-title">{step.title}</span>
                   {#if step.skillSlug}
                     <span class="pc-chip">{step.skillSlug}</span>
                   {/if}
-                  <span class="pc-chip">
+                  <span class="pc-chip mono">
                     {step.lastCheckResults.filter((result) => result.passed).length}/{Math.max(
                       step.autoChecks.length,
                       step.lastCheckResults.length,

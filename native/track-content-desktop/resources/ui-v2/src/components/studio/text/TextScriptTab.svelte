@@ -18,6 +18,10 @@
     passages.find((passage) => playheadInside(passage)) ?? null,
   );
 
+  function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
+  }
+
   function formatClock(us: number): string {
     const total = Math.max(0, Math.floor(us / 1_000_000));
     const min = Math.floor(total / 60);
@@ -83,145 +87,174 @@
       <div class="ts-skel-card"></div>
     </div>
   {:else}
-  <div class="script-header">
-    <span class="script-count">{textAudio.wordsCount} mot(s) · {passages.length} élément(s)</span>
-    <span class="script-save-pill" class:pending={textAudio.scriptSyncPending}>
-      {textAudio.scriptSyncPending ? 'Enregistrement…' : 'Synchronisé'}
-    </span>
-    <button
-      class="script-sync"
-      class:active={sync}
-      title={sync
-        ? 'Le script est la projection live des clips texte et narrations.'
-        : 'Le script est indépendant de la timeline ; génère les clips manuellement.'}
-      onclick={() => void textAudio.toggleScriptSync()}
-    >
-      {sync ? '⚡ Synchro active · modifiable' : '⚡ Modifiable'}
-    </button>
-  </div>
+    <div class="script-content-fade">
+      <div class="script-header">
+        <span class="script-count">
+          {plural(textAudio.wordsCount, 'mot')} · {plural(passages.length, 'élément')}
+        </span>
+        <div class="script-header-right">
+          <span class="script-save-pill" class:pending={textAudio.scriptSyncPending}>
+            {textAudio.scriptSyncPending ? 'Enregistrement…' : 'Synchronisé'}
+          </span>
+          <button
+            type="button"
+            class="script-sync"
+            class:active={sync}
+            title={sync
+              ? 'Le script est la projection live des clips texte et narrations.'
+              : 'Le script est indépendant de la timeline ; génère les clips manuellement.'}
+            onclick={() => void textAudio.toggleScriptSync()}
+          >
+            {sync ? 'Synchro active' : 'Libre'}
+          </button>
+        </div>
+      </div>
 
-  {#if activeLivePassage}
-    <button
-      type="button"
-      class="live-phrase-banner"
-      onclick={() => textAudio.selectPassage(activeLivePassage.passage_id)}
-    >
-      <span class="live-dot"></span>
-      <span class="mono">{formatClock(activeLivePassage.start_us)}</span>
-      <span class="live-phrase-text">Lecture en cours · « {activeLivePassage.text} »</span>
-    </button>
-  {/if}
-
-  <textarea
-    class="text-area script-editor"
-    rows="9"
-    spellcheck="false"
-    placeholder="Écris le script de la vidéo…"
-    value={script}
-    oninput={handleScriptInput}
-    onclick={handleScriptClick}
-    onkeyup={handleScriptClick}
-  ></textarea>
-
-  {#if !sync && script.trim().length > 0}
-    <div class="script-row">
-      <button class="btn sm" onclick={() => void textAudio.generateClipsFromScript()}>
-        Générer les clips depuis le script
-      </button>
-      {#if !hasClips}
-        <span class="muted script-hint">Aucun clip texte sur la timeline pour l’instant.</span>
+      {#if activeLivePassage}
+        <button
+          type="button"
+          class="live-phrase-banner"
+          onclick={() => textAudio.selectPassage(activeLivePassage.passage_id)}
+        >
+          <span class="live-dot"></span>
+          <span class="mono">{formatClock(activeLivePassage.start_us)}</span>
+          <span class="live-phrase-text">En lecture · « {activeLivePassage.text} »</span>
+        </button>
       {/if}
-    </div>
-  {/if}
 
-  <div class="script-section">
-    <div class="script-section-head">
-      <strong>Revue des repères temporels</strong>
-      <span class="muted">{passages.length} repère(s)</span>
-    </div>
-    <div class="script-diag muted">{diagnostics.length} point(s) à contrôler</div>
-  </div>
+      <textarea
+        class="text-area script-editor"
+        rows="8"
+        spellcheck="false"
+        placeholder="Écris le script de la vidéo…"
+        value={script}
+        oninput={handleScriptInput}
+        onclick={handleScriptClick}
+        onkeyup={handleScriptClick}
+      ></textarea>
 
-  <button class="script-collapse" onclick={() => (textAudio.shortcutsHelpExpanded = !textAudio.shortcutsHelpExpanded)}>
-    {textAudio.shortcutsHelpExpanded ? '▾' : '▸'} Raccourcis timeline
-  </button>
-  {#if textAudio.shortcutsHelpExpanded}
-    <ul class="script-shortcuts muted">
-      <li><span class="mono">S</span> · scinder le passage sélectionné au curseur</li>
-      <li><span class="mono">Suppr</span> · supprimer le passage (ou le clip) sélectionné</li>
-      <li><span class="mono">Ctrl+Z</span> / <span class="mono">Ctrl+Y</span> · annuler / rétablir</li>
-    </ul>
-  {/if}
-
-  <div class="script-passages" bind:this={passagesListEl}>
-    {#each passages as passage (passage.passage_id)}
-      <div
-        class="passage-card"
-        data-passage-id={passage.passage_id}
-        class:selected={textAudio.selectedPassageId === passage.passage_id}
-        class:live={playheadInside(passage)}
-      >
-        <div class="passage-head">
-          <button
-            class="passage-time mono"
-            title="Sélectionner le passage et placer le curseur à son début"
-            onclick={() => {
-              textAudio.selectPassage(passage.passage_id);
-              textAudio.seek(passage.start_us);
-            }}
-          >
-            {formatSeconds(passage.start_us)}–{formatSeconds(passage.end_us)} s
+      {#if !sync && script.trim().length > 0}
+        <div class="script-row">
+          <button type="button" class="btn sm primary" onclick={() => void textAudio.generateClipsFromScript()}>
+            Générer les clips depuis le script
           </button>
-          <button
-            class="passage-review st-{passage.review_state}"
-            title="Cycler l’état de revue du passage"
-            onclick={() => void textAudio.cyclePassageReview(passage)}
-          >
-            {PASSAGE_REVIEW_LABELS[passage.review_state]}{passage.review_state === 'reviewed' ? ' ⟳' : ''}
-          </button>
-          {#if passageDiagnostics(passage).length > 0}
-            <span class="passage-diag">{passageDiagnostics(passage).length}</span>
+          {#if !hasClips}
+            <span class="muted script-hint">Aucun clip texte sur la timeline pour l’instant.</span>
           {/if}
         </div>
-        <input
-          class="text-input passage-text"
-          value={passage.text}
-          onfocus={() => textAudio.selectPassage(passage.passage_id)}
-          onchange={(event) => void textAudio.updatePassageText(passage, event.currentTarget.value)}
-        />
-      </div>
-    {/each}
-    {#if passages.length === 0}
-      <div class="muted script-empty">
-        Aucun passage : écris le script ou active la synchro pour projeter les clips texte.
-      </div>
-    {/if}
-  </div>
+      {/if}
 
-  {#if selected}
-    <div class="passage-actions">
-      <button
-        class="btn xs"
-        title="Scinder le passage au curseur (S)"
-        disabled={!(studio.playheadUs > selected.start_us && studio.playheadUs < selected.end_us)}
-        onclick={() => void textAudio.splitSelectedPassage()}
-      >
-        ✂ Scinder
+      <div class="script-section">
+        <div class="script-section-head">
+          <strong>Passages &amp; repères</strong>
+          <span class="muted">{plural(passages.length, 'repère')} · {plural(diagnostics.length, 'point')} à vérifier</span>
+        </div>
+      </div>
+
+      <button type="button" class="script-collapse" onclick={() => (textAudio.shortcutsHelpExpanded = !textAudio.shortcutsHelpExpanded)}>
+        {textAudio.shortcutsHelpExpanded ? '▾' : '▸'} Raccourcis timeline
       </button>
-      <button class="btn xs" title="Supprimer ce passage (Suppr)" onclick={() => void textAudio.deleteSelectedPassage()}>
-        Supprimer
-      </button>
-      <button class="btn xs" title="Aller au début du passage" onclick={() => textAudio.seek(selected.start_us)}>
-        Début
-      </button>
-      <button class="btn xs" title="Illustrer ce passage (Vue Visuels)" onclick={() => illustrate(selected)}>
-        Illustrer
-      </button>
-      <button class="btn xs" title="Caler un son sur ce passage (Vue Audio)" onclick={() => anchorSound(selected)}>
-        Caler un son
-      </button>
+      {#if textAudio.shortcutsHelpExpanded}
+        <ul class="script-shortcuts muted">
+          <li><span class="mono">S</span> · scinder le passage sélectionné au curseur</li>
+          <li><span class="mono">Suppr</span> · supprimer le passage (ou le clip) sélectionné</li>
+          <li><span class="mono">Ctrl+Z</span> / <span class="mono">Ctrl+Y</span> · annuler / rétablir</li>
+        </ul>
+      {/if}
+
+      <div class="script-passages" bind:this={passagesListEl}>
+        {#each passages as passage (passage.passage_id)}
+          <div
+            class="passage-card"
+            data-passage-id={passage.passage_id}
+            class:selected={textAudio.selectedPassageId === passage.passage_id}
+            class:live={playheadInside(passage)}
+          >
+            <div class="passage-head">
+              <button
+                type="button"
+                class="passage-time mono"
+                title="Sélectionner le passage et placer le curseur à son début"
+                onclick={() => {
+                  textAudio.selectPassage(passage.passage_id);
+                  textAudio.seek(passage.start_us);
+                }}
+              >
+                {formatSeconds(passage.start_us)}–{formatSeconds(passage.end_us)} s
+              </button>
+              <button
+                type="button"
+                class="passage-review st-{passage.review_state}"
+                title="Changer l’état de revue du passage"
+                onclick={() => void textAudio.cyclePassageReview(passage)}
+              >
+                {PASSAGE_REVIEW_LABELS[passage.review_state]}{passage.review_state === 'reviewed' ? ' ✓' : ''}
+              </button>
+              {#if passageDiagnostics(passage).length > 0}
+                <span class="passage-diag" title="Points à contrôler">{passageDiagnostics(passage).length}</span>
+              {/if}
+            </div>
+            <input
+              class="text-input passage-text"
+              value={passage.text}
+              onfocus={() => textAudio.selectPassage(passage.passage_id)}
+              onchange={(event) => void textAudio.updatePassageText(passage, event.currentTarget.value)}
+            />
+          </div>
+        {/each}
+        {#if passages.length === 0}
+          <div class="muted script-empty">
+            Aucun passage : écris le script ou active la synchro pour projeter les clips texte.
+          </div>
+        {/if}
+      </div>
+
+      {#if selected}
+        <div class="passage-actions" role="toolbar" aria-label="Actions sur le passage sélectionné">
+          <button
+            type="button"
+            class="btn xs"
+            title="Scinder le passage au curseur (S)"
+            disabled={!(studio.playheadUs > selected.start_us && studio.playheadUs < selected.end_us)}
+            onclick={() => void textAudio.splitSelectedPassage()}
+          >
+            Scinder
+          </button>
+          <button
+            type="button"
+            class="btn xs"
+            title="Placer le curseur au début du passage"
+            onclick={() => textAudio.seek(selected.start_us)}
+          >
+            Début
+          </button>
+          <button
+            type="button"
+            class="btn xs"
+            title="Illustrer ce passage dans la vue Visuels"
+            onclick={() => illustrate(selected)}
+          >
+            Visuels
+          </button>
+          <button
+            type="button"
+            class="btn xs"
+            title="Caler un son sur ce passage dans la vue Audio"
+            onclick={() => anchorSound(selected)}
+          >
+            Audio
+          </button>
+          <button
+            type="button"
+            class="btn xs danger"
+            title="Supprimer ce passage (Suppr)"
+            onclick={() => void textAudio.deleteSelectedPassage()}
+          >
+            Supprimer
+          </button>
+        </div>
+      {/if}
     </div>
-  {/if}
   {/if}
 </div>
 
@@ -232,20 +265,41 @@
     gap: 8px;
     padding: 10px;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    min-height: 0;
+  }
+  .script-content-fade {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    animation: script-fade-in 120ms ease-out;
+  }
+  @keyframes script-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .script-content-fade { animation: none; }
   }
   .script-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .script-header-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .script-count {
     font-size: 11.5px;
     font-weight: 700;
   }
   .script-sync {
-    font-size: 11px;
-    padding: 3px 8px;
+    font-size: 10.5px;
+    padding: 2px 8px;
     border-radius: 999px;
     border: 1px solid var(--border-subtle);
     background: transparent;
@@ -254,14 +308,15 @@
   }
   .script-sync.active {
     color: var(--accent);
-    border-color: var(--accent);
+    border-color: var(--accent-stroke);
+    background: var(--accent-soft);
   }
   .script-editor {
     width: 100%;
     resize: vertical;
     font-size: 12.5px;
-    line-height: 1.5;
-    min-height: 130px;
+    line-height: 1.55;
+    min-height: 120px;
   }
   .live-phrase-banner {
     display: flex;
@@ -270,7 +325,7 @@
     width: 100%;
     padding: 5px 8px;
     border-radius: 7px;
-    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    border: 1px solid var(--accent-stroke);
     background: var(--accent-soft);
     color: var(--text-primary);
     font-size: 11px;
@@ -301,17 +356,16 @@
     font-size: 11px;
   }
   .script-section {
-    border-top: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--separator);
     padding-top: 8px;
   }
   .script-section-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
     font-size: 11.5px;
-  }
-  .script-diag {
-    font-size: 11px;
   }
   .script-collapse {
     align-self: flex-start;
@@ -334,7 +388,7 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-    max-height: 42vh;
+    max-height: 40vh;
     overflow: auto;
   }
   .passage-card {
@@ -377,8 +431,8 @@
     cursor: pointer;
   }
   .passage-review.st-reviewed {
-    color: var(--text-primary);
-    border-color: var(--text-primary);
+    color: var(--success);
+    border-color: color-mix(in srgb, var(--success) 45%, transparent);
   }
   .passage-review.st-needs_review {
     color: var(--warning);
@@ -390,6 +444,7 @@
   }
   .passage-diag {
     font-size: 10px;
+    font-weight: 700;
     color: var(--warning);
   }
   .script-save-pill {
@@ -398,7 +453,7 @@
     border-radius: 999px;
     background: var(--bg-surface);
     color: var(--text-muted);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-subtle);
   }
   .script-save-pill.pending {
     color: var(--warning);
@@ -411,13 +466,21 @@
   }
   .script-empty {
     font-size: 11.5px;
+    padding: 10px 6px;
   }
   .passage-actions {
+    position: sticky;
+    bottom: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
-    border-top: 1px solid var(--border-subtle);
-    padding-top: 8px;
+    border-top: 1px solid var(--separator);
+    background: var(--bg-panel);
+    padding: 8px 0 2px;
+    z-index: 2;
+  }
+  .passage-actions .btn {
+    white-space: nowrap;
   }
   .script-skeleton {
     display: flex;

@@ -83,7 +83,26 @@
 
   const overlayHidden = $derived(browser.overlayOccluding || externalOverlayActive);
   const presentationPhase = $derived(browser.snapshot?.flow.presentationPhase ?? 'hidden');
+  const presentationErrorRaw = $derived((browser.snapshot?.flow.presentationError ?? '').trim());
   const phaseElapsedMs = $derived(Math.max(0, nowMs - phaseSinceMs));
+
+  // M45: Deduplicate footer errors against the central presentationError so the user never sees the exact same CDP error twice.
+  const dedupedFooterErrors = $derived.by(() => {
+    const raw = browser.snapshot?.footerErrors.messages ?? [];
+    const seen = new Set<string>();
+    const out: typeof raw = [];
+    for (const item of raw) {
+      const msg = (item.message || '').trim();
+      if (!msg) continue;
+      if (presentationPhase === 'error' && presentationErrorRaw && (msg === presentationErrorRaw || presentationErrorRaw.includes(msg))) {
+        continue;
+      }
+      if (seen.has(msg)) continue;
+      seen.add(msg);
+      out.push(item);
+    }
+    return out;
+  });
 
   const isColdRestore = $derived(
     (browser.snapshot?.pages.length ?? 0) === 0 || Boolean(browser.snapshot?.tabsLocked),
@@ -125,15 +144,17 @@
   }
 
   function syncViewport(): void {
-    const rect = rectFromSlot();
-    const visible =
+    const isRouteAllowed =
       mode === 'screen'
-        ? app.screen === 'browser' && rect !== null
-        : app.screen !== 'browser' &&
-          app.workPanelVisible &&
-          app.workPanelActiveTab === 'browser' &&
-          rect !== null;
-    browser.syncViewport(mode, rect, visible, externalOverlayActive);
+        ? app.screen === 'browser'
+        : app.screen !== 'browser' && app.workPanelVisible && app.workPanelActiveTab === 'browser';
+    // M47: Immediately hide CEF slot when leaving the browser route to eliminate z-order leakage.
+    if (!isRouteAllowed) {
+      browser.syncViewport('hidden', null, false, false);
+      return;
+    }
+    const rect = rectFromSlot();
+    browser.syncViewport(mode, rect, rect !== null, externalOverlayActive);
   }
 
   onMount(() => {
@@ -142,6 +163,7 @@
       observer.observe(viewportSlot);
     }
     window.addEventListener('resize', syncViewport);
+    window.visualViewport?.addEventListener('resize', syncViewport);
     void browser.refresh();
     const timer = window.setInterval(() => {
       nowMs = Date.now();
@@ -156,6 +178,7 @@
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', syncViewport);
+      window.visualViewport?.removeEventListener('resize', syncViewport);
       window.clearInterval(timer);
       browser.syncViewport('hidden', null, false, false);
     };
@@ -182,6 +205,7 @@
     voiceStudio.labOpen;
     workspaceLeases.jobsTrayOpen;
     codeArtefacts.pendingDeletePaths.length;
+    syncViewport();
     requestAnimationFrame(syncViewport);
   });
 
@@ -217,7 +241,7 @@
         <button type="button" class="media-pill-btn" onclick={openMediaOrProject}>
           <span>{activeProjectId ? 'Médias' : 'Choisir un projet'}</span>
           {#if projectMediaCount !== null}
-            <span class="media-pill-count">{projectMediaCount}</span>
+            <span class="media-pill-count mono">{projectMediaCount}</span>
           {/if}
         </button>
         {#if mode === 'dock'}
@@ -231,9 +255,9 @@
 
       <div class="toolbar-right">
         {#if captureModeActive}
-          <span class="capture-status-pill">
+          <span class="capture-status-pill mono">
             <i></i>
-            <span>Capture · {selectedCount} sélectionné(s)</span>
+            <span>Capture · {selectedCount} {selectedCount <= 1 ? 'sélectionné' : 'sélectionnés'}</span>
           </span>
           {#if selectedCount > 0 || pendingImport}
             <button
@@ -296,7 +320,7 @@
     {/if}
     {#if browser.snapshot?.flow.importReport}
       <div class="transient-banner import-report">
-        <span>Import terminé</span>
+        <span>Import terminé — médias ajoutés au projet</span>
         <button type="button" onclick={openMediaOrProject}>Voir les médias</button>
         <button type="button" onclick={openInVisuals}>Ouvrir dans Visuels</button>
         <button type="button" onclick={() => browser.call('browser.media.open_folder')}>Dossier</button>
@@ -325,17 +349,27 @@
                 : 'Initialisation du navigateur…'}
             </strong>
             {#if preparingTimedOut}
-              <button type="button" onclick={retryBrowserPresentation}>Relancer</button>
+              <button type="button" class="btn sm primary" onclick={retryBrowserPresentation}>Relancer</button>
             {/if}
           </div>
         {/if}
       {:else if presentationPhase === 'error'}
-        <div class="viewport-state">
-          <strong>Le navigateur n’a pas pu s’afficher.</strong>
-          {#if browser.snapshot?.flow.presentationError}
-            <span>{browser.snapshot.flow.presentationError}</span>
+        <div class="viewport-state nav-recovery-card" role="alert">
+          <strong>La session navigateur s’est interrompue</strong>
+          <p class="nav-recovery-sub">
+            Tu peux relancer immédiatement cette session sans perdre ton projet.
+          </p>
+          <div class="nav-recovery-actions">
+            <button type="button" class="btn sm primary" onclick={retryBrowserPresentation}>
+              Relancer la session
+            </button>
+          </div>
+          {#if presentationErrorRaw}
+            <details class="nav-tech-details">
+              <summary>Détails techniques</summary>
+              <code class="mono">{presentationErrorRaw}</code>
+            </details>
           {/if}
-          <button type="button" onclick={retryBrowserPresentation}>Relancer</button>
         </div>
       {:else if presentationPhase === 'hidden' && !overlayHidden}
         {#if showWarmTransitionOverlay}
@@ -343,7 +377,7 @@
             <span class="spinner"></span>
             <strong>{hiddenStateMessage}</strong>
             {#if hiddenRetrySuggested}
-              <button type="button" onclick={retryBrowserPresentation}>Relancer</button>
+              <button type="button" class="btn sm primary" onclick={retryBrowserPresentation}>Relancer</button>
             {/if}
           </div>
         {/if}
@@ -352,11 +386,11 @@
       {/if}
     </div>
 
-    {#if (browser.snapshot?.footerErrors.messages.length ?? 0) > 0}
+    {#if dedupedFooterErrors.length > 0}
       <footer class="browser-error-footer">
         <span class="error-mark">!</span>
         <div class="error-list">
-          {#each browser.snapshot?.footerErrors.messages ?? [] as error (error.key)}
+          {#each dedupedFooterErrors as error (error.key)}
             <span>{error.source} · {error.message}</span>
           {/each}
         </div>
@@ -416,3 +450,49 @@
     </div>
   {/if}
 </section>
+
+<style>
+  .nav-recovery-card {
+    max-width: 440px;
+    padding: 20px 22px;
+    border-radius: var(--radius-panel);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-island);
+    text-align: center;
+  }
+  .nav-recovery-sub {
+    margin: 4px 0 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+  .nav-recovery-actions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+  }
+  .nav-tech-details {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--separator);
+    font-size: 11px;
+    color: var(--text-muted);
+    text-align: left;
+    width: 100%;
+  }
+  .nav-tech-details summary {
+    cursor: pointer;
+    user-select: none;
+  }
+  .nav-tech-details code {
+    display: block;
+    margin-top: 6px;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-code);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    word-break: break-word;
+  }
+</style>

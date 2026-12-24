@@ -20,6 +20,10 @@
   );
   const activeCount = $derived(scriptsStore.activeRuns.length);
 
+  function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
+  }
+
   const scopeLabel = $derived(
     scriptsStore.scope === 'active_project'
       ? `Projet · ${scriptsStore.activeProjectId}`
@@ -98,14 +102,14 @@
       <h1 class="page-title">Scripts agents</h1>
       <p class="page-sub">
         {compact
-          ? 'Catalogue · runs · scheduler'
+          ? 'Catalogue · exécutions · scheduler'
           : 'Catalogue local · exécutions · console · scheduler partagé'}
       </p>
     </div>
 
     <div class="as-header-actions">
       <label class="as-scope-wrap">
-        <span class="sec">Portée ·</span>
+        <span class="sec">Portée</span>
         <select
           class="as-select"
           value={scriptsStore.scope}
@@ -119,7 +123,8 @@
       </label>
 
       <button
-        class="btn"
+        type="button"
+        class="btn sm"
         disabled={scriptsStore.catalogLoading || scriptsStore.historyLoading}
         onclick={() => void scriptsStore.refreshAll()}
       >
@@ -127,7 +132,8 @@
       </button>
 
       <button
-        class="btn primary"
+        type="button"
+        class="btn sm primary"
         disabled={scriptsStore.diagnosticsLoading}
         onclick={() => void scriptsStore.runDiagnostics()}
       >
@@ -144,7 +150,7 @@
     <div class="as-banner info">Actualisation du registre local…</div>
   {/if}
   {#if scriptsStore.requestError}
-    <div class="as-banner err">{scriptsStore.requestError}</div>
+    <div class="as-banner err" role="alert">{scriptsStore.requestError}</div>
   {/if}
   {#if scriptsStore.notice}
     <div class="as-banner notice">{scriptsStore.notice}</div>
@@ -154,26 +160,26 @@
     <div class="as-kpi-grid">
       <div class="panel-card as-kpi">
         <div class="as-kpi-label">ACTIONS ACTIVÉES</div>
-        <div class="as-kpi-val">{totalActions} action(s)</div>
+        <div class="as-kpi-val">{plural(totalActions, 'action')}</div>
         <div class="sec">{totalCatalog} au total</div>
       </div>
       <div class="panel-card as-kpi">
-        <div class="as-kpi-label">WORKFLOWS & MODÈLES</div>
-        <div class="as-kpi-val">{workflowsCount} workflow(s)</div>
-        <div class="sec">{templatesCount} modèle(s) consultatif(s)</div>
+        <div class="as-kpi-label">WORKFLOWS &amp; MODÈLES</div>
+        <div class="as-kpi-val">{plural(workflowsCount, 'workflow')}</div>
+        <div class="sec">{plural(templatesCount, 'modèle consultatif', 'modèles consultatifs')}</div>
       </div>
       <div class="panel-card as-kpi">
         <div class="as-kpi-label">EXÉCUTIONS ACTIVES</div>
-        <div class="as-kpi-val">{activeCount} active(s)</div>
+        <div class="as-kpi-val">{plural(activeCount, 'active')}</div>
         <div class="sec">{scopeLabel}</div>
       </div>
       <div class="panel-card as-kpi">
         <div class="as-kpi-label">BUDGET PARTAGÉ</div>
         {#if scriptsStore.scheduler}
           <div class="as-kpi-val">{formatGio(ramAvailMb)} libres</div>
-          <div class="sec">CPU réservé · {cpuUsed} / {cpuLimit} thread(s)</div>
+          <div class="sec">CPU · {cpuUsed} / {plural(cpuLimit, 'thread')}</div>
         {:else}
-          <div class="as-kpi-val">Budget en attente</div>
+          <div class="as-kpi-val">En attente</div>
           <div class="sec">Scheduler</div>
         {/if}
       </div>
@@ -184,7 +190,7 @@
       <span>·</span>
       <span><strong>{workflowsCount}</strong> workflows / {templatesCount} modèles</span>
       <span>·</span>
-      <span><strong>{activeCount}</strong> active(s)</span>
+      <span><strong>{activeCount}</strong> {activeCount <= 1 ? 'active' : 'actives'}</span>
       <span>·</span>
       <span>
         {#if scriptsStore.scheduler}
@@ -208,11 +214,11 @@
           title={status?.error || status?.version || 'Non vérifié'}
         >
           {#if status?.available === true}
-            ✓ {rt.label}{status.version ? ` (${status.version})` : ' · Disponible'}
+            ✓ {rt.label}{status.version ? ` (${status.version})` : ''}
           {:else if status?.available === false}
-            ! {rt.label} · {status.error ? `Erreur · ${status.error}` : 'Indisponible'}
+            ! {rt.label} · {status.error ? status.error : 'Indisponible'}
           {:else}
-            ? {rt.label} · Non vérifié
+            ? {rt.label}
           {/if}
         </span>
       {/each}
@@ -221,18 +227,18 @@
     <div class="as-scheduler-live">
       <span class="sec">
         {#if activeLocks.length === 0}
-          Scheduler · aucun verrou actif
+          Scheduler · libre
         {:else}
-          Verrous actifs · {activeLocks.join(', ')}
+          Verrous · {activeLocks.join(', ')}
         {/if}
       </span>
       {#if scriptsStore.scheduler}
         <div class="as-gauge">
-          <span class="sec">RAM {formatGio(ramUsedMb)} / {formatGio(ramTotalMb)}</span>
+          <span class="sec mono">RAM {formatGio(ramUsedMb)} / {formatGio(ramTotalMb)}</span>
           <div class="as-bar"><div class="as-bar-fill" style={`width:${ramPct}%`}></div></div>
         </div>
         <div class="as-gauge">
-          <span class="sec">CPU {cpuUsed} / {cpuLimit}</span>
+          <span class="sec mono">CPU {cpuUsed}/{cpuLimit}</span>
           <div class="as-bar"><div class="as-bar-fill" style={`width:${cpuPct}%`}></div></div>
         </div>
       {/if}
@@ -245,6 +251,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    font-variant-numeric: tabular-nums;
   }
   .as-header-top {
     display: flex;
@@ -263,18 +270,19 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    font-size: 12px;
   }
   .as-select {
     background: var(--bg-panel);
     color: var(--text-primary);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
-    padding: 5px 8px;
+    padding: 4px 8px;
     font-size: 12px;
   }
   .as-banner {
     padding: 7px 10px;
-    border-radius: 6px;
+    border-radius: 7px;
     font-size: 12px;
     color: var(--text-primary);
   }
@@ -284,11 +292,11 @@
   }
   .as-banner.err {
     background: var(--error-soft);
-    border: 1px solid var(--error);
+    border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
     color: var(--error);
   }
   .as-banner.notice {
-    background: color-mix(in srgb, var(--success) 14%, transparent);
+    background: var(--success-soft);
     border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
   }
   .as-kpi-grid {
@@ -298,6 +306,7 @@
   }
   .as-kpi {
     padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
   }
   .as-kpi-label {
     font-size: 10px;
@@ -307,7 +316,7 @@
   }
   .as-kpi-val {
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 700;
     color: var(--text-primary);
   }
   .as-compact-summary {
@@ -316,6 +325,7 @@
     gap: 8px;
     padding: 8px 10px;
     font-size: 12px;
+    border: 1px solid var(--border-subtle);
   }
   .as-runtime-bar {
     display: flex;
@@ -324,11 +334,12 @@
     gap: 12px;
     flex-wrap: wrap;
     padding: 8px 12px;
+    border: 1px solid var(--border-subtle);
   }
   .as-runtimes {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
   }
   .as-runtime-prefix {
@@ -336,21 +347,22 @@
     letter-spacing: 0.06em;
     font-weight: 700;
     color: var(--text-muted);
+    margin-right: 2px;
   }
   .as-rt-pill {
     font-size: 11px;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
     background: var(--bg-surface);
     color: var(--text-secondary);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-subtle);
   }
   .as-rt-pill.ok {
-    border-color: color-mix(in srgb, var(--success) 50%, transparent);
+    border-color: color-mix(in srgb, var(--success) 45%, transparent);
     color: var(--success);
   }
   .as-rt-pill.bad {
-    border-color: color-mix(in srgb, var(--error) 50%, transparent);
+    border-color: color-mix(in srgb, var(--error) 45%, transparent);
     color: var(--error);
   }
   .as-scheduler-live {
@@ -358,6 +370,7 @@
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
+    font-size: 11.5px;
   }
   .as-gauge {
     display: flex;

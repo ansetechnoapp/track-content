@@ -51,7 +51,7 @@
           <span class="sh-badge section">{activePlanner.forgeSummary.nicheTopic}</span>
         {/if}
       </div>
-      <div class="sh-counts">
+      <div class="sh-counts mono">
         {skillsHub.totalGlobalCount} logiciel · {forgeSkills.length} chaîne · {projectSkills.length} projet
       </div>
     </div>
@@ -63,11 +63,11 @@
         disabled={skillsHub.syncingStandard}
         onclick={() => void skillsHub.syncAgentStandard(true)}
       >
-        <Icon name="check" size={12} /> Vérifier sync SKILL.md
+        <Icon name="check" size={12} /> Vérifier SKILL.md
       </button>
       <button
         type="button"
-        class="btn sm primary"
+        class="btn sm"
         disabled={skillsHub.syncingStandard}
         onclick={() => void skillsHub.syncAgentStandard(false)}
       >
@@ -75,7 +75,7 @@
       </button>
       <button
         type="button"
-        class="btn sm"
+        class="btn sm primary"
         onclick={() =>
           skillsHub.openCreateModal(
             skillsHub.sectionFilter === 'all' ? 'video_montage' : skillsHub.sectionFilter,
@@ -89,7 +89,7 @@
   {#if skillsHub.lastSyncReport}
     <div class="sh-sync-banner">
       <Icon name="context" size={12} />
-      <span>
+      <span class="mono">
         Dernière {skillsHub.lastSyncReport.dryRun ? 'vérification' : 'synchronisation'} :
         <strong>{skillsHub.lastSyncReport.totalExported}</strong> skills ·
         {skillsHub.lastSyncReport.written} écrits ·
@@ -197,7 +197,7 @@
           {:else}
             <div class="sh-empty">
               <Icon name="book" size={20} />
-              <p>Sélectionnez un skill dans la liste pour consulter sa fiche complète.</p>
+              <p>Sélectionne un skill dans la liste pour consulter sa fiche complète et ses déclencheurs.</p>
             </div>
           {/if}
         </div>
@@ -216,8 +216,8 @@
                 <strong>{nSkill.title}</strong>
                 <div class="sh-badges">
                   <span class="sh-badge section">{nSkill.phase}</span>
-                  <span class="sh-badge">P{nSkill.priority}</span>
-                  <span class="sh-badge">{nSkill.autoChecks.length} auto-checks</span>
+                  <span class="sh-badge mono">P{nSkill.priority}</span>
+                  <span class="sh-badge mono">{nSkill.autoChecks.length} {nSkill.autoChecks.length <= 1 ? 'vérif.' : 'vérifs'}</span>
                   <span class="sh-badge">{nSkill.enabled ? 'Actif' : 'Inactif'}</span>
                 </div>
               </div>
@@ -229,7 +229,8 @@
                   {/each}
                 </ul>
                 {#if nSkill.rules.length > 4}
-                  <span class="sh-muted">+{nSkill.rules.length - 4} règle(s) supplémentaire(s)</span>
+                  {@const extra = nSkill.rules.length - 4}
+                  <span class="sh-muted">+{extra} {extra <= 1 ? 'règle supplémentaire' : 'règles supplémentaires'}</span>
                 {/if}
               {/if}
               {#if nSkill.extendsGlobalSkills?.length}

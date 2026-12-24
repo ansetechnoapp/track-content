@@ -3,12 +3,14 @@
   import Tabstrip from './components/Tabstrip.svelte';
   import ActivityBar from './components/ActivityBar.svelte';
   import AsyncView from './components/AsyncView.svelte';
+  import AppContextMenu from './components/AppContextMenu.svelte';
   import { app } from './lib/state.svelte';
   import { studio } from './lib/studio.svelte';
   import { skillsHub } from './lib/skillsHub.svelte';
   import { workspaceHub } from './lib/workspaceHub.svelte';
   import { workspaceLeases } from './lib/workspaceLeases.svelte';
   import { creatorsRadar } from './lib/creatorsRadar.svelte';
+  import { workspaceLayout, type AppCtxMenuItem } from './lib/workspaceLayout.svelte';
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
   import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
 
@@ -98,6 +100,129 @@
     }
   }
 
+  function handleGlobalContextMenu(event: MouseEvent): void {
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const target = event.target as HTMLElement | null;
+    const editable = target?.closest('input, textarea, [contenteditable="true"]') as
+      | HTMLInputElement
+      | HTMLTextAreaElement
+      | HTMLElement
+      | null;
+    const selectedText = window.getSelection()?.toString() ?? '';
+    const items: AppCtxMenuItem[] = [];
+
+    if (editable) {
+      items.push({
+        id: 'copy',
+        label: 'Copier',
+        shortcut: 'Ctrl+C',
+        icon: 'copy',
+        disabled: !selectedText,
+        action: () => {
+          if (selectedText) void navigator.clipboard?.writeText(selectedText).catch(() => undefined);
+        },
+      });
+      items.push({
+        id: 'paste',
+        label: 'Coller',
+        shortcut: 'Ctrl+V',
+        icon: 'edit',
+        action: () => {
+          void navigator.clipboard
+            ?.readText()
+            .then((text) => {
+              if (!text) return;
+              if (editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement) {
+                const start = editable.selectionStart ?? editable.value.length;
+                const end = editable.selectionEnd ?? start;
+                editable.setRangeText(text, start, end, 'end');
+                editable.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            })
+            .catch(() => undefined);
+        },
+      });
+    } else if (selectedText.trim()) {
+      items.push({
+        id: 'copy-sel',
+        label: 'Copier la sélection',
+        shortcut: 'Ctrl+C',
+        icon: 'copy',
+        action: () => {
+          void navigator.clipboard?.writeText(selectedText).catch(() => undefined);
+          app.notify('info', 'Texte copié.');
+        },
+      });
+    }
+
+    items.push({
+      id: 'cmd-palette',
+      label: 'Palette de commandes…',
+      shortcut: 'Ctrl+K',
+      icon: 'search',
+      separatorBefore: items.length > 0,
+      action: () => app.toggleCommandPalette(),
+    });
+    items.push({
+      id: 'toggle-sidebar',
+      label: app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale',
+      shortcut: 'Ctrl+Maj+B',
+      icon: 'sidebar',
+      action: () => app.toggleSidebar(),
+    });
+    if (!app.isBrowser) {
+      items.push({
+        id: 'toggle-workpanel',
+        label: app.workPanelVisible ? 'Masquer Copilote & Gouvernance' : 'Ouvrir Copilote & Gouvernance',
+        shortcut: 'Ctrl+J',
+        icon: 'rightPanel',
+        action: () => app.toggleWorkPanel(),
+      });
+    }
+    if (app.isStudio && studio.canExport && !app.renderStatus.running) {
+      items.push({
+        id: 'export',
+        label: 'Exporter la timeline',
+        icon: 'export',
+        separatorBefore: true,
+        action: () => void studio.exportActiveComposition(),
+      });
+    }
+    const isLight = app.data?.settings.appearance === 'light';
+    items.push({
+      id: 'toggle-theme',
+      label: isLight ? 'Passer en thème Sombre Studio' : 'Passer en thème Clair',
+      icon: 'sparkles',
+      separatorBefore: true,
+      action: () => void app.setAppearance(isLight ? 'dark' : 'light'),
+    });
+    items.push({
+      id: 'open-settings',
+      label: 'Paramètres…',
+      icon: 'settings',
+      action: () => app.openScreen('settings'),
+    });
+
+    workspaceLayout.openContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      title: app.isStudio ? 'Studio Track Content' : app.currentScreenMeta.label,
+      items,
+    });
+  }
+
+  $effect(() => {
+    const settings = app.data?.settings;
+    if (!settings) return;
+    try {
+      window.localStorage.setItem('tc_ui_theme', settings.appearance || 'dark');
+      window.localStorage.setItem('tc_ui_density', settings.density || 'standard');
+    } catch {
+      // ignore storage restrictions
+    }
+  });
+
   $effect(() => {
     const pid = app.activeProject.projectId;
     let active = true;
@@ -127,6 +252,7 @@
   });
 
   onMount(() => {
+    const stopLayout = workspaceLayout.init();
     void loadStudioMontage().catch((error: unknown) => console.error('Préchargement du montage impossible.', error));
     const prewarmTimer = window.setTimeout(() => {
       void loadStudioAudio().catch(() => undefined);
@@ -136,7 +262,6 @@
     }, 1500);
     app.init();
     studio.init();
-    // Monté dès le démarrage : la resynchro ne dépend pas de l'ouverture d'une vue Studio.
     void import('./lib/studioLiveSync.svelte').catch((error: unknown) =>
       console.error('Initialisation de la synchro live impossible.', error),
     );
@@ -159,6 +284,11 @@
         return;
       }
       if (workspaceHub.locked) return;
+      if (event.key === 'Escape' && workspaceLayout.contextMenu) {
+        event.preventDefault();
+        workspaceLayout.closeContextMenu();
+        return;
+      }
       if (event.key === 'Escape' && creatorsRadar.activePlayerVideo) {
         event.preventDefault();
         creatorsRadar.closePlayer();
@@ -184,7 +314,6 @@
             target.isContentEditable),
       );
 
-      // Raccourcis Barre d'activité (AZERTY-safe via event.code : Ctrl+Maj+1..5 et Ctrl+Maj+B)
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !isEditable) {
         const digitMatch = /^Digit([1-5])$/.exec(event.code);
         if (digitMatch) {
@@ -227,10 +356,11 @@
           app.closeCreateModal();
         } else if (studio.nativeFullscreen) {
           void studio.setNativeFullscreen(false);
+        } else if (app.workPanelVisible && workspaceLayout.workPanelAsOverlay) {
+          app.closeWorkPanel();
         }
       }
     };
-    // Empêche WebView2 de zoomer la page entière lors d'un pincement trackpad ou Ctrl+molette hors timeline.
     const onWindowWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
@@ -238,14 +368,17 @@
     };
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('wheel', onWindowWheel, { passive: false });
+    window.addEventListener('contextmenu', handleGlobalContextMenu);
     window.addEventListener('creators-radar-produce', onCreatorsRadarProduce);
     return () => {
       disposed = true;
+      stopLayout();
       window.clearTimeout(prewarmTimer);
       unlistenAgentControl();
       disposeUiStateSync();
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('wheel', onWindowWheel);
+      window.removeEventListener('contextmenu', handleGlobalContextMenu);
       window.removeEventListener('creators-radar-produce', onCreatorsRadarProduce);
     };
   });
@@ -312,6 +445,7 @@
 </div>
 
 <AsyncView loader={loadPopoverHost} compact />
+<AppContextMenu />
 {#if workspaceLeases.jobsTrayOpen}
   <AsyncView loader={loadJobsTrayPopover} compact />
 {/if}
@@ -334,7 +468,6 @@
   <AsyncView loader={loadCreatorsVideoPlayer} compact />
 {/if}
 
-<!-- Toast d'action -->
 {#if app.toast}
   <div class="toast {app.toast.kind}" role="status">
     <span>{app.toast.text}</span>

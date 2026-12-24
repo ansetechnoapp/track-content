@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ScrubNumber from '../../common/ScrubNumber.svelte';
+  import { tooltip } from '../../../lib/tooltip';
   import { studio, type TextTreatmentEntry } from '../../../lib/studio.svelte';
 
   let {
@@ -24,9 +26,8 @@
 
   const FONT_CHOICES = ['Système', 'Inter', 'Segoe UI', 'Montserrat', 'Roboto', 'Oswald', 'Consolas'];
 
-  /** 10 préréglages `Aa` de `text_inspector.rs::TEXT_STYLE_PRESETS`. */
   const TEXT_STYLE_PRESETS = [
-    { id: 'none', name: 'Aucun', bg: '#1b1e22', fg: '#a0a9b2', colorHex: '#FFFFFF', bold: true, outline: null, shadow: null, background: null, frame: null },
+    { id: 'none', name: 'Aucun style', bg: '#1b1e22', fg: '#a0a9b2', colorHex: '#FFFFFF', bold: true, outline: null, shadow: null, background: null, frame: null },
     { id: 'clean-white', name: 'Blanc net', bg: '#1b1e22', fg: '#ffffff', colorHex: '#FFFFFF', bold: true, outline: null, shadow: { colorHex: '#000000', blurPx: 4, offsetXPx: 2, offsetYPx: 2 }, background: null, frame: null },
     { id: 'yellow-outline', name: 'Jaune contour', bg: '#1b1e22', fg: '#ffe42d', colorHex: '#FFE42D', bold: true, outline: { colorHex: '#000000', widthPx: 3.5 }, shadow: { colorHex: '#000000', blurPx: 6, offsetXPx: 2, offsetYPx: 2 }, background: null, frame: null },
     { id: 'cyan-halo', name: 'Cyan halo', bg: '#1b1e22', fg: '#ffffff', colorHex: '#FFFFFF', bold: true, outline: { colorHex: '#08C2CD', widthPx: 2 }, shadow: { colorHex: '#08C2CD', blurPx: 10, offsetXPx: 0, offsetYPx: 0 }, background: null, frame: null },
@@ -105,16 +106,16 @@
     </div>
 
     <div class="flat-row">
-      <span class="k">Taille (px)</span>
-      <input
-        class="text-input mono"
-        style="height:24px;"
-        type="number"
-        min="8"
-        max="512"
-        disabled={selectedTrackLocked}
+      <span class="k">Taille</span>
+      <ScrubNumber
+        unit="px"
+        min={8}
+        max={512}
+        step={1}
         value={selectedText.font_size_px}
-        onchange={(e) => updateClip({ fontSizePx: Number(e.currentTarget.value) })}
+        defaultValue={56}
+        disabled={selectedTrackLocked}
+        onchange={(v) => updateClip({ fontSizePx: v })}
       />
     </div>
 
@@ -188,7 +189,7 @@
           type="button"
           class="aa-tile"
           style="background:{preset.bg}; color:{preset.fg};"
-          title={preset.name}
+          use:tooltip={{ label: preset.name }}
           disabled={selectedTrackLocked}
           onclick={() => applyTextStylePreset(preset)}
         >
@@ -198,74 +199,65 @@
     </div>
 
     <div class="flat-section-title" style="color:var(--accent);">POSITION &amp; TIMING</div>
-    <div class="flat-row">
-      <span class="k">Position X / Y (%)</span>
-      <div style="display:flex; gap:4px;">
-        <input
-          class="text-input mono"
-          style="height:24px; width:64px;"
-          type="number"
-          min="0"
-          max="100"
-          step="0.5"
-          disabled={selectedTrackLocked}
-          value={selectedText.x_percent}
-          onchange={(e) => updateClip({ xPercent: Number(e.currentTarget.value) })}
-        />
-        <input
-          class="text-input mono"
-          style="height:24px; width:64px;"
-          type="number"
-          min="0"
-          max="100"
-          step="0.5"
-          disabled={selectedTrackLocked}
-          value={selectedText.y_percent}
-          onchange={(e) => updateClip({ yPercent: Number(e.currentTarget.value) })}
-        />
-      </div>
-    </div>
-    <div class="flat-row">
-      <span class="k">Début / Durée (s)</span>
-      <div style="display:flex; gap:4px;">
-        <input
-          class="text-input mono"
-          style="height:24px; width:64px;"
-          type="number"
-          min="0"
-          step="0.1"
-          disabled={selectedTrackLocked}
-          value={(selectedText.start_us / 1_000_000).toFixed(2)}
-          onchange={(e) =>
-            updateClip({ startUs: Math.max(0, Math.round(Number(e.currentTarget.value) * 1_000_000)) })}
-        />
-        <input
-          class="text-input mono"
-          style="height:24px; width:64px;"
-          type="number"
-          min="0.1"
-          step="0.1"
-          disabled={selectedTrackLocked}
-          value={(selectedText.duration_us / 1_000_000).toFixed(2)}
-          onchange={(e) =>
-            updateClip({ durationUs: Math.max(100_000, Math.round(Number(e.currentTarget.value) * 1_000_000)) })}
-        />
-      </div>
+    <div class="txt-grid2">
+      <ScrubNumber
+        label="X"
+        unit="%"
+        min={0}
+        max={100}
+        step={0.5}
+        precision={1}
+        value={selectedText.x_percent}
+        defaultValue={50}
+        disabled={selectedTrackLocked}
+        onchange={(v) => updateClip({ xPercent: v })}
+      />
+      <ScrubNumber
+        label="Y"
+        unit="%"
+        min={0}
+        max={100}
+        step={0.5}
+        precision={1}
+        value={selectedText.y_percent}
+        defaultValue={50}
+        disabled={selectedTrackLocked}
+        onchange={(v) => updateClip({ yPercent: v })}
+      />
+      <ScrubNumber
+        label="Début"
+        unit="s"
+        min={0}
+        step={0.05}
+        precision={2}
+        value={Number((selectedText.start_us / 1_000_000).toFixed(2))}
+        disabled={selectedTrackLocked}
+        onchange={(v) => updateClip({ startUs: Math.max(0, Math.round(v * 1_000_000)) })}
+      />
+      <ScrubNumber
+        label="Durée"
+        unit="s"
+        min={0.1}
+        step={0.05}
+        precision={2}
+        value={Number((selectedText.duration_us / 1_000_000).toFixed(2))}
+        disabled={selectedTrackLocked}
+        onchange={(v) => updateClip({ durationUs: Math.max(100_000, Math.round(v * 1_000_000)) })}
+      />
     </div>
   {:else}
-    <!-- Sous-onglet Style & Cadre -->
     <div class="flat-section-title first">Retour à la ligne</div>
     <div class="flat-row">
-      <span class="k">Largeur max (%)</span>
-      <input
-        class="text-input mono"
-        style="height:24px;"
-        type="number"
-        min="20"
-        max="100"
-        disabled={selectedTrackLocked}
+      <span class="k">Largeur max</span>
+      <ScrubNumber
+        unit="%"
+        min={20}
+        max={100}
+        step={1}
         value={selectedTreatment?.max_width_percent ?? 86}
-        onchange={(e) => updateTreatment({ maxWidthPercent: Number(e.currentTarget.value) })}
+        defaultValue={86}
+        disabled={selectedTrackLocked}
+        onchange={(v) => updateTreatment({ maxWidthPercent: v })}
       />
     </div>
     <label class="insp-check">
@@ -343,6 +335,11 @@
 {/if}
 
 <style>
+  .txt-grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
   .insp-check {
     display: flex;
     align-items: center;

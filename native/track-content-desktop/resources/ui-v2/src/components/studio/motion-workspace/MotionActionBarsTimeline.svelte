@@ -188,6 +188,21 @@
       </button>
     </div>
 
+    {#if studio.selectedClipId && actions.length > 0}
+      <div class="stage-actions-quick-inline" aria-label="Ajouter une action au curseur">
+        {#each QUICK_ACTION_KINDS as kind (kind)}
+          <button
+            type="button"
+            class="stage-btn sm"
+            title={`Ajouter ${actionLabel(kind)} au curseur`}
+            onclick={() => addQuickAction(studio.selectedClipId!, kind)}
+          >
+            + {actionLabel(kind)}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
     {#if selectedAction}
       <div style="display:flex;align-items:center;gap:6px;">
         <select

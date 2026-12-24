@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { clampToViewport, portalToBody } from '../../../lib/layoutGuards';
   import { tooltip } from '../../../lib/tooltip';
   import {
     motionWorkspace,
@@ -9,6 +10,7 @@
   } from '../../../lib/motionWorkspace.svelte';
 
   let shapeMenuOpen = $state(false);
+  let shapeAnchor = $state<{ x: number; y: number } | null>(null);
 
   const TOOLS: Array<{ id: MotionToolId; icon: string; label: string }> = [
     { id: 'select', icon: 'cursor', label: 'Sélection & Transformation (Alt+1)' },
@@ -52,34 +54,18 @@
           class="motion-rail-btn"
           class:active={motionWorkspace.activeTool === tool.id}
           use:tooltip={tool.label}
-          onclick={() => {
+          onclick={(e) => {
             if (tool.id === 'shape' && motionWorkspace.activeTool === 'shape') {
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              shapeAnchor = { x: r.right + 6, y: r.top };
               shapeMenuOpen = !shapeMenuOpen;
             } else {
               selectTool(tool.id);
             }
           }}
         >
-          <Icon name={tool.icon} size={16} />
+          <Icon name={tool.icon} size={15} />
         </button>
-        {#if tool.id === 'shape' && shapeMenuOpen}
-          <div class="motion-shape-popover" role="menu">
-            {#each SHAPE_PRESETS as preset (preset.id)}
-              <button
-                type="button"
-                class="motion-shape-option"
-                class:active={motionWorkspace.shapePreset === preset.id}
-                onclick={() => {
-                  motionWorkspace.shapePreset = preset.id;
-                  motionWorkspace.activeTool = 'shape';
-                  shapeMenuOpen = false;
-                }}
-              >
-                {preset.label}
-              </button>
-            {/each}
-          </div>
-        {/if}
       </div>
     {/each}
   </div>
@@ -93,7 +79,7 @@
     use:tooltip={'Mode Fil de fer (Alt+W)'}
     onclick={() => (motionWorkspace.wireframeMode = !motionWorkspace.wireframeMode)}
   >
-    <Icon name="wireframe" size={16} />
+    <Icon name="wireframe" size={15} />
   </button>
 
   <div class="motion-rail-spacer"></div>
@@ -106,7 +92,7 @@
       use:tooltip={'Médias du projet'}
       onclick={() => motionWorkspace.toggleLeftDrawer('Médias')}
     >
-      <Icon name="media" size={16} />
+      <Icon name="media" size={15} />
     </button>
     <button
       type="button"
@@ -115,7 +101,7 @@
       use:tooltip={'Templates & Gabarits'}
       onclick={() => motionWorkspace.toggleLeftDrawer('Template')}
     >
-      <Icon name="template" size={16} />
+      <Icon name="template" size={15} />
     </button>
     <button
       type="button"
@@ -124,7 +110,7 @@
       use:tooltip={'Effets vidéo'}
       onclick={() => motionWorkspace.toggleLeftDrawer('Effects')}
     >
-      <Icon name="sparkles" size={16} />
+      <Icon name="sparkles" size={15} />
     </button>
     <button
       type="button"
@@ -133,7 +119,39 @@
       use:tooltip={'Séquences & Calques'}
       onclick={() => motionWorkspace.toggleLeftDrawer('Séquences')}
     >
-      <Icon name="layers" size={16} />
+      <Icon name="layers" size={15} />
     </button>
   </div>
 </aside>
+
+{#if shapeMenuOpen && shapeAnchor}
+  <div use:portalToBody>
+    <button
+      type="button"
+      class="popover-backdrop"
+      aria-label="Fermer les formes"
+      onclick={() => (shapeMenuOpen = false)}
+    ></button>
+    <div
+      class="motion-shape-popover"
+      role="menu"
+      style={`left:${shapeAnchor.x}px; top:${shapeAnchor.y}px;`}
+      use:clampToViewport={{ x: shapeAnchor.x, y: shapeAnchor.y }}
+    >
+      {#each SHAPE_PRESETS as preset (preset.id)}
+        <button
+          type="button"
+          class="motion-shape-option"
+          class:active={motionWorkspace.shapePreset === preset.id}
+          onclick={() => {
+            motionWorkspace.shapePreset = preset.id;
+            motionWorkspace.activeTool = 'shape';
+            shapeMenuOpen = false;
+          }}
+        >
+          {preset.label}
+        </button>
+      {/each}
+    </div>
+  </div>
+{/if}

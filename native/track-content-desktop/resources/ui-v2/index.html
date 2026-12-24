@@ -4,6 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Track Content Desktop</title>
+    <script>
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var urlTheme = params.get('theme');
+          var storedTheme = window.localStorage.getItem('tc_ui_theme');
+          var pref = urlTheme || storedTheme || 'dark';
+          var effective =
+            pref === 'auto'
+              ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : pref === 'light'
+                ? 'light'
+                : 'dark';
+          var root = document.documentElement;
+          root.setAttribute('data-theme', effective);
+          root.style.backgroundColor = effective === 'light' ? '#eaedf2' : '#0c0d10';
+          var storedDensity = window.localStorage.getItem('tc_ui_density');
+          if (storedDensity === 'compact' || storedDensity === 'standard') {
+            root.setAttribute('data-density', storedDensity);
+          }
+        } catch (_e) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          document.documentElement.style.backgroundColor = '#0c0d10';
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

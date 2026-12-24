@@ -23,6 +23,20 @@ use tao::window::{Fullscreen, Window, WindowBuilder};
 
 const HOST_SNAPSHOT_SYNC_INTERVAL: Duration = Duration::from_millis(250);
 
+#[cfg(windows)]
+fn initial_theme_from_db() -> (&'static str, (u8, u8, u8, u8)) {
+    let pref = crate::storage::Database::open()
+        .ok()
+        .and_then(|db| db.setting_value("ui_appearance").ok().flatten())
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "dark".to_owned());
+    match pref.trim() {
+        "light" => ("light", (234, 237, 242, 255)),
+        "auto" => ("auto", (12, 13, 16, 255)),
+        _ => ("dark", (12, 13, 16, 255)),
+    }
+}
+
 pub(crate) fn should_refresh_host_snapshot(
     last_refresh: Option<Instant>,
     force: bool,
@@ -258,15 +272,21 @@ impl UiV2HostApp {
         }
         let children_before = cef_compositor::CefWebViewCompositor::snapshot_direct_children(window);
         let bounds = crate::webview_host::browser_bounds(rect);
+        let (theme_name, bg_rgba) = initial_theme_from_db();
+        let boot_url = if self.entry_url.contains('?') {
+            format!("{}&theme={theme_name}", self.entry_url)
+        } else {
+            format!("{}?theme={theme_name}", self.entry_url)
+        };
         let builder = if let Some(context) = self.web_context.as_mut() {
             wry::WebViewBuilder::new_with_web_context(context)
         } else {
             wry::WebViewBuilder::new()
         };
         match builder
-            .with_url(&self.entry_url)
+            .with_url(&boot_url)
             .with_bounds(bounds)
-            .with_background_color((20, 20, 20, 255))
+            .with_background_color(bg_rgba)
             .with_hotkeys_zoom(true)
             .with_devtools(cfg!(debug_assertions))
             .build_as_child(window)

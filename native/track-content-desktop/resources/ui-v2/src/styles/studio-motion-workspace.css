@@ -3,8 +3,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  gap: 6px;
-  padding: 6px;
+  gap: var(--gap, 8px);
+  padding: 0;
   background: var(--bg-app);
   color: var(--text-primary);
 }
@@ -13,26 +13,36 @@
   display: flex;
   flex: 1 1 0;
   min-height: 0;
-  gap: 6px;
+  gap: var(--gap, 8px);
 }
 
 .motion-tool-rail {
   width: 40px;
   flex: 0 0 40px;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 4px;
-  gap: 6px;
+  padding: 5px 4px;
+  gap: 4px;
   background: var(--bg-panel);
   box-shadow: var(--shadow-island);
   border-radius: var(--radius-panel, 10px);
 }
 
+.motion-tool-rail::-webkit-scrollbar {
+  display: none;
+}
+
 .motion-rail-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .motion-rail-item {
@@ -41,7 +51,8 @@
 
 .motion-rail-btn {
   width: 30px;
-  height: 30px;
+  height: 26px;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -50,6 +61,16 @@
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+@media (max-height: 760px) {
+  .motion-tool-rail {
+    padding: 4px;
+    gap: 3px;
+  }
+  .motion-rail-btn {
+    height: 23px;
+  }
 }
 
 .motion-rail-btn:hover {
@@ -65,23 +86,24 @@
 .motion-rail-sep {
   width: 22px;
   height: 1px;
+  flex-shrink: 0;
   background: var(--separator);
 }
 
 .motion-rail-spacer {
   flex: 1 1 auto;
+  min-height: 2px;
 }
 
 .motion-shape-popover {
-  position: absolute;
-  left: 38px;
-  top: 0;
-  z-index: 40;
+  position: fixed;
+  z-index: 120;
   display: flex;
   flex-direction: column;
   min-width: 132px;
   padding: 4px;
   background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel, 10px);
   box-shadow: var(--shadow-popup);
 }
@@ -236,14 +258,32 @@
   position: relative;
 }
 
-.motion-right-inspector {
+.motion-right-col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   width: 324px;
   flex: 0 0 324px;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-panel, 10px);
+  box-shadow: var(--shadow-island);
+}
+
+.motion-right-col.is-stage {
+  width: 304px;
+  flex: 0 0 304px;
+}
+
+.motion-right-inspector {
+  width: 100%;
+  flex: 1 1 0;
+  height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
-  box-shadow: var(--shadow-island);
   border-radius: var(--radius-panel, 10px);
   overflow: hidden;
 }
@@ -474,6 +514,7 @@
   flex-direction: column;
   gap: 4px;
   overflow-y: auto;
+  position: relative;
 }
 
 .motion-ds-row {
@@ -647,10 +688,6 @@
   font-weight: 700;
   background: var(--accent-soft, rgba(34, 184, 207, 0.2));
   color: var(--accent, #22b8cf);
-}
-
-.motion-ds-rows {
-  position: relative;
 }
 
 .motion-ds-lasso {

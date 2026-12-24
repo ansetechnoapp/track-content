@@ -12,7 +12,7 @@
   import { isMotionCraftHaystack, motionCraftLive } from '../../lib/studio/motionCraftLive.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
-
+  let { onCollapse }: { onCollapse?: () => void } = $props();
 
   const comp = $derived(studio.activeComp);
   const fps = $derived(comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30);
@@ -45,7 +45,6 @@
   const isDisabled = $derived(selectedId ? Boolean(comp?.disabled_clip_ids?.includes(selectedId)) : false);
   const blendModes = $derived(studio.data?.blendModes ?? []);
 
-  /** Onglets de domaine parité `editing_studio_composition_ui.rs` (`domain_tabs`) + `Scène` MC3/MC4. */
   const domainTabs = $derived.by<string[]>(() => {
     if (!selectedRef) return [];
     switch (selectedRef.kind) {
@@ -68,7 +67,6 @@
 
   const activeTabLabel = $derived(domainTabs[studio.inspectorDomainTab] ?? domainTabs[0] ?? '');
 
-  // Temps local dans le clip sélectionné + image courante
   const localTimeUs = $derived(
     selectedRef ? Math.max(0, studio.playheadUs - selectedRef.startUs) : 0,
   );
@@ -115,13 +113,20 @@
 <div class="insp-head">
   {#if isMultiSelect}
     <span class="insp-flush-tab">Sélection ({selectedIds.length})</span>
-    <button class="btn xs danger" title="Supprimer les clips sélectionnés" onclick={deleteSelected}>
-      {#if confirmMultiDelete}
-        Confirmer ({selectedIds.length})
-      {:else}
-        <Icon name="trash" size={11} />
+    <div class="insp-head-actions">
+      <button class="btn xs danger" title="Supprimer les clips sélectionnés" onclick={deleteSelected}>
+        {#if confirmMultiDelete}
+          Confirmer ({selectedIds.length})
+        {:else}
+          <Icon name="trash" size={11} />
+        {/if}
+      </button>
+      {#if onCollapse}
+        <button type="button" class="icon-btn" style="width:22px;height:22px;" title="Replier l’inspecteur" onclick={onCollapse}>
+          <Icon name="rightPanel" size={12} />
+        </button>
       {/if}
-    </button>
+    </div>
   {:else if selectedRef}
     <div class="insp-domain-tabs">
       {#each domainTabs as tab, idx (tab)}
@@ -134,12 +139,23 @@
         </button>
       {/each}
     </div>
-    <button class="btn xs danger" title="Supprimer le clip (Suppr)" onclick={deleteSelected}>
-      <Icon name="trash" size={11} />
-    </button>
+    <div class="insp-head-actions">
+      <button class="btn xs danger" title="Supprimer le clip (Suppr)" onclick={deleteSelected}>
+        <Icon name="trash" size={11} />
+      </button>
+      {#if onCollapse}
+        <button type="button" class="icon-btn" style="width:22px;height:22px;" title="Replier l’inspecteur" onclick={onCollapse}>
+          <Icon name="rightPanel" size={12} />
+        </button>
+      {/if}
+    </div>
   {:else}
-    <!-- Onglet flush « Détails » de `inspector_panel` quand la sélection est vide. -->
     <span class="insp-flush-tab">Détails</span>
+    {#if onCollapse}
+      <button type="button" class="icon-btn" style="width:22px;height:22px;" title="Replier l’inspecteur" onclick={onCollapse}>
+        <Icon name="rightPanel" size={12} />
+      </button>
+    {/if}
   {/if}
 </div>
 
@@ -147,7 +163,6 @@
   {#if !comp}
     <div class="insp-empty">Aucun montage actif</div>
   {:else if isMultiSelect}
-    <!-- Sélection multiple (`text_inspector::show_multi` / `inspector_panel`) -->
     <div class="flat-section-title first" style="color:var(--accent);">
       SÉLECTION MULTIPLE · {selectedIds.length} CLIPS
     </div>
@@ -166,17 +181,16 @@
   {:else if !selectedRef || !selectedId}
     <InspectorProjectDetails />
   {:else}
-    <!-- En-tête du clip sélectionné -->
     <div class="insp-clip-banner">
-      <span class="insp-clip-title">{selectedRef.label}</span>
-      <span class="badge">{isMotionCraftVideo ? 'motion craft' : selectedRef.kind}</span>
+      <span class="insp-clip-title" title={selectedRef.label}>{selectedRef.label}</span>
+      <span class="badge">{isMotionCraftVideo ? 'Scène vivante' : selectedRef.kind}</span>
     </div>
     {#if app.studioView === 'montage_video' && selectedRef.kind !== 'audio'}
       {#if isMotionCraftVideo}
         <button
           type="button"
           class="btn sm primary"
-          style="margin-top:6px;width:100%;"
+          style="margin-top:4px;width:100%;"
           onclick={() => motionWorkspace.openLiveScene(selectedId)}
         >
           ◈ Ouvrir l’atelier scène
@@ -185,7 +199,7 @@
         <button
           type="button"
           class="stage-open-stage-btn"
-          style="margin-top:6px;width:100%;"
+          style="margin-top:4px;width:100%;"
           onclick={() => motionWorkspace.openSelectionInStage()}
         >
           Ouvrir en Plateau
@@ -284,11 +298,10 @@
       </div>
     {/if}
 
-    <!-- ── BLOC COMMUN : ÉTAT, FUSION (VISUEL) & EFFETS (VISUEL) ────────── -->
     <div class="flat-section-title">{isAudioOnlyClip ? 'État' : 'État & Fusion'}</div>
     <div class="flat-row">
-      <span class="k">Actif</span>
-      <label style="display:inline-flex; align-items:center; gap:6px;">
+      <span class="k">{isAudioOnlyClip ? 'Son' : 'Visibilité'}</span>
+      <label class="insp-inline-toggle">
         <input
           type="checkbox"
           checked={!isDisabled}
@@ -317,7 +330,7 @@
 
       <div class="flat-section-title">Effets appliqués ({selectedEffects.length})</div>
       {#if selectedEffects.length === 0}
-        <div class="muted" style="font-size:11px;">Aucun effet appliqué (ajoutez-en depuis l’onglet Effects).</div>
+        <div class="muted" style="font-size:11px;">Aucun effet appliqué (ajoutez-en depuis l’onglet Effets).</div>
       {:else}
         {#each selectedEffects as eff (eff.effect_id)}
           <div class="studio-card">
@@ -372,8 +385,8 @@
 
 <style>
   .insp-head {
-    height: 38px;
-    min-height: 38px;
+    height: 36px;
+    min-height: 36px;
     padding: 0 10px;
     background: var(--bg-surface);
     display: flex;
@@ -384,12 +397,22 @@
     font-weight: 700;
     border-bottom: 1px solid var(--separator);
   }
+  .insp-head-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
   .insp-domain-tabs {
     display: flex;
     align-items: stretch;
     height: 100%;
     gap: 2px;
     overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .insp-domain-tabs::-webkit-scrollbar {
+    display: none;
   }
   .insp-domain-tab {
     position: relative;
@@ -444,7 +467,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding-bottom: 4px;
+    padding-bottom: 2px;
   }
   .insp-clip-title {
     font-size: 12px;
@@ -453,6 +476,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .insp-inline-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-primary);
+    cursor: pointer;
   }
   .insp-warn {
     font-size: 11px;

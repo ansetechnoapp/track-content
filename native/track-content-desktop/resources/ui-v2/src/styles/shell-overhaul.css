@@ -1,0 +1,352 @@
+/* Track Content Desktop UI v2 — Shell Overhaul & Responsive NLE Guardrails
+ * Keeps shell.css under 45 KB while delivering:
+ * - Symmetric 12px outer shell gutter across all views (M06)
+ * - 40px single-row Top Bar with 5-pillar Studio Mode Switcher & clean breadcrumb (M02, S1, S2)
+ * - Overlay WorkPanel drawer in Studio below 1500px to guarantee Viewer supremacy (S6, M21)
+ * - Viewport-clamped Popovers & native French Context Menu (M04, S8)
+ */
+
+.titlebar {
+  padding-left: var(--shell-gutter);
+  gap: 6px;
+}
+
+.tb-left {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.titlebar .tb-center {
+  flex: 1 0 auto;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Studio 5-Pillar Mode Switcher (DaVinci / Figma style) */
+.tb-mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--bg-app);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.tb-mode-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 110ms var(--ease-smooth), color 110ms var(--ease-smooth);
+}
+
+.tb-mode-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.tb-mode-btn.active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 1px var(--border-subtle);
+}
+
+.tb-back-studio-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 110ms var(--ease-smooth), border-color 110ms var(--ease-smooth);
+}
+
+.tb-back-studio-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--accent-stroke);
+  color: var(--accent);
+}
+
+/* Unified compact breadcrumb capsule (M02 — zero premature truncation, zero overflow) */
+.tb-breadcrumb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 460px;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.tb-breadcrumb-group .project-capsule {
+  width: auto;
+  min-width: 84px;
+  max-width: 220px;
+  flex: 0 1 auto;
+}
+
+/* Compact Tabstrip (S1 — bounded tabs, zero horizontal crushing) */
+.tabstrip {
+  padding: 0 var(--shell-gutter);
+  border-bottom: 1px solid var(--border-subtle);
+  scrollbar-width: none;
+}
+.tabstrip::-webkit-scrollbar {
+  display: none;
+}
+.ws-tab {
+  max-width: 176px;
+}
+.ws-tab > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* WorkPanel overlay drawer mode (S6, M21 — protects Viewer supremacy) */
+.wp-overlay-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 52;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: rgba(0, 0, 0, 0.36);
+  cursor: default;
+}
+
+.work-panel.is-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 54;
+  width: min(440px, 88vw) !important;
+  max-width: 480px;
+  box-shadow: var(--shadow-floating);
+  border: 1px solid var(--border-strong);
+}
+
+.wp-quick-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg-app);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.wp-quick-tabs::-webkit-scrollbar {
+  display: none;
+}
+.wp-quick-tab {
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wp-quick-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+.wp-quick-tab.active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Popover viewport height safety (M04) */
+.popover {
+  max-height: calc(100vh - 64px);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Native French App Context Menu (S8) */
+.app-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: transparent;
+}
+
+.app-ctx-menu {
+  position: fixed;
+  z-index: 960;
+  min-width: 224px;
+  max-width: 300px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: var(--radius-panel);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-popup);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.app-ctx-title {
+  padding: 4px 8px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--separator);
+  margin-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-ctx-item {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 90ms ease;
+}
+
+.app-ctx-item:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+}
+
+.app-ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.app-ctx-item.danger {
+  color: var(--error);
+}
+
+.app-ctx-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.app-ctx-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.app-ctx-sep {
+  height: 1px;
+  background: var(--separator);
+  margin: 4px 6px;
+}
+
+/* Responsive Top Bar graceful degradation across XL / L / M / S tiers (zero overlap 980px..1920px) */
+@media (min-width: 1181px) {
+  .titlebar .tb-center {
+    min-width: 356px;
+  }
+}
+
+@media (max-width: 1520px) {
+  .tb-breadcrumb-group {
+    max-width: 360px;
+  }
+  .tb-breadcrumb-group .project-capsule {
+    max-width: 190px;
+  }
+  .titlebar .tb-drag {
+    flex: 1 1 4px;
+    min-width: 4px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .tb-mode-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 1260px) {
+  .tb-copilot-label {
+    display: none;
+  }
+  .tb-copilot-btn {
+    padding: 0 6px;
+  }
+  .tb-context-btn {
+    display: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .tb-mode-btn span {
+    display: none;
+  }
+  .tb-mode-btn {
+    width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  .tb-breadcrumb-group {
+    max-width: 190px;
+  }
+}
+
+@media (max-width: 1020px) {
+  .tb-breadcrumb-group {
+    max-width: 136px;
+  }
+  .tb-breadcrumb-group .project-capsule {
+    min-width: 72px;
+    max-width: 136px;
+    padding: 0 7px;
+    gap: 5px;
+  }
+  .tb-views-btn {
+    display: none;
+  }
+}

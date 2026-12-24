@@ -8,6 +8,7 @@
   import { workspaceHub } from '../lib/workspaceHub.svelte';
   import { workspaceLeases } from '../lib/workspaceLeases.svelte';
   import { voiceStudio } from '../lib/voiceStudio.svelte';
+  import { STUDIO_PILLARS, workspaceLayout } from '../lib/workspaceLayout.svelte';
   import { isFixedRightDock, workPanelDockTooltip } from '../lib/catalog';
   import { tooltip } from '../lib/tooltip';
 
@@ -24,14 +25,14 @@
   const projectTitle = $derived(app.activeProject.title || 'Aucun projet actif');
   const activeProjectId = $derived(app.activeProject.projectId);
   const projectChannel = $derived(
-    activeProjectId ? workspaceHub.channelForProject(activeProjectId) : null
+    activeProjectId ? workspaceHub.channelForProject(activeProjectId) : null,
   );
   const channelMismatch = $derived(
     Boolean(
       activeProjectId &&
-      workspaceHub.activeChannel &&
-      !workspaceHub.projectBelongsToActiveChannel(activeProjectId)
-    )
+        workspaceHub.activeChannel &&
+        !workspaceHub.projectBelongsToActiveChannel(activeProjectId),
+    ),
   );
   const rightActive = $derived(!app.isBrowser && app.workPanelVisible && app.effectiveDock === 'right');
   const bottomActive = $derived(!app.isBrowser && app.workPanelVisible && app.effectiveDock === 'bottom');
@@ -45,6 +46,10 @@
   );
 
   $effect(() => {
+    workspaceLayout.recordStudioView(app.studioView);
+  });
+
+  $effect(() => {
     const projectId = app.activeProject.projectId;
     const channelId = workspaceHub.activeChannel?.channelId;
     if (channelId) {
@@ -52,7 +57,6 @@
     }
   });
 
-  // Synchronise windowMaximized avec l'état réel de la fenêtre (Snap Windows, drag-restore, etc.)
   $effect(() => {
     const syncMaximized = () => {
       const availW = window.screen?.availWidth ?? 0;
@@ -68,24 +72,23 @@
     };
   });
 
-  // Copilote : icône dynamique avec badge de compteur et infobulle riche
   const copiloteIssues = $derived(app.unresolvedIssueCount + autopilot.pendingCount);
   const copiloteBadgeText = $derived(copiloteIssues > 9 ? '9+' : String(copiloteIssues));
   const copiloteTooltip = $derived(
     copiloteIssues > 0
       ? {
           label: `Copilote · ${copiloteIssues} point${copiloteIssues > 1 ? 's' : ''} d’attention`,
-          detail: autopilot.pendingCount > 0
-            ? `${autopilot.pendingCount} décision${autopilot.pendingCount > 1 ? 's' : ''} en attente · ouvrir le Copilote`
-            : 'Ouvrir les tâches et exécutions sur ce projet',
+          detail:
+            autopilot.pendingCount > 0
+              ? `${autopilot.pendingCount} décision${autopilot.pendingCount > 1 ? 's' : ''} en attente · ouvrir le Copilote`
+              : 'Ouvrir les tâches et exécutions sur ce projet',
         }
       : {
           label: 'Copilote',
-          detail: 'Tâches et exécutions sur ce projet',
+          detail: 'Tâches, gouvernance et exécutions sur ce projet',
         },
   );
 
-  // 6 états réels du montage en icône expressive + infobulle riche
   const montageStatusMeta = $derived.by(() => {
     switch (studio.saveStatus) {
       case 'error':
@@ -107,10 +110,7 @@
           dot: '',
           spin: true,
           clickable: false,
-          tip: {
-            label: 'Chargement…',
-            detail: 'Chargement du montage en cours',
-          },
+          tip: { label: 'Chargement…', detail: 'Chargement du montage en cours' },
         };
       case 'saving':
         return {
@@ -119,10 +119,7 @@
           dot: '',
           spin: true,
           clickable: false,
-          tip: {
-            label: 'Enregistrement…',
-            detail: 'Sauvegarde du montage en cours',
-          },
+          tip: { label: 'Enregistrement…', detail: 'Sauvegarde du montage en cours' },
         };
       case 'dirty':
         return {
@@ -131,10 +128,7 @@
           dot: 'dot-warning',
           spin: false,
           clickable: true,
-          tip: {
-            label: 'À enregistrer',
-            detail: 'Modifications non enregistrées — cliquer pour sauvegarder',
-          },
+          tip: { label: 'À enregistrer', detail: 'Modifications non enregistrées — cliquer pour sauvegarder' },
         };
       case 'saved':
         return {
@@ -155,10 +149,7 @@
           dot: '',
           spin: false,
           clickable: false,
-          tip: {
-            label: 'Aucun montage',
-            detail: 'Aucun montage actif dans ce projet',
-          },
+          tip: { label: 'Aucun montage', detail: 'Aucun montage actif dans ce projet' },
         };
     }
   });
@@ -187,8 +178,6 @@
           : { label: 'Contexte actif', detail: 'Projet, liaison CapCut et messages du Studio' },
   );
 
-  // Tout élément non interactif (fonds, marges, séparateurs, indicateurs passifs, boutons désactivés)
-  // laisse passer la saisie pour déplacer la fenêtre depuis n'importe quel point libre de la barre.
   const INTERACTIVE_SELECTOR =
     'button:not(:disabled):not([data-drag-passthrough="true"]), a, input, select, textarea, [role="button"]:not([data-drag-passthrough="true"])';
   const DRAG_THRESHOLD_PX = 4;
@@ -271,9 +260,11 @@
       type="button"
       class="icon-btn lg"
       class:active={app.sidebarOpen || app.sidebarHoverOpen}
+      aria-label={app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale'}
       use:tooltip={{
-        label: app.sidebarOpen ? 'Masquer le panneau Projets' : 'Afficher le panneau Projets',
-        detail: app.sidebarOpen ? 'Cliquer pour replier' : 'Survoler pour un aperçu rapide',
+        label: app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale',
+        shortcut: 'Ctrl+Maj+B',
+        detail: app.sidebarOpen ? 'Libère de la largeur pour le lecteur' : 'Survoler pour un aperçu rapide',
       }}
       onclick={() => app.toggleSidebar()}
       onmouseenter={() => app.onSidebarToggleEnter()}
@@ -303,44 +294,75 @@
     >
       <Icon name="search" size={14} />
     </button>
+
+    <div class="tb-breadcrumb-group">
+      {#if workspaceHub.activeAccount && workspaceHub.activeChannel}
+        <button
+          type="button"
+          class="workspace-capsule"
+          class:active={app.popover?.kind === 'workspace-switcher'}
+          aria-label={`Compte ${workspaceHub.activeAccount.displayName}, chaîne ${workspaceHub.activeChannel.name}`}
+          use:tooltip={{ label: `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`, detail: 'Changer de compte ou de niche' }}
+          onclick={(event) => app.openPopover('workspace-switcher', event.currentTarget)}
+        >
+          <span class="workspace-dot" style={`--workspace-accent:${workspaceHub.activeChannel.accentColor}`}></span>
+          <span class="workspace-channel-name">{workspaceHub.activeChannel.name}</span>
+          <span class="workspace-account-name">{workspaceHub.activeAccount.displayName}</span>
+          {#if workspaceHub.locked}<Icon name="lock" size={11} />{/if}
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="project-capsule"
+        class:mismatch={channelMismatch}
+        use:tooltip={{
+          label: projectTitle,
+          detail: channelMismatch
+            ? `Discordance niche : projet rattaché à ${projectChannel?.name ?? 'une autre chaîne'}`
+            : 'Changer de projet ou ouvrir le tiroir Projets',
+        }}
+        onclick={() => app.openProjectsSidebar()}
+      >
+        <span class="cap-icon"><Icon name="folder" size={13} /></span>
+        <span class="cap-title">{projectTitle}</span>
+        {#if channelMismatch}
+          <span class="cap-mismatch" aria-label="Discordance niche et projet">!</span>
+        {/if}
+        <span class="cap-caret"><Icon name="chevronDown" size={10.5} /></span>
+      </button>
+    </div>
   </div>
 
   <div class="tb-center">
     <div class="tb-drag"></div>
-    {#if workspaceHub.activeAccount && workspaceHub.activeChannel}
+    {#if app.isStudio}
+      <nav class="tb-mode-switcher" aria-label="Espaces du Studio">
+        {#each STUDIO_PILLARS as pillar (pillar.id)}
+          {@const isActive = workspaceLayout.activeStudioPillar === pillar.id}
+          <button
+            type="button"
+            class="tb-mode-btn"
+            class:active={isActive}
+            aria-current={isActive ? 'page' : undefined}
+            use:tooltip={{ label: pillar.label, detail: pillar.tooltip }}
+            onclick={() => workspaceLayout.activatePillar(pillar.id)}
+          >
+            <Icon name={pillar.icon} size={12.5} />
+            <span>{pillar.label}</span>
+          </button>
+        {/each}
+      </nav>
+    {:else}
       <button
         type="button"
-        class="workspace-capsule"
-        class:active={app.popover?.kind === 'workspace-switcher'}
-        aria-label={`Compte ${workspaceHub.activeAccount.displayName}, chaîne ${workspaceHub.activeChannel.name}`}
-        use:tooltip={{ label: `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`, detail: 'Changer de compte ou de niche' }}
-        onclick={(event) => app.openPopover('workspace-switcher', event.currentTarget)}
+        class="tb-back-studio-btn"
+        use:tooltip={{ label: 'Revenir au Studio de montage', detail: 'Ouvrir immédiatement votre montage actif' }}
+        onclick={() => app.openScreen('editing_studio')}
       >
-        <span class="workspace-dot" style={`--workspace-accent:${workspaceHub.activeChannel.accentColor}`}></span>
-        <span class="workspace-channel-name">{workspaceHub.activeChannel.name}</span>
-        <span class="workspace-account-name">{workspaceHub.activeAccount.displayName}</span>
-        {#if workspaceHub.locked}<Icon name="lock" size={11} />{/if}
+        <Icon name="chevronLeft" size={12} />
+        <span>Studio</span>
       </button>
     {/if}
-    <button
-      type="button"
-      class="project-capsule"
-      class:mismatch={channelMismatch}
-      use:tooltip={{
-        label: projectTitle,
-        detail: channelMismatch
-          ? `Discordance niche : projet rattaché à ${projectChannel?.name ?? 'une autre chaîne'}`
-          : 'Ouvrir ou masquer le panneau Projets',
-      }}
-      onclick={() => app.toggleSidebar()}
-    >
-      <span class="cap-icon"><Icon name="folder" size={13.5} /></span>
-      <span class="cap-title">{projectTitle}</span>
-      {#if channelMismatch}
-        <span class="cap-mismatch" aria-label="Discordance niche et projet">!</span>
-      {/if}
-      <span class="cap-caret"><Icon name="chevronDown" size={11} /></span>
-    </button>
     <div class="tb-drag"></div>
   </div>
 
@@ -349,6 +371,7 @@
       type="button"
       class="icon-btn"
       class:active={workspaceLeases.jobsTrayOpen}
+      aria-label="Centre de tâches et agents"
       use:tooltip={{
         label:
           activeTasksCount > 0
@@ -362,6 +385,7 @@
         <span class="icon-badge-count">{activeTasksCount > 9 ? '9+' : activeTasksCount}</span>
       {/if}
     </button>
+
     {#if app.isStudio}
       <div class="tb-studio-group" role="group" aria-label="Actions du Studio">
         {#if autopilot.pendingCount > 0}
@@ -370,7 +394,7 @@
             class="tb-governance-pill"
             use:tooltip={{
               label: 'Gouvernance & Décisions',
-              detail: `${autopilot.pendingCount} décision(s) en attente · ouvrir dans le panneau`,
+              detail: `${autopilot.pendingCount} décision(s) en attente · ouvrir le tiroir`,
             }}
             onclick={() => app.openWorkPanelTab('governance')}
           >
@@ -380,7 +404,7 @@
         <button
           type="button"
           class="icon-btn tb-copilot-btn"
-          class:active={app.workPanelVisible && app.workPanelActiveTab === 'home'}
+          class:active={app.workPanelVisible && (app.workPanelActiveTab === 'home' || app.workPanelActiveTab === 'governance')}
           class:tone-warn={copiloteIssues > 0}
           use:tooltip={copiloteTooltip}
           onclick={() => app.openWorkPanelTab('home')}
@@ -413,9 +437,10 @@
 
         <button
           type="button"
-          class="icon-btn"
+          class="icon-btn tb-views-btn"
           class:active={app.popover?.kind === 'studio-views'}
           disabled={!app.activeProject.projectId}
+          aria-label="Configurer les vues du Studio"
           use:tooltip={app.popover?.kind === 'studio-views'
             ? null
             : app.activeProject.projectId
@@ -437,7 +462,7 @@
             onclick={() => void studio.cancelExport()}
           >
             <Icon name="close" size={13} />
-            <span class="tb-export-label">Annuler {renderPct}%</span>
+            <span class="tb-export-label tabular">Annuler {renderPct}%</span>
             <span class="tb-export-pulse"></span>
           </button>
         {:else}
@@ -468,6 +493,7 @@
           class:active={app.popover?.kind === 'drive'}
           class:tone-warn={driveTone === 'warning' || driveTone === 'syncing'}
           class:tone-err={driveTone === 'error'}
+          aria-label="Synchronisation Google Drive"
           use:tooltip={driveTooltip}
           onclick={(event) => app.openPopover('drive', event.currentTarget)}
         >
@@ -487,9 +513,10 @@
         type="button"
         class="icon-btn"
         class:active={app.isBrowser}
+        aria-label={app.isBrowser ? 'Quitter le navigateur' : 'Ouvrir le navigateur intégré'}
         use:tooltip={{
           label: app.isBrowser ? 'Revenir à l’écran précédent' : 'Navigateur intégré',
-          detail: app.isBrowser ? 'Quitter le navigateur' : 'Ouvrir le navigateur intégré',
+          detail: app.isBrowser ? 'Quitter le navigateur' : 'Recherche B-Roll et capture média isolée',
         }}
         onclick={() => app.toggleBrowser()}
       >
@@ -499,8 +526,9 @@
       {#if !app.isBrowser}
         <button
           type="button"
-          class="icon-btn"
+          class="icon-btn tb-context-btn"
           class:active={app.popover?.kind === 'context'}
+          aria-label="Contexte actif"
           use:tooltip={contextTooltip}
           onclick={(event) => {
             app.cancelContextHoverOpen();
@@ -523,9 +551,10 @@
             type="button"
             class="icon-btn"
             class:active={app.popover?.kind === 'work-panel-add'}
+            aria-label="Outils du panneau"
             use:tooltip={app.popover?.kind === 'work-panel-add'
               ? null
-              : { label: 'Outils du panneau', detail: 'Ouvrir les onglets et outils locaux' }}
+              : { label: 'Outils du panneau', detail: 'Ouvrir Copilote, Gouvernance, Terminal ou Dossier' }}
             onclick={(event) => app.openPopover('work-panel-add', event.currentTarget)}
           >
             <Icon name="plus" size={13.5} />
@@ -535,6 +564,7 @@
             type="button"
             class="icon-btn"
             class:active={rightActive}
+            aria-label="Afficher ou masquer le panneau droit"
             use:tooltip={{ label: 'Panneau droit', shortcut: 'Ctrl+J', detail: rightTooltip }}
             onclick={() => app.toggleWorkPanelDock('right')}
           >
@@ -546,6 +576,7 @@
               type="button"
               class="icon-btn"
               class:active={bottomActive}
+              aria-label="Afficher ou masquer le panneau inférieur"
               use:tooltip={{ label: 'Panneau inférieur', detail: bottomTooltip }}
               onclick={() => app.toggleWorkPanelDock('bottom')}
             >
@@ -562,6 +593,7 @@
       <button
         type="button"
         class="win-btn"
+        aria-label="Réduire"
         use:tooltip={{ label: 'Réduire' }}
         onclick={() => windowAction('minimize')}
       >
@@ -570,6 +602,7 @@
       <button
         type="button"
         class="win-btn"
+        aria-label={app.windowMaximized ? 'Restaurer' : 'Agrandir'}
         use:tooltip={{ label: app.windowMaximized ? 'Restaurer' : 'Agrandir' }}
         onclick={() => {
           app.windowMaximized = !app.windowMaximized;
@@ -581,6 +614,7 @@
       <button
         type="button"
         class="win-btn close"
+        aria-label="Fermer"
         use:tooltip={{ label: 'Fermer' }}
         onclick={() => windowAction('close')}
       >
@@ -595,20 +629,23 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    max-width: 260px;
-    height: 25px;
+    max-width: 268px;
+    height: 26px;
     padding: 0 8px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
     background: var(--bg-surface);
     color: var(--text-secondary);
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
     cursor: pointer;
+    flex: 0 0 auto;
+    min-width: 0;
+    transition: border-color 120ms ease, color 120ms ease;
   }
   .workspace-capsule:hover,
   .workspace-capsule.active {
-    border-color: var(--accent);
+    border-color: var(--accent-stroke);
     color: var(--text-primary);
   }
   .workspace-dot {
@@ -625,12 +662,12 @@
     white-space: nowrap;
   }
   .workspace-channel-name {
-    max-width: 100px;
+    max-width: 152px;
     color: var(--text-primary);
     font-weight: 600;
   }
   .workspace-account-name {
-    max-width: 100px;
+    max-width: 112px;
     color: var(--text-muted);
   }
   .project-capsule.mismatch {
@@ -649,5 +686,23 @@
     font-size: 10px;
     font-weight: 800;
     flex-shrink: 0;
+  }
+  @media (max-width: 1520px) {
+    .workspace-capsule {
+      max-width: 176px;
+    }
+    .workspace-account-name {
+      display: none;
+    }
+  }
+  @media (max-width: 1420px) {
+    .workspace-capsule {
+      max-width: 156px;
+    }
+  }
+  @media (max-width: 1340px) {
+    .workspace-capsule {
+      display: none;
+    }
   }
 </style>

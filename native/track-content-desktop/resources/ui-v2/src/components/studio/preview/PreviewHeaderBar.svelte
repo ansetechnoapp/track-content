@@ -113,8 +113,7 @@
   const previewTitle = $derived.by(() => {
     if (!comp) return 'Aperçu du montage';
     if (compactMode) return 'Montage';
-    const named =
-      expandedMode || studio.compositions.length > 1 || comp.name.startsWith('Chronologie');
+    const named = studio.compositions.length > 1 || comp.name.startsWith('Chronologie');
     return named ? `Lecteur · ${comp.name}` : 'Aperçu du montage';
   });
 
@@ -211,13 +210,13 @@
 
 <header
   class="stage-head"
-  class:is-motion-compact={motionWorkspaceMode && !expandedMode}
+  class:is-motion-compact={(motionWorkspaceMode || expandedMode) && !compactMode}
   class:is-narrow={isNarrowBar}
   class:is-compact={isCompactBar}
   bind:this={headerEl}
 >
   <div class="stage-head-group">
-    {#if (!motionWorkspaceMode || expandedMode) && !isNarrowBar}
+    {#if !motionWorkspaceMode && !expandedMode && !isNarrowBar}
       <span class="stage-title" title={previewTitle}>{previewTitle}</span>
     {/if}
     {#if comp && showResolutionBadge}
@@ -472,16 +471,18 @@
           </div>
         {/if}
       </div>
-      <button
-        type="button"
-        class="icon-btn"
-        disabled={!comp}
-        title={expandedMode ? 'Quitter l’aperçu agrandi' : 'Agrandir l’aperçu'}
-        aria-label={expandedMode ? 'Quitter l’aperçu agrandi' : 'Agrandir l’aperçu'}
-        onclick={() => (studio.expandedPreviewOpen = !studio.expandedPreviewOpen)}
-      >
-        <Icon name="expand" size={14} />
-      </button>
+      {#if !expandedMode}
+        <button
+          type="button"
+          class="icon-btn"
+          disabled={!comp}
+          title="Agrandir l’aperçu"
+          aria-label="Agrandir l’aperçu"
+          onclick={() => (studio.expandedPreviewOpen = true)}
+        >
+          <Icon name="expand" size={14} />
+        </button>
+      {/if}
     {:else}
       <button
         type="button"

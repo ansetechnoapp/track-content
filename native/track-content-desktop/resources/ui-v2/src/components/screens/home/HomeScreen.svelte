@@ -49,6 +49,10 @@
   const isMid2Col = $derived(containerWidth >= 820 && containerWidth < 1500);
   const kpiCols = $derived(containerWidth >= 820 ? 4 : containerWidth >= 520 ? 2 : 1);
 
+  function plural(n: number, singular: string, pluralForm = `${singular}s`): string {
+    return `${n} ${n <= 1 ? singular : pluralForm}`;
+  }
+
   onMount(() => {
     void app.refreshHomeSummary();
     void homeStore.refreshSites(app.activeProject.projectId);
@@ -92,11 +96,15 @@
     <div>
       <h1 class="page-title">Espace de production des agents</h1>
       <p class="page-sub">
-        Prépare les plans, garde le contexte projet visible et retrouve chaque module de production.
+        Supervise les plans actifs, le contexte projet et chaque module de production.
       </p>
     </div>
-    <div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button type="button" class="btn" onclick={() => app.openScreen('planner_canvas')}>
+        Planificateur
+      </button>
       <button
+        type="button"
         class="btn primary"
         disabled={!hasActiveProject}
         onclick={() => app.openScreen('production')}
@@ -113,13 +121,17 @@
       {#if projectKind === 'active' || projectKind === 'fixture'}
         <div class="ribbon-title">{summary?.projectContext?.title || app.activeProject.title}</div>
         <div class="ribbon-meta">
-          <span>projectId · {summary?.projectContext?.projectId || app.activeProject.projectId}</span>
-          <span>draftId CapCut · {summary?.projectContext?.draftId || app.activeProject.draftId || 'aucune liaison'}</span>
+          <span title={summary?.projectContext?.projectId || app.activeProject.projectId}>
+            Dossier · {app.activeProject.folderId || '—'}
+          </span>
+          <span>
+            CapCut · {summary?.projectContext?.draftId || app.activeProject.draftId ? 'lié' : 'non lié'}
+          </span>
         </div>
         {#if studioSnapshot && studioSnapshot.timelineClipCount > 0}
           <div class="ribbon-studio-row">
             <span class="ribbon-stat-pill">
-              {studioSnapshot.timelineClipCount} éléments timeline · {studioSnapshot.visualClipCount} visuels · {studioSnapshot.audioClipCount} pistes audio
+              {plural(studioSnapshot.timelineClipCount, 'élément')} timeline · {plural(studioSnapshot.visualClipCount, 'visuel')} · {plural(studioSnapshot.audioClipCount, 'piste')} audio
             </span>
             <button
               type="button"
@@ -146,23 +158,20 @@
         <div class="home-warn-text">
           Identité synchronisée · données métier non importées dans Desktop.
         </div>
-        <div class="ribbon-meta">
-          <span>projectId · {summary?.projectContext?.projectId || app.activeProject.projectId}</span>
-          <span>draftId CapCut · {summary?.projectContext?.draftId || 'aucune liaison'}</span>
-        </div>
       {:else}
-        <div class="ribbon-title">Aucun projet importé ou sélectionné.</div>
+        <div class="ribbon-title">Aucun projet sélectionné</div>
         <div class="page-sub">
-          Sélectionne un projet pour associer les plans et les résultats à son projectId.
+          Sélectionne un projet pour associer les plans et exécutions à son espace de travail.
         </div>
       {/if}
     </div>
   </div>
 
   <div class="home-quick-actions">
-    <button class="btn" onclick={() => app.openScreen('projects')}>Projets</button>
-    <button class="btn" onclick={handleViewExecutions}>Voir les exécutions</button>
-    <button class="btn" onclick={() => void app.refreshHomeSummary()}>Actualiser le suivi</button>
+    <button type="button" class="btn sm" onclick={() => app.openScreen('projects')}>Projets &amp; Médias</button>
+    <button type="button" class="btn sm" onclick={() => app.openScreen('governance')}>Gouvernance</button>
+    <button type="button" class="btn sm" onclick={handleViewExecutions}>Exécutions</button>
+    <button type="button" class="btn sm" onclick={() => void app.refreshHomeSummary()}>Actualiser</button>
   </div>
 
   <div class="home-kpi-grid" style="grid-template-columns: repeat({kpiCols}, minmax(0, 1fr));">
@@ -172,8 +181,8 @@
         <span class="metric-val">{recentPlansCount}</span>
         <span class="metric-detail">
           {recentPlansCount === 0 && (studioSnapshot?.timelineClipCount ?? 0) > 0
-            ? 'Montage déjà actif · aucun plan agent rattaché'
-            : 'liés au projet actif'}
+            ? 'Montage actif sans plan lié'
+            : 'liés au projet'}
         </span>
       </div>
     </div>
@@ -181,7 +190,7 @@
       <div class="metric-label">EXÉCUTIONS</div>
       <div class="metric-val-row">
         <span class="metric-val">{scriptsTotal}</span>
-        <span class="metric-detail">historique de scripts</span>
+        <span class="metric-detail">historique scripts</span>
       </div>
     </div>
     <div class="metric-card">
@@ -195,7 +204,7 @@
       <div class="metric-label">À REPRENDRE</div>
       <div class="metric-val-row">
         <span class="metric-val">{unresolvedIssues}</span>
-        <span class="metric-detail">erreurs non résolues</span>
+        <span class="metric-detail">{unresolvedIssues <= 1 ? 'point ouvert' : 'points ouverts'}</span>
       </div>
     </div>
   </div>

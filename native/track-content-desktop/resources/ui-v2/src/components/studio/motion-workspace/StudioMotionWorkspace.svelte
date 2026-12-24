@@ -23,6 +23,7 @@
   import MotionActionBarsTimeline from './MotionActionBarsTimeline.svelte';
   import '../../../styles/studio-motion-workspace.css';
   import '../../../styles/studio-stage-director.css';
+  import '../../../styles/studio-nle-overhaul.css';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import { motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
@@ -48,10 +49,18 @@
     return () => window.clearInterval(timer);
   });
 
+  let rootWidth = $state(1280);
   let rootHeight = $state(800);
   const bottomHeightPx = $derived(
-    studio.timelineHeightOverride ?? Math.max(180, Math.min(460, Math.round(rootHeight * 0.34)))
+    studio.timelineHeightOverride ?? Math.max(180, Math.min(460, Math.round(rootHeight * 0.34))),
   );
+
+  // M22: Prevent 4 simultaneous columns from crushing the Viewer below 1240px CSS
+  $effect(() => {
+    if (rootWidth < 1240 && motionWorkspace.leftDrawerTab && motionWorkspace.rightInspectorOpen) {
+      motionWorkspace.rightInspectorOpen = false;
+    }
+  });
 
   function startVerticalResize(e: PointerEvent): void {
     if (e.button !== 0) return;
@@ -82,7 +91,7 @@
   $effect(() => {
     motionWorkspace.syncCompositionContext(
       studio.data?.projectId ?? null,
-      studio.activeComp?.composition_id ?? null
+      studio.activeComp?.composition_id ?? null,
     );
   });
 
@@ -188,7 +197,7 @@
 
 <svelte:window onkeydown={handleKeyDown} />
 
-<div class="motion-workspace-shell" bind:clientHeight={rootHeight}>
+<div class="motion-workspace-shell" bind:clientWidth={rootWidth} bind:clientHeight={rootHeight}>
   <div class="motion-workspace-top">
     {#if motionWorkspace.workspaceMode === 'live_scene'}
       <LiveSceneLayersPanel />
@@ -260,17 +269,19 @@
         </aside>
       {/if}
     {:else if motionWorkspace.workspaceMode === 'stage'}
-      <div style="position:relative; display:flex; flex-direction:column; min-height:0;">
-        <MotionStageInspector />
-        <ZoneLockShield
-          projectId={activeProjectId}
-          scope="timeline_all"
-          resourceId={studio.activeCompId || '*'}
-          zoneLabel="Inspecteur Motion"
-        />
-      </div>
+      {#if motionWorkspace.rightInspectorOpen}
+        <div class="motion-right-col is-stage">
+          <MotionStageInspector />
+          <ZoneLockShield
+            projectId={activeProjectId}
+            scope="timeline_all"
+            resourceId={studio.activeCompId || '*'}
+            zoneLabel="Inspecteur Motion"
+          />
+        </div>
+      {/if}
     {:else if motionWorkspace.rightInspectorOpen}
-      <div style="position:relative; display:flex; flex-direction:column; min-height:0;">
+      <div class="motion-right-col is-pro">
         <MotionRightInspector />
         <ZoneLockShield
           projectId={activeProjectId}

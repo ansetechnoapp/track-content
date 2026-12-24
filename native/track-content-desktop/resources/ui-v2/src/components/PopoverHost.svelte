@@ -23,9 +23,6 @@
   const pop = $derived(app.popover);
   const popAlign = $derived.by<'start' | 'end'>(() => {
     if (!pop) return 'start';
-    // When triggered from the right WorkPanel header (below the 38px titlebar),
-    // align 'start' so the OUTILS LOCAUX menu stays inside the right panel
-    // instead of spilling leftwards over the Montage Video preview tabs.
     if (pop.kind === 'work-panel-add' && (pop.anchorTop ?? 0) >= 42) {
       return 'start';
     }
@@ -78,11 +75,11 @@
             <button type="button" class="menu-item" onclick={() => app.openScreen('production')}>
               <span>Veille & Radar</span>
             </button>
-            <button type="button" class="menu-item" onclick={() => app.openProjectsSidebar()}>
-              <span>Projets</span>
+            <button type="button" class="menu-item" onclick={() => app.openScreen('projects')}>
+              <span>Projets & Médias</span>
             </button>
             <button type="button" class="menu-item" onclick={() => app.openProjectsTab('import')}>
-              <span>Importer les projets</span>
+              <span>Importer des projets</span>
             </button>
             <button type="button" class="menu-item" onclick={() => app.quitApp()}>
               <span>Quitter Track Content Desktop</span>
@@ -97,17 +94,17 @@
               type="button"
               class="menu-item"
               disabled={!app.activeProject.projectId}
-              onclick={() => app.copyText(app.activeProject.projectId, 'projectId copié.')}
+              onclick={() => app.copyText(app.activeProject.projectId, 'Identifiant projet copié.')}
             >
-              <span>Copier le projectId actif</span>
+              <span>Copier l’identifiant du projet actif</span>
             </button>
             <button
               type="button"
               class="menu-item"
               disabled={!app.activeProject.draftId}
-              onclick={() => app.copyText(app.activeProject.draftId, 'draftId CapCut copié.')}
+              onclick={() => app.copyText(app.activeProject.draftId, 'Identifiant CapCut copié.')}
             >
-              <span>Copier le draftId CapCut lié</span>
+              <span>Copier le brouillon CapCut lié</span>
             </button>
             <button type="button" class="menu-item" onclick={() => app.clearAllSearches()}>
               <span>Effacer les recherches</span>
@@ -124,7 +121,7 @@
               disabled={!app.workPanelVisible || app.isBrowser}
               onclick={() => { app.toggleWorkPanelExpanded(); app.closePopover(); }}
             >
-              <span>{app.workPanelExpanded ? 'Restaurer la disposition côte à côte' : 'Agrandir le panneau'}</span>
+              <span>{app.workPanelExpanded ? 'Restaurer la vue côte à côte' : 'Agrandir le panneau'}</span>
             </button>
             <button
               type="button"
@@ -136,7 +133,7 @@
               <span class="menu-shortcut">Ctrl+J</span>
             </button>
             <button type="button" class="menu-item" onclick={() => app.openWorkPanelTab('terminal')}>
-              <span>Ouvrir l’onglet Terminal</span>
+              <span>Ouvrir le Terminal</span>
             </button>
             <div class="menu-sep"></div>
             <div class="menu-section-label">Barre d’activité</div>
@@ -163,8 +160,8 @@
             <button type="button" class="menu-item" class:active={app.screen === 'browser'} onclick={() => app.openScreen('browser')}>
               <span>Navigateur</span>
             </button>
-            <button type="button" class="menu-item" onclick={() => app.openProjectsSidebar()}>
-              <span>Projets</span>
+            <button type="button" class="menu-item" class:active={app.screen === 'projects'} onclick={() => app.openScreen('projects')}>
+              <span>Projets & Médias</span>
             </button>
             <button type="button" class="menu-item" class:active={app.screen === 'production'} onclick={() => app.openScreen('production')}>
               <span>Veille & Radar</span>
@@ -403,7 +400,7 @@
         <div class="menu-section-label">MESSAGES DU STUDIO</div>
         <div class="pop-info-box">
           {#if app.renderStatus.running}
-            <div class="pop-info-title">RENDU EN COURS · {renderPct}%</div>
+            <div class="pop-info-title tabular">RENDU EN COURS · {renderPct}%</div>
             <div class="progress-bar"><div class="progress-fill" style="width:{renderPct}%"></div></div>
             <div class="muted" style="font-size:11px; margin-top:4px;">{app.renderStatus.message || 'Rendu actif…'}</div>
           {:else if app.renderStatus.error}
@@ -445,7 +442,7 @@
           >
             <span class="workspace-dot" style={`--workspace-accent:${channel.accentColor}`}></span>
             <span class="workspace-channel-label">{channel.name}</span>
-            <span class="workspace-project-count">{channel.projectCount}</span>
+            <span class="workspace-project-count tabular">{channel.projectCount}</span>
             {#if channel.channelId === workspaceHub.activeChannel?.channelId}<Icon name="check" size={12} />{/if}
           </button>
         {/each}
@@ -459,6 +456,7 @@
             void workspaceHub.lockAccount().then(() => app.closePopover()).catch(() => workspaceHub.openModal('account'));
           }}><span>Verrouiller le compte</span></button>
         {/if}
+
       {:else if pop.kind === 'context'}
         <div class="menu-section-label">CONTEXTE ACTIF</div>
         <div class="pop-info-box">
@@ -482,7 +480,7 @@
         <div class="menu-section-label">MESSAGES DU STUDIO</div>
         <div class="pop-info-box">
           {#if app.renderStatus.running}
-            <div class="pop-info-title">Export en cours · {renderPct}%</div>
+            <div class="pop-info-title tabular">Export en cours · {renderPct}%</div>
             <div class="progress-bar"><div class="progress-fill" style="width:{renderPct}%"></div></div>
           {:else if app.renderStatus.error}
             <div class="pop-info-title" style="color:var(--error);">Échec du rendu</div>
@@ -536,14 +534,16 @@
             <span class="row-inline"><Icon name={meta.icon} size={13} />{meta.label}</span>
           </button>
         {/each}
-        <div class="menu-sep"></div>
-        <div class="menu-section-label">Vues de production</div>
-        {#each PRODUCTION_VIEW_SCREENS as sc (sc)}
-          {@const meta = screenMeta(sc)}
-          <button type="button" class="menu-item" class:active={app.screen === sc} onclick={() => app.openScreen(sc)}>
-            <span class="row-inline"><Icon name={meta.icon} size={13} />{meta.label}</span>
-          </button>
-        {/each}
+        {#if PRODUCTION_VIEW_SCREENS.length > 0}
+          <div class="menu-sep"></div>
+          <div class="menu-section-label">Vues de production</div>
+          {#each PRODUCTION_VIEW_SCREENS as sc (sc)}
+            {@const meta = screenMeta(sc)}
+            <button type="button" class="menu-item" class:active={app.screen === sc} onclick={() => app.openScreen(sc)}>
+              <span class="row-inline"><Icon name={meta.icon} size={13} />{meta.label}</span>
+            </button>
+          {/each}
+        {/if}
 
       {:else if pop.kind === 'proj-kebab' && pop.extra?.project}
         {@const proj = pop.extra.project}
@@ -599,8 +599,8 @@
               : 'Aucune liaison CapCut enregistrée'}
           </div>
         </div>
-        <button type="button" class="menu-item" onclick={() => app.copyText(proj.project_id, 'projectId copié.')}>
-          <span>Copier le projectId</span>
+        <button type="button" class="menu-item" onclick={() => app.copyText(proj.project_id, 'Identifiant projet copié.')}>
+          <span>Copier l’identifiant</span>
         </button>
         <button type="button" class="menu-item" onclick={() => void app.setProjectArchived(proj.project_id, !proj.archived)}>
           <span>{proj.archived ? 'Désarchiver le projet' : 'Archiver le projet'}</span>

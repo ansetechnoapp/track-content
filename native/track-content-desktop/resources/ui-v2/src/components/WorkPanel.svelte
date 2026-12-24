@@ -3,6 +3,8 @@
   import AsyncView from './AsyncView.svelte';
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
+  import { autopilot } from '../lib/autopilot.svelte';
+  import { workspaceLayout } from '../lib/workspaceLayout.svelte';
   import { WORK_PANEL_TABS } from '../lib/catalog';
 
   const loadNavigatorWorkspace = () => import('./browser/NavigatorWorkspace.svelte');
@@ -11,7 +13,6 @@
   const loadWorkPanelMediaViewer = () => import('./WorkPanelMediaViewer.svelte');
   const loadWorkPanelDecisionQueue = () => import('./WorkPanelDecisionQueue.svelte');
 
-  // Onglets Terminal multi-sessions reliés au PTY natif (work_panel.terminal.*)
   let terminalTabs = $state<Array<{ id: string; title: string; log: string[]; input: string; busy: boolean }>>([
     {
       id: 'term-1',
@@ -26,11 +27,19 @@
   const PANEL_TOOL_CARDS: Array<{ id: string; label: string; icon: string }> = [
     { id: 'governance', label: 'Gouvernance', icon: 'bell' },
     { id: 'browser', label: 'Navigateur', icon: 'browser' },
-    { id: 'journal', label: 'Journal', icon: 'file' },
+    { id: 'journal', label: 'Journal', icon: 'list' },
     { id: 'ports', label: 'Ports', icon: 'views' },
     { id: 'terminal', label: 'Terminal', icon: 'terminal' },
-    { id: 'media_viewer', label: 'Visionneuse média', icon: 'image' },
+    { id: 'media_viewer', label: 'Visionneuse média', icon: 'media' },
   ];
+
+  const QUICK_SWITCH_TABS = [
+    { id: 'home', label: 'Copilote' },
+    { id: 'governance', label: 'Gouvernance' },
+    { id: 'dossier', label: 'Dossier' },
+  ] as const;
+
+  const isOverlay = $derived(workspaceLayout.workPanelAsOverlay);
 
   async function runTerminalCommand(tabId: string): Promise<void> {
     const tab = terminalTabs.find((t) => t.id === tabId);
@@ -68,7 +77,7 @@
   }
 
   function startResize(event: PointerEvent): void {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isOverlay) return;
     event.preventDefault();
     const handleEl = event.currentTarget as HTMLElement | null;
     try {
@@ -95,34 +104,69 @@
     window.addEventListener('pointercancel', cleanup);
     window.addEventListener('blur', cleanup);
   }
+
+  function resetPanelSize(): void {
+    app.resizeWorkPanel(app.effectiveDock === 'right' ? 420 : 280);
+  }
 </script>
 
 {#if app.workPanelVisible}
-  {#if !app.workPanelExpanded}
+  {#if isOverlay}
+    <button
+      type="button"
+      class="wp-overlay-scrim"
+      aria-label="Fermer le panneau latéral"
+      onclick={() => app.closeWorkPanel()}
+    ></button>
+  {:else if !app.workPanelExpanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="wp-resizer"
-      title="Redimensionner le panneau partagé"
+      title="Glisser pour redimensionner · Double-clic pour réinitialiser"
       onpointerdown={startResize}
+      ondblclick={resetPanelSize}
     ></div>
   {/if}
 
   <section
     class="work-panel"
     class:expanded={app.workPanelExpanded}
-    style={app.workPanelExpanded
+    class:is-overlay={isOverlay}
+    aria-label="Panneau compagnon"
+    style={app.workPanelExpanded || isOverlay
       ? ''
       : app.effectiveDock === 'right'
         ? `width:${app.workPanelWidth}px;`
         : `height:${app.workPanelHeight}px;`}
   >
     <header class="wp-header">
-      <div class="wp-title-only">
-        <span>{tabLabel(app.workPanelActiveTab)}</span>
+      <div class="wp-title-only" style="display:flex;align-items:center;gap:6px;min-width:0;">
+        <div class="wp-quick-tabs" role="tablist" aria-label="Onglets rapides du panneau">
+          {#each QUICK_SWITCH_TABS as qt (qt.id)}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={app.workPanelActiveTab === qt.id}
+              class="wp-quick-tab"
+              class:active={app.workPanelActiveTab === qt.id}
+              onclick={() => app.openWorkPanelTab(qt.id)}
+            >
+              <span>{qt.label}</span>
+              {#if qt.id === 'governance' && autopilot.pendingCount > 0}
+                <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
+              {/if}
+            </button>
+          {/each}
+          {#if !QUICK_SWITCH_TABS.some((t) => t.id === app.workPanelActiveTab)}
+            <span class="wp-quick-tab active">{tabLabel(app.workPanelActiveTab)}</span>
+          {/if}
+        </div>
         <button
+          type="button"
           class="icon-btn"
-          style="width:22px; height:22px;"
-          title="Ouvrir un onglet dans le panneau partagé"
+          style="width:22px; height:22px; flex-shrink:0;"
+          title="Ouvrir un autre outil dans le panneau"
+          aria-label="Ouvrir un autre outil dans le panneau"
           onclick={(event) => app.openPopover('work-panel-add', event.currentTarget)}
         >
           <Icon name="plus" size={12} />
@@ -131,15 +175,19 @@
 
       <div class="wp-header-actions">
         <button
+          type="button"
           class="icon-btn"
           title={app.workPanelExpanded ? 'Restaurer la disposition côte à côte' : 'Agrandir le panneau'}
+          aria-label={app.workPanelExpanded ? 'Restaurer la disposition' : 'Agrandir le panneau'}
           onclick={() => app.toggleWorkPanelExpanded()}
         >
           <Icon name="expand" size={13} />
         </button>
         <button
+          type="button"
           class="icon-btn"
-          title="Fermer le panneau partagé (Ctrl+J)"
+          title="Fermer le panneau (Ctrl+J)"
+          aria-label="Fermer le panneau"
           onclick={() => app.closeWorkPanel()}
         >
           <Icon name="close" size={13} />
@@ -173,10 +221,10 @@
 
         <AsyncView loader={loadWorkPanelDecisionQueue} compact />
 
-        <div class="wp-section-label">Vues</div>
+        <div class="wp-section-label">Outils locaux</div>
         <div class="wp-views-grid">
           {#each PANEL_TOOL_CARDS as tool (tool.id)}
-            <button class="wp-view-card" onclick={() => app.openWorkPanelTab(tool.id)}>
+            <button type="button" class="wp-view-card" onclick={() => app.openWorkPanelTab(tool.id)}>
               <Icon name={tool.icon} size={14} />
               <span>{tool.label}</span>
             </button>
@@ -204,10 +252,9 @@
           </div>
         {/if}
 
-        <div class="wp-section-label">En bref</div>
         <div class="wp-section-head">
           <span class="wp-section-label">Activité récente</span>
-          <button class="wp-link-btn" onclick={() => app.openScreen('home')}>
+          <button type="button" class="wp-link-btn" onclick={() => app.openScreen('home')}>
             Opérations et résultats ›
           </button>
         </div>
@@ -240,6 +287,7 @@
           <div class="wp-tabs">
             {#each terminalTabs as t (t.id)}
               <button
+                type="button"
                 class="wp-tab"
                 class:active={activeTerminalId === t.id}
                 onclick={() => (activeTerminalId = t.id)}
@@ -249,8 +297,8 @@
             {/each}
           </div>
           <div style="display:flex; gap:4px;">
-            <button class="btn xs" onclick={addTerminalTab}>+ Onglet</button>
-            <button class="btn xs" onclick={() => app.toggleWorkPanelExpanded()}>
+            <button type="button" class="btn xs" onclick={addTerminalTab}>+ Onglet</button>
+            <button type="button" class="btn xs" onclick={() => app.toggleWorkPanelExpanded()}>
               {app.workPanelExpanded ? 'Réduire' : 'Agrandir'}
             </button>
           </div>
@@ -290,7 +338,7 @@
       {:else if app.workPanelActiveTab === 'journal'}
         <div class="wp-section-head">
           <span class="wp-section-label">Journal des services</span>
-          <button class="btn xs" onclick={() => void app.refreshHomeSummary()}>Actualiser</button>
+          <button type="button" class="btn xs" onclick={() => void app.refreshHomeSummary()}>Actualiser</button>
         </div>
         {#if (app.homeSummary?.scriptRuns.length ?? 0) === 0}
           <div class="empty-box">Aucune exécution récente dans le journal local.</div>
@@ -315,7 +363,7 @@
       {:else if app.workPanelActiveTab === 'ports'}
         <div class="wp-section-head">
           <span class="wp-section-label">Ports & Diagnostics locaux</span>
-          <button class="btn xs" onclick={() => void app.refreshDiagnostics()}>Actualiser</button>
+          <button type="button" class="btn xs" onclick={() => void app.refreshDiagnostics()}>Actualiser</button>
         </div>
         {#if app.diagnostics}
           <div class="studio-card">
@@ -372,6 +420,7 @@
   }
   .wp-kpi {
     background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     padding: 8px 10px;
     display: flex;
@@ -379,7 +428,7 @@
     gap: 2px;
     font-size: 11px;
   }
-  .wp-kpi strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .wp-kpi strong { font-size: 16px; font-variant-numeric: tabular-nums; }
   .warn-txt { color: var(--warning); }
   .wp-views-grid {
     display: grid;
@@ -388,9 +437,9 @@
   }
   .wp-view-card {
     background: var(--bg-surface);
-    border: none;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
-    padding: 9px 10px;
+    padding: 8px 10px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -398,8 +447,9 @@
     font-weight: 500;
     cursor: pointer;
     text-align: left;
+    transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
   }
-  .wp-view-card:hover { background: var(--bg-surface-hover); color: var(--accent); }
+  .wp-view-card:hover { background: var(--bg-surface-hover); border-color: var(--accent-stroke); color: var(--accent); }
   .wp-activity-list { display: flex; flex-direction: column; gap: 6px; }
   .term-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .term-console {
@@ -408,8 +458,9 @@
     margin: 0;
     padding: 10px;
     border-radius: 8px;
-    background: #0c0d11;
-    color: #d6dde8;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-code);
+    color: var(--text-primary);
     font-size: 11.5px;
     overflow: auto;
   }

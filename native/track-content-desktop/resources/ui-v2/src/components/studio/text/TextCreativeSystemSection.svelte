@@ -125,14 +125,14 @@
         <span class="mono pi-range">
           {formatClock(activePassage.start_us)} – {formatClock(activePassage.end_us)}
         </span>
-        <span class="pi-dur">{passageDurationSec.toFixed(1)} s</span>
+        <span class="mono pi-dur">{passageDurationSec.toFixed(1)} s</span>
         <span class="pi-review">{PASSAGE_REVIEW_LABELS[activePassage.review_state] ?? activePassage.review_state}</span>
       </div>
 
       <p class="pi-text">{activePassage.text}</p>
 
       <div class="pi-metrics">
-        <span class="pi-pill">{passageWordCount} mot(s)</span>
+        <span class="pi-pill">{passageWordCount} {passageWordCount <= 1 ? 'mot' : 'mots'}</span>
         <span class="pi-pill tone-{paceMeta.tone}">{paceMeta.label}</span>
       </div>
 
@@ -256,6 +256,7 @@
     flex-direction: column;
     gap: 10px;
     font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
   }
   .pi-card {
     display: flex;
@@ -267,9 +268,9 @@
     border: 1px solid var(--border-subtle);
   }
   .pi-title {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--text-muted);
   }

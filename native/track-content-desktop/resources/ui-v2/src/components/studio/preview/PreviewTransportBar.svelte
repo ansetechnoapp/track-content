@@ -5,17 +5,24 @@
   import { studio } from '../../../lib/studio.svelte';
   import { studioLiveSync } from '../../../lib/studioLiveSync.svelte';
   import { formatTimecodeDisplay, parseTimecodeToUs } from './previewHelpers';
+  import { formatZoomLabel, type ViewportZoomValue } from './previewTransformHelpers';
 
   let {
     expandedMode = false,
     expandedTimeline = false,
     compactMode = false,
     fps = 30,
+    viewportZoom = 'fit',
+    hasPanOffset = false,
+    onResetView,
   }: {
     expandedMode?: boolean;
     expandedTimeline?: boolean;
     compactMode?: boolean;
     fps?: number;
+    viewportZoom?: ViewportZoomValue;
+    hasPanOffset?: boolean;
+    onResetView?: () => void;
   } = $props();
 
   let editingTc = $state(false);
@@ -234,6 +241,17 @@
     </div>
 
     <div class="transport-controls stage-transport-right">
+      {#if (viewportZoom !== 'fit' || hasPanOffset) && onResetView}
+        <button
+          type="button"
+          class="stage-transport-zoom-reset mono"
+          title="Réinitialiser le zoom et le cadrage de la vue"
+          onclick={onResetView}
+        >
+          {formatZoomLabel(viewportZoom)} ↺
+        </button>
+      {/if}
+
       <button
         type="button"
         class="icon-btn"

@@ -7,6 +7,23 @@
     job?.status === 'ready' && audio.silenceIncluded.length > 0 && !audio.silenceBusy,
   );
 
+  const thresholdPct = $derived(
+    Math.max(0, Math.min(100, ((audio.silenceThresholdDb + 60) / 54) * 100)),
+  );
+
+  const STATUS_LABELS: Record<string, string> = {
+    analyzing: 'Analyse en cours…',
+    ready: 'Analyse prête',
+    cancelling: 'Annulation…',
+    applied: 'Silences coupés',
+    failed: 'Échec',
+    cancelled: 'Annulé',
+  };
+
+  function statusLabel(raw: string): string {
+    return STATUS_LABELS[raw] ?? raw;
+  }
+
   function toggleRange(index: number, checked: boolean): void {
     const next = checked
       ? [...new Set([...audio.silenceIncluded, index])].sort((a, b) => a - b)
@@ -16,11 +33,27 @@
 </script>
 
 <div class="pauses">
+  <div class="pause-gauge" title="Repère visuel du seuil de détection des silences">
+    <div class="pause-gauge-head">
+      <span class="muted">Seuil de coupe</span>
+      <span class="mono pause-gauge-val">{audio.silenceThresholdDb} dB</span>
+    </div>
+    <div class="pause-gauge-track">
+      <div class="pause-gauge-fill" style={`width:${thresholdPct}%`}></div>
+      <div class="pause-gauge-marker" style={`left:${thresholdPct}%`}></div>
+    </div>
+    <div class="pause-gauge-scale mono muted">
+      <span>−60 dB</span>
+      <span>−35 dB</span>
+      <span>−6 dB</span>
+    </div>
+  </div>
+
   <div class="pause-row">
     <label class="pause-field">
       <span>Seuil (dB)</span>
       <input
-        class="text-input"
+        class="text-input mono"
         type="number"
         min="-60"
         max="-6"
@@ -31,7 +64,7 @@
     <label class="pause-field">
       <span>Durée min. (s)</span>
       <input
-        class="text-input"
+        class="text-input mono"
         type="number"
         min="0.2"
         max="5"
@@ -40,9 +73,9 @@
       />
     </label>
     <label class="pause-field">
-      <span>Garder au bord (s)</span>
+      <span>Marge bord (s)</span>
       <input
-        class="text-input"
+        class="text-input mono"
         type="number"
         min="0"
         max="0.5"
@@ -54,7 +87,9 @@
 
   <div class="pause-actions">
     <button
+      type="button"
       class="btn xs"
+      class:primary={Boolean(clip) && !job}
       disabled={!clip || audio.silenceBusy}
       title={clip ? 'Analyser les silences du clip sélectionné' : 'Sélectionne un clip audio'}
       onclick={() => {
@@ -62,14 +97,18 @@
       }}
     >{audio.silenceBusy ? 'Analyse…' : 'Analyser les silences'}</button>
     {#if job && (job.status === 'analyzing' || job.status === 'cancelling')}
-      <button class="btn xs" onclick={() => void audio.cancelSilence()}>Annuler</button>
+      <button type="button" class="btn xs" onclick={() => void audio.cancelSilence()}>Annuler</button>
     {/if}
   </div>
 
   {#if job}
     <div class="pause-status">
-      <span class:busy={job.status === 'analyzing'}>{job.status}</span>
-      <span class="muted">{job.ranges.length} plage(s) · {formatSeconds(job.totalRemovedUs, 2)} s retirées</span>
+      <span class="badge" class:warn={job.status === 'analyzing'} class:success={job.status === 'ready'}>
+        {statusLabel(job.status)}
+      </span>
+      <span class="muted mono">
+        {job.ranges.length} {job.ranges.length <= 1 ? 'plage' : 'plages'} · −{formatSeconds(job.totalRemovedUs, 2)} s
+      </span>
     </div>
     {#if job.error}
       <div class="pause-error">{job.error}</div>
@@ -90,6 +129,7 @@
               {formatSeconds(range.startUs, 2)}–{formatSeconds(range.endUs, 2)} s
             </span>
             <button
+              type="button"
               class="btn xs"
               title="Placer la tête de lecture au début de cette plage"
               onclick={(event) => {
@@ -101,10 +141,11 @@
           </label>
         {/each}
         {#if job.ranges.length === 0}
-          <div class="muted">Aucun silence ne dépasse ce seuil.</div>
+          <div class="muted pause-empty">Aucun silence ne dépasse {audio.silenceThresholdDb} dB.</div>
         {/if}
       </div>
       <button
+        type="button"
         class="btn xs primary"
         disabled={!canApply}
         onclick={() =>
@@ -128,8 +169,52 @@
   .pauses {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 8px;
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .pause-gauge {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+  }
+  .pause-gauge-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+  }
+  .pause-gauge-val {
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .pause-gauge-track {
+    position: relative;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--bg-app);
+    overflow: hidden;
+  }
+  .pause-gauge-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent-soft), var(--warning-soft));
+  }
+  .pause-gauge-marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    transform: translateX(-50%);
+  }
+  .pause-gauge-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5px;
   }
   .pause-row {
     display: grid;
@@ -141,6 +226,7 @@
     flex-direction: column;
     gap: 2px;
     font-size: 10px;
+    color: var(--text-muted);
   }
   .pause-actions {
     display: flex;
@@ -148,12 +234,10 @@
   }
   .pause-status {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 6px;
     font-size: 10.5px;
-  }
-  .pause-status .busy {
-    color: var(--warning);
   }
   .pause-error,
   .pause-warn {
@@ -164,7 +248,7 @@
   .pause-ranges {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
     max-height: 150px;
     overflow: auto;
   }
@@ -173,7 +257,9 @@
     align-items: center;
     gap: 5px;
     font-size: 10.5px;
-    padding: 2px 0;
+    padding: 3px 5px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
   }
   .pause-range .btn {
     margin-left: auto;

@@ -152,8 +152,9 @@
   }}
 >
   <div class="media-top-bar">
-    <div class="seg-group">
+    <div class="seg-group media-subtabs">
       <button
+        type="button"
         class="seg-btn"
         class:active={studio.mediaSubTab === 'project'}
         onclick={() => (studio.mediaSubTab = 'project')}
@@ -161,6 +162,7 @@
         Projet ({compAssets.length})
       </button>
       <button
+        type="button"
         class="seg-btn"
         class:active={(studio.mediaSubTab as string) === 'subprojects'}
         title="Sous-projets"
@@ -169,6 +171,7 @@
         Sous-proj.
       </button>
       <button
+        type="button"
         class="seg-btn"
         class:active={(studio.mediaSubTab as string) === 'generate'}
         title="Générer IA"
@@ -177,6 +180,7 @@
         IA
       </button>
       <button
+        type="button"
         class="seg-btn"
         class:active={studio.mediaSubTab === 'stock'}
         title="Banques libres"
@@ -188,6 +192,7 @@
 
     <div class="import-menu-wrap">
       <button
+        type="button"
         class="btn sm primary"
         disabled={studio.importingMedia}
         onclick={() => (importMenuOpen = !importMenuOpen)}
@@ -199,6 +204,7 @@
         <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (importMenuOpen = false)}></button>
         <div class="import-dropdown">
           <button
+            type="button"
             class="menu-item"
             onclick={() => {
               importMenuOpen = false;
@@ -210,6 +216,7 @@
           <div class="menu-sep"></div>
           <div class="menu-section-label">Animation OpenToonz ▸</div>
           <button
+            type="button"
             class="menu-item"
             onclick={() => {
               importMenuOpen = false;
@@ -220,6 +227,7 @@
             <span>Précontrôler la scène…</span>
           </button>
           <button
+            type="button"
             class="menu-item"
             onclick={() => {
               importMenuOpen = false;
@@ -230,6 +238,7 @@
             <span>Rendre la scène (VP9 alpha)…</span>
           </button>
           <button
+            type="button"
             class="menu-item"
             onclick={() => {
               importMenuOpen = false;
@@ -248,38 +257,40 @@
   {:else if studio.mediaSubTab === 'project'}
     <div class="media-filters-row">
       <input
-        class="text-input"
-        style="flex:1; min-width:0; height:26px;"
+        class="text-input media-search-input"
         placeholder="Filtrer les médias…"
         bind:value={studio.mediaSearch}
       />
-      <select
-        class="text-select"
-        style="height:26px; width:102px;"
-        value={studio.mediaSort}
-        onchange={(e) => (studio.mediaSort = e.currentTarget.value as MediaSortOrder)}
-      >
-        <option value="default">Tri import</option>
-        <option value="name_asc">Nom (A–Z)</option>
-        <option value="duration_desc">Durée ↓</option>
-        <option value="unused_first">Non util.</option>
-      </select>
-      <button
-        class="icon-btn"
-        class:active={studio.effectiveMediaView === 'grid'}
-        title="Vue Grille"
-        onclick={() => (studio.mediaViewMode = 'grid')}
-      >
-        <Icon name="grid" size={13} />
-      </button>
-      <button
-        class="icon-btn"
-        class:active={studio.effectiveMediaView === 'list'}
-        title="Vue Liste"
-        onclick={() => (studio.mediaViewMode = 'list')}
-      >
-        <Icon name="list" size={13} />
-      </button>
+      <div class="media-sort-view-group">
+        <select
+          class="text-select media-sort-select"
+          value={studio.mediaSort}
+          onchange={(e) => (studio.mediaSort = e.currentTarget.value as MediaSortOrder)}
+        >
+          <option value="default">Tri import</option>
+          <option value="name_asc">Nom (A–Z)</option>
+          <option value="duration_desc">Durée ↓</option>
+          <option value="unused_first">Non util.</option>
+        </select>
+        <button
+          type="button"
+          class="icon-btn"
+          class:active={studio.effectiveMediaView === 'grid'}
+          title="Vue Grille"
+          onclick={() => (studio.mediaViewMode = 'grid')}
+        >
+          <Icon name="grid" size={13} />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
+          class:active={studio.effectiveMediaView === 'list'}
+          title="Vue Liste"
+          onclick={() => (studio.mediaViewMode = 'list')}
+        >
+          <Icon name="list" size={13} />
+        </button>
+      </div>
     </div>
 
     <div class="media-filter-bar">
@@ -291,6 +302,7 @@
           ['audio', `Audio (${typeCounts.audio})`],
         ] as [key, label]}
           <button
+            type="button"
             class="btn xs"
             class:active={studio.mediaFilter === key}
             onclick={() => (studio.mediaFilter = key as MediaTypeFilter)}
@@ -316,6 +328,7 @@
         <span>{studio.selectedImageAssetIds.length} image(s) sélectionnée(s)</span>
         <div style="display:flex; gap:4px;">
           <button
+            type="button"
             class="btn xs primary"
             onclick={() => {
               void bridge
@@ -326,7 +339,7 @@
           >
             Séquenceur
           </button>
-          <button class="btn xs" onclick={() => (studio.selectedImageAssetIds = [])}>Effacer</button>
+          <button type="button" class="btn xs" onclick={() => (studio.selectedImageAssetIds = [])}>Effacer</button>
         </div>
       </div>
     {/if}
@@ -400,6 +413,7 @@
                   <span class="media-badge-br">{formatDurationShort(asset.duration_us)}</span>
                 {/if}
                 <button
+                  type="button"
                   class="media-insert-fab"
                   title="Ajouter à la tête de lecture"
                   onclick={(e) => {
@@ -476,6 +490,7 @@
                 <span class="mono muted" style="font-size:10.5px;">{formatDurationShort(asset.duration_us)}</span>
               {/if}
               <button
+                type="button"
                 class="btn xs primary"
                 onclick={() => void studio.insertMediaAsset({ assetId: asset.asset_id, kind: asset.kind })}
               >
@@ -521,6 +536,7 @@
               {/if}
               <span class="media-badge-tl">{item.category}</span>
               <button
+                type="button"
                 class="media-insert-fab"
                 title="Importer et ajouter à la tête de lecture"
                 onclick={(e) => {
@@ -557,6 +573,7 @@
             <span class="badge">{item.category}</span>
             <span class="mono muted" style="font-size:10px;">{formatBytes(item.sizeBytes)}</span>
             <button
+              type="button"
               class="btn xs primary"
               onclick={() => void studio.insertMediaAsset({ sourcePath: item.path, kind: item.kind })}
             >
@@ -570,6 +587,7 @@
     <div class="stock-controls">
       <div class="seg-group">
         <button
+          type="button"
           class="seg-btn"
           class:active={studio.sourcingProvider === 'pixabay'}
           onclick={() => {
@@ -583,6 +601,7 @@
           Pixabay
         </button>
         <button
+          type="button"
           class="seg-btn"
           class:active={studio.sourcingProvider === 'pexels'}
           onclick={() => {
@@ -598,6 +617,7 @@
       </div>
       <div class="seg-group">
         <button
+          type="button"
           class="seg-btn"
           class:active={studio.sourcingMediaType === 'videos'}
           onclick={() => {
@@ -611,6 +631,7 @@
           Vidéos
         </button>
         <button
+          type="button"
           class="seg-btn"
           class:active={studio.sourcingMediaType === 'photos'}
           onclick={() => {
@@ -683,6 +704,7 @@
             <div style="display:flex; gap:4px; margin-top:3px;">
               {#if item.localPath}
                 <button
+                  type="button"
                   class="btn xs primary"
                   style="flex:1;"
                   onclick={() => void studio.insertMediaAsset({ sourcePath: item.localPath, kind: itemKind })}
@@ -691,6 +713,7 @@
                 </button>
               {:else}
                 <button
+                  type="button"
                   class="btn xs"
                   style="flex:1;"
                   disabled={item.dlStatus === 'running' || item.dlStatus === 'queued'}
@@ -712,6 +735,7 @@
   <div class="popover" style="left:{contextAsset.x}px; top:{contextAsset.y}px;">
     <div class="menu-section-label">{contextAsset.name}</div>
     <button
+      type="button"
       class="menu-item"
       onclick={() => {
         const target = contextAsset!;
@@ -750,13 +774,42 @@
   onClearSelection={() => (selectedMediaIds = [])}
 />
 <style>
-  .media-wrap { display: flex; flex-direction: column; gap: 8px; min-height: 100%; border-radius: 8px; transition: box-shadow 120ms ease, background 120ms ease; }
+  .media-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 100%;
+    border-radius: 8px;
+    container-type: inline-size;
+    transition: box-shadow 120ms ease, background 120ms ease;
+  }
   .media-wrap.os-drop-active { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
-  .media-top-bar { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap; }
-  .media-top-bar .seg-group { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .media-top-bar .seg-btn { white-space: nowrap; padding: 0 7px; font-size: 11px; }
-  .import-menu-wrap { position: relative; flex-shrink: 0; }
-  .import-menu-wrap > .btn { padding: 0 8px; height: 24px; white-space: nowrap; }
+  .media-top-bar { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+  .media-subtabs {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    min-width: 0;
+    gap: 2px;
+  }
+  .media-subtabs .seg-btn {
+    flex: 1 0 auto;
+    white-space: nowrap;
+    padding: 0 6px;
+    font-size: 11px;
+    text-align: center;
+  }
+  @container (max-width: 248px) {
+    .media-subtabs {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .media-subtabs .seg-btn {
+      padding: 0 4px;
+    }
+  }
+  .import-menu-wrap { position: relative; flex-shrink: 0; display: flex; }
+  .import-menu-wrap > .btn { width: 100%; padding: 0 8px; height: 26px; white-space: nowrap; }
   .import-dropdown {
     position: absolute;
     right: 0;
@@ -768,7 +821,30 @@
     box-shadow: var(--shadow-popup);
     padding: 6px;
   }
-  .media-filters-row { display: flex; align-items: center; gap: 4px; }
+  .media-filters-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .media-search-input {
+    flex: 1 1 160px;
+    min-width: 145px;
+    width: 100%;
+    height: 26px;
+  }
+  .media-sort-view-group {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex: 1 0 auto;
+    min-width: 0;
+  }
+  .media-sort-select {
+    flex: 1 1 88px;
+    min-width: 84px;
+    height: 26px;
+  }
   .media-filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .type-pills { display: flex; gap: 4px; flex-wrap: wrap; }
   .filter-sep { width: 1px; height: 14px; background: var(--separator); margin: 0 2px; }

@@ -11,9 +11,12 @@
   let containerEl = $state<HTMLDivElement | null>(null);
   let width = $state(1100);
   let height = $state(760);
+  let driveChecking = $state(true);
 
   onMount(() => {
-    void settingsStore.loadDriveStatus();
+    void settingsStore.loadDriveStatus().finally(() => {
+      driveChecking = false;
+    });
     if (!containerEl) return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -26,7 +29,7 @@
   });
 
   const fixedShell = $derived(width >= 860 && height >= 460);
-  const navWidth = $derived(width >= 1080 ? 224 : 198);
+  const navWidth = $derived(width >= 1080 ? 224 : 196);
   const kpiCols = $derived(width >= 820 ? 4 : width >= 480 ? 2 : 1);
 
   const SECTIONS: Array<{
@@ -99,14 +102,18 @@
           <span class="kpi-label">GOOGLE DRIVE</span>
           <span
             class="dot"
-            class:ok={settingsStore.driveReady}
-            class:warn={!settingsStore.driveReady}
+            class:ok={!driveChecking && settingsStore.driveReady}
+            class:warn={!driveChecking && !settingsStore.driveReady}
           ></span>
         </div>
         <div class="kpi-value">
-          {settingsStore.driveReady ? 'Connecté' : 'À configurer'}
+          {#if driveChecking}
+            Vérification…
+          {:else}
+            {settingsStore.driveReady ? 'Connecté' : 'À configurer'}
+          {/if}
         </div>
-        <div class="kpi-sub">
+        <div class="kpi-sub truncate">
           {settingsStore.driveAccountEmail ??
             (settingsStore.savedDriveConfig.backend === 'desktop_folder'
               ? 'Drive Desktop'
@@ -133,7 +140,7 @@
             : 'Manuelle'}
         </div>
         <div class="kpi-sub">
-          {settingsStore.driveProposals.length} proposition(s) Gemini
+          {settingsStore.driveProposals.length} {settingsStore.driveProposals.length <= 1 ? 'proposition Gemini' : 'propositions Gemini'}
         </div>
       </button>
 
@@ -170,7 +177,7 @@
           {app.data?.activeProject?.title || 'Aucun projet'}
         </div>
         <div class="kpi-sub mono truncate">
-          {app.data?.activeProject?.projectId || 'Sélectionner un projet'}
+          {app.data?.activeProject?.folderId ? `Dossier ${app.data.activeProject.folderId}` : 'Sélectionner un projet'}
         </div>
       </button>
     </section>
@@ -194,8 +201,8 @@
                     {#if sec.id === 'google_drive'}
                       <span
                         class="dot small"
-                        class:ok={settingsStore.driveReady}
-                        class:warn={!settingsStore.driveReady}
+                        class:ok={!driveChecking && settingsStore.driveReady}
+                        class:warn={!driveChecking && !settingsStore.driveReady}
                       ></span>
                     {/if}
                   </div>
@@ -262,15 +269,16 @@
   .settings-shell {
     height: 100%;
     overflow-y: auto;
-    padding: 20px 24px 32px;
+    padding: 18px 22px 28px;
     box-sizing: border-box;
+    font-variant-numeric: tabular-nums;
   }
   .settings-inner {
-    max-width: 1180px;
+    max-width: 1140px;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
   }
   .settings-header {
     display: flex;
@@ -280,40 +288,40 @@
     flex-wrap: wrap;
   }
   .eyebrow {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     letter-spacing: 0.08em;
     color: var(--accent);
-    margin-bottom: 4px;
+    margin-bottom: 3px;
   }
   .title {
     margin: 0;
-    font-size: 22px;
+    font-size: 20px;
     font-weight: 700;
     line-height: 1.2;
   }
   .subtitle {
-    margin: 4px 0 0;
-    font-size: 13px;
+    margin: 3px 0 0;
+    font-size: 12.5px;
     color: var(--text-muted);
   }
   .version-pill {
-    padding: 6px 12px;
+    padding: 5px 11px;
     border-radius: 999px;
-    font-size: 12px;
-    border: 1px solid var(--separator);
+    font-size: 11.5px;
+    border: 1px solid var(--border-subtle);
     background: var(--bg-surface);
     white-space: nowrap;
   }
   .kpi-strip {
     display: grid;
-    gap: 10px;
+    gap: 8px;
   }
   .kpi-card {
     text-align: left;
-    padding: 12px 14px;
-    border-radius: 10px;
-    border: 1px solid var(--separator);
+    padding: 9px 12px;
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--border-subtle);
     background: var(--bg-panel);
     color: inherit;
     cursor: pointer;
@@ -321,36 +329,37 @@
     min-width: 0;
   }
   .kpi-card:hover {
-    border-color: var(--accent);
+    border-color: var(--border-strong);
+    background: var(--bg-surface);
   }
   .kpi-card.active {
-    border-color: var(--accent);
+    border-color: var(--accent-stroke);
     background: var(--accent-soft);
   }
   .kpi-top {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
   }
   .kpi-label {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--text-muted);
   }
   .kpi-value {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
-    margin-bottom: 2px;
+    margin-bottom: 1px;
   }
   .kpi-sub {
     font-size: 11px;
     color: var(--text-muted);
   }
   .dot {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 999px;
     background: var(--text-muted);
     display: inline-block;
@@ -389,13 +398,13 @@
   .rail-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
   }
   .rail-item {
     display: flex;
     align-items: stretch;
     gap: 10px;
-    padding: 9px 10px 9px 0;
+    padding: 8px 10px 8px 0;
     border: 1px solid transparent;
     border-radius: 8px;
     background: transparent;
@@ -427,7 +436,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
   }
   .rail-sub {
@@ -439,7 +448,7 @@
     margin-top: 8px;
     padding: 10px;
     border-radius: 8px;
-    border: 1px solid var(--separator);
+    border: 1px solid var(--border-subtle);
     background: var(--bg-surface);
     display: flex;
     flex-direction: column;
@@ -455,27 +464,12 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
   .compact-tabs {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-  .seg-btn {
-    padding: 7px 12px;
-    border-radius: 8px;
-    border: 1px solid var(--separator);
-    background: var(--bg-panel);
-    color: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .seg-btn.active {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-fg);
   }
   .truncate {
     overflow: hidden;
