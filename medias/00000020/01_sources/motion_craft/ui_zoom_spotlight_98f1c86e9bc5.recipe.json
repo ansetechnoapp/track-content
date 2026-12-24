@@ -1,0 +1,43 @@
+{
+  "component": "ui_zoom_spotlight",
+  "durationSec": 5.333333,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "organicMotion": true,
+    "slides": [
+      {
+        "handNote": "129 $ / 10K",
+        "highlightStyle": "hand_drawn",
+        "imagePath": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/ui_captures_v2/zapier_10k.png"
+      },
+      {
+        "handNote": "16 $ / 10K crédits",
+        "highlightStyle": "hand_drawn",
+        "imagePath": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/ui_captures_v2/make_10k.png"
+      },
+      {
+        "handNote": "50 € / 10K runs",
+        "highlightStyle": "hand_drawn",
+        "imagePath": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/ui_captures_v2/n8n_10k.png",
+        "label": "n8n Cloud Pro · 10 000 exécutions/mois · page affichée en USD"
+      }
+    ]
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_7cd19dd41bf24987869110a95f19d4dd",
+    "mc_sfx_3c72f68e9aea47a284b001bc0f69f33c",
+    "mc_sfx_412d365d4602494ab8888f668f6025cb",
+    "mc_sfx_08038a1ffbad4062840506ce84ab90cd",
+    "mc_sfx_49c4b7cb0af64d56b63ec82761849d72",
+    "mc_sfx_a3052b31c43041aca9d6dea4b8461a6f"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\ui_zoom_spotlight_98f1c86e9bc5.mp4",
+  "cacheKey": "98f1c86e9bc5bb5ef99e2d97a37e770a43edd4bd7404ddc6a749ee11f196367d",
+  "updatedAtMs": 1798111301947
+}

@@ -1,0 +1,67 @@
+{
+  "component": "workflow_pipeline_flow",
+  "durationSec": 4.1,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "counters": [
+      {
+        "logoSlug": "n8n",
+        "mode": "fixed_one",
+        "name": "n8n",
+        "unit": "exécution"
+      },
+      {
+        "logoSlug": "zapier",
+        "mode": "per_step",
+        "name": "Zapier",
+        "unit": "tâches"
+      },
+      {
+        "logoSlug": "make",
+        "mode": "per_step",
+        "name": "Make",
+        "unit": "crédits"
+      }
+    ],
+    "nodes": [
+      {
+        "label": "Webhook",
+        "stepTimeSec": 0.2
+      },
+      {
+        "label": "Filtre",
+        "stepTimeSec": 0.9
+      },
+      {
+        "label": "IA / LLM",
+        "stepTimeSec": 1.6
+      },
+      {
+        "label": "CRM",
+        "stepTimeSec": 2.3
+      },
+      {
+        "label": "Slack",
+        "stepTimeSec": 3.0
+      }
+    ],
+    "organicMotion": true,
+    "title": "Que compte chaque compteur ?"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_0c5d1d1c6b1546bd90fb3035e7e77e42",
+    "mc_sfx_09fc1e5499fd47e29a1f0f7c4743e501",
+    "mc_sfx_5f3811f818e8484197620cb714689379",
+    "mc_sfx_2370b54e4d0f4f67bccc9c1a64076c3d",
+    "mc_sfx_c37de60d415e4aa0b9f5ccc51e1acc6d"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\workflow_pipeline_flow_443417a25527.mp4",
+  "cacheKey": "443417a25527151601d812519c627d512c1179f5c34e7b9d6283e650b48b73b2",
+  "updatedAtMs": 1798111297791
+}

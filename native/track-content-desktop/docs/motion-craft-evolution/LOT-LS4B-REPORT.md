@@ -119,7 +119,56 @@ Suites complètes `tc-studio` et `tc-agent-cli`, contre-essai du test #8 et `rus
 - La cuisson ignore toujours une vitesse de lecture différente de 1 (déjà le cas avant ce lot).
 - Une retouche pendant une longue cuisson peut faire échouer l'enregistrement de celle-ci. Les MP4 déjà cuits sont réutilisés à la relance.
 
-## 8. Pilote `00000020`
+## 8. Pilote `00000020` : résultat du runbook
 
-À compléter après la restauration : les hashes de commits et l'état final ne peuvent pas figurer dans le commit qui contient ce rapport.
+### 8.1 Commits et compilation
+
+| Étape | Résultat |
+|---|---|
+| Commit 1, moteur LS4 | `7928eeac` |
+| Commit 2, EP01 et skills | `9ade0fcb` |
+| `cargo build --bin track-content-desktop` (une seule fois, après les commits) | code 0, 301 s, 0 avertissement |
+
+- Les trois sauvegardes de `medias/00000020/qa/` restent sur disque, non suivies.
+- `docs/maintenance-gate-report.md` était indexé, mais aucun des deux commits du runbook ne le cite : il reste modifié, non commité.
+- **Cette section et les 7 nouveaux fichiers `.recipe.json` du §8.3 sont postérieurs aux commits. Ils ne sont pas commités.**
+
+### 8.2 Répétition sur une copie de la base
+
+Tout a d'abord été joué sur une copie, sans toucher à la vraie base.
+
+- **Image :** les 7 scènes recuites, comparées aux MP4 de la v3 sur une image chacune, ont le même contenu. Seule différence, dans P07 : l'étiquette « 129 $ / 10K » ne recouvre plus le prix voisin.
+- **Clip coupé :** scène de 4,1 s coupée à 2 s, chaque moitié mise à jour deux fois. La seconde moitié garde son décalage de 2 s. Comparée à la scène entière, elle donne 46 et 49 dB (PSNR) sur deux images, soit une image quasi identique.
+- **Application réelle :** une retouche au clavier produit un seul enregistrement et une seule révision, sans boucle ni erreur de console. Une modification faite par la CLI, scène ouverte, apparaît dans l'inspecteur.
+- **Non essayé à l'écran :** l'annulation (Ctrl+Z) d'une retouche et l'export complet du montage.
+
+### 8.3 Restauration sur la vraie base
+
+Sauvegarde préalable : `%TEMP%\tc-pilot-backup-20261224\` (`track-content.db` et `workspace_leases.db`, intégrité vérifiée).
+
+| Étape | Résultat |
+|---|---|
+| Archive de l'état actuel | « Archive rev179 avant restauration » (`b6f7b63b…`), contenu identique à la révision 179 |
+| Restauration de `cp_53faec33a390499aa8a06c275d311cf9` | révision 128 remise en place, devenue révision 180 |
+| P03 | ligne 1 de nouveau visible, « 16 $ chez Make… » / « Match déjà plié ? » |
+| P01 et P07 | paramètres relus : aucune faute, aucune retouche d'essai |
+| Embarquement des recettes | 7 sur 7, révision finale **188** |
+
+| Plage (s) | Scène | Nouveau MP4 | Bruitages reliés |
+|---|---|---|---|
+| 0 → 1,8 | P01 `kinetic_stat_hero` | `52a1728c9497` | 2/2 |
+| 1,8 → 6,4 | P02 `proportional_bar_duel` | `1484ba3dde79` | 4/4 |
+| 6,4 → 10,333 | P03 `clean_typo_punch` | `fd334547f53d` | 1/1 |
+| 10,333 → 17,7 | P04 `stacked_ui_cards` | `4c0635e5489c` | 3/3 |
+| 17,7 → 21,8 | P05 `workflow_pipeline_flow` | `443417a25527` | 5/5 |
+| 21,8 → 25,167 | P06 `clean_typo_punch` | `615912db5231` | 1/1 |
+| 25,167 → 30,5 | P07 `ui_zoom_spotlight` | `98f1c86e9bc5` | 6/6 |
+
+Contrôle final de « Montage principal » : exactement 7 clips vidéo, tous actifs, aucun trou de 0 à 30,5 s, `motion_craft_recipes` = 7, 0 clip « TITRE PRINCIPAL » ou « test », 0 calque éclaté, 22 bruitages, aucun média manquant. Sur les 15 chronologies de la base, seule celle-ci a changé ; l'archive s'y ajoute.
+
+### 8.4 Écarts avec le runbook
+
+- **Route d'enregistrement :** les recettes ont été embarquées par `editing-studio motion craft-update`, et non par `studio.motion.craft.save_recipe`. La première a une commande CLI, passe par le même stockage LS4-B et recuit aussi la scène avec le moteur corrigé. La seconde a été essayée depuis l'application sur la copie.
+- **Bruitage de P03 :** la recette pointait vers un son absent du point de restauration. L'ancien son a été retiré puis reposé par la mise à jour, pour rétablir le lien.
+- **Bandeau « Agent Timeline » :** l'application propose « Tout annuler » pour ce remplacement de son. **Ce bouton ramènerait à la révision 180, donc sans la réparation de P03 ni les recettes embarquées.** Choisir « Tout garder ». Le bandeau proposera ensuite des lots plus anciens (révision 120 et avant) : même réponse.
 
