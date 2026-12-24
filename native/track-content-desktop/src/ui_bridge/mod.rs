@@ -434,6 +434,8 @@ fn handle_connection(
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
         return;
     }
+    // Octets bruts consommés, rejoués au handshake WebSocket.
+    let mut raw_head = request_line.clone().into_bytes();
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return;
@@ -451,6 +453,7 @@ fn handle_connection(
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
             break;
         }
+        raw_head.extend_from_slice(line.as_bytes());
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -487,7 +490,9 @@ fn handle_connection(
             );
             return;
         }
-        ws::serve_websocket(stream, context, hub, shutdown);
+        raw_head.extend_from_slice(reader.buffer());
+        drop(reader);
+        ws::serve_websocket(stream, raw_head, context, hub, shutdown);
         return;
     }
 
@@ -1283,6 +1288,68 @@ mod tests {
         let mut media_resp = String::new();
         media_stream.read_to_string(&mut media_resp).unwrap();
         assert!(media_resp.contains("403 Forbidden"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn websocket_handshake_rpc_push_and_disconnect() {
+        use std::time::{Duration, Instant};
+
+        fn wait_until(condition: impl Fn() -> bool) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !condition() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            condition()
+        }
+
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        let connect = |token: &str| {
+            let stream = TcpStream::connect(("127.0.0.1", server.port)).expect("connect bridge");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let url = format!("ws://127.0.0.1:{}/ws?token={token}", server.port);
+            tungstenite::client(url, stream)
+        };
+
+        match connect("mauvais") {
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                assert_eq!(response.status().as_u16(), 403);
+            }
+            other => panic!("403 attendu, obtenu : {:?}", other.map(|_| ())),
+        }
+        assert!(!server.has_ws_clients());
+
+        let (mut socket, response) = connect(&server.token).expect("handshake WebSocket");
+        assert_eq!(response.status().as_u16(), 101);
+        assert!(wait_until(|| server.has_ws_clients()));
+
+        let next_json = |socket: &mut tungstenite::WebSocket<TcpStream>| -> serde_json::Value {
+            let message = socket.read().expect("message WebSocket");
+            serde_json::from_str(message.to_text().expect("texte")).expect("JSON")
+        };
+        socket
+            .send(tungstenite::Message::Text(
+                r#"{"id":"ping-1","method":"system.ping","params":{}}"#.into(),
+            ))
+            .expect("envoi ping");
+        let reply = next_json(&mut socket);
+        assert_eq!(reply["id"], "ping-1");
+        assert_eq!(reply["ok"], true);
+
+        server.hub().broadcast(&crate::ui_bridge::protocol::PushEvent::new(
+            "studio.compositions.reordered",
+            json!({ "projectId": "proj-1", "compositionIds": ["b", "a"] }),
+        ));
+        let pushed = next_json(&mut socket);
+        assert_eq!(pushed["event"], "studio.compositions.reordered");
+        assert_eq!(pushed["payload"]["compositionIds"], json!(["b", "a"]));
+
+        socket.close(None).expect("fermeture");
+        let _ = socket.flush();
+        drop(socket);
+        assert!(wait_until(|| !server.has_ws_clients()));
     }
 
     #[test]

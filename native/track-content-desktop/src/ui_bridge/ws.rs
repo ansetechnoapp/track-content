@@ -3,6 +3,8 @@
 use super::handlers::{self, BridgeContext};
 use super::protocol::{RpcRequest, RpcResponse};
 pub use tc_core::events::EventHub;
+#[cfg(windows)]
+use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::sync::{
     Arc,
@@ -12,21 +14,78 @@ use std::sync::{
 #[cfg(windows)]
 use std::thread;
 #[cfg(windows)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Rejoue la requête HTTP déjà lue par le serveur avant de reprendre le flux TCP :
+/// `tungstenite::accept` doit voir la demande d'upgrade depuis son premier octet.
+#[cfg(windows)]
+struct PrefixedStream {
+    prefix: Cursor<Vec<u8>>,
+    inner: TcpStream,
+}
+
+#[cfg(windows)]
+impl PrefixedStream {
+    fn inner_ref(&self) -> &TcpStream {
+        &self.inner
+    }
+}
+
+#[cfg(windows)]
+impl Read for PrefixedStream {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        match self.prefix.read(buffer)? {
+            0 => self.inner.read(buffer),
+            read => Ok(read),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Write for PrefixedStream {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
 
 #[cfg(windows)]
 pub fn serve_websocket(
     stream: TcpStream,
+    raw_head: Vec<u8>,
     context: Arc<BridgeContext>,
     hub: Arc<EventHub>,
     shutdown: Arc<AtomicBool>,
 ) {
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(25)));
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-    let Ok(mut socket) = tungstenite::accept(stream) else {
-        return;
+    let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let mut handshake = tungstenite::accept(PrefixedStream {
+        prefix: Cursor::new(raw_head),
+        inner: stream,
+    });
+    let mut socket = loop {
+        match handshake {
+            Ok(socket) => break socket,
+            Err(tungstenite::HandshakeError::Interrupted(pending)) if Instant::now() < deadline => {
+                handshake = pending.handshake();
+            }
+            Err(_) => return,
+        }
     };
-    let rx = hub.subscribe();
+    // Lecture courte une fois le 101 envoyé : la boucle doit aussi pousser réponses et événements.
+    let _ = socket
+        .get_ref()
+        .inner_ref()
+        .set_read_timeout(Some(Duration::from_millis(25)));
+    let (_subscription, rx) = hub.subscribe_scoped();
     let (reply_tx, reply_rx) = mpsc::channel::<String>();
 
     while !shutdown.load(Ordering::Acquire) {
@@ -110,6 +169,7 @@ pub fn serve_websocket(
 #[cfg(not(windows))]
 pub fn serve_websocket(
     _stream: TcpStream,
+    _raw_head: Vec<u8>,
     _context: Arc<BridgeContext>,
     _hub: Arc<EventHub>,
     _shutdown: Arc<AtomicBool>,

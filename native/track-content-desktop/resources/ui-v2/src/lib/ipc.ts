@@ -22,31 +22,13 @@ type PendingCall = {
   timer: number;
 };
 
-const WS_CALL_TIMEOUT_MS = 25_000;
-const LONG_CALL_TIMEOUT_MS = 180_000;
-const OPEN_WAIT_TIMEOUT_MS = 3_000;
+// Large à dessein : des traitements synchrones (export, extraction, synchronisation) durent des
+// minutes, et un socket mort est détecté bien avant par le ping.
+const WS_CALL_TIMEOUT_MS = 180_000;
+const OPEN_WAIT_TIMEOUT_MS = 200;
 const PING_INTERVAL_MS = 30_000;
-const PING_TIMEOUT_MS = 10_000;
-const RECONNECT_DELAY_MS = 1_200;
-
-const LONG_METHODS = new Set([
-  'studio.media.pick_import',
-  'studio.visuals.pick_local_media',
-  'studio.comparison.pick_import',
-  'studio.code_artefacts.scan',
-  'studio.motion.craft.render',
-  'studio.motion.craft.update_clip',
-  'studio.motion.craft.fast_preview',
-  'home.artifact_export',
-  'scripts.pick_path',
-  'scripts.diagnostics',
-  'scripts.runs',
-  'scripts.plan',
-  'scripts.approve_and_run',
-  'drive.sync_now',
-  'work_panel.terminal.exec',
-  'work_panel.pick_media_file',
-]);
+const PING_TIMEOUT_MS = 5_000;
+const RECONNECT_DELAYS_MS = [300, 600, 1_200, 2_000];
 
 export class BridgeClient {
   private readonly token: string;
@@ -62,6 +44,8 @@ export class BridgeClient {
   private reconnectListeners = new Set<() => void>();
   private hasBeenOnline = false;
   private pingTimer: number | null = null;
+  private reconnectAttempt = 0;
+  private watchingVisibility = false;
 
   constructor() {
     const params = new URLSearchParams(window.location.search);
@@ -153,6 +137,7 @@ export class BridgeClient {
   }
 
   connect(): void {
+    this.watchVisibility();
     if (this.socket && this.socket.readyState <= WebSocket.OPEN) return;
     this.setStatus('connecting');
     let socket: WebSocket;
@@ -166,6 +151,7 @@ export class BridgeClient {
     socket.onopen = () => {
       const reconnected = this.hasBeenOnline;
       this.hasBeenOnline = true;
+      this.reconnectAttempt = 0;
       this.setStatus('online');
       this.startPing(socket);
       if (reconnected) for (const handler of this.reconnectListeners) handler();
@@ -185,19 +171,39 @@ export class BridgeClient {
     this.socket = socket;
   }
 
+  /** Au retour d'une veille ou d'une WebView suspendue : reconnecter ou sonder sans attendre. */
+  private watchVisibility(): void {
+    if (this.watchingVisibility) return;
+    this.watchingVisibility = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        this.sendPing(this.socket);
+        return;
+      }
+      if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.connect();
+    });
+  }
+
   /** Ping tant que ce socket est ouvert et la fenêtre visible ; sans réponse, on le remplace. */
   private startPing(socket: WebSocket): void {
     this.stopPing();
     this.pingTimer = window.setInterval(() => {
       if (document.visibilityState !== 'visible' || socket.readyState !== WebSocket.OPEN) return;
-      const id = this.nextId();
-      const timer = window.setTimeout(() => {
-        this.pending.delete(id);
-        this.dropSocket(socket);
-      }, PING_TIMEOUT_MS);
-      this.pending.set(id, { resolve: () => undefined, reject: () => undefined, timer });
-      socket.send(JSON.stringify({ id, method: 'system.ping', params: {} }));
+      this.sendPing(socket);
     }, PING_INTERVAL_MS);
+  }
+
+  private sendPing(socket: WebSocket): void {
+    const id = this.nextId();
+    const timer = window.setTimeout(() => {
+      this.pending.delete(id);
+      this.dropSocket(socket);
+    }, PING_TIMEOUT_MS);
+    this.pending.set(id, { resolve: () => undefined, reject: () => undefined, timer });
+    socket.send(JSON.stringify({ id, method: 'system.ping', params: {} }));
   }
 
   private stopPing(): void {
@@ -219,10 +225,12 @@ export class BridgeClient {
 
   private scheduleReconnect(): void {
     if (this.reconnectTimer !== null) return;
+    const delay = RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
+    this.reconnectAttempt += 1;
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
-    }, RECONNECT_DELAY_MS);
+    }, delay);
   }
 
   private handleFrame(raw: string): void {
@@ -242,7 +250,13 @@ export class BridgeClient {
       return;
     }
     if (typeof message.event === 'string') {
-      for (const listener of this.listeners) listener(message.event, message.payload);
+      for (const listener of this.listeners) {
+        try {
+          listener(message.event, message.payload);
+        } catch (error) {
+          console.error(`Abonné en échec sur « ${message.event} »`, error);
+        }
+      }
     }
   }
 
@@ -262,18 +276,21 @@ export class BridgeClient {
   private waitForOpen(): Promise<boolean> {
     if (this.socket?.readyState === WebSocket.OPEN) return Promise.resolve(true);
     if (!this.socket || this.socket.readyState === WebSocket.CLOSED) return Promise.resolve(false);
+    const socket = this.socket;
     return new Promise((resolve) => {
-      const socket = this.socket!;
-      const timer = window.setTimeout(() => {
-        socket.removeEventListener('open', onOpen);
-        resolve(false);
-      }, OPEN_WAIT_TIMEOUT_MS);
-      function onOpen(): void {
+      const finish = (open: boolean): void => {
         window.clearTimeout(timer);
         socket.removeEventListener('open', onOpen);
-        resolve(true);
-      }
+        socket.removeEventListener('close', onFail);
+        socket.removeEventListener('error', onFail);
+        resolve(open);
+      };
+      const onOpen = (): void => finish(true);
+      const onFail = (): void => finish(false);
+      const timer = window.setTimeout(onFail, OPEN_WAIT_TIMEOUT_MS);
       socket.addEventListener('open', onOpen);
+      socket.addEventListener('close', onFail);
+      socket.addEventListener('error', onFail);
     });
   }
 
@@ -285,12 +302,11 @@ export class BridgeClient {
     const canUseSocket = await this.waitForOpen();
     if (canUseSocket && this.socket?.readyState === WebSocket.OPEN) {
       const message = JSON.parse(payload) as { id: string };
-      const timeoutMs = LONG_METHODS.has(method) ? LONG_CALL_TIMEOUT_MS : WS_CALL_TIMEOUT_MS;
       return await new Promise<T>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           this.pending.delete(message.id);
           reject(new Error(`Délai dépassé pour « ${method} ».`));
-        }, timeoutMs);
+        }, WS_CALL_TIMEOUT_MS);
         this.pending.set(message.id, {
           resolve: resolve as (value: unknown) => void,
           reject,
