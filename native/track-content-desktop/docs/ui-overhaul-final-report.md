@@ -4,7 +4,7 @@ Date : 2026-12-24. Arbre de travail sur `main`, HEAD `e7cbc271`, modifications n
 
 ## Verdict
 
-> Le verdict de clôture définitif (lot 1.180.0) figure en fin de document ; il remplace les constats visuels intermédiaires.
+> La note finale (lot 1.182.0) figure en fin de document ; elle remplace les constats visuels intermédiaires.
 
 Compilation, Clippy, UI et porte de maintenance sont verts. Il reste **un test intermittent** et **des écarts visuels**. Aucun fichier source n'a été modifié pendant la validation.
 
@@ -315,3 +315,17 @@ Aux mêmes largeurs : aucun bouton n'en recouvre un autre ni ne sort de la barre
 Au-dessus de 1520 px, la capsule projet passe de 190 à 220 px et la zone de déplacement, transparente, en couvre le bord droit. Le seuil de 1520 px proposé à la passe précédente était donc insuffisant.
 
 Correctif essayé par injection, non appliqué aux sources : porter le seuil de tout ce bloc de `1520px` à `1600px`. Résultat : 0 px à 1421, 1440, 1520, 1521, 1540, 1560, 1580, 1600, 1601, 1610, 1680 et 1920 px.
+
+## Note finale — lot 1.182.0
+
+Seul changement : le seuil du bloc de `shell-overhaul.css` passe de `1520px` à `1600px`. `pnpm check` : 0 erreur, 3 avertissements. `pnpm build` et `cargo build --bin track-content-desktop` : succès.
+
+**La limite signalée au lot 1.181.0 (1521 à 1565 px) est levée.** Recouvrement entre `.tb-drag` et la capsule projet, titre long, dans l'application (profil isolé, largeurs émulées) :
+
+| Largeur | 1521 | 1565 | 1601 | 1920 |
+|---|---|---|---|---|
+| Recouvrement | **0 px** | **0 px** | **0 px** | **0 px** |
+
+Également 0 px à 980, 1181, 1341, 1421, 1440, 1520, 1535, 1550, 1580, 1600, 1610, 1680 et 2560 px, avec titre court comme long. À ces largeurs, aucun bouton n'en recouvre un autre ni ne sort de la barre.
+
+Observation : avec un titre long, la capsule projet mesure 190 px à 1520 px, 147 px de 1521 à 1600 px (le nom du compte s'affiche à partir de 1521 px), puis 220 px à partir de 1601 px. Le titre y est abrégé davantage, sans rognage de la capsule.
