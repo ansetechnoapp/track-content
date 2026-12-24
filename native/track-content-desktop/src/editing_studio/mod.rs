@@ -201,6 +201,7 @@ pub use composition::{
 #[allow(unused_imports)]
 pub use composition_store::{
     COMPOSITION_PAGE_SIZE, CompositionCursor, CompositionPage, MAX_COMPOSITION_PAGE_SIZE,
+    validate_composition_order,
 };
 #[cfg(test)]
 pub use creative_system::{AccentShape, MotionAnchor, MotionElement, MotionElementStyle};

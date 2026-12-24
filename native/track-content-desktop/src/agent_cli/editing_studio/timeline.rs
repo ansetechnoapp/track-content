@@ -931,13 +931,7 @@ pub fn delete_composition(request_path: &str) -> Result<(), String> {
 pub fn reorder_compositions(request_path: &str) -> Result<(), String> {
     let request: ReorderCompositionsRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
     let mut store = StudioStore::open()?;
-    let existing = store
-        .list_compositions(&request.project_id)?
-        .into_iter()
-        .map(|composition| composition.composition_id)
-        .collect::<Vec<_>>();
-    validate_composition_order(&existing, &request.composition_ids)?;
-    store.save_composition_order(&request.project_id, &request.composition_ids)?;
+    store.reorder_compositions(&request.project_id, &request.composition_ids)?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
@@ -975,32 +969,6 @@ pub(crate) fn validate_composition_name(name: &str) -> Result<String, String> {
         return Err("Le nom de composition doit contenir de 1 à 200 caractères.".into());
     }
     Ok(trimmed.to_owned())
-}
-
-pub(crate) fn validate_composition_order(
-    existing: &[String],
-    requested: &[String],
-) -> Result<(), String> {
-    if requested.is_empty() {
-        return Err("composition_ids doit contenir l’ordre complet des chronologies.".into());
-    }
-    let mut seen = std::collections::HashSet::with_capacity(requested.len());
-    for composition_id in requested {
-        if !seen.insert(composition_id.as_str()) {
-            return Err("L’ordre des chronologies contient un identifiant en double.".into());
-        }
-        if !existing.iter().any(|existing| existing == composition_id) {
-            return Err(format!(
-                "La chronologie {composition_id} n’appartient pas à ce projet."
-            ));
-        }
-    }
-    if seen.len() != existing.len() {
-        return Err(
-            "composition_ids doit lister chaque chronologie du projet exactement une fois.".into(),
-        );
-    }
-    Ok(())
 }
 
 pub(crate) fn duplicate_composition_definition(
@@ -1588,7 +1556,7 @@ mod request_contract_tests {
 
     #[test]
     fn chronology_reorder_requires_an_exact_permutation() {
-        use super::validate_composition_order;
+        use crate::editing_studio::validate_composition_order;
 
         let existing = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
         assert!(validate_composition_order(&existing, &["c".into(), "a".into(), "b".into()]).is_ok());

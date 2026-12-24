@@ -255,6 +255,21 @@ impl StudioStore {
         Ok(compositions)
     }
 
+    pub fn reorder_compositions(
+        &mut self,
+        project_id: &str,
+        composition_ids: &[String],
+    ) -> Result<Vec<Composition>, String> {
+        let existing: Vec<String> = self
+            .list_compositions(project_id)?
+            .into_iter()
+            .map(|composition| composition.composition_id)
+            .collect();
+        validate_composition_order(&existing, composition_ids)?;
+        self.save_composition_order(project_id, composition_ids)?;
+        self.list_compositions(project_id)
+    }
+
     pub fn save_composition_order(
         &mut self,
         project_id: &str,
@@ -298,7 +313,35 @@ impl StudioStore {
             })?;
         Ok(())
     }
+}
 
+pub fn validate_composition_order(
+    existing: &[String],
+    requested: &[String],
+) -> Result<(), String> {
+    if requested.is_empty() {
+        return Err("composition_ids doit contenir l’ordre complet des chronologies.".into());
+    }
+    let mut seen = HashSet::with_capacity(requested.len());
+    for composition_id in requested {
+        if !seen.insert(composition_id.as_str()) {
+            return Err("L’ordre des chronologies contient un identifiant en double.".into());
+        }
+        if !existing.iter().any(|existing| existing == composition_id) {
+            return Err(format!(
+                "La chronologie {composition_id} n’appartient pas à ce projet."
+            ));
+        }
+    }
+    if seen.len() != existing.len() {
+        return Err(
+            "composition_ids doit lister chaque chronologie du projet exactement une fois.".into(),
+        );
+    }
+    Ok(())
+}
+
+impl StudioStore {
     pub fn save_composition(&mut self, composition: &Composition) -> Result<Composition, String> {
         self.save_composition_with_transaction(composition, |_| Ok(()))
     }

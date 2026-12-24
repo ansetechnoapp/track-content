@@ -104,6 +104,42 @@ export async function pinChronologyAction(
   }
 }
 
+export async function reorderChronologiesAction(
+  host: StudioActionsHost,
+  compositionIds: string[],
+): Promise<void> {
+  if (!host.data) return;
+  const previousCompositions = host.data.compositions;
+  const byId = new Map(previousCompositions.map((c) => [c.composition_id, c]));
+  const optimistic = compositionIds
+    .map((id) => byId.get(id))
+    .filter((c): c is Composition => Boolean(c));
+  if (optimistic.length !== previousCompositions.length) return;
+
+  const activeId = host.activeComp?.composition_id ?? null;
+  if (activeId && !host.activeCompId) {
+    host.activeCompId = activeId;
+  }
+  host.data = { ...host.data, compositions: optimistic };
+  host.saving = true;
+  try {
+    const res = await bridge.call<{ compositions: Composition[] }>('studio.composition.reorder', {
+      projectId: app.activeProject.projectId,
+      compositionIds,
+    });
+    if (res?.compositions && host.data) {
+      host.data = { ...host.data, compositions: res.compositions };
+    }
+  } catch (err) {
+    if (host.data) {
+      host.data = { ...host.data, compositions: previousCompositions };
+    }
+    app.notify('error', err instanceof Error ? err.message : 'Réorganisation impossible.');
+  } finally {
+    host.saving = false;
+  }
+}
+
 function applySkillsPayload(
   host: StudioActionsHost,
   section: string,

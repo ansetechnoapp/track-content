@@ -472,6 +472,12 @@ fn request_schema_and_serde_agree_on_all_command_variants() {
         },
         Command::StudioChronology {
             project_id: "project-a".into(),
+            operation: super::contract::StudioChronologyOperation::Reorder {
+                composition_ids: vec!["composition-b".into(), "composition-a".into()],
+            },
+        },
+        Command::StudioChronology {
+            project_id: "project-a".into(),
             operation: super::contract::StudioChronologyOperation::Delete {
                 composition_id: "composition-a".into(),
                 expected_revision: 7,

@@ -64,6 +64,7 @@
 
 .stage-pop-anchor {
   position: relative;
+  flex-shrink: 0;
 }
 
 .stage-dropdown {
@@ -96,6 +97,31 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stage-format-btn {
+  gap: 5px;
+}
+
+.stage-format-ratio {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stage-format-sep {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.stage-format-res {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .stage-combo:hover:not(:disabled) {

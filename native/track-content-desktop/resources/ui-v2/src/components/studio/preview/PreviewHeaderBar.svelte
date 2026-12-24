@@ -97,11 +97,12 @@
   });
 
   const effectiveBarWidth = $derived(headerWidthPx || stageWidthPx);
+  const isMediumBar = $derived(!expandedMode && effectiveBarWidth < 760);
   const isNarrowBar = $derived(!expandedMode && effectiveBarWidth < 620);
   const isCompactBar = $derived(!expandedMode && effectiveBarWidth < 460);
 
-  const showResolutionBadge = $derived(
-    Boolean(comp) && !isNarrowBar && (expandedMode || effectiveBarWidth >= 620),
+  const showResolutionInFormat = $derived(
+    Boolean(comp) && !isNarrowBar && (expandedMode || effectiveBarWidth >= 660),
   );
 
   const formatTooltip = $derived(
@@ -219,22 +220,29 @@
     {#if !motionWorkspaceMode && !expandedMode && !isNarrowBar}
       <span class="stage-title" title={previewTitle}>{previewTitle}</span>
     {/if}
-    {#if comp && showResolutionBadge}
-      <span class="badge accent mono" style="font-size:10.5px;">{comp.width} × {comp.height}</span>
-    {/if}
 
     <div class="stage-pop-anchor">
       <button
         type="button"
-        class="stage-combo"
+        class="stage-combo stage-format-btn"
         title={formatTooltip}
         disabled={!comp}
         onclick={() => {
           formatOpen = !formatOpen;
           framingOpen = false;
+          overflowOpen = false;
         }}
       >
-        {formatLabel} ▾
+        {#if comp && showResolutionInFormat}
+          {#if formatLabel !== 'Perso.'}
+            <span class="stage-format-ratio">{formatLabel}</span>
+            <span class="stage-format-sep" aria-hidden="true">·</span>
+          {/if}
+          <span class="stage-format-res mono">{comp.width}×{comp.height}</span>
+        {:else}
+          <span>{formatLabel}</span>
+        {/if}
+        <span aria-hidden="true">▾</span>
       </button>
       {#if formatOpen}
         <button type="button" class="popover-backdrop" aria-label="Fermer" onclick={() => (formatOpen = false)}></button>
@@ -293,7 +301,7 @@
         title="Figer l'instant t courant et ouvrir Frame & Design"
         onclick={openInstantDesign}
       >
-        {isNarrowBar ? 'Design' : 'Instant t → Design'}
+        {isMediumBar ? 'Design' : 'Instant t → Design'}
       </button>
     {/if}
 
@@ -307,6 +315,7 @@
         onclick={() => {
           framingOpen = !framingOpen;
           formatOpen = false;
+          overflowOpen = false;
         }}
       >
         {framingLabel} ▾

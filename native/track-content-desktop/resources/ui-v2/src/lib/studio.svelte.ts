@@ -51,6 +51,7 @@ import {
   pickImportMediaAction,
   pinChronologyAction,
   renameChronologyAction,
+  reorderChronologiesAction,
   restoreAllSkillsAction,
   saveSkillAction,
   searchSourcingAction,
@@ -291,6 +292,19 @@ export class StudioState {
           } else {
             this.replaceComposition(msg.composition);
           }
+        }
+      } else if (event === 'studio.compositions.reordered' && payload && typeof payload === 'object') {
+        const msg = payload as { projectId?: string; compositions?: Composition[] };
+        if (
+          msg.compositions &&
+          (!msg.projectId || msg.projectId === app.activeProject.projectId) &&
+          this.data
+        ) {
+          const prevActiveId = this.activeComp?.composition_id ?? '';
+          if (prevActiveId && !this.activeCompId) {
+            this.activeCompId = prevActiveId;
+          }
+          this.data = { ...this.data, compositions: msg.compositions };
         }
       } else if (event === 'studio.silence.changed' && !this.silenceStarting) {
         this.acceptSilenceSnapshot(payload, true);
@@ -929,6 +943,10 @@ export class StudioState {
 
   async pinChronology(compositionId: string): Promise<void> {
     await pinChronologyAction(this, compositionId);
+  }
+
+  async reorderChronologies(compositionIds: string[]): Promise<void> {
+    await reorderChronologiesAction(this, compositionIds);
   }
 
   skillSections = $state<Record<string, VideoMontageSkillsPayload>>({});

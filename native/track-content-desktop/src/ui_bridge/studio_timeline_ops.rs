@@ -9,7 +9,7 @@
 //! - Liaison / déliaison de clips (`toggle_link`)
 //! - Gestion complète des pistes (`insert_track`, `rename_track`, `move_track`, `delete_track`,
 //!   `duplicate_track`, `transfer_track`)
-//! - Gestion complète des chronologies (`duplicate`, `pin` comme chronologie principale)
+//! - Gestion complète des chronologies (`duplicate`, `pin`, `reorder`)
 
 use super::studio_data::{
     choose_or_insert_stack_track_id, clip_is_audio, create_track_at_index,
@@ -1519,12 +1519,35 @@ pub fn handle_composition_pin(
         let id = ordered_ids.remove(pos);
         ordered_ids.insert(0, id);
     }
-    store
-        .save_composition_order(project_id, &ordered_ids)
-        .map_err(|error| ("order_save_failed", error))?;
     let reordered = store
-        .list_compositions(project_id)
-        .map_err(|error| ("store_list_failed", error))?;
+        .reorder_compositions(project_id, &ordered_ids)
+        .map_err(|error| ("order_save_failed", error))?;
+    Ok(json!({ "compositions": reordered }))
+}
+
+pub fn handle_composition_reorder(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let ordered_ids: Vec<String> = params
+        .get("compositionIds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if ordered_ids.is_empty() {
+        return Err(("invalid_params", "Paramètre compositionIds requis.".to_owned()));
+    }
+    let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
+    let reordered = store
+        .reorder_compositions(project_id, &ordered_ids)
+        .map_err(|error| ("order_save_failed", error))?;
     Ok(json!({ "compositions": reordered }))
 }
 

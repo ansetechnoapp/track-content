@@ -387,7 +387,30 @@ pub(super) fn dispatch(
             studio_timeline_ops::handle_composition_duplicate(pid, params)
         }
         "studio.preview.capture" => studio_timeline_ops::handle_preview_capture(pid, params),
-        "studio.composition.pin" => studio_timeline_ops::handle_composition_pin(pid, params),
+        "studio.composition.pin" => {
+            let res = studio_timeline_ops::handle_composition_pin(pid, params);
+            if let Ok(ref value) = res
+                && value.get("compositions").is_some_and(|c| !c.is_null())
+            {
+                events.push(PushEvent::new(
+                    "studio.compositions.reordered",
+                    json!({ "projectId": pid, "compositions": value["compositions"] }),
+                ));
+            }
+            res
+        }
+        "studio.composition.reorder" => {
+            let res = studio_timeline_ops::handle_composition_reorder(pid, params);
+            if let Ok(ref value) = res
+                && value.get("compositions").is_some_and(|c| !c.is_null())
+            {
+                events.push(PushEvent::new(
+                    "studio.compositions.reordered",
+                    json!({ "projectId": pid, "compositions": value["compositions"] }),
+                ));
+            }
+            res
+        }
         "studio.composition.replace_asset" => {
             let res = studio_timeline_ops::handle_composition_replace_asset(pid, params);
             if let Ok(ref value) = res

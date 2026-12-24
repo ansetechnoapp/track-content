@@ -637,6 +637,12 @@ pub(super) fn execute_live_request(
                     "studio.composition.pin",
                     json!({ "projectId": project_id, "compositionId": composition_id }),
                 ),
+                StudioChronologyOperation::Reorder { composition_ids } => dispatch_bridge_rpc(
+                    &context,
+                    &hub,
+                    "studio.composition.reorder",
+                    json!({ "projectId": project_id, "compositionIds": composition_ids }),
+                ),
                 StudioChronologyOperation::Delete {
                     composition_id,
                     expected_revision,
