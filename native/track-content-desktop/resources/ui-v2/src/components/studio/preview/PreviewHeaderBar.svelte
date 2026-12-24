@@ -97,7 +97,7 @@
   });
 
   const effectiveBarWidth = $derived(headerWidthPx || stageWidthPx);
-  const isMediumBar = $derived(!expandedMode && effectiveBarWidth < 760);
+  const isMediumBar = $derived(!expandedMode && effectiveBarWidth < 800);
   const isNarrowBar = $derived(!expandedMode && effectiveBarWidth < 620);
   const isCompactBar = $derived(!expandedMode && effectiveBarWidth < 460);
 

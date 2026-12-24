@@ -49,7 +49,9 @@ import {
   moveClipsAction,
   pasteTrackAction,
   pickImportMediaAction,
+  applyCompositionOrder,
   pinChronologyAction,
+  type CompositionOrderPayload,
   renameChronologyAction,
   reorderChronologiesAction,
   restoreAllSkillsAction,
@@ -294,17 +296,9 @@ export class StudioState {
           }
         }
       } else if (event === 'studio.compositions.reordered' && payload && typeof payload === 'object') {
-        const msg = payload as { projectId?: string; compositions?: Composition[] };
-        if (
-          msg.compositions &&
-          (!msg.projectId || msg.projectId === app.activeProject.projectId) &&
-          this.data
-        ) {
-          const prevActiveId = this.activeComp?.composition_id ?? '';
-          if (prevActiveId && !this.activeCompId) {
-            this.activeCompId = prevActiveId;
-          }
-          this.data = { ...this.data, compositions: msg.compositions };
+        const msg = payload as CompositionOrderPayload & { projectId?: string };
+        if (!msg.projectId || msg.projectId === app.activeProject.projectId) {
+          applyCompositionOrder(this, msg);
         }
       } else if (event === 'studio.silence.changed' && !this.silenceStarting) {
         this.acceptSilenceSnapshot(payload, true);

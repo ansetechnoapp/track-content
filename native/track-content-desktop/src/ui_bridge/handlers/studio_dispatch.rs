@@ -390,11 +390,11 @@ pub(super) fn dispatch(
         "studio.composition.pin" => {
             let res = studio_timeline_ops::handle_composition_pin(pid, params);
             if let Ok(ref value) = res
-                && value.get("compositions").is_some_and(|c| !c.is_null())
+                && value.get("compositionIds").is_some_and(|c| !c.is_null())
             {
                 events.push(PushEvent::new(
                     "studio.compositions.reordered",
-                    json!({ "projectId": pid, "compositions": value["compositions"] }),
+                    json!({ "projectId": pid, "compositionIds": value["compositionIds"] }),
                 ));
             }
             res
@@ -402,11 +402,11 @@ pub(super) fn dispatch(
         "studio.composition.reorder" => {
             let res = studio_timeline_ops::handle_composition_reorder(pid, params);
             if let Ok(ref value) = res
-                && value.get("compositions").is_some_and(|c| !c.is_null())
+                && value.get("compositionIds").is_some_and(|c| !c.is_null())
             {
                 events.push(PushEvent::new(
                     "studio.compositions.reordered",
-                    json!({ "projectId": pid, "compositions": value["compositions"] }),
+                    json!({ "projectId": pid, "compositionIds": value["compositionIds"] }),
                 ));
             }
             res

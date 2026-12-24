@@ -147,8 +147,8 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "Supprime une composition timeline.",
             "editing-studio timeline delete <request.json>", &["timeline delete"], &["timeline", "delete"],
             None, R::Destructive, H::ConfirmFlag, false, false, &[ActiveProject], &["cli.editing_studio.timeline.list"], &[], "track-content-desktop --compact editing-studio timeline delete req.json"),
-        cli("cli.editing_studio.timeline.reorder", Timeline, Edit, "Réordonner Pistes Timeline",
-            "Réordonne les pistes ou clips d'une composition.",
+        cli("cli.editing_studio.timeline.reorder", Timeline, Edit, "Réordonner Chronologies",
+            "Réordonne les chronologies d'un projet.",
             "editing-studio timeline reorder <request.json>", &["timeline reorder"], &["timeline", "reorder"],
             None, R::Write, H::None, false, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.timeline.show"], &[], "track-content-desktop --compact editing-studio timeline reorder req.json"),
 

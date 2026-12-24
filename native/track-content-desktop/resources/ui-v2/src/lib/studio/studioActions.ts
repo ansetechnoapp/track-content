@@ -83,18 +83,44 @@ export async function duplicateChronologyAction(
   }
 }
 
+/** Réponse ou événement d'ordre : identifiants, ou compositions complètes (ancien backend). */
+export interface CompositionOrderPayload {
+  compositionIds?: string[];
+  compositions?: Composition[];
+}
+
+export function applyCompositionOrder(
+  host: StudioActionsHost,
+  { compositionIds, compositions }: CompositionOrderPayload,
+): void {
+  if (!host.data) return;
+  const activeId = host.activeComp?.composition_id;
+  if (activeId && !host.activeCompId) host.activeCompId = activeId;
+  if (!compositionIds) {
+    if (compositions) host.data = { ...host.data, compositions };
+    return;
+  }
+  const byId = new Map(host.data.compositions.map((c) => [c.composition_id, c]));
+  const ordered = compositionIds.flatMap((id) => byId.get(id) ?? []);
+  if (ordered.length !== byId.size || compositionIds.length !== byId.size) {
+    void host.bootstrap();
+    return;
+  }
+  host.data = { ...host.data, compositions: ordered };
+}
+
 export async function pinChronologyAction(
   host: StudioActionsHost,
   compositionId: string,
 ): Promise<void> {
   host.saving = true;
   try {
-    const res = await bridge.call<{ compositions: Composition[] }>('studio.composition.pin', {
+    const res = await bridge.call<CompositionOrderPayload>('studio.composition.pin', {
       projectId: app.activeProject.projectId,
       compositionId,
     });
-    if (res?.compositions && host.data) {
-      host.data = { ...host.data, compositions: res.compositions };
+    if (res && host.data) {
+      applyCompositionOrder(host, res);
       app.notify('success', 'Définie comme chronologie principale.');
     }
   } catch (err) {
@@ -123,13 +149,11 @@ export async function reorderChronologiesAction(
   host.data = { ...host.data, compositions: optimistic };
   host.saving = true;
   try {
-    const res = await bridge.call<{ compositions: Composition[] }>('studio.composition.reorder', {
+    const res = await bridge.call<CompositionOrderPayload>('studio.composition.reorder', {
       projectId: app.activeProject.projectId,
       compositionIds,
     });
-    if (res?.compositions && host.data) {
-      host.data = { ...host.data, compositions: res.compositions };
-    }
+    if (res) applyCompositionOrder(host, res);
   } catch (err) {
     if (host.data) {
       host.data = { ...host.data, compositions: previousCompositions };

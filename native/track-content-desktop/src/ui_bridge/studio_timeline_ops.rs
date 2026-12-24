@@ -1502,27 +1502,10 @@ pub fn handle_composition_pin(
 ) -> Result<Value, (&'static str, String)> {
     let composition_id = required_str(params, "compositionId")?;
     let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
-    let compositions = store
-        .list_compositions(project_id)
-        .map_err(|error| ("store_list_failed", error))?;
-    let Some(pos) = compositions
-        .iter()
-        .position(|c| c.composition_id == composition_id)
-    else {
-        return Err(("not_found", "Chronologie introuvable.".to_owned()));
-    };
-    let mut ordered_ids: Vec<String> = compositions
-        .iter()
-        .map(|c| c.composition_id.clone())
-        .collect();
-    if pos > 0 {
-        let id = ordered_ids.remove(pos);
-        ordered_ids.insert(0, id);
-    }
-    let reordered = store
-        .reorder_compositions(project_id, &ordered_ids)
+    let ordered_ids = store
+        .pin_composition_id(project_id, composition_id)
         .map_err(|error| ("order_save_failed", error))?;
-    Ok(json!({ "compositions": reordered }))
+    Ok(json!({ "compositionIds": ordered_ids, "primaryCompositionId": ordered_ids.first() }))
 }
 
 pub fn handle_composition_reorder(
@@ -1545,10 +1528,10 @@ pub fn handle_composition_reorder(
         return Err(("invalid_params", "Paramètre compositionIds requis.".to_owned()));
     }
     let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
-    let reordered = store
-        .reorder_compositions(project_id, &ordered_ids)
+    let reordered_ids = store
+        .reorder_composition_ids(project_id, &ordered_ids)
         .map_err(|error| ("order_save_failed", error))?;
-    Ok(json!({ "compositions": reordered }))
+    Ok(json!({ "compositionIds": reordered_ids, "primaryCompositionId": reordered_ids.first() }))
 }
 
 pub fn handle_composition_replace_asset(

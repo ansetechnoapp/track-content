@@ -931,7 +931,7 @@ pub fn delete_composition(request_path: &str) -> Result<(), String> {
 pub fn reorder_compositions(request_path: &str) -> Result<(), String> {
     let request: ReorderCompositionsRequest = read_json(request_path, MAX_REQUEST_BYTES)?;
     let mut store = StudioStore::open()?;
-    store.reorder_compositions(&request.project_id, &request.composition_ids)?;
+    store.reorder_composition_ids(&request.project_id, &request.composition_ids)?;
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,

@@ -222,32 +222,13 @@ impl StudioStore {
         // preserves an explicit "make primary" reorder across reloads; IDs
         // that were deleted or never saved are ignored, and newly saved rows
         // stay at the end in creation order.
-        let order_key = composition_order_setting_key(project_id);
-        let saved_order: Option<String> = self
-            .database
-            .connection
-            .query_row(
-                "SELECT value_json FROM app_settings WHERE setting_key = ?1",
-                [&order_key],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| format!("Impossible de lire l’ordre des chronologies : {error}"))?;
-        if let Some(saved_order) =
-            saved_order.and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
-        {
-            let order_by_id = saved_order
-                .into_iter()
-                .enumerate()
-                .map(|(index, composition_id)| (composition_id, index))
-                .collect::<HashMap<_, _>>();
-            compositions.sort_by_key(|composition| {
-                order_by_id
-                    .get(&composition.composition_id)
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            });
-        }
+        let positions = self.saved_composition_positions(project_id)?;
+        compositions.sort_by_key(|composition| {
+            positions
+                .get(&composition.composition_id)
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
         merge_project_composition_assets(&mut compositions);
         read_snapshot.commit().map_err(|error| {
             format!("Impossible de terminer la lecture des compositions : {error}")
@@ -255,19 +236,89 @@ impl StudioStore {
         Ok(compositions)
     }
 
-    pub fn reorder_compositions(
+    /// Rang de chaque chronologie dans l'ordre explicite du projet (vide si aucun).
+    fn saved_composition_positions(
+        &self,
+        project_id: &str,
+    ) -> Result<HashMap<String, usize>, String> {
+        let saved_order: Option<String> = self
+            .database
+            .connection
+            .query_row(
+                "SELECT value_json FROM app_settings WHERE setting_key = ?1",
+                [composition_order_setting_key(project_id)],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| format!("Impossible de lire l’ordre des chronologies : {error}"))?;
+        Ok(saved_order
+            .and_then(|value| serde_json::from_str::<Vec<String>>(&value).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(index, composition_id)| (composition_id, index))
+            .collect())
+    }
+
+    /// Identifiants des chronologies dans leur ordre d'affichage, sans lire `payload_json`.
+    pub fn list_composition_ids(&self, project_id: &str) -> Result<Vec<String>, String> {
+        self.active_project(project_id)?;
+        let mut ids = composition_ids_by_creation(&self.database.connection, project_id)?;
+        let positions = self.saved_composition_positions(project_id)?;
+        ids.sort_by_key(|id| positions.get(id).copied().unwrap_or(usize::MAX));
+        Ok(ids)
+    }
+
+    pub fn reorder_composition_ids(
         &mut self,
         project_id: &str,
         composition_ids: &[String],
-    ) -> Result<Vec<Composition>, String> {
-        let existing: Vec<String> = self
-            .list_compositions(project_id)?
-            .into_iter()
-            .map(|composition| composition.composition_id)
-            .collect();
+    ) -> Result<Vec<String>, String> {
+        // `active_project` refuse un projet archivé ou absent du registre canonique.
+        self.active_project(project_id)?;
+        let serialized = serde_json::to_string(composition_ids).map_err(|error| {
+            format!("Impossible de préparer l’ordre des chronologies : {error}")
+        })?;
+        let transaction = self
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| format!("Impossible de verrouiller les chronologies : {error}"))?;
+        let existing = composition_ids_by_creation(&transaction, project_id)?;
         validate_composition_order(&existing, composition_ids)?;
-        self.save_composition_order(project_id, composition_ids)?;
-        self.list_compositions(project_id)
+        transaction
+            .execute(
+                "INSERT INTO app_settings(setting_key, value_json, updated_at_ms)
+                 VALUES(?1, ?2, ?3)
+                 ON CONFLICT(setting_key) DO UPDATE SET
+                    value_json=excluded.value_json,
+                    updated_at_ms=excluded.updated_at_ms",
+                params![
+                    composition_order_setting_key(project_id),
+                    serialized,
+                    now_ms()
+                ],
+            )
+            .and_then(|_| transaction.commit())
+            .map_err(|error| {
+                format!("Impossible d’enregistrer l’ordre des chronologies : {error}")
+            })?;
+        Ok(composition_ids.to_vec())
+    }
+
+    /// Place une chronologie en tête (chronologie principale).
+    pub fn pin_composition_id(
+        &mut self,
+        project_id: &str,
+        composition_id: &str,
+    ) -> Result<Vec<String>, String> {
+        let mut ids = self.list_composition_ids(project_id)?;
+        let position = ids
+            .iter()
+            .position(|id| id == composition_id)
+            .ok_or_else(|| "Chronologie introuvable.".to_owned())?;
+        ids[..=position].rotate_right(1);
+        self.reorder_composition_ids(project_id, &ids)
     }
 
     pub fn save_composition_order(
@@ -313,6 +364,22 @@ impl StudioStore {
             })?;
         Ok(())
     }
+}
+
+fn composition_ids_by_creation(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+) -> Result<Vec<String>, String> {
+    let read = || -> rusqlite::Result<Vec<String>> {
+        connection
+            .prepare(
+                "SELECT composition_id FROM studio_compositions WHERE project_id = ?1
+                 ORDER BY created_at_ms ASC, composition_id ASC",
+            )?
+            .query_map([project_id], |row| row.get(0))?
+            .collect()
+    };
+    read().map_err(|error| format!("Impossible de lire les chronologies : {error}"))
 }
 
 pub fn validate_composition_order(
@@ -849,6 +916,64 @@ mod tests {
             )
             .unwrap();
         assert_eq!(store.list_compositions("studio-fixture").unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn composition_ids_are_listed_reordered_and_pinned_without_reading_payloads() {
+        let root = std::env::temp_dir().join(format!(
+            "track-content-composition-store-order-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let project_dir = root.join("project").join("00000001");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(
+            project_dir.join("Info.md"),
+            "# Fixture\n\n- Identifiant local du dossier : `00000001`\n- Titre exact du projet : Fixture\n- Identifiant Studio (`projectId`) : `studio-fixture`\n- Identifiant CapCut (`draftId`) :\n- État de la liaison : non vérifiée\n- Statut du projet : actif\n",
+        )
+        .unwrap();
+        let connection = Connection::open_in_memory().unwrap();
+        // Des `payload_json` illisibles : toute désérialisation ferait échouer le test.
+        connection
+            .execute_batch(
+                "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
+                 INSERT INTO project_registry VALUES('fixture','studio-fixture','Fixture',NULL,0,'missing',NULL,NULL);
+                 CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY,value_json TEXT NOT NULL,updated_at_ms INTEGER NOT NULL);
+                 CREATE TABLE studio_compositions(composition_id TEXT PRIMARY KEY,project_id TEXT,revision INTEGER,payload_json TEXT,created_at_ms INTEGER,updated_at_ms INTEGER);
+                 INSERT INTO studio_compositions VALUES('b','studio-fixture',1,'illisible',2,2);
+                 INSERT INTO studio_compositions VALUES('a','studio-fixture',1,'illisible',1,1);
+                 INSERT INTO studio_compositions VALUES('c','studio-fixture',1,'illisible',3,3);
+                 INSERT INTO studio_compositions VALUES('x','autre-projet',1,'illisible',0,0);",
+            )
+            .unwrap();
+        let mut store = StudioStore {
+            database: crate::storage::Database { connection },
+            desktop_root: root.clone(),
+            canonical_project_root: Some(root.join("project").canonicalize().unwrap()),
+        };
+        let ids = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        let project = "studio-fixture";
+        assert_eq!(store.list_composition_ids(project).unwrap(), ids(&["a", "b", "c"]));
+
+        let order = ids(&["c", "a", "b"]);
+        assert_eq!(store.reorder_composition_ids(project, &order).unwrap(), order);
+        assert_eq!(store.list_composition_ids(project).unwrap(), order);
+
+        for invalid in [&["c", "a", "x"][..], &["c", "a", "a"], &["c", "a"], &[]] {
+            assert!(store.reorder_composition_ids(project, &ids(invalid)).is_err());
+        }
+        assert_eq!(store.list_composition_ids(project).unwrap(), order);
+
+        assert_eq!(
+            store.pin_composition_id(project, "b").unwrap(),
+            ids(&["b", "c", "a"])
+        );
+        assert_eq!(
+            store.pin_composition_id(project, "x").unwrap_err(),
+            "Chronologie introuvable."
+        );
+        assert_eq!(store.list_composition_ids(project).unwrap(), ids(&["b", "c", "a"]));
+        assert!(store.list_composition_ids("inconnu").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
