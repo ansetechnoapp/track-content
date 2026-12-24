@@ -312,11 +312,24 @@ pub(super) fn evaluate_quality_check(
             let report = audit_composition_retention_with_config(comp, &cfg);
             let measured = f64::from(report.retention_score);
             let expected = check.value.as_f64().unwrap_or(75.0);
-            let passed = compare(measured, &check.operator, expected).unwrap_or(false);
-            let detail = format!(
-                "Score de rétention {}/100 (seuil {}, maxStaticSpanSec={} s).",
-                report.retention_score, expected, report.max_static_span_sec
-            );
+            // L'alerte ignore les keyframes des images. La porte ne laisse passer un hook d'images que
+            // si chacune bouge vraiment (zoom ou déplacement animé).
+            let has_slideshow_blocker = report
+                .hotspots
+                .iter()
+                .any(|hotspot| hotspot.code == "SLIDESHOW_HOOK_NO_MOTION")
+                && hook_has_still_image(comp, report.hook_window_sec);
+            let passed = !has_slideshow_blocker
+                && compare(measured, &check.operator, expected).unwrap_or(false);
+            let detail = if has_slideshow_blocker {
+                "Hook diaporama sans mouvement détecté (SLIDESHOW_HOOK_NO_MOTION) : remplacer les PNG fixes par des scènes LiveScene 30 fps ou clips animés."
+                    .to_owned()
+            } else {
+                format!(
+                    "Score de rétention {}/100 (seuil {}, maxStaticSpanSec={} s).",
+                    report.retention_score, expected, report.max_static_span_sec
+                )
+            };
             Some(result(
                 check,
                 passed,
@@ -331,6 +344,7 @@ pub(super) fn evaluate_quality_check(
                     "captionsScore": report.captions_score,
                     "monetizationScore": report.monetization_score,
                     "hotspotCount": report.hotspots.len(),
+                    "slideshowHookBlocker": has_slideshow_blocker,
                 }),
                 detail,
             ))
@@ -479,6 +493,21 @@ pub(super) fn evaluate_quality_check(
         }
         _ => None,
     }
+}
+
+/// Vrai si une image du hook reste immobile : aucune de ses propriétés animées ne change de valeur.
+fn hook_has_still_image(comp: &Composition, hook_window_sec: f64) -> bool {
+    let hook_end_us = (hook_window_sec * 1_000_000.0) as i64;
+    comp.image_clips
+        .iter()
+        .filter(|clip| {
+            clip.start_us < hook_end_us && !comp.disabled_clip_ids.contains(&clip.clip_id)
+        })
+        .any(|clip| {
+            let keyframes = || comp.keyframes.iter().filter(|k| k.clip_id == clip.clip_id);
+            !keyframes()
+                .any(|a| keyframes().any(|b| a.property == b.property && a.value != b.value))
+        })
 }
 
 #[cfg(test)]
@@ -925,5 +954,74 @@ mod tests {
         for d in [d1, d2, d3, dir_db] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    #[test]
+    fn min_retention_score_rejects_a_pure_slideshow_even_above_the_threshold() {
+        let (dir, store, plan) = temp_store_and_plan("slideshow");
+        let mut comp = Composition::blank("proj-qrm1", "Diaporama");
+        let track_id = comp.tracks[0].track_id.clone();
+        for index in 0..3 {
+            comp.image_clips.push(
+                serde_json::from_value(json!({
+                    "clip_id": format!("im_{index}"), "track_id": track_id,
+                    "asset_id": format!("a_{index}"),
+                    "start_us": index * 3_000_000, "duration_us": 3_000_000
+                }))
+                .unwrap(),
+            );
+        }
+        let req = req_with_flags(serde_json::Map::new());
+        let check = |comp: &Composition| {
+            evaluate_quality_check(
+                &store,
+                &plan,
+                &req,
+                Some(comp),
+                &spec("min_retention_score", "gte", json!(1)),
+            )
+            .expect("contrôle évalué")
+        };
+        let slideshow = check(&comp);
+        assert!(slideshow.measured["retentionScore"].as_f64().unwrap() >= 1.0);
+        assert_eq!(slideshow.measured["slideshowHookBlocker"], true);
+        assert!(!slideshow.passed);
+        assert!(slideshow.message.contains("SLIDESHOW_HOOK_NO_MOTION"));
+
+        // Des keyframes sans variation, ou une seule image animée, ne suffisent pas.
+        let zoom = |clip: &str, to: f64| -> Vec<serde_json::Value> {
+            [(0, 1.0), (60, to)]
+                .map(|(frame, value)| {
+                    json!({
+                        "keyframe_id": format!("{clip}_{frame}"), "clip_id": clip,
+                        "property": "scale_x", "frame": frame, "value": value
+                    })
+                })
+                .to_vec()
+        };
+        let mut zoomed = comp.clone();
+        for (targets, blocked) in [
+            ([1.0, 1.0, 1.0], true),
+            ([1.1, 1.0, 1.0], true),
+            ([1.1, 1.1, 1.1], false),
+        ] {
+            let keyframes = (0..3)
+                .flat_map(|index| zoom(&format!("im_{index}"), targets[index]))
+                .collect();
+            zoomed.keyframes = serde_json::from_value(serde_json::Value::Array(keyframes)).unwrap();
+            assert_eq!(check(&zoomed).measured["slideshowHookBlocker"], blocked);
+        }
+
+        comp.video_clips.push(
+            serde_json::from_value(json!({
+                "clip_id": "v1", "track_id": track_id, "asset_id": "a_video",
+                "start_us": 0, "duration_us": 9_000_000, "source_in_us": 0
+            }))
+            .unwrap(),
+        );
+        let animated = check(&comp);
+        assert_eq!(animated.measured["slideshowHookBlocker"], false);
+        assert!(animated.passed);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -36,6 +36,12 @@ pub struct PreviewCaptureFrameInfo {
     pub active_text_clip_ids: Vec<String>,
     pub visible_script_text_overlay: bool,
     pub missing_asset_paths: Vec<String>,
+    /// Clips vidéo dont la vraie image est dessinée.
+    #[serde(default)]
+    pub decoded_video_clip_ids: Vec<String>,
+    /// Clips vidéo présents mais illisibles, remplacés par un bandeau.
+    #[serde(default)]
+    pub placeholder_video_clip_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,6 +58,13 @@ pub struct PreviewCaptureReport {
     pub composition_duration_sec: f64,
     pub missing_asset_count: usize,
     pub visible_script_text_overlay_frames: usize,
+    #[serde(default)]
+    pub decoded_video_frame_count: usize,
+    #[serde(default)]
+    pub placeholder_video_frame_count: usize,
+    /// LiveScenes visibles sur la capture dont le MP4 ne reflète pas encore la recette.
+    #[serde(default)]
+    pub unbaked_live_scene_clip_ids: Vec<String>,
     pub frames: Vec<PreviewCaptureFrameInfo>,
 }
 
@@ -154,6 +167,13 @@ pub fn capture_composition_preview_from_store(
     let byte_len = fs::metadata(&output_path).map(|m| m.len()).unwrap_or(0);
     let sha256 = hash_file(&output_path)?;
 
+    let decoded_video_frame_count = frames.iter().map(|f| f.decoded_video_clip_ids.len()).sum();
+    let placeholder_video_frame_count = frames
+        .iter()
+        .map(|f| f.placeholder_video_clip_ids.len())
+        .sum();
+    let unbaked_live_scene_clip_ids = visible_unbaked_live_scenes(&comp, &frames);
+
     Ok(PreviewCaptureReport {
         project_id: options.project_id.clone(),
         composition_id: options.composition_id.clone(),
@@ -167,8 +187,42 @@ pub fn capture_composition_preview_from_store(
         composition_duration_sec: dur_sec,
         missing_asset_count,
         visible_script_text_overlay_frames,
+        decoded_video_frame_count,
+        placeholder_video_frame_count,
+        unbaked_live_scene_clip_ids,
         frames,
     })
+}
+
+fn visible_unbaked_live_scenes(
+    comp: &Composition,
+    frames: &[PreviewCaptureFrameInfo],
+) -> Vec<String> {
+    let visible: HashSet<&str> = frames
+        .iter()
+        .flat_map(|frame| &frame.active_visual_clip_ids)
+        .map(String::as_str)
+        .collect();
+    let mut unbaked = Vec::new();
+    for clip in &comp.video_clips {
+        if !visible.contains(clip.clip_id.as_str()) {
+            continue;
+        }
+        // Un clip à la fois : une scène invérifiable est signalée sans masquer l'état des autres.
+        let window = Some((clip.start_us, clip.start_us + clip.duration_us));
+        let is_unbaked = match super::motion_craft::find_dirty_live_scene_clip_ids(
+            &comp.project_id,
+            comp,
+            window,
+        ) {
+            Ok(dirty) => dirty.contains(&clip.clip_id),
+            Err(_) => comp.motion_craft_recipes.contains_key(&clip.clip_id),
+        };
+        if is_unbaked {
+            unbaked.push(clip.clip_id.clone());
+        }
+    }
+    unbaked
 }
 
 const CONTACT_LABEL_H: u32 = 24;
@@ -302,6 +356,8 @@ fn render_frame_at(
     let mut active_visual_clip_ids = Vec::new();
     let mut active_visual_asset_names = Vec::new();
     let mut missing_asset_paths = Vec::new();
+    let mut decoded_video_clip_ids = Vec::new();
+    let mut placeholder_video_clip_ids = Vec::new();
 
     for (_, layer) in visuals {
         match layer {
@@ -321,7 +377,20 @@ fn render_frame_at(
                 active_visual_clip_ids.push(clip.clip_id.clone());
                 if let Some(asset) = assets_by_id.get(clip.asset_id.as_str()) {
                     active_visual_asset_names.push(asset.name.clone());
-                    overlay_video_placeholder(&mut img, &asset.name);
+                    let path = Path::new(&asset.path);
+                    let media_us = clip.source_in_us.max(0) + (tc_us - clip.start_us).max(0);
+                    if let Some(frame) =
+                        decode_video_frame_at(path, media_us as f64 / 1_000_000.0, w, h)
+                    {
+                        compose_fitted(&mut img, &frame);
+                        decoded_video_clip_ids.push(clip.clip_id.clone());
+                    } else if path.is_file() {
+                        overlay_video_placeholder(&mut img, &asset.name);
+                        placeholder_video_clip_ids.push(clip.clip_id.clone());
+                    } else {
+                        missing_asset_paths.push(asset.path.clone());
+                        overlay_missing_banner(&mut img, &asset.name);
+                    }
                 }
             }
         }
@@ -362,6 +431,8 @@ fn render_frame_at(
             active_text_clip_ids,
             visible_script_text_overlay,
             missing_asset_paths,
+            decoded_video_clip_ids,
+            placeholder_video_clip_ids,
         },
     )
 }
@@ -408,6 +479,41 @@ fn load_image_asset(path: &Path, target_w: u32, target_h: u32) -> Option<RgbaIma
         return render_svg_bytes(&bytes, target_w, target_h);
     }
     image::open(path).ok().map(|d| d.to_rgba8())
+}
+
+/// Vraie image d'une vidéo à un instant donné, réduite à la taille de la vignette.
+fn decode_video_frame_at(
+    path: &Path,
+    media_time_sec: f64,
+    target_w: u32,
+    target_h: u32,
+) -> Option<RgbaImage> {
+    if !path.is_file() {
+        return None;
+    }
+    let ffmpeg = super::motion_craft::local_ffmpeg_exe();
+    let decode = |time_sec: f64| {
+        let output = crate::system_command::background_command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
+            .arg(format!("{time_sec:.3}"))
+            .arg("-i")
+            .arg(path)
+            .args(["-frames:v", "1", "-vf"])
+            .arg(format!(
+                "scale='min({target_w},iw)':'min({target_h},ih)':force_original_aspect_ratio=decrease"
+            ))
+            .args(["-f", "image2pipe", "-vcodec", "png", "-"])
+            .output()
+            .ok()?;
+        if !output.status.success() || output.stdout.is_empty() {
+            return None;
+        }
+        image::load_from_memory(&output.stdout)
+            .ok()
+            .map(|decoded| decoded.to_rgba8())
+    };
+    // Tout à la fin d'un MP4, FFmpeg peut ne rendre aucune image : on recule une fois.
+    decode(media_time_sec).or_else(|| decode((media_time_sec - 0.15).max(0.0)))
 }
 
 fn compose_fitted(canvas: &mut RgbaImage, src: &RgbaImage) {
@@ -979,6 +1085,70 @@ mod tests {
 
         options.start_sec = Some(30.0);
         assert!(capture_composition_preview_from_store(&store, &options).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_capture_decodes_real_video_frame_instead_of_placeholder() {
+        let dir = std::env::temp_dir().join(format!("ls4c_cap_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("mkdir");
+        let mp4 = dir.join("vert.mp4");
+        let made = crate::system_command::background_command(
+            super::super::motion_craft::local_ffmpeg_exe(),
+        )
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("color=c=0x00D040:s=160x90:d=1")
+        .args(["-pix_fmt", "yuv420p"])
+        .arg(&mp4)
+        .output()
+        .expect("ffmpeg");
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let broken = dir.join("illisible.mp4");
+        fs::write(&broken, b"pas une video").expect("write");
+
+        let capture = |path: &Path, tc_us: i64, source_in_us: i64| {
+            let mut comp = Composition::blank("proj_ls4c_cap", "Capture");
+            comp.assets.push(
+                serde_json::from_value(serde_json::json!({
+                    "asset_id": "a1", "kind": "video", "name": "vert.mp4", "path": path,
+                    "sha256": "", "duration_us": 1_000_000
+                }))
+                .expect("asset"),
+            );
+            comp.video_clips.push(super::super::composition::VideoClip {
+                clip_id: "v1".into(),
+                asset_id: "a1".into(),
+                track_id: comp.tracks[0].track_id.clone(),
+                start_us: 0,
+                duration_us: 1_000_000,
+                source_in_us,
+            });
+            render_frame_at(&comp, tc_us, 320, 180)
+        };
+
+        // Milieu du clip, puis toute dernière fraction de seconde (repli de 0,15 s).
+        for (tc_us, source_in_us) in [(400_000, 0), (500_000, 499_000)] {
+            let (img, info) = capture(&mp4, tc_us, source_in_us);
+            assert_eq!(info.decoded_video_clip_ids, vec!["v1"]);
+            assert!(info.placeholder_video_clip_ids.is_empty());
+            assert!(info.missing_asset_paths.is_empty());
+            let [r, g, b, _] = img.get_pixel(160, 90).0.map(i32::from);
+            assert!(g > r + 80 && g > b + 80, "pixel central : {r},{g},{b}");
+        }
+
+        let (_, info) = capture(&broken, 400_000, 0);
+        assert_eq!(info.placeholder_video_clip_ids, vec!["v1"]);
+        assert!(info.missing_asset_paths.is_empty());
+
+        let missing = dir.join("absent.mp4");
+        let (_, info) = capture(&missing, 400_000, 0);
+        assert_eq!(info.missing_asset_paths, vec![missing.to_string_lossy()]);
+        assert!(info.decoded_video_clip_ids.is_empty());
+        assert!(info.placeholder_video_clip_ids.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

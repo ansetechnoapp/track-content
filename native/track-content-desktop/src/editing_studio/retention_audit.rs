@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::composition::{ClipVisualVariations, Composition};
+use super::composition::{AudioClipKind, ClipVisualVariations, Composition};
 use super::copyright_audit::audit_composition_copyright;
 
 pub const DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC: f64 = 4.5;
@@ -529,6 +529,16 @@ pub fn audit_composition_retention_with_config(
         }
     }
 
+    let active_audio = || {
+        comp.audio_clips
+            .iter()
+            .filter(|clip| !comp.disabled_clip_ids.contains(&clip.clip_id))
+    };
+    let active_audio_tracks: HashSet<&str> =
+        active_audio().map(|clip| clip.track_id.as_str()).collect();
+    let has_sfx_or_music = active_audio_tracks.len() >= 2
+        || active_audio()
+            .any(|clip| matches!(clip.kind, AudioClipKind::Effect | AudioClipKind::Music));
     let audio_score = if total_duration_sec > 20.0 && comp.audio_clips.is_empty() {
         hotspots.push(RetentionHotspot {
             code: "MISSING_AUDIO_DYNAMICS".to_string(),
@@ -541,15 +551,18 @@ pub fn audit_composition_retention_with_config(
         35
     } else if comp.audio_clips.is_empty() {
         60
+    } else if has_sfx_or_music {
+        100
     } else {
-        95
+        // Voix seule, sans bruitage ni musique.
+        85
     };
 
     let is_landscape_16x9 = comp.width >= comp.height;
     let has_synced_passages = !comp.text_audio.passages.is_empty();
     let mut captions_score: u8 = if comp.text_clips.is_empty() {
         if is_landscape_16x9 && has_synced_passages {
-            92
+            100
         } else {
             hotspots.push(RetentionHotspot {
                 code: "MISSING_CAPTIONS".to_string(),
@@ -562,7 +575,7 @@ pub fn audit_composition_retention_with_config(
             40
         }
     } else {
-        92
+        100
     };
 
     let track_index: HashMap<&str, (usize, &str)> = comp
@@ -757,7 +770,7 @@ mod tests {
         );
         assert!(comp.text_clips.is_empty());
         let rep_16x9 = audit_composition_retention(&comp);
-        assert_eq!(rep_16x9.captions_score, 92);
+        assert_eq!(rep_16x9.captions_score, 100);
         assert!(!rep_16x9.hotspots.iter().any(|h| h.code == "MISSING_CAPTIONS"));
 
         comp.width = 1080;
@@ -998,5 +1011,60 @@ mod tests {
         comp.video_clips[0].duration_us = 30_000_000;
         let rep_full = audit_composition_retention(&comp);
         assert!(!rep_full.hotspots.iter().any(|h| h.code == "VISUAL_GAP_DETECTED"));
+    }
+
+    #[test]
+    fn retention_score_distinguishes_rich_montage_from_voice_only_and_reaches_100() {
+        let mut comp = Composition::blank("proj_rich", "Riche");
+        let track_id = comp.tracks[0].track_id.clone();
+        let audio = |clip_id: &str, kind: &str| -> serde_json::Value {
+            serde_json::json!({
+                "clip_id": clip_id, "asset_id": "a_audio", "track_id": track_id, "kind": kind,
+                "start_us": 0, "duration_us": 8_000_000, "source_in_us": 0,
+                "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0
+            })
+        };
+        for (index, start_us) in [0, 4_000_000].into_iter().enumerate() {
+            comp.assets.push(
+                serde_json::from_value(serde_json::json!({
+                    "asset_id": format!("a_{index}"), "kind": "video",
+                    "name": format!("kinetic_stat_hero_{index}.mp4"),
+                    "path": format!("medias/x/motion_craft/kinetic_stat_hero_{index}.mp4"),
+                    "sha256": "", "duration_us": 4_000_000
+                }))
+                .unwrap(),
+            );
+            comp.video_clips.push(VideoClip {
+                clip_id: format!("v_{index}"),
+                asset_id: format!("a_{index}"),
+                track_id: track_id.clone(),
+                start_us,
+                duration_us: 4_000_000,
+                source_in_us: 0,
+            });
+        }
+        comp.text_audio.passages.push(
+            serde_json::from_value(serde_json::json!({
+                "passage_id": "pas_1", "text": "Dix mille unités par mois.",
+                "start_us": 0, "end_us": 2_000_000,
+                "timing_source": "imported", "source_clip_ids": []
+            }))
+            .unwrap(),
+        );
+        comp.audio_clips
+            .push(serde_json::from_value(audio("voix", "voiceover")).unwrap());
+        let voice_only = audit_composition_retention(&comp);
+        assert_eq!(voice_only.audio_score, 85);
+        assert!(voice_only.retention_score < 100);
+
+        comp.audio_clips
+            .push(serde_json::from_value(audio("sfx", "effect")).unwrap());
+        let rich = audit_composition_retention(&comp);
+        assert_eq!(rich.audio_score, 100);
+        assert_eq!(rich.retention_score, 100, "{:?}", rich.hotspots);
+
+        // Un bruitage désactivé ne compte pas.
+        comp.disabled_clip_ids.insert("sfx".to_owned());
+        assert_eq!(audit_composition_retention(&comp).audio_score, 85);
     }
 }

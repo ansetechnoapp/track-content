@@ -4,8 +4,12 @@
 //! à l'export/`fast-preview`, audit pré-rendu (`DomPreRenderAudit` + `BROKEN_IMAGE`),
 //! cache SHA-256 et `sfxCues` déterministes (Lots MC1 → LS1).
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,6 +29,9 @@ use super::store::StudioStore;
 use crate::niche_forge::store_skills::DesignTokens;
 
 const MOTION_CRAFT_GENERATOR_VERSION: &str = "ls4a-v1";
+const LIVE_BAKE_CANCELLED: &str = "Cuisson LiveScene annulée.";
+const LIVE_BAKE_POLL: Duration = Duration::from_millis(100);
+const LIVE_BAKE_SAVE_RETRIES: usize = 3;
 const STAGE_TEMPLATE_HTML: &str =
     include_str!("../../resources/motion-runtimes/motion-craft-stage.html");
 const LIVE_SCENE_RUNTIME_JS: &str =
@@ -1149,6 +1156,15 @@ fn resolve_runtime_and_renderer() -> Result<(PathBuf, PathBuf, PathBuf), String>
     Ok((runtime_dir.join("node.exe"), ffmpeg, renderer))
 }
 
+/// FFmpeg livré avec le logiciel, sinon celui du système.
+pub(super) fn local_ffmpeg_exe() -> PathBuf {
+    resolve_runtime_and_renderer()
+        .map(|(_, ffmpeg, _)| ffmpeg)
+        .ok()
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+}
+
 fn resolve_output_mp4_path(req: &MotionCraftRenderRequest, cache_key: &str) -> Result<PathBuf, String> {
     if let Some(raw) = req.output_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if raw.contains("..") {
@@ -1364,6 +1380,69 @@ fn execute_headless_render(
     output_mp4: &Path,
     force_rerender: bool,
 ) -> Result<(bool, Value), String> {
+    execute_headless_render_cancellable(built, output_mp4, force_rerender, None)
+}
+
+fn is_cancelled(cancel_flag: Option<&AtomicBool>) -> bool {
+    cancel_flag.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+/// Attend la fin d'un sous-processus ; si l'annulation est demandée, tue tout son arbre
+/// (Node, navigateur, FFmpeg).
+fn run_cancellable(
+    command: &mut Command,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<Output, String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Lancement du moteur Motion Craft impossible : {e}"))?;
+    // Lus en continu : un tuyau plein bloquerait le sous-processus.
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as _));
+    let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as _));
+    let status = loop {
+        if is_cancelled(cancel_flag) {
+            #[cfg(windows)]
+            let _ = crate::system_command::background_command("taskkill")
+                .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                .output();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(LIVE_BAKE_CANCELLED.to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(LIVE_BAKE_POLL),
+            Err(e) => return Err(format!("Suivi du moteur Motion Craft impossible : {e}")),
+        }
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+fn execute_headless_render_cancellable(
+    built: &BuiltMotionCraftScene,
+    output_mp4: &Path,
+    force_rerender: bool,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<(bool, Value), String> {
+    if is_cancelled(cancel_flag) {
+        return Err(LIVE_BAKE_CANCELLED.to_owned());
+    }
     if !force_rerender && output_mp4.is_file() {
         return Ok((true, json!({ "cached": true })));
     }
@@ -1372,13 +1451,31 @@ fn execute_headless_render(
     fs::create_dir_all(&tmp_dir)
         .map_err(|e| format!("Création dossier temporaire Motion Craft impossible : {e}"))?;
 
-    struct Cleanup(PathBuf);
+    // Le moteur écrit dans un fichier provisoire : un rendu interrompu ne laisse jamais un MP4
+    // tronqué que le cache prendrait pour valide.
+    let partial_mp4 =
+        output_mp4.with_file_name(format!("{}.partial.mp4", uuid::Uuid::new_v4().simple()));
+    struct Cleanup {
+        tmp_dir: PathBuf,
+        partial_mp4: PathBuf,
+    }
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            let _ = fs::remove_dir_all(&self.tmp_dir);
+            // Après un arrêt forcé, Windows libère le fichier avec un peu de retard.
+            for _ in 0..20 {
+                let _ = fs::remove_file(&self.partial_mp4);
+                if !self.partial_mp4.exists() {
+                    break;
+                }
+                std::thread::sleep(LIVE_BAKE_POLL);
+            }
         }
     }
-    let _cleanup = Cleanup(tmp_dir.clone());
+    let _cleanup = Cleanup {
+        tmp_dir: tmp_dir.clone(),
+        partial_mp4: partial_mp4.clone(),
+    };
 
     let html_path = tmp_dir.join("scene.html");
     let job_path = tmp_dir.join("job.json");
@@ -1387,7 +1484,7 @@ fn execute_headless_render(
 
     let job = json!({
         "htmlPath": html_path.to_string_lossy().to_string(),
-        "outputMp4Path": output_mp4.to_string_lossy().to_string(),
+        "outputMp4Path": partial_mp4.to_string_lossy().to_string(),
         "width": built.width,
         "height": built.height,
         "fps": built.fps,
@@ -1400,12 +1497,13 @@ fn execute_headless_render(
     fs::write(&job_path, serde_json::to_vec_pretty(&job).map_err(|e| e.to_string())?)
         .map_err(|e| format!("Écriture job.json impossible : {e}"))?;
 
-    let out = crate::system_command::background_command(&node_exe)
-        .arg(&renderer_mjs)
-        .arg("--job")
-        .arg(&job_path)
-        .output()
-        .map_err(|e| format!("Lancement du moteur Motion Craft impossible : {e}"))?;
+    let out = run_cancellable(
+        crate::system_command::background_command(&node_exe)
+            .arg(&renderer_mjs)
+            .arg("--job")
+            .arg(&job_path),
+        cancel_flag,
+    )?;
 
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
@@ -1421,7 +1519,13 @@ fn execute_headless_render(
             }
         ));
     }
-    let report = serde_json::from_str(&stdout).unwrap_or_else(|_| json!({ "raw": stdout }));
+    fs::rename(&partial_mp4, output_mp4)
+        .map_err(|e| format!("Mise en place du MP4 Motion Craft impossible : {e}"))?;
+    let mut report: Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|_| json!({ "raw": stdout }));
+    if let Some(path) = report.get_mut("outputMp4Path") {
+        *path = json!(output_mp4.to_string_lossy());
+    }
     Ok((false, report))
 }
 
@@ -2083,123 +2187,327 @@ pub fn list_composition_live_scenes(
     }))
 }
 
-/// Recuit automatiquement et silencieusement tout clip LiveScene modifié (`sceneOverrides` ou `params`)
-/// avant un `fast-preview` ou un export final MP4 — supprime totalement le besoin de cliquer
-/// « Synchroniser MP4 » manuellement (Lot LS1).
+/// Avancement d'une cuisson, émis avant chaque scène.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSceneBakeProgress {
+    pub index: usize,
+    pub total: usize,
+    pub clip_id: String,
+    pub component: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSceneBakeSummary {
+    pub baked_clip_ids: Vec<String>,
+    pub warnings: Vec<Value>,
+    pub cancelled: bool,
+}
+
+/// Scène dont le MP4 manque ou ne correspond plus à la recette.
+struct DirtyLiveScene {
+    render_req: MotionCraftRenderRequest,
+    built: BuiltMotionCraftScene,
+    linked_sfx_clip_ids: Vec<String>,
+}
+
+/// Scène cuite, pas encore enregistrée dans la composition.
+struct BakedLiveScene {
+    clip_id: String,
+    asset: super::composition::CompositionAsset,
+    recipe: MotionCraftClipRecipe,
+    output_mp4: PathBuf,
+}
+
+impl BakedLiveScene {
+    fn apply_to(&self, comp: &mut Composition) {
+        let Some(clip) = comp
+            .video_clips
+            .iter_mut()
+            .find(|clip| clip.clip_id == self.clip_id)
+        else {
+            return;
+        };
+        clip.asset_id = self.asset.asset_id.clone();
+        // Le MP4 cuit commence déjà au bon instant de la scène.
+        clip.source_in_us = 0;
+        comp.assets.push(self.asset.clone());
+        comp.motion_craft_recipes
+            .insert(self.clip_id.clone(), self.recipe.clone());
+    }
+}
+
+/// Chartes déjà lues, par chaîne : chaque lecture ouvre plusieurs connexions à la base.
+type DesignTokensCache = HashMap<Option<String>, DesignTokens>;
+
+/// `None` si le clip n'est pas une LiveScene ou si son MP4 est à jour.
+fn prepare_dirty_live_scene(
+    project_id: &str,
+    comp: &Composition,
+    clip: &VideoClip,
+    channel_tokens: &mut DesignTokensCache,
+) -> Result<Option<DirtyLiveScene>, String> {
+    let Some(existing) = resolve_recipe_in_composition(comp, project_id, &clip.clip_id) else {
+        return Ok(None);
+    };
+    // Chaque moitié d'un clip coupé joue son vrai segment de la scène.
+    let SceneWindow {
+        source_in_sec,
+        duration_sec,
+        scene_duration_sec,
+    } = scene_window(&existing, clip.source_in_us, clip.duration_us);
+    let render_req = MotionCraftRenderRequest {
+        component: existing.component,
+        duration_sec,
+        fps: existing.fps,
+        aspect_ratio: Some(existing.aspect_ratio),
+        width: Some(existing.width),
+        height: Some(existing.height),
+        channel_id: existing.channel_id,
+        project_id: Some(project_id.to_owned()),
+        composition_id: Some(comp.composition_id.clone()),
+        track_id: Some(clip.track_id.clone()),
+        start_us: Some(clip.start_us),
+        insert_on_timeline: false,
+        auto_place_sfx: false,
+        force_rerender: false,
+        output_path: None,
+        params: existing.params,
+        scene_overrides: existing.scene_overrides,
+        design_tokens_override: existing.design_tokens_override,
+        source_in_sec: Some(source_in_sec),
+        scene_duration_sec,
+    };
+    let tokens = match channel_tokens.get(&render_req.channel_id) {
+        Some(tokens) if render_req.design_tokens_override.is_none() => tokens.clone(),
+        _ => {
+            let tokens = resolve_design_tokens(
+                render_req.channel_id.as_deref(),
+                render_req.design_tokens_override.as_ref(),
+            )?;
+            if render_req.design_tokens_override.is_none() {
+                channel_tokens.insert(render_req.channel_id.clone(), tokens.clone());
+            }
+            tokens
+        }
+    };
+    let built = build_motion_craft_scene_with_mode(&render_req, &tokens, true)?;
+    let asset_present = comp
+        .assets
+        .iter()
+        .find(|asset| asset.asset_id == clip.asset_id)
+        .is_some_and(|asset| Path::new(&asset.path).is_file());
+    if asset_present && existing.cache_key == built.cache_key {
+        return Ok(None);
+    }
+    Ok(Some(DirtyLiveScene {
+        render_req,
+        built,
+        linked_sfx_clip_ids: existing.linked_sfx_clip_ids,
+    }))
+}
+
+/// Clips LiveScene actifs à recuire (MP4 absent ou recette modifiée), sans rien écrire.
+pub fn find_dirty_live_scene_clip_ids(
+    project_id: &str,
+    comp: &Composition,
+    window_us: Option<(i64, i64)>,
+) -> Result<Vec<String>, String> {
+    let mut dirty = Vec::new();
+    let mut channel_tokens = DesignTokensCache::new();
+    for clip in &comp.video_clips {
+        let outside = window_us.is_some_and(|(start, end)| {
+            clip.start_us + clip.duration_us <= start || clip.start_us >= end
+        });
+        if outside || comp.disabled_clip_ids.contains(&clip.clip_id) {
+            continue;
+        }
+        if prepare_dirty_live_scene(project_id, comp, clip, &mut channel_tokens)?.is_some() {
+            dirty.push(clip.clip_id.clone());
+        }
+    }
+    Ok(dirty)
+}
+
+/// Enregistre les scènes cuites. Si la composition a changé entre-temps, repart de la dernière
+/// version et n'y pose que les scènes dont la recette est restée la même.
+fn save_baked_live_scenes(
+    store: &mut StudioStore,
+    project_id: &str,
+    comp: &mut Composition,
+    baked: &mut Vec<BakedLiveScene>,
+    warnings: &mut Vec<Value>,
+) -> Result<(), String> {
+    for scene in baked.iter() {
+        scene.apply_to(comp);
+    }
+    let mut retries = 0;
+    while !baked.is_empty() {
+        comp.validate()?;
+        let error = match store.save_composition(comp) {
+            Ok(saved) => {
+                *comp = saved;
+                break;
+            }
+            Err(error) => error,
+        };
+        let latest = store
+            .list_compositions(project_id)?
+            .into_iter()
+            .find(|candidate| candidate.composition_id == comp.composition_id);
+        let Some(mut latest) = latest else {
+            return Err(error);
+        };
+        if retries >= LIVE_BAKE_SAVE_RETRIES || latest.revision == comp.revision {
+            return Err(error);
+        }
+        retries += 1;
+        let mut kept = Vec::new();
+        let mut channel_tokens = DesignTokensCache::new();
+        for scene in std::mem::take(baked) {
+            let clip = latest
+                .video_clips
+                .iter()
+                .find(|clip| clip.clip_id == scene.clip_id);
+            let current = match clip {
+                Some(clip) => {
+                    prepare_dirty_live_scene(project_id, &latest, clip, &mut channel_tokens)?
+                }
+                None => None,
+            };
+            // Clip supprimé, ou déjà recuit par une autre cuisson : rien à poser.
+            let Some(current) = current else {
+                continue;
+            };
+            if current.built.cache_key == scene.recipe.cache_key {
+                scene.apply_to(&mut latest);
+                kept.push(scene);
+            } else {
+                warnings.push(json!({
+                    "clipId": scene.clip_id,
+                    "component": scene.recipe.component.as_str(),
+                    "warnings": [{
+                        "code": "MODIFIED_DURING_BAKE",
+                        "message": "Scène modifiée pendant la cuisson : son MP4 n'est pas à jour, relancer l'export.",
+                    }],
+                }));
+            }
+        }
+        *baked = kept;
+        *comp = latest;
+    }
+
+    // Miroirs écrits après coup : avant, un échec d'enregistrement ferait passer le clip pour cuit.
+    let recipe_store = MotionCraftRecipeStore::open().ok();
+    for scene in baked.iter() {
+        let _ = write_companion_recipe(&scene.output_mp4, &scene.recipe);
+        if let Some(recipe_store) = &recipe_store {
+            let _ = recipe_store.upsert(
+                project_id,
+                &comp.composition_id,
+                &scene.clip_id,
+                &scene.recipe,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Recuit tout clip LiveScene modifié avant un aperçu ou un export (Lots LS1 et LS4-C), avec
+/// avancement scène par scène et annulation. Les scènes finies avant l'annulation sont gardées.
+pub fn ensure_dirty_live_scenes_baked_with_progress<F>(
+    store: &mut StudioStore,
+    project_id: &str,
+    comp: &mut Composition,
+    window_us: Option<(i64, i64)>,
+    cancel_flag: Option<&AtomicBool>,
+    mut on_progress: F,
+) -> Result<LiveSceneBakeSummary, String>
+where
+    F: FnMut(LiveSceneBakeProgress),
+{
+    let dirty = find_dirty_live_scene_clip_ids(project_id, comp, window_us)?;
+    let total = dirty.len();
+    let mut summary = LiveSceneBakeSummary::default();
+    let mut baked = Vec::new();
+    let mut channel_tokens = DesignTokensCache::new();
+    for (index, clip_id) in dirty.into_iter().enumerate() {
+        if is_cancelled(cancel_flag) {
+            summary.cancelled = true;
+            break;
+        }
+        let Some(clip) = comp.video_clips.iter().find(|clip| clip.clip_id == clip_id) else {
+            continue;
+        };
+        let Some(scene) = prepare_dirty_live_scene(project_id, comp, clip, &mut channel_tokens)?
+        else {
+            continue;
+        };
+        let component = scene.render_req.component.as_str().to_owned();
+        on_progress(LiveSceneBakeProgress {
+            index: index + 1,
+            total,
+            clip_id: clip_id.clone(),
+            component: component.clone(),
+        });
+
+        let output_mp4 = resolve_output_mp4_path(&scene.render_req, &scene.built.cache_key)?;
+        let rendered =
+            execute_headless_render_cancellable(&scene.built, &output_mp4, false, cancel_flag);
+        let (_, render_report) = match rendered {
+            Ok(rendered) => rendered,
+            Err(_) if is_cancelled(cancel_flag) => {
+                summary.cancelled = true;
+                break;
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some(warnings) = render_report["audit"]["warnings"]
+            .as_array()
+            .filter(|warnings| !warnings.is_empty())
+        {
+            summary.warnings.push(json!({
+                "clipId": clip_id,
+                "component": component,
+                "warnings": warnings,
+            }));
+        }
+        let asset = import_composition_asset_with_id_from_store(
+            store,
+            project_id,
+            &comp.composition_id,
+            &output_mp4,
+            CompositionAssetKind::Video,
+            &uuid::Uuid::new_v4().to_string(),
+        )?;
+        baked.push(BakedLiveScene {
+            clip_id,
+            asset,
+            recipe: recipe_from_render(
+                &scene.render_req,
+                &scene.built,
+                &output_mp4,
+                scene.linked_sfx_clip_ids,
+            ),
+            output_mp4,
+        });
+    }
+
+    save_baked_live_scenes(store, project_id, comp, &mut baked, &mut summary.warnings)?;
+    summary.baked_clip_ids = baked.into_iter().map(|scene| scene.clip_id).collect();
+    Ok(summary)
+}
+
+/// Même cuisson, sans avancement ni annulation.
 pub fn ensure_dirty_live_scenes_baked_for_composition(
     store: &mut StudioStore,
     project_id: &str,
     comp: &mut Composition,
     window_us: Option<(i64, i64)>,
 ) -> Result<Vec<String>, String> {
-    let mut baked_ids = Vec::new();
-    let clip_snapshot: Vec<(usize, String, i64, i64, i64, String, String)> = comp
-        .video_clips
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            (
-                i,
-                c.clip_id.clone(),
-                c.start_us,
-                c.duration_us,
-                c.source_in_us,
-                c.track_id.clone(),
-                c.asset_id.clone(),
-            )
-        })
-        .collect();
-
-    for (clip_idx, clip_id, start_us, duration_us, source_in_us, track_id, asset_id) in
-        clip_snapshot
-    {
-        if comp.disabled_clip_ids.contains(&clip_id) {
-            continue;
-        }
-        if let Some((w_start, w_end)) = window_us
-            && (start_us + duration_us <= w_start || start_us >= w_end)
-        {
-            continue;
-        }
-        let asset = comp.assets.iter().find(|a| a.asset_id == asset_id);
-        let asset_path = asset.map(|a| PathBuf::from(&a.path));
-        let Some(existing) = resolve_recipe_in_composition(comp, project_id, &clip_id) else {
-            continue;
-        };
-
-        // Le MP4 cuit commence à `source_in_sec` : chaque moitié d'un clip coupé joue son vrai segment.
-        let SceneWindow {
-            source_in_sec,
-            duration_sec: dur_sec,
-            scene_duration_sec,
-        } = scene_window(&existing, source_in_us, duration_us);
-        let render_req = MotionCraftRenderRequest {
-            component: existing.component,
-            duration_sec: dur_sec,
-            fps: existing.fps,
-            aspect_ratio: Some(existing.aspect_ratio.clone()),
-            width: Some(existing.width),
-            height: Some(existing.height),
-            channel_id: existing.channel_id.clone(),
-            project_id: Some(project_id.to_owned()),
-            composition_id: Some(comp.composition_id.clone()),
-            track_id: Some(track_id),
-            start_us: Some(start_us),
-            insert_on_timeline: false,
-            auto_place_sfx: false,
-            force_rerender: false,
-            output_path: None,
-            params: existing.params.clone(),
-            scene_overrides: existing.scene_overrides.clone(),
-            design_tokens_override: existing.design_tokens_override.clone(),
-            source_in_sec: Some(source_in_sec),
-            scene_duration_sec,
-        };
-        let tokens = resolve_design_tokens(
-            render_req.channel_id.as_deref(),
-            render_req.design_tokens_override.as_ref(),
-        )?;
-        let built = build_motion_craft_scene_with_mode(&render_req, &tokens, true)?;
-        let asset_missing = asset_path.as_deref().is_none_or(|p| !p.is_file());
-        if !asset_missing && existing.cache_key == built.cache_key {
-            continue;
-        }
-
-        let output_mp4 = resolve_output_mp4_path(&render_req, &built.cache_key)?;
-        execute_headless_render(&built, &output_mp4, false)?;
-        let new_asset_id = uuid::Uuid::new_v4().to_string();
-        let new_asset = import_composition_asset_with_id_from_store(
-            store,
-            project_id,
-            &comp.composition_id,
-            &output_mp4,
-            CompositionAssetKind::Video,
-            &new_asset_id,
-        )?;
-        comp.assets.push(new_asset);
-        comp.video_clips[clip_idx].asset_id = new_asset_id;
-        comp.video_clips[clip_idx].source_in_us = 0;
-
-        let updated_recipe = recipe_from_render(
-            &render_req,
-            &built,
-            &output_mp4,
-            existing.linked_sfx_clip_ids.clone(),
-        );
-        comp.motion_craft_recipes
-            .insert(clip_id.clone(), updated_recipe.clone());
-        let _ = write_companion_recipe(&output_mp4, &updated_recipe);
-        if let Ok(rec_store) = MotionCraftRecipeStore::open() {
-            let _ = rec_store.upsert(project_id, &comp.composition_id, &clip_id, &updated_recipe);
-        }
-        baked_ids.push(clip_id);
-    }
-
-    if !baked_ids.is_empty() {
-        comp.validate()?;
-        *comp = store.save_composition(comp)?;
-    }
-    Ok(baked_ids)
+    ensure_dirty_live_scenes_baked_with_progress(store, project_id, comp, window_us, None, |_| {})
+        .map(|summary| summary.baked_clip_ids)
 }
 
 #[cfg(test)]
@@ -2456,5 +2764,152 @@ mod tests {
             "<head></head>"
         );
         assert!(shift_preview_clock("<head></head>".to_owned(), 2.0).contains("+ 2.000000"));
+    }
+
+    #[test]
+    fn cancelled_bake_kills_the_child_process_without_waiting_for_it() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let trigger = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let result = run_cancellable(
+            crate::system_command::background_command("ping").args(["-n", "30", "127.0.0.1"]),
+            Some(&cancel),
+        );
+        assert_eq!(result.unwrap_err(), LIVE_BAKE_CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        // Déjà annulé : aucun rendu lancé, aucun fichier créé.
+        let dir = std::env::temp_dir().join(format!("tc_ls4c_{}", uuid::Uuid::new_v4().simple()));
+        let req: MotionCraftRenderRequest = serde_json::from_value(json!({
+            "component": "clean_typo_punch", "durationSec": 1.0, "params": { "lines": ["A"] }
+        }))
+        .unwrap();
+        let built = build_motion_craft_scene(&req, &DesignTokens::default()).unwrap();
+        let output = dir.join("scene.mp4");
+        let result = execute_headless_render_cancellable(&built, &output, false, Some(&cancel));
+        assert_eq!(result.unwrap_err(), LIVE_BAKE_CANCELLED);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn baked_scenes_merge_into_a_composition_edited_during_the_bake() {
+        let dir = std::env::temp_dir().join(format!("tc_ls4c_{}", uuid::Uuid::new_v4().simple()));
+        let desktop_root = dir.join("app").join("desktop");
+        fs::create_dir_all(&desktop_root).unwrap();
+        let mut store = StudioStore::from_root(&desktop_root).unwrap();
+        let project = crate::storage::ProjectRegistryProjection {
+            folder_id: "00000001".to_owned(),
+            project_id: format!("projet-{}", uuid::Uuid::new_v4()),
+            title: "Cuisson".to_owned(),
+            draft_id: None,
+            archived: false,
+            link_status: Default::default(),
+            observed_capcut_title: None,
+            link_issue: None,
+        };
+        store
+            .database
+            .ensure_local_quiz_test_project_registry(&project, &"0".repeat(64))
+            .unwrap();
+        let mp4 = dir.join("scene.mp4");
+        let made = crate::system_command::background_command(local_ffmpeg_exe())
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=c=0x00D040:s=160x90:d=2:r=10")
+            .args(["-c:v", "libopenh264", "-pix_fmt", "yuv420p"])
+            .arg(&mp4)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+
+        let mut comp = Composition::blank(&project.project_id, "Cuisson");
+        let import = |comp: &Composition| {
+            import_composition_asset_with_id_from_store(
+                &store,
+                &project.project_id,
+                &comp.composition_id,
+                &mp4,
+                CompositionAssetKind::Video,
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap()
+        };
+        let old_asset = import(&comp);
+        let new_assets = [import(&comp), import(&comp)];
+        for (index, clip_id) in ["a", "b"].into_iter().enumerate() {
+            comp.video_clips.push(VideoClip {
+                clip_id: clip_id.to_owned(),
+                asset_id: old_asset.asset_id.clone(),
+                track_id: comp.tracks[0].track_id.clone(),
+                start_us: index as i64 * 2_000_000,
+                duration_us: 2_000_000,
+                source_in_us: 0,
+            });
+            let recipe = serde_json::from_value(json!({
+                "component": "clean_typo_punch", "durationSec": 2.0, "fps": 30,
+                "aspectRatio": "16:9", "width": 1920, "height": 1080,
+                "params": { "lines": [clip_id] }, "cacheKey": "ancienne"
+            }))
+            .unwrap();
+            comp.motion_craft_recipes.insert(clip_id.to_owned(), recipe);
+        }
+        comp.assets.push(old_asset.clone());
+        let mut comp = store.save_composition(&comp).unwrap();
+        let pid = project.project_id.as_str();
+        assert_eq!(
+            find_dirty_live_scene_clip_ids(pid, &comp, None).unwrap(),
+            ["a", "b"]
+        );
+
+        let mut baked: Vec<BakedLiveScene> = comp
+            .video_clips
+            .iter()
+            .zip(&new_assets)
+            .map(|(clip, asset)| {
+                let scene =
+                    prepare_dirty_live_scene(pid, &comp, clip, &mut DesignTokensCache::new())
+                        .unwrap()
+                        .unwrap();
+                BakedLiveScene {
+                    clip_id: clip.clip_id.clone(),
+                    asset: asset.clone(),
+                    recipe: recipe_from_render(&scene.render_req, &scene.built, &mp4, Vec::new()),
+                    output_mp4: dir.join(format!("{}.mp4", clip.clip_id)),
+                }
+            })
+            .collect();
+
+        // Pendant la cuisson, quelqu'un renomme le montage et retouche la scène « b ».
+        let mut edited = comp.clone();
+        edited.name = "Renommé".to_owned();
+        edited.motion_craft_recipes.get_mut("b").unwrap().params = json!({ "lines": ["neuf"] });
+        store.save_composition(&edited).unwrap();
+
+        let mut warnings = Vec::new();
+        save_baked_live_scenes(&mut store, pid, &mut comp, &mut baked, &mut warnings).unwrap();
+
+        let stored = store.list_compositions(pid).unwrap().remove(0);
+        assert_eq!(stored.name, "Renommé");
+        assert_eq!(stored.video_clips[0].asset_id, new_assets[0].asset_id);
+        assert_eq!(stored.video_clips[1].asset_id, old_asset.asset_id);
+        assert_eq!(
+            stored.motion_craft_recipes["b"].params,
+            json!({ "lines": ["neuf"] })
+        );
+        assert_eq!(baked.len(), 1);
+        assert_eq!(warnings[0]["clipId"], "b");
+        assert_eq!(
+            find_dirty_live_scene_clip_ids(pid, &stored, None).unwrap(),
+            ["b"]
+        );
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

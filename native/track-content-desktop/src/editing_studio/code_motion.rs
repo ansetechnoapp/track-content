@@ -1,3 +1,7 @@
+//! [GELÉ / LEGACY — Lot LS4-C] Aucun nouvel usage : toute nouvelle scène animée passe par
+//! `motion_craft.rs` (LiveScene, composant `custom_html` pour du HTML/CSS/SVG + GSAP libre).
+//! Ce module reste en service pour les compositions et gabarits existants.
+//!
 //! Contrat déclaratif unique pour les animations riches rendues hors Rust
 //! (`CodeMotionSpec`), afin de ne pas ajouter de motif ad hoc aux moteurs
 //! egui/PixiJS/HyperFrames.

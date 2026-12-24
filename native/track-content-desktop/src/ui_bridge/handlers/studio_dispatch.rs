@@ -168,28 +168,7 @@ pub(super) fn dispatch(
                 .get("compositionId")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            // Lot LS1/LS3: auto-bake silencieux des LiveScenes modifiées avant l'export MP4 final
-            if let Ok(mut store) = crate::editing_studio::StudioStore::open()
-                && let Ok(comps) = store.list_compositions(pid)
-                && let Some(mut comp) = comps.into_iter().find(|c| {
-                    if cid.is_empty() { true } else { c.composition_id == cid }
-                })
-            {
-                match crate::editing_studio::motion_craft::ensure_dirty_live_scenes_baked_for_composition(
-                    &mut store, pid, &mut comp, None,
-                ) {
-                    Ok(baked) if !baked.is_empty() => {
-                        events.push(PushEvent::new(
-                            "studio.composition.updated",
-                            json!({ "projectId": pid, "composition": comp }),
-                        ));
-                    }
-                    Err(err) => {
-                        return Some(Err(("live_scene_bake_error", err)));
-                    }
-                    _ => {}
-                }
-            }
+            // Les LiveScenes modifiées sont cuites en tâche de fond par le contrôleur (Lot LS4-C).
             context.render_controller.start_render(pid, cid)
         }
         "studio.composition.export_cancel" => context.render_controller.cancel_render(),
