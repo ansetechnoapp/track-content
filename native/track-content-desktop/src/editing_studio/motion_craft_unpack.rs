@@ -3,8 +3,6 @@
 //! répartis sur des pistes dédiées sans chevauchement, avec fond mat préservé et échec atomique
 //! si un média requis manque.
 
-use std::path::PathBuf;
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -18,7 +16,9 @@ use super::composition::{
 use super::motion_craft::{
     MotionCraftComponentId, resolve_design_tokens, resolve_media_path_for_browser,
 };
-use super::motion_craft_recipes::{MotionCraftClipRecipe, resolve_recipe_for_clip_paths};
+use super::motion_craft_recipes::{
+    MotionCraftClipRecipe, resolve_recipe_in_composition, scene_window,
+};
 use super::store::StudioStore;
 use super::timeline_edit::TimelineEdit;
 use crate::niche_forge::store_skills::DesignTokens;
@@ -30,10 +30,15 @@ pub struct MotionCraftUnpackRequest {
     #[serde(default)]
     pub composition_id: Option<String>,
     pub clip_id: String,
-    #[serde(default)]
+    /// Vrai par défaut : éclater une scène ne détruit jamais l'original sans demande explicite.
+    #[serde(default = "default_true")]
     pub keep_source_clip: bool,
     #[serde(default)]
     pub group_layers: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn intervals_overlap(a_start: i64, a_dur: i64, b_start: i64, b_dur: i64) -> bool {
@@ -284,6 +289,265 @@ fn import_image_layer(
     Ok(true)
 }
 
+fn override_color(ov: &Value, key: &str) -> Option<String> {
+    ov.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|color| {
+            color.starts_with('#') && color.is_ascii() && super::parse_color(color).is_some()
+        })
+        .map(str::to_owned)
+}
+
+/// Applique la retouche humaine d'un élément à son calque natif : `(texte, x %, y %, taille, couleur)`.
+/// Rend `None` si l'élément est masqué dans la scène : il ne doit pas réapparaître à l'éclatement.
+#[allow(clippy::too_many_arguments)]
+fn apply_element_override(
+    ov: &Value,
+    canvas_w: f64,
+    canvas_h: f64,
+    base_x_pct: f64,
+    base_y_pct: f64,
+    base_font_px: f64,
+    base_color: &str,
+    base_text: &str,
+) -> Option<(String, f64, f64, f64, String)> {
+    if ov.get("hidden").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let num = |key: &str| ov.get(key).and_then(Value::as_f64);
+    let text = ov
+        .get("text")
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or(base_text);
+    Some((
+        text.to_owned(),
+        (base_x_pct + num("dx").unwrap_or(0.0) * 100.0 / canvas_w.max(1.0)).clamp(2.0, 98.0),
+        (base_y_pct + num("dy").unwrap_or(0.0) * 100.0 / canvas_h.max(1.0)).clamp(2.0, 98.0),
+        num("fontSizePx")
+            .filter(|size| *size > 6.0)
+            .unwrap_or(base_font_px),
+        override_color(ov, "color").unwrap_or_else(|| base_color.to_owned()),
+    ))
+}
+
+/// Ce que l'éclatement doit savoir de la scène source pour placer un élément retouché.
+struct UnpackScene<'a> {
+    elements: Option<&'a serde_json::Map<String, Value>>,
+    width: f64,
+    height: f64,
+    start_us: i64,
+    duration_us: i64,
+    source_in_sec: f64,
+}
+
+impl UnpackScene<'_> {
+    /// Fenêtre `startSec` / `durationSec` choisie par l'humain, ramenée dans le clip.
+    /// `None` si elle tombe entièrement hors de la partie que montre le clip.
+    fn override_window(&self, ov: &Value) -> Option<(i64, i64)> {
+        let to_us = |sec: f64| (sec * 1_000_000.0).round() as i64;
+        let start_sec = ov.get("startSec").and_then(Value::as_f64).unwrap_or(0.0);
+        let from = to_us(start_sec - self.source_in_sec);
+        let to = ov
+            .get("durationSec")
+            .and_then(Value::as_f64)
+            .map_or(self.duration_us, |dur| from.saturating_add(to_us(dur)));
+        let from = from.clamp(0, self.duration_us);
+        let to = to.clamp(0, self.duration_us);
+        (to - from >= 100_000).then_some((self.start_us + from, to - from))
+    }
+
+    /// `push_text` pour un élément retouchable de la scène, désigné par son `data-tc-id`.
+    #[allow(clippy::too_many_arguments)]
+    fn push_element(
+        &self,
+        comp: &mut Composition,
+        element_id: &str,
+        (start_us, duration_us): (i64, i64),
+        text: String,
+        font_size_px: f32,
+        color_hex: &str,
+        (x_percent, y_percent): (f32, f32),
+        alignment: TextAlignment,
+        bold: bool,
+        created_ids: &mut Vec<String>,
+    ) {
+        let Some(ov) = self.elements.and_then(|elements| elements.get(element_id)) else {
+            push_text(
+                comp,
+                start_us,
+                duration_us,
+                text,
+                font_size_px,
+                color_hex,
+                x_percent,
+                y_percent,
+                alignment,
+                bold,
+                None,
+                created_ids,
+            );
+            return;
+        };
+        let Some((text, x, y, font, color)) = apply_element_override(
+            ov,
+            self.width,
+            self.height,
+            f64::from(x_percent),
+            f64::from(y_percent),
+            f64::from(font_size_px),
+            color_hex,
+            &text,
+        ) else {
+            return;
+        };
+        let (start_us, duration_us) =
+            if ov.get("startSec").is_some() || ov.get("durationSec").is_some() {
+                let Some(window) = self.override_window(ov) else {
+                    return;
+                };
+                window
+            } else {
+                (start_us, duration_us)
+            };
+        let box_style = override_color(ov, "bgColor").map(|color| TextClipBoxStyle {
+            background_color_hex: Some(color),
+            ..Default::default()
+        });
+        push_text(
+            comp,
+            start_us,
+            duration_us,
+            text,
+            font as f32,
+            &color,
+            x as f32,
+            y as f32,
+            alignment,
+            bold,
+            box_style,
+            created_ids,
+        );
+    }
+
+    /// Matérialise un élément ajouté par l'humain : texte, badge ou image.
+    fn push_added(
+        &self,
+        store: Option<&StudioStore>,
+        comp: &mut Composition,
+        project_id: &str,
+        added: &Value,
+        text_color: &str,
+        created_ids: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let num =
+            |key: &str, default: f64| added.get(key).and_then(Value::as_f64).unwrap_or(default);
+        let kind = added.get("kind").and_then(Value::as_str).unwrap_or("text");
+        let base_font = if kind == "badge" { 26.0 } else { 54.0 };
+        let Some((text, x, y, font, color)) = apply_element_override(
+            added,
+            self.width,
+            self.height,
+            num("xPct", 50.0),
+            num("yPct", 50.0),
+            base_font,
+            text_color,
+            "",
+        ) else {
+            return Ok(());
+        };
+        let Some((start_us, duration_us)) = self.override_window(added) else {
+            return Ok(());
+        };
+        match kind {
+            "text" | "badge" => {
+                let box_style = override_color(added, "bgColor").map(|color| TextClipBoxStyle {
+                    background_color_hex: Some(color),
+                    corner_radius_px: Some(num("borderRadiusPx", 10.0).clamp(0.0, 100.0) as f32),
+                    padding_x_px: Some(18.0),
+                    padding_y_px: Some(8.0),
+                    ..Default::default()
+                });
+                push_text(
+                    comp,
+                    start_us,
+                    duration_us,
+                    text,
+                    font as f32,
+                    &color,
+                    x as f32,
+                    y as f32,
+                    TextAlignment::Center,
+                    true,
+                    box_style,
+                    created_ids,
+                );
+            }
+            "image" => {
+                let Some(raw_path) =
+                    added
+                        .get("imagePath")
+                        .and_then(Value::as_str)
+                        .filter(|path| {
+                            resolve_media_path_for_browser(path, Some(project_id), true).is_ok()
+                        })
+                else {
+                    return Ok(());
+                };
+                let before = created_ids.len();
+                import_image_layer(
+                    store,
+                    comp,
+                    project_id,
+                    "Motion · Image ajoutée",
+                    raw_path,
+                    start_us,
+                    duration_us,
+                    false,
+                    created_ids,
+                )?;
+                if let Some(clip_id) = created_ids.get(before) {
+                    // L'image native remplit le cadre : on la ramène dans la boîte choisie dans la scène.
+                    let scale = (num("widthPx", 420.0) / self.width)
+                        .min(num("heightPx", 260.0) / self.height)
+                        .clamp(0.02, 1.0);
+                    for (property, value) in [
+                        (
+                            AnimationProperty::PositionX,
+                            (x - 50.0) / 100.0 * f64::from(comp.width),
+                        ),
+                        (
+                            AnimationProperty::PositionY,
+                            (y - 50.0) / 100.0 * f64::from(comp.height),
+                        ),
+                        (AnimationProperty::ScaleX, scale),
+                        (AnimationProperty::ScaleY, scale),
+                    ] {
+                        comp.keyframes.push(CompositionKeyframe {
+                            keyframe_id: format!("mcl_key_{}", uuid::Uuid::new_v4().simple()),
+                            clip_id: clip_id.clone(),
+                            property,
+                            frame: 0,
+                            value,
+                            interpolation: KeyframeInterpolation::Linear,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Premier `data-tc-id` d'une scène `custom_html` : l'élément que représente son calque de titre.
+fn first_custom_html_id(html: &str) -> Option<&str> {
+    let rest = html.split_once("data-tc-id=")?.1;
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    rest[1..].split(quote).next().filter(|id| !id.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn unpack_recipe_into_composition(
     store: Option<&StudioStore>,
@@ -301,6 +565,18 @@ pub fn unpack_recipe_into_composition(
     let comp_h = comp.height.max(1);
     let p = &recipe.params;
     let mut created_ids = Vec::new();
+    let overrides = recipe.scene_overrides.as_ref();
+    let scene = UnpackScene {
+        elements: overrides
+            .and_then(|ov| ov.get("elements"))
+            .and_then(Value::as_object),
+        width: f64::from(recipe.width.max(1)),
+        height: f64::from(recipe.height.max(1)),
+        start_us,
+        duration_us,
+        source_in_sec: recipe.source_in_sec,
+    };
+    let whole_clip = (start_us, duration_us);
 
     // 1. Optional human B-roll backdrop OR matte editorial canvas backdrop (jamais de fond transparent/cassé)
     let mut has_bg_media = false;
@@ -331,23 +607,40 @@ pub fn unpack_recipe_into_composition(
         MotionCraftComponentId::CleanTypoPunch => {
             if let Some(kicker) = p.get("kicker").and_then(Value::as_str) {
                 let (dx, dy) = box_offset_percent(p, "kicker", comp_w, comp_h);
-                push_text(
-                    comp, start_us, duration_us, kicker.to_owned(),
-                    26.0, &tokens.text_muted_hex, 50.0 + dx, 28.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
+                scene.push_element(
+                    comp,
+                    "kicker",
+                    whole_clip,
+                    kicker.to_owned(),
+                    26.0,
+                    &tokens.text_muted_hex,
+                    (50.0 + dx, 28.0 + dy),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
                 );
             }
             if let Some(lines) = p.get("lines").and_then(Value::as_array) {
                 let count = lines.len().max(1);
                 for (i, line) in lines.iter().take(3).enumerate() {
                     let Some(txt) = line.as_str() else { continue };
-                    let (dx, dy) = box_offset_percent(p, &format!("line_{i}"), comp_w, comp_h);
+                    let line_id = format!("line_{i}");
+                    let (dx, dy) = box_offset_percent(p, &line_id, comp_w, comp_h);
                     let delay_us = (i as i64) * 220_000;
                     let c_start = start_us + delay_us.min(duration_us / 3);
                     let c_dur = (start_us + duration_us - c_start).max(150_000);
                     let base_y = 48.0 + (i as f32 - (count as f32 - 1.0) / 2.0) * 14.0;
-                    push_text(
-                        comp, c_start, c_dur, txt.to_owned(),
-                        72.0, &tokens.text_primary_hex, 50.0 + dx, base_y + dy, TextAlignment::Center, true, None, &mut created_ids,
+                    scene.push_element(
+                        comp,
+                        &line_id,
+                        (c_start, c_dur),
+                        txt.to_owned(),
+                        72.0,
+                        &tokens.text_primary_hex,
+                        (50.0 + dx, base_y + dy),
+                        TextAlignment::Center,
+                        true,
+                        &mut created_ids,
                     );
                 }
             }
@@ -441,30 +734,62 @@ pub fn unpack_recipe_into_composition(
         MotionCraftComponentId::KineticStatHero => {
             if let Some(eyebrow) = p.get("eyebrow").and_then(Value::as_str) {
                 let (dx, dy) = box_offset_percent(p, "eyebrow", comp_w, comp_h);
-                push_text(
-                    comp, start_us, duration_us, eyebrow.to_owned(),
-                    24.0, &tokens.text_muted_hex, 50.0 + dx, 18.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
+                scene.push_element(
+                    comp,
+                    "eyebrow",
+                    whole_clip,
+                    eyebrow.to_owned(),
+                    24.0,
+                    &tokens.text_muted_hex,
+                    (50.0 + dx, 18.0 + dy),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
                 );
             }
             let val = p.get("targetValue").and_then(Value::as_f64).unwrap_or(0.0).round() as i64;
             let prefix = p.get("prefix").and_then(Value::as_str).unwrap_or("");
             let suffix = p.get("suffix").and_then(Value::as_str).unwrap_or("");
             let (dx, dy) = box_offset_percent(p, "stat_num", comp_w, comp_h);
-            push_text(
-                comp, start_us, duration_us, format!("{prefix}{val}{suffix}"),
-                124.0, &tokens.text_primary_hex, 50.0 + dx, 39.0 + dy, TextAlignment::Center, true, None, &mut created_ids,
+            scene.push_element(
+                comp,
+                "stat_num",
+                whole_clip,
+                format!("{prefix}{val}{suffix}"),
+                124.0,
+                &tokens.text_primary_hex,
+                (50.0 + dx, 39.0 + dy),
+                TextAlignment::Center,
+                true,
+                &mut created_ids,
             );
             if let Some(unit) = p.get("unitLabel").and_then(Value::as_str) {
                 let (udx, udy) = box_offset_percent(p, "stat_unit", comp_w, comp_h);
-                push_text(
-                    comp, start_us, duration_us, unit.to_owned(),
-                    30.0, &tokens.accent_primary_hex, 50.0 + udx, 58.0 + udy, TextAlignment::Center, true, None, &mut created_ids,
+                scene.push_element(
+                    comp,
+                    "stat_unit",
+                    whole_clip,
+                    unit.to_owned(),
+                    30.0,
+                    &tokens.accent_primary_hex,
+                    (50.0 + udx, 58.0 + udy),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
                 );
             }
             if let Some(dt) = p.get("sourceDate").and_then(Value::as_str) {
-                push_text(
-                    comp, start_us, duration_us, dt.to_owned(),
-                    18.0, &tokens.text_muted_hex, 50.0, 69.0, TextAlignment::Center, true, None, &mut created_ids,
+                scene.push_element(
+                    comp,
+                    "date_pill",
+                    whole_clip,
+                    dt.to_owned(),
+                    18.0,
+                    &tokens.text_muted_hex,
+                    (50.0, 69.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
                 );
             }
             if let Some(brands) = p.get("brands").and_then(Value::as_array) {
@@ -492,10 +817,32 @@ pub fn unpack_recipe_into_composition(
         }
         MotionCraftComponentId::ProportionalBarDuel => {
             if let Some(src) = p.get("sourceTag").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, src.to_owned(), 20.0, &tokens.text_muted_hex, 24.0, 12.0, TextAlignment::Left, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "source_tag",
+                    whole_clip,
+                    src.to_owned(),
+                    20.0,
+                    &tokens.text_muted_hex,
+                    (24.0, 12.0),
+                    TextAlignment::Left,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, title.to_owned(), 40.0, &tokens.text_primary_hex, 36.0, 21.0, TextAlignment::Left, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "title",
+                    whole_clip,
+                    title.to_owned(),
+                    40.0,
+                    &tokens.text_primary_hex,
+                    (36.0, 21.0),
+                    TextAlignment::Left,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(items) = p.get("items").and_then(Value::as_array) {
                 let max_val = items.iter().filter_map(|it| it.get("value").and_then(Value::as_f64)).fold(1.0f64, f64::max);
@@ -527,10 +874,32 @@ pub fn unpack_recipe_into_composition(
         }
         MotionCraftComponentId::StackedUiCards => {
             if let Some(eyebrow) = p.get("eyebrow").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, eyebrow.to_owned(), 22.0, &tokens.text_muted_hex, 50.0, 14.0, TextAlignment::Center, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "eyebrow",
+                    whole_clip,
+                    eyebrow.to_owned(),
+                    22.0,
+                    &tokens.text_muted_hex,
+                    (50.0, 14.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, title.to_owned(), 42.0, &tokens.text_primary_hex, 50.0, 23.0, TextAlignment::Center, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "title",
+                    whole_clip,
+                    title.to_owned(),
+                    42.0,
+                    &tokens.text_primary_hex,
+                    (50.0, 23.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(cards) = p.get("cards").and_then(Value::as_array) {
                 let n = cards.len().clamp(1, 4);
@@ -569,7 +938,18 @@ pub fn unpack_recipe_into_composition(
         }
         MotionCraftComponentId::WorkflowPipelineFlow => {
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, title.to_owned(), 42.0, &tokens.text_primary_hex, 50.0, 18.0, TextAlignment::Center, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "title",
+                    whole_clip,
+                    title.to_owned(),
+                    42.0,
+                    &tokens.text_primary_hex,
+                    (50.0, 18.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(nodes) = p.get("nodes").and_then(Value::as_array) {
                 let n = nodes.len().clamp(1, 6);
@@ -595,12 +975,34 @@ pub fn unpack_recipe_into_composition(
                 }
             }
             if let Some(banner) = p.get("conclusionBanner").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, banner.to_owned(), 26.0, &tokens.text_primary_hex, 50.0, 78.0, TextAlignment::Center, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "conclusion",
+                    whole_clip,
+                    banner.to_owned(),
+                    26.0,
+                    &tokens.text_primary_hex,
+                    (50.0, 78.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
+                );
             }
         }
         MotionCraftComponentId::SplitVerdictMatrix => {
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, title.to_owned(), 42.0, &tokens.text_primary_hex, 50.0, 16.0, TextAlignment::Center, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "title",
+                    whole_clip,
+                    title.to_owned(),
+                    42.0,
+                    &tokens.text_primary_hex,
+                    (50.0, 16.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(rows) = p.get("rows").and_then(Value::as_array) {
                 for (i, r) in rows.iter().take(5).enumerate() {
@@ -610,14 +1012,53 @@ pub fn unpack_recipe_into_composition(
             }
         }
         MotionCraftComponentId::ChapterCardClean => {
-            let lbl = p.get("chapterLabel").and_then(Value::as_str).unwrap_or("CHAPITRE");
-            let num = p.get("chapterNumber").and_then(Value::as_str).unwrap_or("01");
-            push_text(comp, start_us, duration_us, format!("{lbl} · {num}"), 24.0, &tokens.accent_primary_hex, 50.0, 30.0, TextAlignment::Center, true, None, &mut created_ids);
+            let lbl = p
+                .get("chapterLabel")
+                .and_then(Value::as_str)
+                .unwrap_or("CHAPITRE");
+            let num = p
+                .get("chapterNumber")
+                .and_then(Value::as_str)
+                .unwrap_or("01");
+            scene.push_element(
+                comp,
+                "chapter_pill",
+                whole_clip,
+                format!("{lbl} · {num}"),
+                24.0,
+                &tokens.accent_primary_hex,
+                (50.0, 30.0),
+                TextAlignment::Center,
+                true,
+                &mut created_ids,
+            );
             if let Some(title) = p.get("title").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, title.to_owned(), 64.0, &tokens.text_primary_hex, 50.0, 48.0, TextAlignment::Center, true, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "chapter_title",
+                    whole_clip,
+                    title.to_owned(),
+                    64.0,
+                    &tokens.text_primary_hex,
+                    (50.0, 48.0),
+                    TextAlignment::Center,
+                    true,
+                    &mut created_ids,
+                );
             }
             if let Some(sub) = p.get("subtitle").and_then(Value::as_str) {
-                push_text(comp, start_us, duration_us, sub.to_owned(), 26.0, &tokens.text_muted_hex, 50.0, 64.0, TextAlignment::Center, false, None, &mut created_ids);
+                scene.push_element(
+                    comp,
+                    "chapter_sub",
+                    whole_clip,
+                    sub.to_owned(),
+                    26.0,
+                    &tokens.text_muted_hex,
+                    (50.0, 64.0),
+                    TextAlignment::Center,
+                    false,
+                    &mut created_ids,
+                );
             }
         }
         MotionCraftComponentId::CustomHtml => {
@@ -626,9 +1067,22 @@ pub fn unpack_recipe_into_composition(
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Scène HTML / GSAP Libre");
-            push_text(
-                comp, start_us, duration_us, fallback_title.to_owned(),
-                48.0, &tokens.text_primary_hex, 50.0, 50.0, TextAlignment::Center, true, None, &mut created_ids,
+            let first_id = p
+                .get("html")
+                .and_then(Value::as_str)
+                .and_then(first_custom_html_id)
+                .unwrap_or("title");
+            scene.push_element(
+                comp,
+                first_id,
+                whole_clip,
+                fallback_title.to_owned(),
+                48.0,
+                &tokens.text_primary_hex,
+                (50.0, 50.0),
+                TextAlignment::Center,
+                true,
+                &mut created_ids,
             );
         }
     }
@@ -665,7 +1119,24 @@ pub fn unpack_recipe_into_composition(
         );
     }
 
-    // 4. Fond mat éditorial si aucun B-roll photo (placé tout en bas de la pile de pistes)
+    // 4. Éléments ajoutés par l'humain dans la scène (texte, badge, image)
+    if let Some(added) = overrides
+        .and_then(|ov| ov.get("added"))
+        .and_then(Value::as_array)
+    {
+        for item in added {
+            scene.push_added(
+                store,
+                comp,
+                project_id,
+                item,
+                &tokens.text_primary_hex,
+                &mut created_ids,
+            )?;
+        }
+    }
+
+    // 5. Fond mat éditorial si aucun B-roll photo (placé tout en bas de la pile de pistes)
     if !has_bg_media && recipe.component != MotionCraftComponentId::UiZoomSpotlight {
         push_graphic(
             comp, "Motion · Fond", false, start_us, duration_us,
@@ -727,22 +1198,16 @@ pub fn unpack_motion_craft_clip_on_timeline(
         .cloned()
         .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
 
-    let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
-    let asset_path = asset.map(|a| PathBuf::from(&a.path));
-    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(PathBuf::from);
-    let recipe = resolve_recipe_for_clip_paths(
-        &req.project_id,
-        &comp.composition_id,
-        &req.clip_id,
-        asset_path.as_deref(),
-        source_path.as_deref(),
-    )
+    let mut recipe = resolve_recipe_in_composition(&comp, &req.project_id, &req.clip_id)
     .ok_or_else(|| {
         format!(
             "Aucune recette Motion Craft trouvée pour le clip '{}'. Enregistrez ou recalculez d'abord sa recette dans l'onglet Scène.",
             req.clip_id
         )
     })?;
+
+    recipe.source_in_sec =
+        scene_window(&recipe, vclip.source_in_us, vclip.duration_us).source_in_sec;
 
     let tokens = resolve_design_tokens(
         recipe.channel_id.as_deref(),
@@ -832,6 +1297,8 @@ mod tests {
             output_mp4_path: String::new(),
             cache_key: "k0".to_owned(),
             updated_at_ms: 0,
+            source_in_sec: 0.0,
+            scene_duration_sec: None,
         };
         assert!(
             unpack_recipe_into_composition(
@@ -867,6 +1334,8 @@ mod tests {
             output_mp4_path: String::new(),
             cache_key: "k1".to_owned(),
             updated_at_ms: 0,
+            source_in_sec: 0.0,
+            scene_duration_sec: None,
         };
 
         let created = unpack_recipe_into_composition(
@@ -885,6 +1354,97 @@ mod tests {
         assert!(comp.video_clips.is_empty());
         assert_eq!(comp.keyframes.len(), 4, "slow zoom on the capture");
         comp.validate().expect("unpacked composition validates");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unpack_respects_scene_overrides_and_keeps_source_by_default() {
+        let req: MotionCraftUnpackRequest = serde_json::from_value(json!({
+            "projectId": "p", "clipId": "c"
+        }))
+        .unwrap();
+        assert!(
+            req.keep_source_clip,
+            "l'original est gardé sans demande explicite"
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("tc_ls4b_unp_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let logo = dir.join("logo.png");
+        fs::write(&logo, b"PNG_BYTES").unwrap();
+
+        let recipe: MotionCraftClipRecipe = serde_json::from_value(json!({
+            "component": "clean_typo_punch", "durationSec": 4.0, "fps": 30,
+            "aspectRatio": "16:9", "width": 1920, "height": 1080,
+            "params": { "kicker": "BENCHLAB", "lines": ["Ligne masquée", "Ligne d'origine"] },
+            "sceneOverrides": {
+                "elements": {
+                    "line_0": { "hidden": true },
+                    "line_1": { "text": "Ligne corrigée", "dx": 192, "dy": -108, "color": "#F59E0B", "fontSizePx": 90 }
+                },
+                "added": [
+                    { "id": "a1", "kind": "badge", "text": "PRO", "xPct": 20, "yPct": 30, "dx": 96, "dy": 54,
+                      "bgColor": "#22C55E", "startSec": 1.0, "durationSec": 2.0 },
+                    { "id": "a2", "kind": "text", "text": "Caché", "hidden": true },
+                    { "id": "a3", "kind": "image", "imagePath": logo.to_string_lossy() },
+                    { "id": "a4", "kind": "image", "imagePath": dir.join("absente.png").to_string_lossy() }
+                ]
+            }
+        }))
+        .unwrap();
+        let unpack = |recipe: &MotionCraftClipRecipe| {
+            let mut comp = Composition::blank("proj_ls4b", "Demo");
+            unpack_recipe_into_composition(
+                None,
+                &mut comp,
+                "proj_ls4b",
+                "src",
+                1_000_000,
+                4_000_000,
+                recipe,
+                &DesignTokens::default(),
+                true,
+                false,
+            )
+            .expect("éclatement");
+            comp.validate().expect("composition valide");
+            comp
+        };
+        let comp = unpack(&recipe);
+        let find = |text: &str| comp.text_clips.iter().find(|t| t.text == text);
+
+        assert!(find("Ligne masquée").is_none() && find("Caché").is_none());
+        assert!(find("Ligne d'origine").is_none());
+        assert!(find("BENCHLAB").is_some());
+        let line = find("Ligne corrigée").expect("texte retouché");
+        assert_eq!(line.color_hex, "#F59E0B");
+        assert_eq!(line.font_size_px, 90.0);
+        // Position d'origine de la 2e ligne : (50 %, 55 %) ; +192 px = +10 %, -108 px = -10 %.
+        assert!((line.x_percent - 60.0).abs() < 0.01, "{}", line.x_percent);
+        assert!((line.y_percent - 45.0).abs() < 0.01, "{}", line.y_percent);
+        let badge = find("PRO").expect("badge ajouté");
+        assert!((badge.x_percent - 25.0).abs() < 0.01 && (badge.y_percent - 35.0).abs() < 0.01);
+        assert_eq!((badge.start_us, badge.duration_us), (2_000_000, 2_000_000));
+        assert_eq!(
+            badge
+                .box_style
+                .as_ref()
+                .and_then(|s| s.background_color_hex.as_deref()),
+            Some("#22C55E")
+        );
+        assert_eq!(
+            comp.image_clips.len(),
+            1,
+            "seule l'image présente sur le disque est posée"
+        );
+
+        // Seconde moitié d'un clip coupé à 2,5 s : le badge (1 s à 3 s) n'y dure plus que 0,5 s.
+        let mut second_half = recipe.clone();
+        second_half.source_in_sec = 2.5;
+        let comp = unpack(&second_half);
+        let badge = comp.text_clips.iter().find(|t| t.text == "PRO").unwrap();
+        assert_eq!((badge.start_us, badge.duration_us), (1_000_000, 500_000));
         let _ = fs::remove_dir_all(&dir);
     }
 }

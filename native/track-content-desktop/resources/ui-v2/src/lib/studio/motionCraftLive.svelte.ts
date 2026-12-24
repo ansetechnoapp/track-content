@@ -5,6 +5,7 @@
  *  - Couche `sceneOverrides` séparée + Undo/Redo (Ctrl+Z / Ctrl+Y) */
 
 import { bridge } from '../ipc';
+import type { Composition } from '../types';
 import { app } from '../state.svelte';
 import { studio } from '../studio.svelte';
 import { workspaceLeases } from '../workspaceLeases.svelte';
@@ -93,6 +94,7 @@ export interface LiveSceneIndexItem {
 interface CachedSceneBundle {
   clipId: string;
   compositionId: string | null;
+  compositionRevision: number | null;
   component: string;
   durationSec: number;
   width: number;
@@ -265,6 +267,8 @@ export function setNestedValue(root: JsonObj, dottedPath: string, value: unknown
   return cloned;
 }
 
+const revDiffers = (a: number | null, b: number | null): boolean => a !== null && b !== null && a !== b;
+
 class LiveSceneStore {
   clipId = $state<string | null>(null);
   compositionId = $state<string | null>(null);
@@ -300,6 +304,8 @@ class LiveSceneStore {
   private undoStack = $state<string[]>([]);
   private redoStack = $state<string[]>([]);
   private loadSeq = 0;
+  /** Révision de la composition lue pour la scène affichée : une seule relecture par révision. */
+  private loadedRev: number | null = null;
   private saveTimer: number | null = null;
   private htmlTimer: number | null = null;
 
@@ -313,6 +319,10 @@ class LiveSceneStore {
   get selectedLayer(): LiveSceneLayerInfo | null {
     if (!this.selectedElementId) return null;
     return this.layers.find((l) => l.id === this.selectedElementId) ?? null;
+  }
+
+  private get hasUnsavedEdits(): boolean {
+    return this.saving || this.saveTimer !== null;
   }
 
   get canUndo(): boolean {
@@ -408,6 +418,8 @@ class LiveSceneStore {
         if (s && s.clipId) next[s.clipId] = s;
       }
       this.liveSceneIndex = next;
+      const cur = this.compositionId === compositionId ? next[this.clipId ?? ''] : undefined;
+      if (cur) void this.loadClip(cur.clipId, (studio.playheadUs - cur.startUs) / 1_000_000);
     } catch {
       // ignore transient errors
     }
@@ -533,6 +545,7 @@ class LiveSceneStore {
     this.sceneCache.set(cacheKey, {
       clipId: this.clipId,
       compositionId: this.compositionId,
+      compositionRevision: this.loadedRev,
       component: this.component,
       durationSec: this.durationSec,
       width: this.sceneWidth,
@@ -552,13 +565,14 @@ class LiveSceneStore {
     const sorted = Object.values(this.liveSceneIndex).sort((a, b) => a.startUs - b.startUs);
     const idx = sorted.findIndex((s) => s.clipId === currentClipId);
     if (idx < 0) return;
+    const rev = studio.activeComp?.revision ?? null;
     const candidates = [sorted[idx + 1], sorted[idx + 2], sorted[idx - 1]].filter(
       (s): s is LiveSceneIndexItem => Boolean(s),
     );
     for (const item of candidates) {
       const cacheKey = `${cid}::${item.clipId}`;
       const existing = this.sceneCache.get(cacheKey);
-      if ((existing && !existing.htmlStale) || this.prefetchInflight.has(cacheKey)) continue;
+      if ((existing && !existing.htmlStale && !revDiffers(existing.compositionRevision, rev)) || this.prefetchInflight.has(cacheKey)) continue;
       this.prefetchInflight.add(cacheKey);
       void bridge
         .call<Record<string, unknown>>('studio.motion.craft.preview_html', {
@@ -574,6 +588,7 @@ class LiveSceneStore {
             this.sceneCache.set(cacheKey, {
               clipId: item.clipId,
               compositionId: cid,
+              compositionRevision: rev,
               component: String(res.component ?? item.component),
               durationSec: Number(res.durationSec ?? item.durationUs / 1_000_000),
               width: Number(res.width ?? studio.activeComp?.width ?? 1920),
@@ -634,10 +649,15 @@ class LiveSceneStore {
     const cid = studio.activeCompId || null;
     if (!pid || !targetClipId) return;
     const cacheKey = `${cid ?? ''}::${targetClipId}`;
-    const cached = !force ? this.sceneCache.get(cacheKey) : undefined;
+    const currentRev = studio.activeComp?.revision ?? null;
+    let cached = !force ? this.sceneCache.get(cacheKey) : undefined;
+    if (cached && revDiffers(cached.compositionRevision, currentRev)) cached = undefined;
+    const shown = !force && this.clipId === targetClipId && this.compositionId === cid && Boolean(this.liveHtml);
+    // Scène à l'écran mais composition plus récente : relecture silencieuse, jamais par-dessus une retouche.
+    const recheck = shown && revDiffers(this.loadedRev, currentRev);
 
-    if (!force && this.clipId === targetClipId && this.compositionId === cid && this.liveHtml && !cached?.htmlStale) {
-      this.prefetchAdjacentLiveScenes(targetClipId);
+    if (shown && (recheck ? this.hasUnsavedEdits : !cached?.htmlStale)) {
+      if (!recheck) this.prefetchAdjacentLiveScenes(targetClipId);
       return;
     }
 
@@ -654,6 +674,7 @@ class LiveSceneStore {
       this.params = JSON.parse(JSON.stringify(cached.params)) as JsonObj;
       this.sceneOverrides = JSON.parse(JSON.stringify(cached.overrides)) as LiveSceneOverrides;
       this.linkedSfxClipIds = [...cached.linkedSfxClipIds];
+      this.loadedRev = cached.compositionRevision;
       this.liveHtml = cached.html;
       if (!sameClip) {
         this.selectedElementId = null;
@@ -668,9 +689,12 @@ class LiveSceneStore {
     }
 
     const seq = ++this.loadSeq;
-    this.loading = true;
-    this.loadError = null;
-    this.statusMessage = null;
+    this.loadedRev = currentRev;
+    if (!recheck) {
+      this.loading = true;
+      this.loadError = null;
+      this.statusMessage = null;
+    }
     if (this.clipId !== targetClipId) {
       this.selectedElementId = null;
       this.layers = [];
@@ -692,8 +716,10 @@ class LiveSceneStore {
         interactive: true,
         mediaUrlTemplate: bridge.mediaUrlTemplate(),
       });
-      if (seq !== this.loadSeq) return;
+      if (seq !== this.loadSeq || (recheck && this.hasUnsavedEdits)) return;
       if (res?.found && typeof res.html === 'string' && res.html.length > 0) {
+        const signature = () => `${this.component}|${this.durationSec}|${this.snapshotForUndo()}`;
+        const before = signature();
         this.hasRecipe = true;
         this.component = String(res.component ?? 'clean_typo_punch');
         this.durationSec = Number(res.durationSec ?? clipDurSec);
@@ -708,9 +734,12 @@ class LiveSceneStore {
         this.linkedSfxClipIds = Array.isArray(res.linkedSfxClipIds)
           ? (res.linkedSfxClipIds as string[])
           : [];
-        this.liveHtml = res.html;
         this.mp4Dirty = Boolean(res.mp4Dirty);
-        this.paramsVersion += 1;
+        // Scène inchangée (simple retouche de la timeline) : on ne recharge pas l'iframe.
+        if (!recheck || signature() !== before) {
+          this.liveHtml = res.html;
+          this.paramsVersion += 1;
+        }
         this.updateCacheForCurrent(false);
         this.prefetchAdjacentLiveScenes(targetClipId);
       } else {
@@ -729,7 +758,7 @@ class LiveSceneStore {
         this.paramsVersion += 1;
       }
     } catch (err) {
-      if (seq !== this.loadSeq) return;
+      if (seq !== this.loadSeq || recheck) return;
       this.loadError = err instanceof Error ? err.message : String(err);
       this.liveHtml = null;
     } finally {
@@ -778,7 +807,7 @@ class LiveSceneStore {
     this.saving = true;
     try {
       workspaceLeases.touchHumanActivity(pid, 'timeline_all', compId || '*');
-      await bridge.call('studio.motion.craft.save_recipe', {
+      const res = await bridge.call<{ composition?: Composition }>('studio.motion.craft.save_recipe', {
         projectId: pid,
         compositionId: compId || undefined,
         clipId: cidClip,
@@ -789,6 +818,15 @@ class LiveSceneStore {
       });
       this.hasRecipe = true;
       this.mp4Dirty = true;
+      const saved = res?.composition;
+      if (saved) {
+        // Seule cette scène a changé : les autres copies à jour suivent la nouvelle révision.
+        for (const b of this.sceneCache.values()) {
+          if (b.clipId === cidClip || b.compositionRevision === saved.revision - 1) b.compositionRevision = saved.revision;
+        }
+        if (this.clipId === cidClip) this.loadedRev = saved.revision;
+        studio.replaceComposition(saved, { activate: false });
+      }
     } catch (err) {
       app.notify('error', err instanceof Error ? err.message : 'Sauvegarde recette impossible.');
     } finally {
@@ -1146,7 +1184,7 @@ class LiveSceneStore {
     }
   }
 
-  async unpackToNativeLayers(keepSourceClip = false): Promise<boolean> {
+  async unpackToNativeLayers(keepSourceClip = true): Promise<boolean> {
     if (!this.clipId || this.unpacking) return false;
     if (this.saveTimer !== null) {
       window.clearTimeout(this.saveTimer);

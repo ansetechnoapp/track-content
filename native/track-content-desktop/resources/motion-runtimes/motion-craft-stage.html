@@ -130,6 +130,11 @@
     border: 1px solid #3B82F6; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums;
     box-shadow: 0 8px 24px rgba(0,0,0,0.45);
   }
+  [data-tc-window-hidden="1"] {
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
 </style>
 <style id="mc-custom-css"></style>
 __MC_GSAP_SCRIPT__
@@ -145,6 +150,22 @@ __MC_GSAP_SCRIPT__
 <div id="mc-live-hud"></div>
 <script>
 (() => {
+  window.__tcErrors = Array.isArray(window.__tcErrors) ? window.__tcErrors : [];
+  function recordTcError(stageName, err) {
+    const message = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+    const stack = err instanceof Error && err.stack ? String(err.stack).slice(0, 600) : '';
+    const key = `${stageName}:${message}`;
+    if (!window.__tcErrors.some((e) => `${e.stage}:${e.message}` === key)) {
+      window.__tcErrors.push({ stage: stageName, message, stack });
+    }
+  }
+  window.addEventListener('error', (ev) => {
+    recordTcError('window_error', ev.error || ev.message || 'Script error');
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    recordTcError('unhandled_rejection', ev.reason || 'Promise rejection');
+  });
+
   const CFG = __MC_CONFIG_JSON__;
   window.__TC_MC_CFG = CFG;
   const INTERACTIVE = Boolean(CFG.interactive);
@@ -185,10 +206,32 @@ __MC_GSAP_SCRIPT__
     el.style.transform = [offT, baseTransform].filter(Boolean).join(' ').trim();
   }
   function applyAllStaticOffsets() {
+    if (CFG.component === 'custom_html') return;
     document.querySelectorAll('[data-mc-box]').forEach((el) => {
       if (el.getAttribute('data-mc-anim-xform') === '1') return;
+      const id = el.getAttribute('data-mc-box');
+      if (!id || !boxOffsets[id]) return;
       applyBoxOffsetToEl(el, '');
     });
+  }
+
+  function seekGsapTimeline(tl, t) {
+    if (!tl) return;
+    try {
+      if (typeof tl.pause === 'function') {
+        // Même instant demandé deux fois : GSAP ne redessine pas, on le force par un léger pas de côté.
+        const prev = typeof tl.time === 'function' ? tl.time() : NaN;
+        if (Number.isFinite(prev) && Math.abs(prev - t) < 1e-6) {
+          const eps = t > 0.0005 ? t - 0.0005 : t + 0.0005;
+          tl.pause(eps, true);
+        }
+        tl.pause(t, false);
+      } else if (typeof tl.seek === 'function') {
+        tl.seek(t);
+      }
+    } catch (err) {
+      recordTcError('custom_html_seek', err);
+    }
   }
 
   const backdrop = P.backdrop && typeof P.backdrop === 'object' ? P.backdrop : null;
@@ -519,30 +562,36 @@ __MC_GSAP_SCRIPT__
     if (P.fullBleed) stage.style.padding = '0';
     stage.innerHTML = String(P.html || '');
     window.__timelines = [];
+    if (window.gsap && window.gsap.globalTimeline) {
+      // Par défaut, la racine GSAP retire chaque tween terminé : l'audit, qui parcourt la scène avant la
+      // première image, figerait l'export. Et son horloge a déjà avancé du temps de chargement : on la remet à 0.
+      window.gsap.globalTimeline.autoRemoveChildren = false;
+      window.gsap.globalTimeline.seek(0);
+    }
     if (typeof P.script === 'string' && P.script.trim()) {
       try {
         const runner = new Function('stage', 'gsap', 'CFG', 'timelines', P.script);
         runner(stage, window.gsap || null, CFG, window.__timelines);
       } catch (err) {
+        recordTcError('custom_html_script', err);
         console.error('LiveScene custom_html script error:', err);
       }
     }
     const timedNodes = Array.from(stage.querySelectorAll('[data-start],[data-tc-start]'));
     seekImpl = (t) => {
-      if (window.gsap && window.gsap.globalTimeline) {
-        try { window.gsap.globalTimeline.pause(t, false); } catch {}
-      }
-      if (Array.isArray(window.__timelines)) {
-        window.__timelines.forEach((tl) => {
-          try { if (tl && typeof tl.pause === 'function') tl.pause(t, false); else if (tl && typeof tl.seek === 'function') tl.seek(t); } catch {}
-        });
-      }
+      // GSAP lit la valeur de départ d'un gsap.to() dans le style calculé, à son premier passage : le masque
+      // de fenêtre est donc levé avant le seek, sinon le bloc partirait de 0 et non de son opacité réelle.
+      timedNodes.forEach((el) => el.removeAttribute('data-tc-window-hidden'));
+      if (window.gsap) seekGsapTimeline(window.gsap.globalTimeline, t);
+      if (Array.isArray(window.__timelines)) window.__timelines.forEach((tl) => seekGsapTimeline(tl, t));
       timedNodes.forEach((el) => {
         if (!(el instanceof HTMLElement)) return;
         const st = Number(el.getAttribute('data-tc-start') ?? el.getAttribute('data-start') ?? 0);
         const duRaw = el.getAttribute('data-tc-duration') ?? el.getAttribute('data-duration');
         const du = duRaw !== null ? Number(duRaw) : CFG.durationSec;
-        el.style.opacity = (t >= st && t <= st + Math.max(0.05, du)) ? '1' : '0';
+        const inWindow = t >= st && t <= st + Math.max(0.05, du);
+        if (inWindow) el.removeAttribute('data-tc-window-hidden');
+        else el.setAttribute('data-tc-window-hidden', '1');
       });
     };
   }
@@ -550,7 +599,11 @@ __MC_GSAP_SCRIPT__
   function seekTo(timeSec) {
     currentTimeSec = Math.max(0, Number(timeSec) || 0);
     seekBackdrop(currentTimeSec);
-    seekImpl(currentTimeSec);
+    try {
+      seekImpl(currentTimeSec);
+    } catch (err) {
+      recordTcError('seek_error', err);
+    }
     seekSpeaker(currentTimeSec);
     applyAllStaticOffsets();
     if (organic && CFG.component !== 'ui_zoom_spotlight' && CFG.component !== 'custom_html') {

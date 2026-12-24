@@ -816,6 +816,10 @@ pub struct Composition {
     /// Creation recipe of each native teaser clip, keyed by the clip it produced.
     #[serde(default)]
     pub teaser_recipes: BTreeMap<String, super::RecapRecipe>,
+    /// Recettes LiveScene / Motion Craft embarquées (SSOT, Lot LS4-B) : suivent
+    /// automatiquement la révision, Ctrl+Z, les checkpoints et la duplication de chronologie.
+    #[serde(default)]
+    pub motion_craft_recipes: BTreeMap<String, super::motion_craft_recipes::MotionCraftClipRecipe>,
     #[serde(default)]
     pub text_audio: super::TextAudioStudio,
     pub created_at_ms: i64,
@@ -1342,8 +1346,14 @@ impl Composition {
             .collect();
     }
 
+    pub fn prune_stale_motion_craft_recipes(&mut self) {
+        self.motion_craft_recipes
+            .retain(|clip_id, _| self.video_clips.iter().any(|c| c.clip_id == *clip_id));
+    }
+
     pub fn normalize_linked_clip_groups(&mut self) {
         self.prune_stale_stage_refs();
+        self.prune_stale_motion_craft_recipes();
         let mut groups: Vec<HashSet<String>> = Vec::new();
         for members in std::mem::take(&mut self.linked_clip_groups) {
             let mut merged = members
@@ -1469,6 +1479,7 @@ impl Composition {
             audio_clips: Vec::new(),
             keyframes: Vec::new(),
             teaser_recipes: BTreeMap::new(),
+            motion_craft_recipes: BTreeMap::new(),
             text_audio: super::TextAudioStudio::default(),
             created_at_ms: now,
             updated_at_ms: now,

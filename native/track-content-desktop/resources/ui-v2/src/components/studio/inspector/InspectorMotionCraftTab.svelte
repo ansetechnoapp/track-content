@@ -17,7 +17,7 @@
   } = $props();
 
   let subTab = $state<'element' | 'scene'>('element');
-  let keepSourceOnUnpack = $state<boolean>(false);
+  let keepSourceOnUnpack = $state<boolean>(true);
   let advancedJson = $state<string>('{}');
   let advancedError = $state<string | null>(null);
   let showHumanSection = $state<boolean>(false);

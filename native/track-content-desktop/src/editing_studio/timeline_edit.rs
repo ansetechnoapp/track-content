@@ -9,6 +9,7 @@ use super::image_sequencer::{
     ImageSequencerInstance, SequencerCropMode, SequencerLayout, SequencerPacingMode, SequencerSlot,
     recalculate_sequencer_timing,
 };
+use super::motion_craft_recipes::{share_recipe_after_duplicate, share_recipe_after_split};
 use super::{
     AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode, ClipTransformGroup,
     ClipVisualVariation, Composition, CompositionAspectRatio, CompositionAsset,
@@ -1599,6 +1600,7 @@ impl Composition {
         let selection = match edit {
             TimelineEdit::Split { clip_id, at_us } => {
                 let second_id = split_clip(&mut candidate, clip_id, *at_us)?;
+                share_recipe_after_split(&mut candidate, clip_id, &second_id);
                 if candidate.disabled_clip_ids.contains(clip_id) {
                     candidate.disabled_clip_ids.insert(second_id.clone());
                 }
@@ -2143,13 +2145,17 @@ impl Composition {
                 new_clip_id,
                 start_us,
                 track_id,
-            } => Some(duplicate_clip(
-                &mut candidate,
-                clip_id,
-                new_clip_id.as_deref(),
-                *start_us,
-                track_id.as_deref(),
-            )?),
+            } => {
+                let copy_id = duplicate_clip(
+                    &mut candidate,
+                    clip_id,
+                    new_clip_id.as_deref(),
+                    *start_us,
+                    track_id.as_deref(),
+                )?;
+                share_recipe_after_duplicate(&mut candidate, clip_id, &copy_id);
+                Some(copy_id)
+            }
             TimelineEdit::LinkClipGroup { clip_ids } => {
                 candidate.link_clip_group(clip_ids.clone())?;
                 None
@@ -3412,6 +3418,7 @@ fn split_video_occurrence_at_offsets(
             .checked_add(segment.source_offset_us)
             .ok_or("Une borne de découpe A/B dépasse les limites de la composition.")?;
         let next_id = split_clip(composition, &current_id, at_us)?;
+        share_recipe_after_split(composition, &current_id, &next_id);
         ids.push(next_id.clone());
         current_id = next_id;
     }

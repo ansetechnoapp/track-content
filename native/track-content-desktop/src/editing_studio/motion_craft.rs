@@ -17,14 +17,14 @@ use super::composition::{
     import_composition_asset_with_id_from_store,
 };
 use super::motion_craft_recipes::{
-    MotionCraftClipRecipe, MotionCraftRecipeStore, is_motion_craft_asset_path,
-    resolve_recipe_for_clip_paths, write_companion_recipe,
+    MotionCraftClipRecipe, MotionCraftRecipeStore, SceneWindow, is_motion_craft_asset_path, now_ms,
+    resolve_recipe_in_composition, scene_window, write_companion_recipe,
 };
 use super::sfx_pack::{find_sfx_preset, materialize_sfx_file};
 use super::store::StudioStore;
 use crate::niche_forge::store_skills::DesignTokens;
 
-const MOTION_CRAFT_GENERATOR_VERSION: &str = "ls1-v1";
+const MOTION_CRAFT_GENERATOR_VERSION: &str = "ls4a-v1";
 const STAGE_TEMPLATE_HTML: &str =
     include_str!("../../resources/motion-runtimes/motion-craft-stage.html");
 const LIVE_SCENE_RUNTIME_JS: &str =
@@ -107,6 +107,12 @@ pub struct MotionCraftRenderRequest {
     pub scene_overrides: Option<Value>,
     #[serde(default)]
     pub design_tokens_override: Option<DesignTokens>,
+    /// Instant de la scène où commence le MP4 (clip coupé ou début rogné, Lot LS4-B).
+    #[serde(default)]
+    pub source_in_sec: Option<f64>,
+    /// Durée de la scène entière quand `durationSec` n'en couvre qu'une partie.
+    #[serde(default)]
+    pub scene_duration_sec: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -158,10 +164,14 @@ pub struct BuiltMotionCraftScene {
     pub height: u32,
     pub fps: u32,
     pub duration_sec: f64,
+    pub source_in_sec: f64,
+    pub scene_duration_sec: Option<f64>,
     pub cache_key: String,
     pub design_tokens: DesignTokens,
     pub sfx_cues: Vec<MotionCraftSfxCue>,
     pub html: String,
+    /// La scène porte des retouches `sceneOverrides` : l'audit DOM avertit au lieu de bloquer.
+    pub has_human_overrides: bool,
 }
 
 pub fn motion_craft_catalog_json() -> Value {
@@ -979,6 +989,27 @@ fn render_motion_craft_html(
         .replace("__MC_LIVE_RUNTIME_JS__", &LIVE_SCENE_RUNTIME_JS.replace("</", "<\\/")))
 }
 
+/// Vrai si `sceneOverrides` contient au moins une retouche réelle : un élément au patch non vide
+/// ou un élément ajouté (Lot LS4-A).
+pub(crate) fn has_human_scene_overrides(overrides: Option<&Value>) -> bool {
+    let Some(raw) = overrides else {
+        return false;
+    };
+    let has_edited_element =
+        raw.get("elements")
+            .and_then(Value::as_object)
+            .is_some_and(|elements| {
+                elements
+                    .values()
+                    .any(|patch| patch.as_object().is_some_and(|fields| !fields.is_empty()))
+            });
+    let has_added_element = raw
+        .get("added")
+        .and_then(Value::as_array)
+        .is_some_and(|added| !added.is_empty());
+    has_edited_element || has_added_element
+}
+
 pub fn build_motion_craft_scene(
     req: &MotionCraftRenderRequest,
     tokens: &DesignTokens,
@@ -997,10 +1028,39 @@ fn build_motion_craft_scene_with_mode(
     if !matches!(req.fps, 24 | 30 | 60) {
         return Err("fps doit valoir 24, 30 ou 60.".to_owned());
     }
+    let source_in_sec = req.source_in_sec.unwrap_or(0.0);
+    if !source_in_sec.is_finite() || !(0.0..=20.0).contains(&source_in_sec) {
+        return Err("sourceInSec doit être compris entre 0 et 20 secondes.".to_owned());
+    }
+    let source_in_sec = if source_in_sec > 0.001 {
+        source_in_sec
+    } else {
+        0.0
+    };
+    // Une scène coupée garde son propre rythme : on la construit entière, puis on n'en cuit qu'une fenêtre.
+    let window_end_sec = source_in_sec + req.duration_sec;
+    let scene_sec = req
+        .scene_duration_sec
+        .filter(|scene| scene.is_finite())
+        .map_or(window_end_sec, |scene| scene.max(window_end_sec));
+    let is_partial = scene_sec - req.duration_sec > 0.001;
+
     let normalized_tokens = tokens.clone().normalize().map_err(|e| e.to_string())?;
     let (width, height) = resolve_dimensions(req)?;
-    let (normalized_params, sfx_cues, mut image_hashes) =
-        build_sfx_cues(req, require_media_exists, None)?;
+    let scene_req = MotionCraftRenderRequest {
+        duration_sec: scene_sec,
+        ..req.clone()
+    };
+    let (normalized_params, mut sfx_cues, mut image_hashes) =
+        build_sfx_cues(&scene_req, require_media_exists, None)?;
+    if is_partial {
+        let start_ms = (source_in_sec * 1000.0).round() as u64;
+        let end_ms = (window_end_sec * 1000.0).round() as u64;
+        sfx_cues.retain(|cue| (start_ms..end_ms).contains(&cue.offset_ms));
+        for cue in &mut sfx_cues {
+            cue.offset_ms -= start_ms;
+        }
+    }
     let normalized_overrides = enrich_scene_overrides_media(
         req.scene_overrides.as_ref(),
         req.project_id.as_deref(),
@@ -1009,7 +1069,7 @@ fn build_motion_craft_scene_with_mode(
         &mut image_hashes,
     )?;
 
-    let hash_seed = json!({
+    let mut hash_seed = json!({
         "v": MOTION_CRAFT_GENERATOR_VERSION,
         "component": req.component.as_str(),
         "width": width,
@@ -1021,6 +1081,11 @@ fn build_motion_craft_scene_with_mode(
         "sceneOverrides": &normalized_overrides,
         "imageHashes": image_hashes,
     });
+    // Ajoutés seulement pour un clip partiel : les clés des scènes entières restent valides.
+    if is_partial {
+        hash_seed["sourceInSec"] = json!((source_in_sec * 1000.0).round() as i64);
+        hash_seed["sceneDurationSec"] = json!((scene_sec * 1000.0).round() as i64);
+    }
     let cache_key = format!(
         "{:x}",
         Sha256::digest(
@@ -1033,12 +1098,12 @@ fn build_motion_craft_scene_with_mode(
         req.component,
         width,
         height,
-        req.duration_sec,
+        scene_sec,
         &normalized_tokens,
         &normalized_params,
         &normalized_overrides,
         false,
-        0.0,
+        source_in_sec,
     )?;
 
     Ok(BuiltMotionCraftScene {
@@ -1047,10 +1112,13 @@ fn build_motion_craft_scene_with_mode(
         height,
         fps: req.fps,
         duration_sec: req.duration_sec,
+        source_in_sec,
+        scene_duration_sec: is_partial.then_some(scene_sec),
         cache_key,
         design_tokens: normalized_tokens,
         sfx_cues,
         html,
+        has_human_overrides: has_human_scene_overrides(req.scene_overrides.as_ref()),
     })
 }
 
@@ -1199,7 +1267,9 @@ fn recipe_from_render(
         linked_sfx_clip_ids,
         output_mp4_path: mp4_path.to_string_lossy().to_string(),
         cache_key: built.cache_key.clone(),
-        updated_at_ms: 0,
+        updated_at_ms: now_ms(),
+        source_in_sec: built.source_in_sec,
+        scene_duration_sec: built.scene_duration_sec,
     }
 }
 
@@ -1275,10 +1345,12 @@ fn insert_rendered_clip_into_timeline(
         Vec::new()
     };
 
+    let recipe = recipe_from_render(req, built, mp4_path, linked_sfx.clone());
+    comp.motion_craft_recipes
+        .insert(clip_id.clone(), recipe.clone());
     comp.validate()?;
     let saved = store.save_composition(&comp)?;
 
-    let recipe = recipe_from_render(req, built, mp4_path, linked_sfx.clone());
     let _ = write_companion_recipe(mp4_path, &recipe);
     if let Ok(rec_store) = MotionCraftRecipeStore::open() {
         let _ = rec_store.upsert(project_id, &saved.composition_id, &clip_id, &recipe);
@@ -1320,8 +1392,10 @@ fn execute_headless_render(
         "height": built.height,
         "fps": built.fps,
         "durationSec": built.duration_sec,
+        "sourceInSec": built.source_in_sec,
         "bottomSafeZonePx": built.design_tokens.bottom_safe_zone_px,
         "ffmpegPath": ffmpeg_exe.to_string_lossy().to_string(),
+        "allowHumanOverrideWarnings": built.has_human_overrides,
     });
     fs::write(&job_path, serde_json::to_vec_pretty(&job).map_err(|e| e.to_string())?)
         .map_err(|e| format!("Écriture job.json impossible : {e}"))?;
@@ -1441,19 +1515,11 @@ pub fn get_motion_craft_clip_recipe(
         .find(|c| c.clip_id == clip_id)
         .ok_or_else(|| format!("Clip vidéo introuvable : {clip_id}"))?;
     let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
-    let asset_path = asset.map(|a| Path::new(&a.path));
-    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
     let is_mc_path = asset.is_some_and(|a| {
         is_motion_craft_asset_path(&a.path)
             || a.source_path.as_deref().is_some_and(is_motion_craft_asset_path)
     });
-    let recipe = resolve_recipe_for_clip_paths(
-        project_id,
-        &comp.composition_id,
-        clip_id,
-        asset_path,
-        source_path,
-    );
+    let recipe = resolve_recipe_in_composition(&comp, project_id, clip_id);
 
     Ok(json!({
         "ok": true,
@@ -1499,22 +1565,14 @@ pub fn update_motion_craft_clip_on_timeline(
     let clip_start_us = comp.video_clips[clip_idx].start_us;
     let orig_clip_duration_us = comp.video_clips[clip_idx].duration_us;
     let clip_dur_sec = (orig_clip_duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
-    let old_asset = comp
-        .assets
-        .iter()
-        .find(|a| a.asset_id == comp.video_clips[clip_idx].asset_id);
-    let old_asset_path = old_asset.map(|a| PathBuf::from(&a.path));
-    let old_source_path = old_asset
-        .and_then(|a| a.source_path.as_deref())
-        .map(PathBuf::from);
-
-    let existing = resolve_recipe_for_clip_paths(
-        &req.project_id,
-        &comp.composition_id,
-        &req.clip_id,
-        old_asset_path.as_deref(),
-        old_source_path.as_deref(),
-    );
+    let existing = resolve_recipe_in_composition(&comp, &req.project_id, &req.clip_id);
+    let window = existing.as_ref().map(|recipe| {
+        scene_window(
+            recipe,
+            comp.video_clips[clip_idx].source_in_us,
+            orig_clip_duration_us,
+        )
+    });
 
     let component = req
         .component
@@ -1576,6 +1634,8 @@ pub fn update_motion_craft_clip_on_timeline(
         params,
         scene_overrides,
         design_tokens_override,
+        source_in_sec: window.map(|w| w.source_in_sec),
+        scene_duration_sec: window.and_then(|w| w.scene_duration_sec),
     };
 
     let tokens = resolve_design_tokens(
@@ -1626,10 +1686,12 @@ pub fn update_motion_craft_clip_on_timeline(
             .unwrap_or_default()
     };
 
+    let updated_recipe = recipe_from_render(&render_req, &built, &output_mp4, linked_sfx.clone());
+    comp.motion_craft_recipes
+        .insert(req.clip_id.clone(), updated_recipe.clone());
     comp.validate()?;
     let saved = store.save_composition(&comp)?;
 
-    let updated_recipe = recipe_from_render(&render_req, &built, &output_mp4, linked_sfx.clone());
     let _ = write_companion_recipe(&output_mp4, &updated_recipe);
     if let Ok(rec_store) = MotionCraftRecipeStore::open() {
         let _ = rec_store.upsert(
@@ -1695,6 +1757,23 @@ pub struct MotionCraftSaveRecipeRequest {
     pub scene_overrides: Option<Value>,
 }
 
+/// Le Studio envoie le temps du clip ; un clip coupé doit montrer le temps de sa scène.
+fn shift_preview_clock(html: String, source_in_sec: f64) -> String {
+    if source_in_sec <= 0.001 {
+        return html;
+    }
+    let shim = format!(
+        "<script>window.addEventListener('message', (evt) => {{\n\
+         const d = evt.data;\n\
+         if (!d || d.tcSceneTime || (d.type !== 'ls-seek' && d.type !== 'mc-seek')) return;\n\
+         evt.stopImmediatePropagation();\n\
+         const timeSec = Number(d.timeSec || 0) + {source_in_sec:.6};\n\
+         window.dispatchEvent(new MessageEvent('message', {{ data: {{ ...d, timeSec, tcSceneTime: true }} }}));\n\
+         }}, true);</script></head>"
+    );
+    html.replacen("</head>", &shim, 1)
+}
+
 pub fn build_motion_craft_preview_html(
     req: &MotionCraftPreviewHtmlRequest,
 ) -> Result<Value, String> {
@@ -1722,16 +1801,12 @@ pub fn build_motion_craft_preview_html(
         .iter()
         .find(|c| c.clip_id == req.clip_id)
         .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
-    let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
-    let asset_path = asset.map(|a| Path::new(&a.path));
-    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
-    let existing = resolve_recipe_for_clip_paths(
-        &req.project_id,
-        &comp.composition_id,
-        &req.clip_id,
-        asset_path,
-        source_path,
-    );
+    let existing = resolve_recipe_in_composition(&comp, &req.project_id, &req.clip_id);
+    // Présent seulement si le clip ne montre qu'une partie de la scène.
+    let partial = existing
+        .as_ref()
+        .map(|recipe| scene_window(recipe, vclip.source_in_us, vclip.duration_us))
+        .filter(|window| window.scene_duration_sec.is_some());
 
     let Some(component) = req.component.or_else(|| existing.as_ref().map(|r| r.component)) else {
         return Ok(json!({
@@ -1744,6 +1819,7 @@ pub fn build_motion_craft_preview_html(
     };
     let duration_sec = req
         .duration_sec
+        .or(partial.map(|window| window.duration_sec))
         .or_else(|| existing.as_ref().map(|r| r.duration_sec))
         .unwrap_or((vclip.duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0));
     let params = req
@@ -1780,6 +1856,8 @@ pub fn build_motion_craft_preview_html(
         params: params.clone(),
         scene_overrides: scene_overrides.clone(),
         design_tokens_override,
+        source_in_sec: partial.map(|window| window.source_in_sec),
+        scene_duration_sec: partial.and_then(|window| window.scene_duration_sec),
     };
 
     let built_for_hash = build_motion_craft_scene_with_mode(&synthetic_req, &tokens, false)?;
@@ -1802,13 +1880,14 @@ pub fn build_motion_craft_preview_html(
         component,
         width,
         height,
-        duration_sec,
+        built_for_hash.scene_duration_sec.unwrap_or(duration_sec),
         &tokens,
         &normalized_params,
         &normalized_overrides,
         req.interactive.unwrap_or(true),
-        req.initial_time_sec.unwrap_or(0.0),
+        built_for_hash.source_in_sec + req.initial_time_sec.unwrap_or(0.0),
     )?;
+    let html = shift_preview_clock(html, built_for_hash.source_in_sec);
 
     Ok(json!({
         "ok": true,
@@ -1829,12 +1908,57 @@ pub fn build_motion_craft_preview_html(
     }))
 }
 
+/// Enregistre la recette dans la composition, qui prend une nouvelle révision (Lot LS4-B).
+/// Le fichier compagnon n'est jamais réécrit ici : une chronologie dupliquée partage le même MP4.
 pub fn save_motion_craft_clip_recipe_only(
     req: &MotionCraftSaveRecipeRequest,
 ) -> Result<Value, String> {
-    let store = StudioStore::open()?;
+    let mut store = StudioStore::open()?;
+    let mut comp = load_composition_for_save(&store, req)?;
+    let mut retries = 0;
+    let (saved, updated) = loop {
+        let updated = embed_saved_recipe(&mut comp, req)?;
+        match store.save_composition(&comp) {
+            Ok(saved) => break (saved, updated),
+            Err(err) => {
+                // Une autre écriture a pu passer entre la lecture et l'enregistrement : on repart d'elle.
+                let latest = load_composition_for_save(&store, req)?;
+                if retries >= 3 || latest.revision == comp.revision {
+                    return Err(err);
+                }
+                retries += 1;
+                comp = latest;
+            }
+        }
+    };
+
+    if let Ok(rec_store) = MotionCraftRecipeStore::open() {
+        let _ = rec_store.upsert(
+            &req.project_id,
+            &saved.composition_id,
+            &req.clip_id,
+            &updated,
+        );
+    }
+
+    Ok(json!({
+        "ok": true,
+        "saved": true,
+        "mp4Dirty": true,
+        "clipId": req.clip_id,
+        "compositionId": saved.composition_id,
+        "revision": saved.revision,
+        "recipe": updated,
+        "composition": saved,
+    }))
+}
+
+fn load_composition_for_save(
+    store: &StudioStore,
+    req: &MotionCraftSaveRecipeRequest,
+) -> Result<Composition, String> {
     let comps = store.list_compositions(&req.project_id)?;
-    let comp = if let Some(cid) = req
+    if let Some(cid) = req
         .composition_id
         .as_deref()
         .map(str::trim)
@@ -1843,88 +1967,77 @@ pub fn save_motion_craft_clip_recipe_only(
         comps
             .into_iter()
             .find(|c| c.composition_id == cid)
-            .ok_or_else(|| format!("Composition introuvable : {cid}"))?
+            .ok_or_else(|| format!("Composition introuvable : {cid}"))
     } else {
         comps
             .into_iter()
             .next()
-            .ok_or_else(|| format!("Aucune composition trouvée pour {}", req.project_id))?
-    };
+            .ok_or_else(|| format!("Aucune composition trouvée pour {}", req.project_id))
+    }
+}
 
+fn embed_saved_recipe(
+    comp: &mut Composition,
+    req: &MotionCraftSaveRecipeRequest,
+) -> Result<MotionCraftClipRecipe, String> {
     let vclip = comp
         .video_clips
         .iter()
         .find(|c| c.clip_id == req.clip_id)
         .ok_or_else(|| format!("Clip vidéo introuvable : {}", req.clip_id))?;
-    let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
-    let asset_path = asset.map(|a| Path::new(&a.path));
-    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
-    let existing = resolve_recipe_for_clip_paths(
-        &req.project_id,
-        &comp.composition_id,
-        &req.clip_id,
-        asset_path,
-        source_path,
-    );
-
-    let component = req
-        .component
-        .or_else(|| existing.as_ref().map(|r| r.component))
-        .ok_or_else(|| "component requis pour sauvegarder la recette Motion Craft.".to_owned())?;
-    let duration_sec = req
-        .duration_sec
-        .or_else(|| existing.as_ref().map(|r| r.duration_sec))
-        .unwrap_or((vclip.duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0));
-    let params = req
-        .params
-        .clone()
-        .or_else(|| existing.as_ref().map(|r| r.params.clone()))
-        .unwrap_or_else(|| json!({}));
-    let scene_overrides = req
-        .scene_overrides
-        .clone()
-        .or_else(|| existing.as_ref().and_then(|r| r.scene_overrides.clone()));
-
-    let updated = MotionCraftClipRecipe {
-        component,
-        duration_sec,
-        fps: existing.as_ref().map(|r| r.fps).unwrap_or(30),
-        aspect_ratio: existing
-            .as_ref()
-            .map(|r| r.aspect_ratio.clone())
-            .unwrap_or_else(|| if comp.width >= comp.height { "16:9" } else { "9:16" }.to_owned()),
-        width: existing.as_ref().map(|r| r.width).unwrap_or(comp.width.max(320)),
-        height: existing.as_ref().map(|r| r.height).unwrap_or(comp.height.max(320)),
-        channel_id: existing.as_ref().and_then(|r| r.channel_id.clone()),
-        params,
-        scene_overrides,
-        design_tokens_override: existing.as_ref().and_then(|r| r.design_tokens_override.clone()),
-        linked_sfx_clip_ids: existing
-            .as_ref()
-            .map(|r| r.linked_sfx_clip_ids.clone())
-            .unwrap_or_default(),
-        output_mp4_path: existing
-            .as_ref()
-            .map(|r| r.output_mp4_path.clone())
-            .unwrap_or_else(|| asset.map(|a| a.path.clone()).unwrap_or_default()),
-        cache_key: existing.as_ref().map(|r| r.cache_key.clone()).unwrap_or_default(),
-        updated_at_ms: 0,
+    let clip_dur_sec = (vclip.duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
+    let mut updated = match resolve_recipe_in_composition(comp, &req.project_id, &req.clip_id) {
+        Some(existing) => existing,
+        None => MotionCraftClipRecipe {
+            component: req.component.ok_or_else(|| {
+                "component requis pour sauvegarder la recette Motion Craft.".to_owned()
+            })?,
+            duration_sec: clip_dur_sec,
+            fps: 30,
+            aspect_ratio: if comp.width >= comp.height {
+                "16:9"
+            } else {
+                "9:16"
+            }
+            .to_owned(),
+            width: comp.width.max(320),
+            height: comp.height.max(320),
+            channel_id: None,
+            params: json!({}),
+            scene_overrides: None,
+            design_tokens_override: None,
+            linked_sfx_clip_ids: Vec::new(),
+            output_mp4_path: comp
+                .assets
+                .iter()
+                .find(|a| a.asset_id == vclip.asset_id)
+                .map(|a| a.path.clone())
+                .unwrap_or_default(),
+            cache_key: String::new(),
+            updated_at_ms: 0,
+            source_in_sec: 0.0,
+            scene_duration_sec: None,
+        },
     };
-
-    let rec_store = MotionCraftRecipeStore::open()?;
-    rec_store.upsert(&req.project_id, &comp.composition_id, &req.clip_id, &updated)?;
-    if let Some(sp) = source_path.or(asset_path) {
-        let _ = write_companion_recipe(sp, &updated);
+    // La durée enregistrée est celle du clip : on fige d'abord celle de sa scène si le clip est coupé.
+    updated.scene_duration_sec =
+        scene_window(&updated, vclip.source_in_us, vclip.duration_us).scene_duration_sec;
+    if let Some(component) = req.component {
+        updated.component = component;
     }
-
-    Ok(json!({
-        "ok": true,
-        "saved": true,
-        "mp4Dirty": true,
-        "clipId": req.clip_id,
-        "compositionId": comp.composition_id,
-        "recipe": updated,
-    }))
+    if let Some(duration_sec) = req.duration_sec {
+        updated.duration_sec = duration_sec;
+    }
+    if let Some(params) = &req.params {
+        updated.params = params.clone();
+    }
+    if let Some(scene_overrides) = &req.scene_overrides {
+        updated.scene_overrides = Some(scene_overrides.clone());
+    }
+    updated.updated_at_ms = now_ms();
+    comp.motion_craft_recipes
+        .insert(req.clip_id.clone(), updated.clone());
+    Ok(updated)
 }
 
 /// Liste tous les clips LiveScene d'une composition (pour rendu live permanent 60 fps dans UI v2,
@@ -1949,16 +2062,7 @@ pub fn list_composition_live_scenes(
 
     let mut scenes = Vec::new();
     for vclip in &comp.video_clips {
-        let asset = comp.assets.iter().find(|a| a.asset_id == vclip.asset_id);
-        let asset_path = asset.map(|a| Path::new(&a.path));
-        let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
-        if let Some(rec) = resolve_recipe_for_clip_paths(
-            project_id,
-            &comp.composition_id,
-            &vclip.clip_id,
-            asset_path,
-            source_path,
-        ) {
+        if let Some(rec) = resolve_recipe_in_composition(&comp, project_id, &vclip.clip_id) {
             scenes.push(json!({
                 "clipId": vclip.clip_id,
                 "trackId": vclip.track_id,
@@ -1989,7 +2093,7 @@ pub fn ensure_dirty_live_scenes_baked_for_composition(
     window_us: Option<(i64, i64)>,
 ) -> Result<Vec<String>, String> {
     let mut baked_ids = Vec::new();
-    let clip_snapshot: Vec<(usize, String, i64, i64, String, String)> = comp
+    let clip_snapshot: Vec<(usize, String, i64, i64, i64, String, String)> = comp
         .video_clips
         .iter()
         .enumerate()
@@ -1999,13 +2103,16 @@ pub fn ensure_dirty_live_scenes_baked_for_composition(
                 c.clip_id.clone(),
                 c.start_us,
                 c.duration_us,
+                c.source_in_us,
                 c.track_id.clone(),
                 c.asset_id.clone(),
             )
         })
         .collect();
 
-    for (clip_idx, clip_id, start_us, duration_us, track_id, asset_id) in clip_snapshot {
+    for (clip_idx, clip_id, start_us, duration_us, source_in_us, track_id, asset_id) in
+        clip_snapshot
+    {
         if comp.disabled_clip_ids.contains(&clip_id) {
             continue;
         }
@@ -2016,18 +2123,16 @@ pub fn ensure_dirty_live_scenes_baked_for_composition(
         }
         let asset = comp.assets.iter().find(|a| a.asset_id == asset_id);
         let asset_path = asset.map(|a| PathBuf::from(&a.path));
-        let source_path = asset.and_then(|a| a.source_path.as_deref()).map(PathBuf::from);
-        let Some(existing) = resolve_recipe_for_clip_paths(
-            project_id,
-            &comp.composition_id,
-            &clip_id,
-            asset_path.as_deref(),
-            source_path.as_deref(),
-        ) else {
+        let Some(existing) = resolve_recipe_in_composition(comp, project_id, &clip_id) else {
             continue;
         };
 
-        let dur_sec = (duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
+        // Le MP4 cuit commence à `source_in_sec` : chaque moitié d'un clip coupé joue son vrai segment.
+        let SceneWindow {
+            source_in_sec,
+            duration_sec: dur_sec,
+            scene_duration_sec,
+        } = scene_window(&existing, source_in_us, duration_us);
         let render_req = MotionCraftRenderRequest {
             component: existing.component,
             duration_sec: dur_sec,
@@ -2047,6 +2152,8 @@ pub fn ensure_dirty_live_scenes_baked_for_composition(
             params: existing.params.clone(),
             scene_overrides: existing.scene_overrides.clone(),
             design_tokens_override: existing.design_tokens_override.clone(),
+            source_in_sec: Some(source_in_sec),
+            scene_duration_sec,
         };
         let tokens = resolve_design_tokens(
             render_req.channel_id.as_deref(),
@@ -2079,6 +2186,8 @@ pub fn ensure_dirty_live_scenes_baked_for_composition(
             &output_mp4,
             existing.linked_sfx_clip_ids.clone(),
         );
+        comp.motion_craft_recipes
+            .insert(clip_id.clone(), updated_recipe.clone());
         let _ = write_companion_recipe(&output_mp4, &updated_recipe);
         if let Ok(rec_store) = MotionCraftRecipeStore::open() {
             let _ = rec_store.upsert(project_id, &comp.composition_id, &clip_id, &updated_recipe);
@@ -2243,6 +2352,8 @@ mod tests {
                 params,
                 scene_overrides: None,
                 design_tokens_override: None,
+                source_in_sec: None,
+                scene_duration_sec: None,
             };
             let built1 = build_motion_craft_scene(&req, &tokens).expect("build scene 1");
             let built2 = build_motion_craft_scene(&req, &tokens).expect("build scene 2");
@@ -2266,5 +2377,84 @@ mod tests {
         let catalog = motion_craft_catalog_json();
         assert_eq!(catalog["components"].as_array().unwrap().len(), 9);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn has_human_scene_overrides_distinguishes_empty_and_edited_scenes() {
+        let empty = json!({ "elements": {}, "added": [] });
+        let moved = json!({ "elements": { "title": { "dy": -70 } }, "added": [] });
+        let added = json!({ "elements": {}, "added": [{ "id": "a1", "kind": "text" }] });
+
+        assert!(!has_human_scene_overrides(None));
+        assert!(!has_human_scene_overrides(Some(&json!({}))));
+        assert!(!has_human_scene_overrides(Some(&empty)));
+        assert!(!has_human_scene_overrides(Some(
+            &json!({ "elements": { "title": {} }, "added": [] })
+        )));
+        assert!(has_human_scene_overrides(Some(&moved)));
+        assert!(has_human_scene_overrides(Some(&added)));
+
+        let tokens = DesignTokens::default();
+        for (scene_overrides, expected) in [
+            (None, false),
+            (Some(json!({})), false),
+            (Some(empty), false),
+            (Some(moved), true),
+            (Some(added), true),
+        ] {
+            let req: MotionCraftRenderRequest = serde_json::from_value(json!({
+                "component": "clean_typo_punch",
+                "durationSec": 2.0,
+                "params": { "lines": ["Première ligne", "Deuxième ligne"] },
+                "sceneOverrides": scene_overrides,
+            }))
+            .expect("requête clean_typo_punch");
+            let built = build_motion_craft_scene(&req, &tokens).expect("build scene");
+            assert_eq!(
+                built.has_human_overrides, expected,
+                "sceneOverrides = {:?}",
+                req.scene_overrides
+            );
+        }
+    }
+
+    #[test]
+    fn source_in_sec_changes_cache_key_for_split_half() {
+        let tokens = DesignTokens::default();
+        let build = |source_in_sec: Option<f64>, scene_duration_sec: Option<f64>| {
+            let req: MotionCraftRenderRequest = serde_json::from_value(json!({
+                "component": "kinetic_stat_hero", "durationSec": 2.0,
+                "params": { "targetValue": 10000 },
+                "sourceInSec": source_in_sec, "sceneDurationSec": scene_duration_sec
+            }))
+            .unwrap();
+            build_motion_craft_scene(&req, &tokens).unwrap()
+        };
+        let whole = build(None, None);
+        let first_half = build(Some(0.0), Some(4.0));
+        let second_half = build(Some(2.0), Some(4.0));
+
+        assert_eq!(whole.cache_key, build(Some(0.0), None).cache_key);
+        assert_eq!(whole.cache_key, build(Some(0.0), Some(2.0)).cache_key);
+        assert_ne!(whole.cache_key, build(Some(2.0), None).cache_key);
+        assert_ne!(whole.cache_key, first_half.cache_key);
+        assert_ne!(first_half.cache_key, second_half.cache_key);
+
+        // La scène garde sa durée de 4 s ; seule la fenêtre cuite change.
+        assert!(whole.html.contains(r#""durationSec":2.0"#));
+        assert!(second_half.html.contains(r#""durationSec":4.0"#));
+        assert_eq!(
+            (second_half.duration_sec, second_half.source_in_sec),
+            (2.0, 2.0)
+        );
+        // Le bruitage d'ouverture (0 s) appartient à la première moitié seulement.
+        assert!(first_half.sfx_cues.iter().any(|cue| cue.offset_ms == 0));
+        assert!(second_half.sfx_cues.is_empty());
+
+        assert_eq!(
+            shift_preview_clock("<head></head>".to_owned(), 0.0),
+            "<head></head>"
+        );
+        assert!(shift_preview_clock("<head></head>".to_owned(), 2.0).contains("+ 2.000000"));
     }
 }

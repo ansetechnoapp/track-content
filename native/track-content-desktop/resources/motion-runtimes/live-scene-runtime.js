@@ -11,6 +11,8 @@
   const baseTextMap = new Map();
   const baseTimingMap = new Map();
   const baseStyleMap = new Map();
+  // Styles en ligne tels qu'ils étaient avant les retouches de l'image courante (id -> { opacity, transform, … }).
+  const appliedInlineBackup = new Map();
 
   function normalizeOverrides(raw) {
     const out = { elements: {}, added: [] };
@@ -247,6 +249,17 @@
     return { op: 1, tx: 0, ty: 0, sc: 1 };
   }
 
+  // Appelé avant chaque baseSeek : sans cela, une retouche se recompose sur elle-même d'image en image.
+  function restorePreOverrideInlineStyles() {
+    appliedInlineBackup.forEach((snap, id) => {
+      const el = findElementById(id);
+      if (!el || el.getAttribute('data-tc-added') === '1') return;
+      if (snap.touchedOpacity) el.style.opacity = snap.opacity;
+      if (snap.touchedTransform) el.style.transform = snap.transform;
+    });
+    appliedInlineBackup.clear();
+  }
+
   function applyOverridesAtTime(timeSec) {
     const all = Array.from(document.querySelectorAll('[data-tc-id]'));
     all.forEach((el) => {
@@ -270,6 +283,8 @@
       const baseT = baseTimingMap.get(id) || { startSec: 0, durationSec: Number(CFG.durationSec || 3) };
       const hasExplicitTiming = isAdded || typeof ov.startSec === 'number' || typeof ov.durationSec === 'number';
       const hasTimingOv = hasExplicitTiming || Boolean(ov.enterPreset) || Boolean(ov.exitPreset);
+      // La fenêtre choisie par l'humain prime sur data-tc-start / data-tc-duration.
+      if (hasExplicitTiming) el.removeAttribute('data-tc-window-hidden');
       let timeOp = 1;
       let pTx = 0, pTy = 0, pSc = 1;
       if (hasTimingOv) {
@@ -317,14 +332,20 @@
         }
       }
 
-      if (hasOv) {
+      const snap = { opacity: '', transform: '', touchedOpacity: false, touchedTransform: false };
+      if (hasOv || hasTimingOv) {
+        snap.opacity = el.style.opacity;
+        snap.touchedOpacity = true;
         const ovOp = typeof ov.opacity === 'number' ? clamp01(ov.opacity) : 1;
         if (hasExplicitTiming) {
           // User explicitly edited timing bar: user's window takes precedence over native revealAtSec!
           el.style.opacity = String(ovOp * timeOp);
         } else {
-          const baseOp = el.style.opacity === '' ? 1 : Number(el.style.opacity);
-          el.style.opacity = String((Number.isFinite(baseOp) ? baseOp : 1) * ovOp * timeOp);
+          const rawOp = el.style.opacity !== ''
+            ? Number(el.style.opacity)
+            : parseFloat(window.getComputedStyle(el).opacity);
+          const baseOp = Number.isFinite(rawOp) ? rawOp : 1;
+          el.style.opacity = String(baseOp * ovOp * timeOp);
         }
       }
 
@@ -335,14 +356,32 @@
       const rot = Number(ov.rotationDeg || 0);
       const hasXform = isAdded || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1 || Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001 || Math.abs(rot) > 0.05;
       if (hasXform) {
-        const baseX = isAdded ? 'translate(-50%, -50%)' : (el.style.transform || '');
-        const parts = [];
-        if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) parts.push(`translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`);
-        if (Math.abs(rot) > 0.05) parts.push(`rotate(${rot.toFixed(1)}deg)`);
-        if (Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001) parts.push(`scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`);
-        const combined = [parts.join(' '), baseX].filter(Boolean).join(' ').trim();
+        snap.transform = el.style.transform;
+        snap.touchedTransform = true;
+        let baseX = '';
+        if (isAdded) {
+          baseX = 'translate(-50%, -50%)';
+        } else if (el.style.transform && el.style.transform.trim()) {
+          baseX = el.style.transform.trim();
+        } else {
+          // Rien en ligne : on garde le transform de la feuille de style (ex. un centrage CSS).
+          const csT = window.getComputedStyle(el).transform;
+          baseX = csT && csT !== 'none' ? csT : '';
+        }
+        // Décalage écran à gauche de baseX ; rotation et échelle locales à droite.
+        const preParts = [];
+        const postParts = [];
+        if (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1) {
+          preParts.push(`translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`);
+        }
+        if (Math.abs(rot) > 0.05) postParts.push(`rotate(${rot.toFixed(1)}deg)`);
+        if (Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001) {
+          postParts.push(`scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`);
+        }
+        const combined = [...preParts, baseX, ...postParts].filter(Boolean).join(' ').trim();
         if (combined) el.style.transform = combined;
       }
+      if (snap.touchedOpacity || snap.touchedTransform) appliedInlineBackup.set(id, snap);
     });
   }
 
@@ -438,6 +477,7 @@
 
   const baseSeek = typeof window.__tcSeek === 'function' ? window.__tcSeek : () => {};
   function wrappedSeek(timeSec) {
+    restorePreOverrideInlineStyles();
     currentTimeSec = Math.max(0, Number(timeSec) || 0);
     baseSeek(currentTimeSec);
     applyOverridesAtTime(currentTimeSec);

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit (Lots MC1 + MC2 + MC3).
- * Zero external dependencies: Node 22 built-ins + headless Edge/Chrome CDP + embedded ffmpeg.exe.
+ * Track Content — Native Motion Craft 30 fps Renderer + Blocking DomPreRenderAudit
+ * (Lots MC1 + MC2 + MC3 + LS4-A + LS4-A.1 Edge Isolation + LS4-B sourceInSec).
+ * Zero external dependencies: Node 22 built-ins + isolated headless Edge/Chrome CDP + embedded ffmpeg.exe.
+ * Exit codes: 0 = rendered, 1 = engine failure, 2 = DOM audit refused, 3 = scene script error.
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -9,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
+
+const TEMP_PROFILE_PREFIX = 'tc-mc-cdp-';
 
 function parseArgs(argv) {
   const out = {};
@@ -63,6 +67,96 @@ function detectH264Codec(ffmpegExe) {
   return 'libopenh264';
 }
 
+/**
+ * LS4-A.1 : Pré-initialise un profil Chromium/Edge strictement isolé pour empêcher
+ * la connexion automatique au compte Microsoft (WAM / Implicit Sign-In) et toute
+ * importation/synchronisation de cookies, favoris, saisies automatiques ou historique.
+ */
+function seedIsolatedProfilePreferences(profileDir) {
+  const defaultDir = path.join(profileDir, 'Default');
+  fs.mkdirSync(defaultDir, { recursive: true });
+
+  const preferences = {
+    signin: {
+      allowed: false,
+      allowed_on_next_startup: false,
+    },
+    browser: {
+      has_seen_welcome_page: true,
+      signin: { allowed: false },
+    },
+    sync: {
+      requested: false,
+    },
+    autofill: {
+      profile_enabled: false,
+      credit_card_enabled: false,
+    },
+    credentials_enable_service: false,
+    profile: {
+      password_manager_enabled: false,
+    },
+    edge: {
+      implicit_signin_enabled: false,
+      first_run_completed: true,
+      show_hub_apps_tower: false,
+    },
+    edge_aad_signin: {
+      enabled: false,
+    },
+  };
+  fs.writeFileSync(
+    path.join(defaultDir, 'Preferences'),
+    JSON.stringify(preferences),
+    'utf8'
+  );
+
+  const localState = {
+    fre: { has_user_seen_fre: true },
+    user_experience_metrics: { reporting_enabled: false },
+    browser: { enabled_labs_experiments: [] },
+  };
+  fs.writeFileSync(
+    path.join(profileDir, 'Local State'),
+    JSON.stringify(localState),
+    'utf8'
+  );
+}
+
+/**
+ * LS4-A.1 : Drapeaux anti-connexion, anti-synchro et sans bruit réseau pour Edge/Chrome headless.
+ * Mesuré sur Edge 159 (LS4-B) : `msImplicitSignin` (cette casse exacte) empêche la connexion au compte Windows ;
+ * `--guest` empêche l'import d'historique et de favoris, que `--incognito` laisse passer dans le profil Default.
+ */
+function buildIsolatedBrowserArgs(port, profileDir, width, height) {
+  return [
+    '--headless=new',
+    '--guest',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-sync',
+    '--no-service-autorun',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--disable-default-apps',
+    '--disable-extensions',
+    '--disable-client-side-phishing-detection',
+    '--deny-permission-prompts',
+    '--password-store=basic',
+    '--use-mock-keychain',
+    '--metrics-recording-only',
+    '--disable-features=msImplicitSignin,msAccountConsistency,msEdgeAccountConsistency,EdgeAccountConsistency,msEdgeSignIn,msEdgeSync,SyncEnableHistoryDataType,OptimizationHints,WebAuthenticationAmbientSignin',
+    '--hide-scrollbars',
+    '--mute-audio',
+    '--allow-file-access-from-files',
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profileDir}`,
+    `--window-size=${width},${height}`,
+    'about:blank',
+  ];
+}
+
 async function waitForWsUrl(port, timeoutMs = 12000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -94,13 +188,13 @@ async function terminateProcessTree(proc) {
   } catch {
     // ignore
   }
-  await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 450))]);
+  await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 700))]);
   if (proc.exitCode === null) {
     if (process.platform === 'win32' && proc.pid) {
       spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
         stdio: 'ignore',
         windowsHide: true,
-        timeout: 4000,
+        timeout: 6000,
       });
     } else {
       try {
@@ -109,19 +203,47 @@ async function terminateProcessTree(proc) {
         // ignore
       }
     }
-    await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 600))]);
+    await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 1200))]);
   }
 }
 
-async function removeDirWithRetries(dirPath, attempts = 6) {
+async function removeDirWithRetries(dirPath, attempts = 18) {
   for (let i = 0; i < attempts; i += 1) {
     try {
       fs.rmSync(dirPath, { recursive: true, force: true });
-      if (!fs.existsSync(dirPath)) return;
+      if (!fs.existsSync(dirPath)) return true;
     } catch {
-      // wait for Windows file handles to flush
+      // wait for Windows file handles to flush after msedge.exe tree exit
     }
-    await new Promise((r) => setTimeout(r, 150 * (i + 1)));
+    await new Promise((r) => setTimeout(r, Math.min(800, 120 * (i + 1))));
+  }
+  return !fs.existsSync(dirPath);
+}
+
+/**
+ * LS4-A.1 : Nettoie opportunément d'anciens profils temporaires orphelins (> 30 min)
+ * laissés par un crash antérieur, sans jamais toucher les rendus en cours.
+ */
+function sweepStaleTempProfiles(excludeDir, maxAgeMs = 30 * 60 * 1000) {
+  const tmpRoot = os.tmpdir();
+  const now = Date.now();
+  const excludedResolved = excludeDir ? path.resolve(excludeDir) : '';
+  try {
+    for (const entry of fs.readdirSync(tmpRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(TEMP_PROFILE_PREFIX)) continue;
+      const full = path.join(tmpRoot, entry.name);
+      if (excludedResolved && path.resolve(full) === excludedResolved) continue;
+      try {
+        const st = fs.statSync(full);
+        if (now - st.mtimeMs > maxAgeMs) {
+          fs.rmSync(full, { recursive: true, force: true });
+        }
+      } catch {
+        // Profil actif d'un autre rendu ou déjà supprimé : ignorer
+      }
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -130,6 +252,7 @@ class CdpClient {
     this.ws = new WebSocket(wsUrl);
     this.seq = 0;
     this.pending = new Map();
+    this.listeners = new Map();
     this.ready = new Promise((resolve, reject) => {
       this.ws.addEventListener('open', () => resolve());
       this.ws.addEventListener('error', (err) => reject(err));
@@ -149,8 +272,14 @@ class CdpClient {
         } else {
           resolve(msg.result);
         }
+      } else if (msg.method) {
+        for (const fn of this.listeners.get(msg.method) || []) fn(msg.params || {});
       }
     });
+  }
+
+  onEvent(method, fn) {
+    this.listeners.set(method, [...(this.listeners.get(method) || []), fn]);
   }
 
   async send(method, params = {}) {
@@ -202,7 +331,39 @@ async function waitForAssetsLoaded(cdp, timeoutMs = 4000) {
   }
 }
 
-async function runDomPreRenderAudit(cdp, auditTimesSec, width, height, bottomSafeZonePx) {
+function describeCdpException(details) {
+  const thrown = details?.exception;
+  const text = String(thrown?.description ?? thrown?.value ?? details?.text ?? 'Exception JavaScript');
+  return { stage: 'runtime_exception', message: text.split('\n')[0], stack: text.slice(0, 600) };
+}
+
+// Erreurs notées par la page (window.__tcErrors) + exceptions vues par CDP, sans doublon.
+async function collectScriptErrors(cdp, cdpExceptions) {
+  const res = await cdp.send('Runtime.evaluate', {
+    expression: 'Array.isArray(window.__tcErrors) ? window.__tcErrors : []',
+    returnByValue: true,
+  });
+  const pageErrors = Array.isArray(res?.result?.value) ? res.result.value : [];
+  const unseen = cdpExceptions.filter((ex) => !pageErrors.some((e) => ex.message.includes(e.message)));
+  return [...pageErrors, ...unseen];
+}
+
+function reportScriptErrors(scriptErrors) {
+  console.log(JSON.stringify({ ok: false, stage: 'custom_html_script_error', errors: scriptErrors }));
+  process.exitCode = 3;
+}
+
+// Défauts de mise en page qu'une retouche humaine peut assumer. Tout autre code, dont BROKEN_IMAGE, bloque toujours.
+const HUMAN_ACCEPTABLE_CODES = new Set(['OUT_OF_FRAME', 'BOTTOM_SAFE_ZONE_INTRUSION', 'BOX_COLLISION']);
+
+async function runDomPreRenderAudit(
+  cdp,
+  auditTimesSec,
+  width,
+  height,
+  bottomSafeZonePx,
+  allowHumanOverrideWarnings
+) {
   const issues = [];
 
   // MC3: blocking check that every image with a src actually decoded (no silent empty panels)
@@ -296,10 +457,15 @@ async function runDomPreRenderAudit(cdp, auditTimesSec, width, height, bottomSaf
       });
     }
   }
+  const isWarning = (issue) => allowHumanOverrideWarnings && HUMAN_ACCEPTABLE_CODES.has(issue.code);
+  const blockingIssues = issues.filter((issue) => !isWarning(issue));
+  const warnings = issues.filter(isWarning);
   return {
-    passed: issues.length === 0,
+    passed: blockingIssues.length === 0,
+    allowHumanOverrideWarnings,
     checkedTimesSec: auditTimesSec,
-    issues,
+    issues: blockingIssues,
+    warnings,
   };
 }
 
@@ -313,43 +479,39 @@ async function main() {
   const height = Number(job.height || 1080);
   const fps = Number(job.fps || 30);
   const durationSec = Number(job.durationSec || 3.0);
+  const sourceInSec = Math.max(0, Number(job.sourceInSec || 0));
   const bottomSafeZonePx = Number(job.bottomSafeZonePx || 0);
+  const allowHumanOverrideWarnings = Boolean(job.allowHumanOverrideWarnings);
   const totalFrames = Math.max(1, Math.round(durationSec * fps));
   const auditTimesSec = Array.isArray(job.auditTimesSec) && job.auditTimesSec.length > 0
     ? job.auditTimesSec
     : [0.25, durationSec * 0.5, durationSec * 0.75, durationSec * 0.95].map((v) =>
-        Math.round(Math.min(durationSec, Math.max(0, v)) * 1000) / 1000
+        Math.round((sourceInSec + Math.min(durationSec, Math.max(0, v))) * 1000) / 1000
       );
 
   const browserExe = detectBrowserExe(job.browserPath);
   const ffmpegExe = job.ffmpegPath && fs.existsSync(job.ffmpegPath) ? job.ffmpegPath : 'ffmpeg';
   const codec = detectH264Codec(ffmpegExe);
   const port = await getFreePort();
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mc-cdp-'));
+  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), TEMP_PROFILE_PREFIX));
+  seedIsolatedProfilePreferences(profileDir);
+  sweepStaleTempProfiles(profileDir);
 
   let browserProc = null;
   let cdp = null;
   try {
     browserProc = spawn(
       browserExe,
-      [
-        '--headless=new',
-        '--disable-gpu',
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--hide-scrollbars',
-        '--mute-audio',
-        '--allow-file-access-from-files',
-        `--remote-debugging-port=${port}`,
-        `--user-data-dir=${profileDir}`,
-        `--window-size=${width},${height}`,
-        'about:blank',
-      ],
+      buildIsolatedBrowserArgs(port, profileDir, width, height),
       { stdio: 'ignore', windowsHide: true }
     );
 
     const wsUrl = await waitForWsUrl(port);
     cdp = new CdpClient(wsUrl);
+    const cdpExceptions = [];
+    cdp.onEvent('Runtime.exceptionThrown', (params) => {
+      cdpExceptions.push(describeCdpException(params.exceptionDetails));
+    });
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -381,7 +543,26 @@ async function main() {
 
     await waitForAssetsLoaded(cdp, 4000);
 
-    const audit = await runDomPreRenderAudit(cdp, auditTimesSec, width, height, bottomSafeZonePx);
+    const loadErrors = await collectScriptErrors(cdp, cdpExceptions);
+    if (loadErrors.length > 0) {
+      reportScriptErrors(loadErrors);
+      return;
+    }
+
+    const audit = await runDomPreRenderAudit(
+      cdp,
+      auditTimesSec,
+      width,
+      height,
+      bottomSafeZonePx,
+      allowHumanOverrideWarnings
+    );
+    // L'audit parcourt la scène : une erreur de script peut n'apparaître qu'ici.
+    const seekErrors = await collectScriptErrors(cdp, cdpExceptions);
+    if (seekErrors.length > 0) {
+      reportScriptErrors(seekErrors);
+      return;
+    }
     if (!audit.passed) {
       const report = { ok: false, stage: 'dom_pre_render_audit', audit };
       console.log(JSON.stringify(report));
@@ -420,7 +601,7 @@ async function main() {
     });
 
     for (let f = 0; f < totalFrames; f += 1) {
-      const t = f / fps;
+      const t = sourceInSec + f / fps;
       await cdp.send('Runtime.evaluate', {
         expression: `window.__tcSeek(${t.toFixed(6)}); true;`,
         returnByValue: true,
@@ -440,12 +621,25 @@ async function main() {
       throw new Error(`FFmpeg (${codec}) a échoué (code ${exitCode}) : ${ffErr.trim()}`);
     }
 
+    // Contrôle final : une erreur déclenchée au-delà de 95 % de la durée ne doit jamais passer en ok: true.
+    const renderErrors = await collectScriptErrors(cdp, cdpExceptions);
+    if (renderErrors.length > 0) {
+      try {
+        if (fs.existsSync(job.outputMp4Path)) fs.unlinkSync(job.outputMp4Path);
+      } catch {
+        // ignore
+      }
+      reportScriptErrors(renderErrors);
+      return;
+    }
+
     console.log(
       JSON.stringify({
         ok: true,
         codec,
         framesRendered: totalFrames,
         fps,
+        sourceInSec,
         width,
         height,
         outputMp4Path: job.outputMp4Path,
@@ -455,14 +649,14 @@ async function main() {
   } finally {
     if (cdp) {
       try {
-        await Promise.race([cdp.send('Browser.close'), new Promise((r) => setTimeout(r, 400))]);
+        await Promise.race([cdp.send('Browser.close'), new Promise((r) => setTimeout(r, 500))]);
       } catch {
         // ignore
       }
       cdp.close();
     }
     await terminateProcessTree(browserProc);
-    await removeDirWithRetries(profileDir, 6);
+    await removeDirWithRetries(profileDir, 18);
   }
 }
 

@@ -1,6 +1,7 @@
-//! Persistance durable des recettes Motion Craft / LiveScene 30 fps par clip de timeline
-//! (table SQLite auto-initialisée + fichier compagnon `<clip>.recipe.json`, Lots MC3 → LS1).
-//! Zéro modification de `composition.rs` ni de `storage/mod.rs`.
+//! Recettes Motion Craft / LiveScene 30 fps par clip de timeline (Lots MC3 → LS4-B).
+//! Source de vérité : `Composition.motion_craft_recipes`. La table SQLite
+//! `motion_craft_clip_recipes` et le fichier compagnon `<clip>.recipe.json` ne servent plus que
+//! de repli de lecture et de miroir de transition.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::composition::Composition;
+use super::composition::{Composition, VideoClip};
 use super::motion_craft::MotionCraftComponentId;
 use crate::niche_forge::store_skills::DesignTokens;
 use crate::storage::Database;
@@ -50,9 +51,86 @@ pub struct MotionCraftClipRecipe {
     pub cache_key: String,
     #[serde(default)]
     pub updated_at_ms: i64,
+    /// Instant de la scène où commence le MP4 cuit (0 pour un clip jamais coupé).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub source_in_sec: f64,
+    /// Durée totale de la scène quand le clip n'en montre qu'une partie (coupe, début rogné).
+    /// Sans elle, chaque moitié rejouerait la scène entière en accéléré.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_duration_sec: Option<f64>,
 }
 
-fn now_ms() -> i64 {
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// Partie de la scène que montre un clip, en secondes de scène.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneWindow {
+    pub source_in_sec: f64,
+    pub duration_sec: f64,
+    pub scene_duration_sec: Option<f64>,
+}
+
+/// Fenêtre de scène d'un clip : le début déjà cuit dans son MP4 s'ajoute à son `source_in_us`.
+pub fn scene_window(
+    recipe: &MotionCraftClipRecipe,
+    source_in_us: i64,
+    duration_us: i64,
+) -> SceneWindow {
+    let duration_sec = (duration_us as f64 / 1_000_000.0).clamp(0.8, 20.0);
+    let offset = recipe.source_in_sec.max(0.0) + source_in_us.max(0) as f64 / 1_000_000.0;
+    let source_in_sec = if offset > 0.001 { offset } else { 0.0 };
+    let known = recipe
+        .scene_duration_sec
+        .or_else(|| (source_in_sec > 0.0).then_some(recipe.duration_sec));
+    SceneWindow {
+        source_in_sec,
+        duration_sec,
+        scene_duration_sec: known.map(|scene| scene.max(source_in_sec + duration_sec)),
+    }
+}
+
+/// Après une coupe : les deux moitiés gardent la recette et la durée de la scène d'origine,
+/// et chacune ne garde que les bruitages placés de son côté.
+pub(crate) fn share_recipe_after_split(comp: &mut Composition, first_id: &str, second_id: &str) {
+    let Some(mut first) = comp.motion_craft_recipes.get(first_id).cloned() else {
+        return;
+    };
+    let find = |id: &str| comp.video_clips.iter().find(|clip| clip.clip_id == id);
+    let (Some(head), Some(tail)) = (find(first_id), find(second_id)) else {
+        return;
+    };
+    let before_cut = scene_window(
+        &first,
+        head.source_in_us,
+        head.duration_us + tail.duration_us,
+    );
+    first.scene_duration_sec = before_cut
+        .scene_duration_sec
+        .or(Some(before_cut.duration_sec));
+    let mut second = first.clone();
+    let after_cut = |sfx_id: &String| {
+        comp.audio_clips
+            .iter()
+            .any(|audio| audio.clip_id == *sfx_id && audio.start_us >= tail.start_us)
+    };
+    second.linked_sfx_clip_ids.retain(&after_cut);
+    first.linked_sfx_clip_ids.retain(|id| !after_cut(id));
+    comp.motion_craft_recipes.insert(first_id.to_owned(), first);
+    comp.motion_craft_recipes
+        .insert(second_id.to_owned(), second);
+}
+
+/// La copie d'un clip garde sa recette, mais pas les bruitages : ils appartiennent à l'original.
+pub(crate) fn share_recipe_after_duplicate(comp: &mut Composition, source_id: &str, copy_id: &str) {
+    if let Some(mut recipe) = comp.motion_craft_recipes.get(source_id).cloned() {
+        recipe.linked_sfx_clip_ids.clear();
+        comp.motion_craft_recipes.insert(copy_id.to_owned(), recipe);
+    }
+}
+
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -115,6 +193,9 @@ pub fn is_motion_craft_asset_path(raw_path: &str) -> bool {
 }
 
 pub fn is_motion_craft_video_clip(comp: &Composition, clip_id: &str) -> bool {
+    if comp.motion_craft_recipes.contains_key(clip_id) {
+        return true;
+    }
     let Some(vclip) = comp.video_clips.iter().find(|c| c.clip_id == clip_id) else {
         return false;
     };
@@ -237,16 +318,32 @@ impl MotionCraftRecipeStore {
     }
 }
 
-pub fn resolve_recipe_for_clip(
+/// Résout la recette d'un clip selon l'ordre SSOT (Lot LS4-B) :
+/// 1. `comp.motion_craft_recipes` (source de vérité versionnée par révision)
+/// 2. Repli legacy lecture seule : table SQLite `motion_craft_clip_recipes`
+/// 3. Repli ultime : fichier compagnon `<clip>.recipe.json`
+pub fn resolve_recipe_in_composition(
+    comp: &Composition,
     project_id: &str,
-    composition_id: &str,
     clip_id: &str,
-    asset_path: Option<&Path>,
 ) -> Option<MotionCraftClipRecipe> {
-    resolve_recipe_for_clip_paths(project_id, composition_id, clip_id, asset_path, None)
+    if let Some(embedded) = comp.motion_craft_recipes.get(clip_id) {
+        return Some(embedded.clone());
+    }
+    let vclip: Option<&VideoClip> = comp.video_clips.iter().find(|c| c.clip_id == clip_id);
+    let asset = vclip.and_then(|vc| comp.assets.iter().find(|a| a.asset_id == vc.asset_id));
+    let asset_path = asset.map(|a| Path::new(&a.path));
+    let source_path = asset.and_then(|a| a.source_path.as_deref()).map(Path::new);
+    resolve_recipe_for_clip_paths(
+        project_id,
+        &comp.composition_id,
+        clip_id,
+        asset_path,
+        source_path,
+    )
 }
 
-pub fn resolve_recipe_for_clip_paths(
+fn resolve_recipe_for_clip_paths(
     project_id: &str,
     composition_id: &str,
     clip_id: &str,
@@ -322,6 +419,8 @@ mod tests {
             output_mp4_path: mp4.to_string_lossy().to_string(),
             cache_key: "abc123".to_owned(),
             updated_at_ms: 1_700_000_000_000,
+            source_in_sec: 0.0,
+            scene_duration_sec: None,
         };
 
         store.upsert("p1", "c1", "clip_1", &recipe).unwrap();
@@ -339,6 +438,140 @@ mod tests {
         assert!(is_motion_craft_asset_path("medias/00000020/01_sources/motion_craft/foo.mp4"));
         assert!(is_motion_craft_asset_path("C:/tmp/custom_html_abc123.mp4"));
         assert!(!is_motion_craft_asset_path("C:/tmp/camera_interview.mp4"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn live_scene_comp(clip_id: &str, asset_path: &str) -> (Composition, MotionCraftClipRecipe) {
+        let mut comp = Composition::blank("proj_ls4b", "LS4-B");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(
+            serde_json::from_value(json!({
+                "asset_id": "a1", "kind": "video", "name": "scene.mp4", "path": asset_path,
+                "sha256": "a".repeat(64), "duration_us": 4_000_000,
+                "width": 1920, "height": 1080, "fps_num": 30, "fps_den": 1
+            }))
+            .unwrap(),
+        );
+        comp.video_clips.push(
+            serde_json::from_value(json!({
+                "clip_id": clip_id, "track_id": track_id, "asset_id": "a1",
+                "start_us": 1_000_000, "duration_us": 4_000_000, "source_in_us": 0
+            }))
+            .unwrap(),
+        );
+        let recipe = serde_json::from_value(json!({
+            "component": "clean_typo_punch", "durationSec": 4.0, "fps": 30, "aspectRatio": "16:9",
+            "width": 1920, "height": 1080, "params": { "lines": ["Embarquée"] },
+            "sceneOverrides": { "elements": { "line_0": { "dx": 12 } }, "added": [] }
+        }))
+        .unwrap();
+        (comp, recipe)
+    }
+
+    #[test]
+    fn composition_embeds_motion_craft_recipe_across_clone_split_and_prune() {
+        use crate::editing_studio::TimelineEdit;
+        let (mut comp, recipe) = live_scene_comp("clip_1", "C:/data/scene.mp4");
+        comp.motion_craft_recipes
+            .insert("clip_1".to_owned(), recipe.clone());
+
+        let raw = serde_json::to_string(&comp).unwrap();
+        let copy: Composition = serde_json::from_str(&raw).unwrap();
+        assert_eq!(copy.motion_craft_recipes, comp.motion_craft_recipes);
+        // Une composition enregistrée avant LS4-B n'a pas ce champ : elle doit toujours s'ouvrir.
+        let mut legacy: Value = serde_json::from_str(&raw).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("motion_craft_recipes");
+        let legacy: Composition = serde_json::from_value(legacy).unwrap();
+        assert!(legacy.motion_craft_recipes.is_empty());
+
+        let second_id = comp
+            .apply_timeline_edit(&TimelineEdit::Split {
+                clip_id: "clip_1".to_owned(),
+                at_us: 3_000_000,
+            })
+            .unwrap()
+            .expect("seconde moitié");
+        assert_eq!(comp.motion_craft_recipes.len(), 2);
+        let window = |id: &str| {
+            let clip = comp.video_clips.iter().find(|c| c.clip_id == id).unwrap();
+            scene_window(
+                &comp.motion_craft_recipes[id],
+                clip.source_in_us,
+                clip.duration_us,
+            )
+        };
+        let scene_duration_sec = Some(4.0);
+        assert_eq!(
+            window("clip_1"),
+            SceneWindow {
+                source_in_sec: 0.0,
+                duration_sec: 2.0,
+                scene_duration_sec
+            }
+        );
+        assert_eq!(
+            window(&second_id),
+            SceneWindow {
+                source_in_sec: 2.0,
+                duration_sec: 2.0,
+                scene_duration_sec
+            }
+        );
+        assert_eq!(comp.motion_craft_recipes[&second_id].params, recipe.params);
+
+        // Les deux entrées sont indépendantes.
+        comp.motion_craft_recipes
+            .get_mut(&second_id)
+            .unwrap()
+            .params = json!({ "lines": ["B"] });
+        assert_eq!(comp.motion_craft_recipes["clip_1"].params, recipe.params);
+
+        // Une fois cuit, le MP4 commence à 2 s : le clip repart de 0 mais montre la même fenêtre.
+        let mut baked = comp.motion_craft_recipes[&second_id].clone();
+        baked.source_in_sec = 2.0;
+        baked.duration_sec = 2.0;
+        assert_eq!(
+            scene_window(&baked, 0, 2_000_000),
+            SceneWindow {
+                source_in_sec: 2.0,
+                duration_sec: 2.0,
+                scene_duration_sec
+            }
+        );
+
+        comp.apply_timeline_edit(&TimelineEdit::Delete {
+            clip_id: second_id.clone(),
+            ripple: false,
+        })
+        .unwrap();
+        assert!(!comp.motion_craft_recipes.contains_key(&second_id));
+        assert!(comp.motion_craft_recipes.contains_key("clip_1"));
+    }
+
+    #[test]
+    fn resolve_recipe_in_composition_prefers_embedded_over_legacy_sidecar() {
+        let dir =
+            std::env::temp_dir().join(format!("tc_ls4b_rec_{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("clean_typo_punch_abc.mp4");
+        let clip_id = format!("clip_{}", uuid::Uuid::new_v4().simple());
+        let (mut comp, embedded) = live_scene_comp(&clip_id, &mp4.to_string_lossy());
+        let mut sidecar = embedded.clone();
+        sidecar.params = json!({ "lines": ["Fichier compagnon"] });
+        write_companion_recipe(&mp4, &sidecar).unwrap();
+
+        // Rien d'embarqué : le fichier compagnon reste lisible.
+        let legacy = read_companion_recipe(&mp4).unwrap();
+        assert_eq!(legacy.params, sidecar.params);
+
+        comp.motion_craft_recipes
+            .insert(clip_id.clone(), embedded.clone());
+        let found = resolve_recipe_in_composition(&comp, "proj_ls4b", &clip_id).unwrap();
+        assert_eq!(found, embedded);
+        assert!(is_motion_craft_video_clip(&comp, &clip_id));
         let _ = fs::remove_dir_all(&dir);
     }
 }
