@@ -1,0 +1,38 @@
+{
+  "component": "kinetic_stat_hero",
+  "durationSec": 1.8,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "brands": [
+      {
+        "logoSlug": "zapier",
+        "name": "Zapier"
+      },
+      {
+        "logoSlug": "make",
+        "name": "Make"
+      },
+      {
+        "logoSlug": "n8n",
+        "name": "n8n"
+      }
+    ],
+    "eyebrow": "BENCHLAB · TEST 2026",
+    "organicMotion": true,
+    "sourceDate": "21–23.12.2026",
+    "targetValue": 10000,
+    "unitLabel": "UNITÉS / MOIS"
+  },
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_aabd25c725cd4e5ead2e9619f182525e",
+    "mc_sfx_aacc7cad4c7b4c959b4a6d2c814e1847"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\kinetic_stat_hero_3134bf51193f.mp4",
+  "cacheKey": "3134bf51193fd0648634f7d0eb56cc822cd6d577403495cf41dda33eef0aacdd",
+  "updatedAtMs": 0
+}

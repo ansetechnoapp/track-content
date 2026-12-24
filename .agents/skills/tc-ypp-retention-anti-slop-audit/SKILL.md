@@ -31,7 +31,7 @@ track-content-desktop --compact editing-studio skills show workflow_delivery ypp
 
 ## Consigne agent
 
-Exécuter l'audit rétention (Hook 0-30 s, contact-sheet, max_static_span_sec) et l'audit copyright (blocker_count == 0) avant livraison.
+Exécuter la capture ciblée du Hook 0–30 s (editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30), l'audit rétention en vérifiant l'absence des 3 hotspots anti-diaporama (SLIDESHOW_HOOK_NO_MOTION, CAPTIONS_OCCLUDED_BY_VISUAL, VISUAL_GAP_DETECTED) et de dépassement max_static_span_sec, puis l'audit copyright (blocker_count == 0) avant livraison.
 
 ## Procédure détaillée
 
@@ -44,20 +44,23 @@ Ce skill assure le contrôle qualité final avant export ou publication YouTube 
 ## Commandes CLI exactes
 
 ```text
-track-content-desktop --compact editing-studio preview capture --project <id> --composition <id> --contact-sheet
+track-content-desktop --compact editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30
 track-content-desktop --compact editing-studio retention audit --project <id> --composition <id>
 track-content-desktop --compact editing-studio copyright audit --project <id> --composition <id>
 ```
 
 ## Procédure étape par étape
 
-1. **Inspecter le Hook 0–30 s** : générer une planche contact via `editing-studio preview capture --contact-sheet` et vérifier que les 30 premières secondes enchaînent des changements visuels clairs toutes les 2 à 5 secondes.
-2. **Exécuter l'audit rétention** : lancer `editing-studio retention audit` pour contrôler le seuil dynamique `max_static_span_sec` et détecter toute plage statique ou chute d'énergie.
+1. **Inspecter le Hook 0–30 s** : générer une planche contact ciblée via `editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30` et vérifier que les 30 premières secondes enchaînent des changements visuels clairs toutes les 2 à 5 secondes.
+2. **Exécuter l'audit rétention** : lancer `editing-studio retention audit` pour contrôler le seuil dynamique `max_static_span_sec` ainsi que les **3 hotspots anti-diaporama** :
+   - **`SLIDESHOW_HOOK_NO_MOTION`** : zéro diaporama PNG pur sur le Hook (au moins une vraie vidéo 30 fps ou animation `code_motion`/`vector_rig`/action de scène).
+   - **`CAPTIONS_OCCLUDED_BY_VISUAL`** : la piste `Légendes Auto` doit être placée en index `0` de `comp.tracks` (au-dessus de tous les visuels opaques).
+   - **`VISUAL_GAP_DETECTED`** : zéro trou visuel `>= 0,5 s` pendant la narration du Hook.
 3. **Exécuter l'audit copyright & YPP** : lancer `editing-studio copyright audit` et vérifier que `blocker_count == 0`, que chaque média possède une licence CC0 ou vérifiée et que `syntheticDisclosureChecked` est renseigné si du contenu IA est présent.
-4. **Corriger avant livraison** : si un bloqueur apparaît, remplacer le média ou découper la plage statique directement dans la composition avant de relancer l'audit.
+4. **Corriger avant livraison** : si un bloqueur ou l'un des 3 hotspots anti-diaporama apparaît, remplacer le diaporama par un rendu 30 fps, remonter `Légendes Auto` en index `0` ou combler le trou visuel directement dans la composition avant de relancer l'audit.
 
 ## Pièges à éviter & critères de vérification
 
 - **Zéro contournement externe** : ne jamais bricoler un export ou une vérification via FFmpeg/Python hors du Studio.
 - **Ne pas ignorer un warning de licence** : toute source non vérifiée doit être remplacée ou documentée.
-- **Critère de validation** : `retention audit` conforme et `copyright audit` avec `blocker_count == 0`.
+- **Critère de validation** : `retention audit` conforme (0 `SLIDESHOW_HOOK_NO_MOTION`, 0 `CAPTIONS_OCCLUDED_BY_VISUAL`, 0 `VISUAL_GAP_DETECTED`) et `copyright audit` avec `blocker_count == 0`.

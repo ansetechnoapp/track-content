@@ -1,0 +1,47 @@
+{
+  "component": "proportional_bar_duel",
+  "durationSec": 4.6,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "items": [
+      {
+        "displayValue": "129 $",
+        "logoSlug": "zapier",
+        "name": "Zapier",
+        "revealAtSec": 1.4,
+        "value": 129
+      },
+      {
+        "displayValue": "50 €",
+        "logoSlug": "n8n",
+        "name": "n8n",
+        "revealAtSec": 3.43,
+        "value": 50
+      },
+      {
+        "displayValue": "16 $",
+        "logoSlug": "make",
+        "name": "Make",
+        "revealAtSec": 2.85,
+        "value": 16
+      }
+    ],
+    "organicMotion": true,
+    "sourceTag": "TARIFS AFFICHÉS · 21–23.12.2026",
+    "title": "10 000 unités par mois"
+  },
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_f091a5dd7d794e418cb8835f1e2f26b8",
+    "mc_sfx_95e6c76c2cd14bf2b4ffda5611b9a472",
+    "mc_sfx_a287ab686ec24bdf984c3dbb3f44e6bd",
+    "mc_sfx_8f2825000b5743cbb319977afb9a7b9d"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\proportional_bar_duel_342a0df26c3a.mp4",
+  "cacheKey": "342a0df26c3a6574fb9e4c72048c16bbdf402016b9bc10b8e0c7ce31ffe3be74",
+  "updatedAtMs": 0
+}

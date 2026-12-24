@@ -1,0 +1,51 @@
+{
+  "component": "clean_typo_punch",
+  "durationSec": 3.933333,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "accentColorHex": "#7C3AED",
+    "accentWord": "16 $",
+    "backdrop": {
+      "blurPx": 4,
+      "dimOpacity": 0.72,
+      "kenBurns": true,
+      "mediaPath": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/human_broll/dev_code_over_shoulder_cc0.jpg"
+    },
+    "kicker": "LE PIÈGE AFFICHÉ",
+    "lines": [
+      "16 $ chez Makets dep…",
+      "Match déjà pliés ?"
+    ],
+    "organicMotion": true,
+    "speakerOverlay": {
+      "enabled": true,
+      "name": "Fenrir",
+      "position": "bottom_right",
+      "role": "Pragmatique",
+      "showWaveform": true
+    }
+  },
+  "sceneOverrides": {
+    "added": [],
+    "elements": {
+      "line_0": {
+        "hidden": true
+      },
+      "line_1": {
+        "dx": 0,
+        "dy": 0
+      }
+    }
+  },
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_93bae0a5c4f34e70b5334eb39fc809fb"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\clean_typo_punch_7101e2eabf1b.mp4",
+  "cacheKey": "7101e2eabf1b24eecca58766b560722f514c416c3aa3b4ab5865365864d36902",
+  "updatedAtMs": 0
+}

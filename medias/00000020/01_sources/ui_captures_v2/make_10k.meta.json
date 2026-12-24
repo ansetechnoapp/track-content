@@ -1,0 +1,23 @@
+{
+  "capturedAt": "2026-12-23T03:16:21Z",
+  "capturedDate": "23.12.2026",
+  "imagePath": "medias/00000020/01_sources/ui_captures_v2/make_10k.png",
+  "label": "Make · 10 000 crédits/mois",
+  "matchedText": "$16",
+  "schemaVersion": 1,
+  "selector": null,
+  "targetFound": true,
+  "targetRectPx": {
+    "h": 66,
+    "w": 75,
+    "x": 828,
+    "y": 507
+  },
+  "textQuery": "$16",
+  "title": "Pricing & Subscription Packages | Make",
+  "url": "https://www.make.com/pricing",
+  "viewport": {
+    "height": 1080,
+    "width": 1920
+  }
+}

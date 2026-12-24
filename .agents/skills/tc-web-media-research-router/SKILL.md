@@ -31,7 +31,7 @@ track-content-desktop --compact editing-studio skills show visual_research web_m
 
 ## Consigne agent
 
-Applique le skill 'Routeur Recherche Multi-Sources' : lis d'abord .agents/skills/web-media-research-router/SKILL.md et memory/agents/10-recherche-medias-broll.md. Décompose le passage ou les passages non illustrés en beats concrets (action + sujet + cadrage + ambiance + orientation), choisis la source la mieux adaptée sans utiliser de navigateur externe, télécharge de vrais fichiers locaux dans medias/<folderId>/01_sources/ via pnpm run video:media-research --acquire (zéro fiche idea/reference vide), déduplique avec image-phash et crée les placements exacts dans Visuels et Montage vidéo.
+Applique le skill 'Routeur Recherche Multi-Sources' : lis d'abord .agents/skills/web-media-research-router/SKILL.md et memory/agents/10-recherche-medias-broll.md. Décompose le passage ou les passages non illustrés en beats concrets (action + sujet + cadrage + ambiance + orientation), choisis la source la mieux adaptée sans utiliser de navigateur externe, télécharge de vrais fichiers locaux dans medias/<folderId>/01_sources/ via pnpm run video:scene-media (video.scene-media-acquire ; pour Pixabay seul, sites submit <request.json> --execute-now) (zéro fiche idea/reference vide), déduplique avec image-phash et crée les placements exacts dans Visuels et Montage vidéo.
 
 ## Procédure détaillée
 
@@ -47,7 +47,16 @@ Ce skill orchestre la recherche visuelle d'un script ou d'un passage vidéo. Il 
 track-content-desktop --compact editing-studio script-visuals check --project <id>
 track-content-desktop --compact editing-studio script-visuals import --project <id> --file <manifest_json>
 track-content-desktop --compact editing-studio script-visuals transfer --project <id> --composition <id>
+track-content-desktop --compact sites submit <request.json> --execute-now
+pnpm run video:scene-media --project-id <projet-... | folderId> --query "<action sujet cadrage>" [--role b_roll|a_roll] [--prefer video|image] [--duration-sec 5]
+pnpm run video:scene-media --project-id <projet-... | folderId> --scenes-file <scenes.json | shot-list.v1.json> [--batch-name <nom>]
 ```
+
+## Acquisition par lot (`video.scene-media-acquire`)
+
+`pnpm run video:scene-media` enchaîne Pixabay (via `sites submit --execute-now`, clé gardée dans le Keyring), les archives publiques, la découpe, le contrôle visuel et les crédits. Une `shot-list.v1.json` du Directeur Visuel est lue telle quelle : seuls les plans `video_broll` et `reuse_archive` sont acquis (2 à 12 s).
+
+Une URL externe directe (`sourceUrl`) est refusée sans licence vérifiée : fournir `licenseName` et `licenseUrl`, ou `useYtdlp` sur une source CC BY (NC, ND et SA refusées). Les scènes refusées figurent dans `unresolved` avec leur motif.
 
 ## Procédure étape par étape
 

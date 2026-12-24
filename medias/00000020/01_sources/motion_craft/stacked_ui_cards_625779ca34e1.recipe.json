@@ -1,0 +1,55 @@
+{
+  "component": "stacked_ui_cards",
+  "durationSec": 7.366667,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "cards": [
+      {
+        "badge": "CRÉDITS",
+        "logoSlug": "make",
+        "metric": "16 $",
+        "name": "Make",
+        "revealAtSec": 1.68,
+        "title": "Facturé par opération"
+      },
+      {
+        "badge": "TÂCHES",
+        "logoSlug": "zapier",
+        "metric": "129 $",
+        "name": "Zapier",
+        "revealAtSec": 3.82,
+        "title": "Facturé par action"
+      },
+      {
+        "badge": "EXÉCUTIONS",
+        "logoSlug": "n8n",
+        "metric": "50 €",
+        "name": "n8n",
+        "revealAtSec": 5.78,
+        "title": "Facturé par workflow"
+      }
+    ],
+    "eyebrow": "TROIS UNITÉS DIFFÉRENTES",
+    "organicMotion": true,
+    "speakerOverlay": {
+      "enabled": true,
+      "name": "Kore",
+      "position": "bottom_left",
+      "role": "Analyste",
+      "showWaveform": false
+    }
+  },
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_116017b0f33943c9b41a356619098cb9",
+    "mc_sfx_da09870eb8234006a9d7ecc82bf30cce",
+    "mc_sfx_2e7fbaac0b6d4ec6bafbf6abc037770b"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\stacked_ui_cards_625779ca34e1.mp4",
+  "cacheKey": "625779ca34e16495628b7439a8b43320682dfc44dbfb7db6b035e16801a99453",
+  "updatedAtMs": 0
+}

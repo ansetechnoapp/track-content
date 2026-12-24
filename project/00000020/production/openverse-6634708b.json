@@ -1,0 +1,46 @@
+{
+  "format": "track-content-media-acquisition-v1",
+  "schemaVersion": 1,
+  "scope": "research",
+  "topic": "programmer working laptop",
+  "researchDate": "2026-12-23",
+  "sourceSearch": {
+    "provider": "openverse",
+    "authentication": "anonymous",
+    "licenseFilter": "cc0,pdm",
+    "resultCount": 5,
+    "termsUrl": "https://github.com/WordPress/openverse/blob/main/documentation/terms_of_service.md"
+  },
+  "assets": [
+    {
+      "id": "openverse-6634708b-fbe6-4f23-9eed-b01d0f8ce403",
+      "mediaId": "6634708b-fbe6-4f23-9eed-b01d0f8ce403",
+      "provider": "openverse",
+      "kind": "image",
+      "title": "Coding Programming",
+      "creator": "Tirza van Dijk",
+      "creatorUrl": "https://stocksnap.io/author/202",
+      "sourceUrl": "https://stocksnap.io/photo/coding-programming-MJZPCHLERD",
+      "openverseDetailUrl": "https://api.openverse.org/v1/images/6634708b-fbe6-4f23-9eed-b01d0f8ce403/",
+      "downloadUrl": "https://api.openverse.org/v1/images/6634708b-fbe6-4f23-9eed-b01d0f8ce403/thumb/?full_size=true",
+      "licenseCode": "cc0",
+      "licenseName": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "licenseCheckedAt": "2026-12-23",
+      "licenseMetadataObservedAt": "2026-12-23",
+      "licenseVerificationBasis": "Métadonnées Openverse uniquement; vérifier la page source et les droits de tiers avant usage.",
+      "urlObservedAt": "2026-12-23",
+      "attribution": "\"Coding Programming\" by Tirza van Dijk is marked with CC0 1.0. To view the terms, visit https://creativecommons.org/publicdomain/zero/1.0/.",
+      "originalProvider": "stocksnap",
+      "width": 4047,
+      "height": 2698,
+      "usage": "production_candidate",
+      "rightsStatus": "unreviewed",
+      "localPath": "00000020/01_sources/images/GLOBAL_IMG_openverse-6634708b-fbe6-4f23-9eed-b01d0f8ce403_raw.jpg",
+      "mediaStorage": "media-hub"
+    }
+  ],
+  "transcripts": [],
+  "localProjectId": "00000020",
+  "mediaStorage": "media-hub"
+}

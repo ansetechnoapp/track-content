@@ -1,0 +1,23 @@
+{
+  "capturedAt": "2026-12-23T03:14:51Z",
+  "capturedDate": "23.12.2026",
+  "imagePath": "medias/00000020/01_sources/ui_captures_v2/zapier_10k.png",
+  "label": "Zapier · 10 000 tâches/mois",
+  "matchedText": "$129 /month, billed annually",
+  "schemaVersion": 1,
+  "selector": null,
+  "targetFound": true,
+  "targetRectPx": {
+    "h": 66,
+    "w": 266,
+    "x": 639,
+    "y": 507
+  },
+  "textQuery": "$129",
+  "title": "Plans & Pricing | Zapier",
+  "url": "https://zapier.com/pricing",
+  "viewport": {
+    "height": 1080,
+    "width": 1920
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "component": "clean_typo_punch",
+  "durationSec": 3.366667,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "accentWord": "≠",
+    "backdrop": {
+      "blurPx": 4,
+      "dimOpacity": 0.72,
+      "kenBurns": true,
+      "mediaPath": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/human_broll/hands_laptop_desk_cc0.jpg"
+    },
+    "lines": [
+      "1 exécution ≠ 1 tâche",
+      "≠ 1 crédit."
+    ],
+    "organicMotion": true,
+    "speakerOverlay": {
+      "enabled": true,
+      "name": "Kore",
+      "position": "bottom_left",
+      "role": "Analyste",
+      "showWaveform": true
+    }
+  },
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [
+    "mc_sfx_6e4f97d45c27468e89cc398896c5d022"
+  ],
+  "outputMp4Path": "\\\\?\\C:\\Users\\kevin\\Allproject\\track_content\\medias\\00000020\\01_sources\\motion_craft\\clean_typo_punch_0a8920c1a314.mp4",
+  "cacheKey": "0a8920c1a314b914a33adadc1795ffc31d10a2629ef98fb0757b4bb9390a0aa7",
+  "updatedAtMs": 0
+}

@@ -8,11 +8,11 @@
     {
       "sceneId": "S001",
       "startUs": 0,
-      "endUs": 6430000,
+      "endUs": 6583375,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Dix mille unités par mois. Zapier affiche cent vingt-neuf dollars, Make seize, n8n cinquante euros.",
+      "narrationExcerpt": "Dix mille unités par mois. Zapier affiche cent vingt-neuf dollars, Make seize... et n8n cinquante euros.",
       "sceneIntent": "hook_attention",
-      "formatId": "kpi_counter_card",
+      "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 4,
       "timingCues": [
@@ -22,29 +22,29 @@
           "element": "chiffre 10 000 plein cadre + date 21.12.2026"
         },
         {
-          "offsetMs": 2143,
+          "offsetMs": 2194,
           "action": "slide_in_card",
           "element": "carte Zapier : 129 $ (affiché)"
         },
         {
-          "offsetMs": 4287,
+          "offsetMs": 4389,
           "action": "slide_in_card",
           "element": "carte Make : 16 $ (affiché)"
         },
         {
-          "offsetMs": 5144,
+          "offsetMs": 5266,
           "action": "slide_in_card",
           "element": "carte n8n : 50 € (affiché)"
         }
       ],
-      "oneLineJustification": "Premier visuel à 0,0 s : le 10 000 et la date, puis trois cartes de prix affichés qui entrent pile sur le nom de chaque outil."
+      "oneLineJustification": "Premier visuel à 0,0 s : le 10 000 et la date, puis trois cartes de prix affichés qui entrent pile sur le nom de chaque outil. | Format recalé sur 6.58 s : bento_grid_focus."
     },
     {
       "sceneId": "S002",
-      "startUs": 6430000,
-      "endUs": 8430000,
+      "startUs": 6583375,
+      "endUs": 10321417,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Seize : Make gagne ?",
+      "narrationExcerpt": "Attends... seize dollars Mais Make gagne haut la main, là",
       "sceneIntent": "hook_attention",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -61,7 +61,7 @@
           "element": "« 16 $ »"
         },
         {
-          "offsetMs": 1333,
+          "offsetMs": 2491,
           "action": "highlight_word",
           "element": "carte Make en tête"
         }
@@ -70,10 +70,10 @@
     },
     {
       "sceneId": "S003",
-      "startUs": 8430000,
-      "endUs": 13140000,
+      "startUs": 10321417,
+      "endUs": 18110677,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Non : seize dollars de crédits, cent vingt-neuf de tâches, cinquante d'exécutions.",
+      "narrationExcerpt": "Pas vraiment, non. Chez Make, ce sont des CRÉDITS... chez Zapier des TÂCHES... et chez n8n des EXÉCUTIONS.",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -85,17 +85,17 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 856,
+          "offsetMs": 1415,
           "action": "highlight_tile",
           "element": "tuile Make = crédits"
         },
         {
-          "offsetMs": 2569,
+          "offsetMs": 4248,
           "action": "highlight_tile",
           "element": "tuile Zapier = tâches"
         },
         {
-          "offsetMs": 4282,
+          "offsetMs": 7081,
           "action": "highlight_tile",
           "element": "tuile n8n = exécutions"
         }
@@ -104,10 +104,10 @@
     },
     {
       "sceneId": "S004",
-      "startUs": 13140000,
-      "endUs": 15710000,
+      "startUs": 18110677,
+      "endUs": 21542468,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Vérifions ce que chaque chiffre compte.",
+      "narrationExcerpt": "OK... alors on vérifie ce que chaque compteur cache.",
       "sceneIntent": "hook_attention",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -119,7 +119,7 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 2142,
+          "offsetMs": 2860,
           "action": "highlight_word",
           "element": "mot « compte » en accent"
         }
@@ -128,12 +128,12 @@
     },
     {
       "sceneId": "S005",
-      "startUs": 15710000,
-      "endUs": 19140000,
+      "startUs": 21542468,
+      "endUs": 23777324,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Ce que chaque chiffre compte, justement : une exécution,",
+      "narrationExcerpt": "Parce qu'une exécution, une tâche et un crédit,",
       "sceneIntent": "explain_mechanism",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
@@ -148,16 +148,16 @@
           "element": "tuile « exécution »"
         }
       ],
-      "oneLineJustification": "Début de la définition : trois tuiles vides, la tuile exécution s'allume en premier."
+      "oneLineJustification": "Début de la définition : trois tuiles vides, la tuile exécution s'allume en premier. | Format recalé sur 2.23 s : kpi_counter_card."
     },
     {
       "sceneId": "S006",
-      "startUs": 19140000,
-      "endUs": 23850000,
+      "startUs": 23777324,
+      "endUs": 25824802,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "une tâche et un crédit ne représentent pas la même chose.",
+      "narrationExcerpt": "ça ne représente pas du tout la même chose.",
       "sceneIntent": "explain_mechanism",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
@@ -167,24 +167,24 @@
           "element": "tuile « tâche »"
         },
         {
-          "offsetMs": 1713,
+          "offsetMs": 744,
           "action": "highlight_tile",
           "element": "tuile « crédit »"
         },
         {
-          "offsetMs": 2997,
+          "offsetMs": 1302,
           "action": "underline",
           "element": "signe ≠ entre les tuiles"
         }
       ],
-      "oneLineJustification": "Suite des tuiles : tâche puis crédit s'allument, le signe « différent » se trace sur « pas la même chose »."
+      "oneLineJustification": "Suite des tuiles : tâche puis crédit s'allument, le signe « différent » se trace sur « pas la même chose ». | Format recalé sur 2.05 s : kpi_counter_card."
     },
     {
       "sceneId": "S007",
-      "startUs": 23850000,
-      "endUs": 28140000,
+      "startUs": 25824802,
+      "endUs": 28833614,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Ici, je lis les trois pages officielles une par une,",
+      "narrationExcerpt": "Moi, je prends les trois pages officielles une par une,",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -196,7 +196,7 @@
           "element": "page tarifaire officielle, date visible"
         },
         {
-          "offsetMs": 3003,
+          "offsetMs": 2106,
           "action": "pan_to_next",
           "element": "page suivante"
         }
@@ -205,10 +205,10 @@
     },
     {
       "sceneId": "S008",
-      "startUs": 28140000,
-      "endUs": 33280000,
+      "startUs": 28833614,
+      "endUs": 32421916,
       "transitionOut": "face_a_face_flip",
-      "narrationExcerpt": "puis je recalcule le même scénario avec les règles de chaque outil.",
+      "narrationExcerpt": "et je recalcule le même scénario avec les règles de chaque outil.",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -220,12 +220,12 @@
           "element": "pages → règles de comptage"
         },
         {
-          "offsetMs": 1713,
+          "offsetMs": 1195,
           "action": "reveal_node",
           "element": "nœud scénario 5 étapes"
         },
         {
-          "offsetMs": 4283,
+          "offsetMs": 2990,
           "action": "reveal_node",
           "element": "trois nœuds outils"
         }
@@ -234,10 +234,10 @@
     },
     {
       "sceneId": "S009",
-      "startUs": 33280000,
-      "endUs": 39710000,
+      "startUs": 32421916,
+      "endUs": 37071304,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Moi, je pars du portefeuille : combien ça coûte à quelqu'un qui automatise pour de vrai,",
+      "narrationExcerpt": "Et moi, je regarde le portefeuille... combien ça coûte à quelqu'un qui automatise pour de vrai,",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
@@ -254,12 +254,12 @@
           "element": "côté B : coût réel d'un scénario"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2169,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 5144,
+          "offsetMs": 3719,
           "action": "highlight",
           "element": "scénario réel côté B"
         }
@@ -268,12 +268,12 @@
     },
     {
       "sceneId": "S010",
-      "startUs": 39710000,
-      "endUs": 43570000,
+      "startUs": 37071304,
+      "endUs": 39071304,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "pas combien ça affiche en haut de la page.",
+      "narrationExcerpt": "pas ce qui brille en haut de la page.",
       "sceneIntent": "compare_evaluate",
-      "formatId": "split_screen_ab",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
@@ -283,21 +283,21 @@
           "element": "étiquette « prix affiché » côté A"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 1554,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
       ],
-      "oneLineJustification": "Même écran A/B : le prix de la page, côté A, est barré au moment où le Pragmatique dit « pas combien ça affiche »."
+      "oneLineJustification": "Même écran A/B : le prix de la page, côté A, est barré au moment où le Pragmatique dit « pas combien ça affiche ». | Format recalé sur 2.00 s : kpi_counter_card."
     },
     {
       "sceneId": "S011",
-      "startUs": 43570000,
-      "endUs": 49140000,
+      "startUs": 39071304,
+      "endUs": 41602156,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Et quand une page ne montre pas un chiffre, on ne l'invente pas.",
+      "narrationExcerpt": "Et quand un chiffre manque sur la page, on ne l'invente pas.",
       "sceneIntent": "prove_fact_source",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -307,24 +307,24 @@
           "element": "ligne « prix du lot de crédits »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 1363,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3856,
+          "offsetMs": 1752,
           "action": "stamp",
           "element": "tampon « non affiché »"
         }
       ],
-      "oneLineJustification": "Une ligne de tableau reçoit le tampon « non affiché » : l'engagement de ne jamais inventer un chiffre devient visible."
+      "oneLineJustification": "Une ligne de tableau reçoit le tampon « non affiché » : l'engagement de ne jamais inventer un chiffre devient visible. | Format recalé sur 2.53 s : kpi_counter_card."
     },
     {
       "sceneId": "S012",
-      "startUs": 49140000,
-      "endUs": 51710000,
+      "startUs": 41602156,
+      "endUs": 44102156,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "En haut de la page, justement :",
+      "narrationExcerpt": "Exact, ces chiffres viennent des",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -345,46 +345,56 @@
     },
     {
       "sceneId": "S013",
-      "startUs": 51710000,
-      "endUs": 58140000,
+      "startUs": 44102156,
+      "endUs": 46359927,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "ces chiffres viennent des pages publiques lues le vingt et un décembre deux mille vingt-six,",
+      "narrationExcerpt": "pages publiques lues le vingt et un décembre deux mille vingt-six.",
       "sceneIntent": "prove_fact_source",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 1715,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 602,
           "action": "highlight_tile",
           "element": "tuile « pages publiques »"
         },
         {
-          "offsetMs": 3429,
+          "offsetMs": 1204,
           "action": "highlight_tile",
           "element": "tuile « 21.12.2026 »"
         }
       ],
-      "oneLineJustification": "Provenance en deux tuiles : pages publiques et date de lecture 21.12.2026, allumées sur leurs mots."
+      "oneLineJustification": "Provenance en deux tuiles : pages publiques et date de lecture 21.12.2026, allumées sur leurs mots. | Format recalé sur 2.26 s : kpi_counter_card."
     },
     {
       "sceneId": "S014",
-      "startUs": 58140000,
-      "endUs": 61570000,
+      "startUs": 46359927,
+      "endUs": 49118386,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "ni captures de mon compte, ni tarifs négociés.",
+      "narrationExcerpt": "Ni captures de mon compte, ni tarifs négociés.",
       "sceneIntent": "prove_fact_source",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 429,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 345,
           "action": "strike_through",
           "element": "« captures de mon compte »"
         },
         {
-          "offsetMs": 2572,
+          "offsetMs": 2068,
           "action": "strike_through",
           "element": "« tarifs négociés »"
         }
@@ -393,10 +403,10 @@
     },
     {
       "sceneId": "S015",
-      "startUs": 61570000,
-      "endUs": 65860000,
+      "startUs": 49118386,
+      "endUs": 52291375,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Et les prix bougent : chaque chiffre porte donc sa date,",
+      "narrationExcerpt": "Et comme les prix bougent tout le temps... chaque chiffre garde sa date,",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -413,7 +423,7 @@
           "element": "tuile « date »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2218,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -422,34 +432,39 @@
     },
     {
       "sceneId": "S016",
-      "startUs": 65860000,
-      "endUs": 68860000,
+      "startUs": 52291375,
+      "endUs": 54497260,
       "transitionOut": "chapter_wipe",
       "narrationExcerpt": "son mode de facturation et son unité.",
       "sceneIntent": "explain_mechanism",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 429,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 315,
           "action": "highlight_tile",
           "element": "tuile « mode de facturation »"
         },
         {
-          "offsetMs": 2571,
+          "offsetMs": 1890,
           "action": "highlight_tile",
           "element": "tuile « unité »"
         }
       ],
-      "oneLineJustification": "Les deux dernières tuiles, facturation puis unité, ferment l'acte 1 sur un chapitre."
+      "oneLineJustification": "Les deux dernières tuiles, facturation puis unité, ferment l'acte 1 sur un chapitre. | Format recalé sur 2.21 s : kpi_counter_card."
     },
     {
       "sceneId": "S017",
-      "startUs": 68860000,
-      "endUs": 72290000,
+      "startUs": 54497260,
+      "endUs": 59212646,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "L'unité, justement. n8n facture des exécutions de workflow :",
+      "narrationExcerpt": "Parlons de l'unité. Chez n8n, on facture des EXÉCUTIONS de workflow...",
       "sceneIntent": "explain_mechanism",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -464,16 +479,21 @@
           "offsetMs": 0,
           "action": "reveal_row",
           "element": "ligne n8n : unité = exécution de workflow"
+        },
+        {
+          "offsetMs": 2357,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
         }
       ],
       "oneLineJustification": "Début du tableau des unités : la ligne n8n apparaît avec « exécution de workflow »."
     },
     {
       "sceneId": "S018",
-      "startUs": 72290000,
-      "endUs": 77430000,
+      "startUs": 59212646,
+      "endUs": 64085143,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "un workflow de trois étapes ou de vingt étapes, c'est une exécution.",
+      "narrationExcerpt": "qu'il ait trois étapes ou vingt étapes, ça reste une seule exécution.",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -485,12 +505,12 @@
           "element": "workflow 3 étapes"
         },
         {
-          "offsetMs": 2998,
+          "offsetMs": 2841,
           "action": "expand_nodes",
           "element": "20 nœuds"
         },
         {
-          "offsetMs": 4283,
+          "offsetMs": 4060,
           "action": "highlight_value",
           "element": "compteur = 1"
         }
@@ -499,10 +519,10 @@
     },
     {
       "sceneId": "S019",
-      "startUs": 77430000,
-      "endUs": 81720000,
+      "startUs": 64085143,
+      "endUs": 67663334,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Une exécution pour vingt étapes : le compteur ne bouge pas,",
+      "narrationExcerpt": "Une exécution pour vingt étapes, le compteur ne bouge même pas,",
       "sceneIntent": "explain_mechanism",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -519,7 +539,7 @@
           "element": "compteur n8n : 1 exécution"
         },
         {
-          "offsetMs": 3432,
+          "offsetMs": 2862,
           "action": "hold_value",
           "element": "1 (inchangé)"
         }
@@ -528,17 +548,22 @@
     },
     {
       "sceneId": "S020",
-      "startUs": 81720000,
-      "endUs": 85150000,
+      "startUs": 67663334,
+      "endUs": 70946354,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "quelle que soit la complexité. Et chez Zapier ?",
+      "narrationExcerpt": "quelle que soit la complexité Et chez Zapier, c'est pareil",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 2144,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 2052,
           "action": "flip",
           "element": "bascule vers la ligne Zapier"
         }
@@ -547,10 +572,10 @@
     },
     {
       "sceneId": "S021",
-      "startUs": 85150000,
-      "endUs": 90720000,
+      "startUs": 70946354,
+      "endUs": 76210000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Zapier compte des tâches. Une tâche, c'est une action réussie dans un Zap.",
+      "narrationExcerpt": "Chez Zapier, on compte des TÂCHES. Une tâche, c'est une action réussie dans un Zap.",
       "sceneIntent": "explain_mechanism",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -567,7 +592,7 @@
           "element": "ligne Zapier : unité = tâche (action réussie)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2834,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -576,10 +601,10 @@
     },
     {
       "sceneId": "S022",
-      "startUs": 90720000,
-      "endUs": 95860000,
+      "startUs": 76210000,
+      "endUs": 80289271,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le déclencheur ne compte pas, mais chaque étape réussie consomme une tâche.",
+      "narrationExcerpt": "Le déclencheur ne compte pas... mais chaque étape réussie consomme une tâche.",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -591,7 +616,7 @@
           "element": "déclencheur : 0 tâche"
         },
         {
-          "offsetMs": 2570,
+          "offsetMs": 2039,
           "action": "count_up",
           "element": "+1 tâche sur chaque action"
         }
@@ -600,10 +625,10 @@
     },
     {
       "sceneId": "S023",
-      "startUs": 95860000,
-      "endUs": 99720000,
+      "startUs": 80289271,
+      "endUs": 83525656,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Donc plus le scénario s'allonge, plus le compteur monte,",
+      "narrationExcerpt": "Donc plus le scénario s'allonge, plus le compteur grimpe...",
       "sceneIntent": "explain_mechanism",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -615,7 +640,7 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 3431,
+          "offsetMs": 2876,
           "action": "highlight_value",
           "element": "5 étapes : 4–5 tâches (calculé)"
         }
@@ -624,22 +649,27 @@
     },
     {
       "sceneId": "S024",
-      "startUs": 99720000,
-      "endUs": 103580000,
+      "startUs": 83525656,
+      "endUs": 87733156,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et chaque étape ajoutée a un prix. Reste Make.",
+      "narrationExcerpt": "et chaque étape ajoutée finit par se payer. Il reste Make.",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 1716,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1870,
           "action": "underline",
           "element": "« un prix »"
         },
         {
-          "offsetMs": 3002,
+          "offsetMs": 3272,
           "action": "flip",
           "element": "bascule vers la ligne Make"
         }
@@ -648,10 +678,10 @@
     },
     {
       "sceneId": "S025",
-      "startUs": 103580000,
-      "endUs": 108290000,
+      "startUs": 87733156,
+      "endUs": 92255312,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Make compte des crédits : chaque action d'un module consomme un crédit.",
+      "narrationExcerpt": "Make compte des CRÉDITS... chaque action d'un module en consomme un.",
       "sceneIntent": "explain_mechanism",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -668,7 +698,7 @@
           "element": "ligne Make : unité = crédit (action d'un module)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2880,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -677,10 +707,10 @@
     },
     {
       "sceneId": "S026",
-      "startUs": 108290000,
-      "endUs": 111290000,
+      "startUs": 92255312,
+      "endUs": 95233114,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "La page officielle parle désormais de crédits ;",
+      "narrationExcerpt": "La page officielle ne parle désormais que de crédits.",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -696,27 +726,32 @@
     },
     {
       "sceneId": "S027",
-      "startUs": 111290000,
-      "endUs": 116860000,
+      "startUs": 95233114,
+      "endUs": 99818333,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "les opérations n'apparaissent plus que dans la FAQ et dans un lien d'aide.",
+      "narrationExcerpt": "Les anciennes opérations n'apparaissent plus que dans la FAQ et dans un lien d'aide.",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 428,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 352,
           "action": "zoom_in",
           "element": "mention « operations » dans la FAQ"
         },
         {
-          "offsetMs": 3428,
+          "offsetMs": 2821,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4713,
+          "offsetMs": 3879,
           "action": "highlight",
           "element": "lien d'aide"
         }
@@ -725,10 +760,10 @@
     },
     {
       "sceneId": "S028",
-      "startUs": 116860000,
-      "endUs": 121150000,
+      "startUs": 99818333,
+      "endUs": 102645240,
       "transitionOut": "face_a_face_flip",
-      "narrationExcerpt": "Les opérations, je les lis encore dans de vieux articles.",
+      "narrationExcerpt": "Les opérations, je les croise encore dans de vieux articles, moi.",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -745,7 +780,7 @@
           "element": "« opérations » (ancienne unité)"
         },
         {
-          "offsetMs": 3432,
+          "offsetMs": 2261,
           "action": "fade_in",
           "element": "étiquette « vieux articles »"
         }
@@ -754,10 +789,10 @@
     },
     {
       "sceneId": "S029",
-      "startUs": 121150000,
-      "endUs": 125440000,
+      "startUs": 102645240,
+      "endUs": 108390000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Ces opérations, c'est une autre unité : la comparaison devient fausse.",
+      "narrationExcerpt": "Attention, ces opérations, c'est une autre unité... si on mélange, la comparaison devient fausse.",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
@@ -774,12 +809,17 @@
           "element": "A : opérations (ancien) / B : crédits (actuel)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2008,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 4017,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3861,
+          "offsetMs": 5170,
           "action": "draw_cross",
           "element": "croix entre A et B"
         }
@@ -788,22 +828,27 @@
     },
     {
       "sceneId": "S030",
-      "startUs": 125440000,
-      "endUs": 129730000,
+      "startUs": 108390000,
+      "endUs": 111842174,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Avant de comparer des prix, il faut comparer des unités :",
+      "narrationExcerpt": "Avant de comparer des prix, il faut comparer des compteurs.",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 1716,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1380,
           "action": "strike_through",
           "element": "« prix »"
         },
         {
-          "offsetMs": 3861,
+          "offsetMs": 3106,
           "action": "highlight_word",
           "element": "« unités »"
         }
@@ -812,10 +857,10 @@
     },
     {
       "sceneId": "S031",
-      "startUs": 129730000,
-      "endUs": 134870000,
+      "startUs": 111842174,
+      "endUs": 115257094,
       "transitionOut": "face_a_face_flip",
-      "narrationExcerpt": "une même automatisation consomme un nombre très différent de compteurs selon l'outil.",
+      "narrationExcerpt": "Une même automatisation ne consomme pas du tout le même volume selon l'outil.",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -827,12 +872,12 @@
           "element": "tuile n8n : 1 compteur"
         },
         {
-          "offsetMs": 2570,
+          "offsetMs": 1707,
           "action": "highlight_tile",
           "element": "tuile Zapier : 2e compteur"
         },
         {
-          "offsetMs": 4283,
+          "offsetMs": 2845,
           "action": "highlight_tile",
           "element": "tuile Make : 3e compteur"
         }
@@ -841,10 +886,10 @@
     },
     {
       "sceneId": "S032",
-      "startUs": 134870000,
-      "endUs": 137870000,
+      "startUs": 115257094,
+      "endUs": 118257094,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Prix d'appel d'un côté, compteur de l'autre :",
+      "narrationExcerpt": "Un prix d'appel d'un côté, un compteur de l'autre...",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
@@ -865,22 +910,27 @@
     },
     {
       "sceneId": "S033",
-      "startUs": 137870000,
-      "endUs": 143870000,
+      "startUs": 118257094,
+      "endUs": 121658042,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "tant que je ne connais pas le compteur, le prix ne me dit rien.",
+      "narrationExcerpt": "tant que je ne connais pas la règle du compteur, le prix ne me dit rien.",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 3000,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1700,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4286,
+          "offsetMs": 2429,
           "action": "dim_side",
           "element": "côté A grisé"
         }
@@ -889,22 +939,27 @@
     },
     {
       "sceneId": "S034",
-      "startUs": 143870000,
-      "endUs": 149440000,
+      "startUs": 121658042,
+      "endUs": 125383406,
       "transitionOut": "chapter_wipe",
-      "narrationExcerpt": "Cet écart pèse plus que le prix affiché en haut de la page.",
+      "narrationExcerpt": "Et cet écart-là pèse plus lourd que l'étiquette affichée en haut de la page.",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 857,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 573,
           "action": "scale_tile",
           "element": "tuile « compteur » agrandie, tuile « prix affiché » réduite"
         },
         {
-          "offsetMs": 3857,
+          "offsetMs": 2579,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -913,10 +968,10 @@
     },
     {
       "sceneId": "S035",
-      "startUs": 149440000,
-      "endUs": 153730000,
+      "startUs": 125383406,
+      "endUs": 129775531,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Les prix, donc, toujours pour dix mille unités par mois.",
+      "narrationExcerpt": "Regardons les prix officiels, toujours pour dix mille unités par mois.",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -933,7 +988,7 @@
           "element": "10 000 unités / mois"
         },
         {
-          "offsetMs": 2145,
+          "offsetMs": 2196,
           "action": "count_up_to_value",
           "element": "10 000"
         }
@@ -942,10 +997,10 @@
     },
     {
       "sceneId": "S036",
-      "startUs": 153730000,
-      "endUs": 158870000,
+      "startUs": 129775531,
+      "endUs": 134786114,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Chez n8n, le plan Pro affiche cinquante euros par mois, facturés annuellement,",
+      "narrationExcerpt": "Chez n8n, le plan Pro affiche cinquante euros par mois, facturés à l'année,",
       "sceneIntent": "show_data_metric",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -957,12 +1012,12 @@
           "element": "ligne n8n Pro : 10K exécutions"
         },
         {
-          "offsetMs": 2570,
+          "offsetMs": 2505,
           "action": "reveal_score",
           "element": "50 €/mois (affiché)"
         },
         {
-          "offsetMs": 4712,
+          "offsetMs": 4593,
           "action": "pulse_badge",
           "element": "badge « facturé annuellement »"
         }
@@ -971,8 +1026,8 @@
     },
     {
       "sceneId": "S037",
-      "startUs": 158870000,
-      "endUs": 160870000,
+      "startUs": 134786114,
+      "endUs": 136786114,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "pour dix mille exécutions.",
       "sceneIntent": "show_data_metric",
@@ -990,10 +1045,10 @@
     },
     {
       "sceneId": "S038",
-      "startUs": 160870000,
-      "endUs": 162870000,
+      "startUs": 136786114,
+      "endUs": 139267115,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Annuellement : et en mensuel ?",
+      "narrationExcerpt": "Facturés à l'année... et en mensuel, c'est combien",
       "sceneIntent": "compare_evaluate",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -1005,7 +1060,7 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 1700,
+          "offsetMs": 2108,
           "action": "pulse",
           "element": "« mensuel ? »"
         }
@@ -1014,10 +1069,10 @@
     },
     {
       "sceneId": "S039",
-      "startUs": 162870000,
-      "endUs": 166300000,
+      "startUs": 139267115,
+      "endUs": 142340334,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "La page lue n'affiche que le prix annuel :",
+      "narrationExcerpt": "La page officielle lue n'affiche que le tarif annuel.",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -1038,12 +1093,12 @@
     },
     {
       "sceneId": "S040",
-      "startUs": 166300000,
-      "endUs": 169730000,
+      "startUs": 142340334,
+      "endUs": 145350833,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "le mensuel n'est pas publiable sans nouvelle vérification,",
+      "narrationExcerpt": "Le mensuel, on ne peut pas le publier sans nouvelle vérification...",
       "sceneIntent": "prove_fact_source",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -1053,17 +1108,17 @@
           "element": "ligne n8n Pro mensuel"
         },
         {
-          "offsetMs": 1286,
+          "offsetMs": 1128,
           "action": "stamp",
           "element": "« non affiché »"
         }
       ],
-      "oneLineJustification": "Ligne mensuelle de n8n tamponnée « non affiché » : le chiffre n'est pas publiable sans nouvelle vérification."
+      "oneLineJustification": "Ligne mensuelle de n8n tamponnée « non affiché » : le chiffre n'est pas publiable sans nouvelle vérification. | Format recalé sur 3.01 s : kpi_counter_card."
     },
     {
       "sceneId": "S041",
-      "startUs": 169730000,
-      "endUs": 173590000,
+      "startUs": 145350833,
+      "endUs": 147876812,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "et les agrégats tiers ne comptent pas comme source.",
       "sceneIntent": "prove_fact_source",
@@ -1072,7 +1127,12 @@
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 858,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 561,
           "action": "strike_through",
           "element": "« agrégats tiers »"
         }
@@ -1081,10 +1141,10 @@
     },
     {
       "sceneId": "S042",
-      "startUs": 173590000,
-      "endUs": 180090000,
+      "startUs": 147876812,
+      "endUs": 152600000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Même page, et pour les dépassements ? Elle donne un plafond pour les plans Starter et Pro,",
+      "narrationExcerpt": "Et sur cette même page, pour les dépassements Elle indique un plafond sur Starter et Pro,",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -1101,7 +1161,7 @@
           "element": "tableau n8n, cellule « Capped » Starter et Pro"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2179,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1110,8 +1170,8 @@
     },
     {
       "sceneId": "S043",
-      "startUs": 180090000,
-      "endUs": 182660000,
+      "startUs": 152600000,
+      "endUs": 154754136,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "mais aucun tarif unitaire pour l'excédent.",
       "sceneIntent": "prove_fact_source",
@@ -1120,7 +1180,12 @@
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 428,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 358,
           "action": "stamp",
           "element": "« excédent : non affiché »"
         }
@@ -1129,22 +1194,27 @@
     },
     {
       "sceneId": "S044",
-      "startUs": 182660000,
-      "endUs": 188230000,
+      "startUs": 154754136,
+      "endUs": 157917021,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "C'est la limite à connaître chez n8n, et je n'invente pas de règle.",
+      "narrationExcerpt": "C'est ça la limite chez n8n, et je refuse d'inventer une règle.",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 857,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 486,
           "action": "highlight_tile",
           "element": "tuile « limite n8n : plafond sans tarif »"
         },
         {
-          "offsetMs": 3857,
+          "offsetMs": 2190,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1153,10 +1223,10 @@
     },
     {
       "sceneId": "S045",
-      "startUs": 188230000,
-      "endUs": 191230000,
+      "startUs": 157917021,
+      "endUs": 161435438,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Zapier, lui, publie une règle de dépassement.",
+      "narrationExcerpt": "Zapier, lui, publie clairement sa règle de dépassement.",
       "sceneIntent": "show_data_metric",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -1168,7 +1238,7 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 1714,
+          "offsetMs": 2010,
           "action": "fade_in",
           "element": "« Zapier publie une règle de dépassement »"
         }
@@ -1177,10 +1247,10 @@
     },
     {
       "sceneId": "S046",
-      "startUs": 191230000,
-      "endUs": 197230000,
+      "startUs": 161435438,
+      "endUs": 166178000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le plan Professional couvre dix mille tâches : cent vingt-neuf dollars par mois en annuel,",
+      "narrationExcerpt": "Le plan Professional couvre dix mille tâches... cent vingt-neuf dollars par mois en annuel,",
       "sceneIntent": "show_data_metric",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -1192,7 +1262,7 @@
           "element": "ligne Zapier Pro : 10 000 tâches"
         },
         {
-          "offsetMs": 3429,
+          "offsetMs": 2710,
           "action": "reveal_score",
           "element": "129 $/mois annuel (affiché)"
         }
@@ -1201,10 +1271,10 @@
     },
     {
       "sceneId": "S047",
-      "startUs": 197230000,
-      "endUs": 199800000,
+      "startUs": 166178000,
+      "endUs": 169497375,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "cent quatre-vingt-treize dollars cinquante en mensuel.",
+      "narrationExcerpt": "et cent quatre-vingt-treize dollars cinquante en mensuel |attends,",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -1219,16 +1289,21 @@
           "offsetMs": 0,
           "action": "count_up_to_value",
           "element": "193,50 $ (affiché)"
+        },
+        {
+          "offsetMs": 1659,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
         }
       ],
       "oneLineJustification": "Carte à un seul chiffre : 193,50 $ par mois en mensuel, valeur affichée."
     },
     {
       "sceneId": "S048",
-      "startUs": 199800000,
-      "endUs": 204940000,
+      "startUs": 169497375,
+      "endUs": 174989396,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le plan Team, même palier, est à cent soixante-neuf dollars en annuel.",
+      "narrationExcerpt": "quoi Le plan Team, au même palier, est à cent soixante-neuf dollars en annuel.",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -1240,7 +1315,12 @@
           "element": "Team : 169 $/mois annuel"
         },
         {
-          "offsetMs": 2998,
+          "offsetMs": 1601,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 3203,
           "action": "count_up_to_value",
           "element": "169 $"
         }
@@ -1249,10 +1329,10 @@
     },
     {
       "sceneId": "S049",
-      "startUs": 204940000,
-      "endUs": 209650000,
+      "startUs": 174989396,
+      "endUs": 182484375,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Annuel contre mensuel : quel écart quand le volume dépasse le palier ?",
+      "narrationExcerpt": "Cent vingt-neuf contre cent quatre-vingt-treize cinquante... et si on dépasse le palier, quel est l'écart entre annuel et mensuel",
       "sceneIntent": "compare_evaluate",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -1269,19 +1349,24 @@
           "element": "axes, deux barres affichées"
         },
         {
-          "offsetMs": 1713,
+          "offsetMs": 2725,
           "action": "highlight_value",
           "element": "écart annuel/mensuel : 129 $ vs 193,50 $"
+        },
+        {
+          "offsetMs": 5109,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
         }
       ],
       "oneLineJustification": "Le Pragmatique demande l'écart : deux barres affichées, 129 $ et 193,50 $, pour le voir."
     },
     {
       "sceneId": "S050",
-      "startUs": 209650000,
-      "endUs": 213940000,
+      "startUs": 182484375,
+      "endUs": 186670000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un virgule vingt-cinq fois le tarif de base en annuel,",
+      "narrationExcerpt": "Un virgule vingt-cinq fois le tarif de base en annuel...",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -1298,7 +1383,7 @@
           "element": "×1,25 (annuel)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2927,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1307,10 +1392,10 @@
     },
     {
       "sceneId": "S051",
-      "startUs": 213940000,
-      "endUs": 220440000,
+      "startUs": 186670000,
+      "endUs": 192226584,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "deux virgule cinq fois en mensuel, avec un paiement à l'usage plafonné à trois fois l'abonnement.",
+      "narrationExcerpt": "et deux virgule cinq fois en mensuel, avec un paiement à l'usage plafonné à trois fois l'abonnement.",
       "sceneIntent": "show_data_metric",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -1327,12 +1412,12 @@
           "element": "×2,5 (mensuel)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2564,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4469,
+          "offsetMs": 3820,
           "action": "draw_line",
           "element": "plafond ×3 l'abonnement"
         }
@@ -1341,10 +1426,10 @@
     },
     {
       "sceneId": "S052",
-      "startUs": 220440000,
-      "endUs": 225580000,
+      "startUs": 192226584,
+      "endUs": 197298767,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Deux virgule cinq fois en mensuel : voilà le défaut concret de Zapier.",
+      "narrationExcerpt": "Deux virgule cinq fois en mensuel... là, on le voit bien le défaut concret de Zapier.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -1361,12 +1446,12 @@
           "element": "×2,5 (mensuel)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2960,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3855,
+          "offsetMs": 3804,
           "action": "pulse_badge",
           "element": "défaut Zapier"
         }
@@ -1375,10 +1460,10 @@
     },
     {
       "sceneId": "S053",
-      "startUs": 225580000,
-      "endUs": 231150000,
+      "startUs": 197298767,
+      "endUs": 201300845,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Si le volume gonfle, payez en annuel, affiché à moins trente-trois pour cent,",
+      "narrationExcerpt": "Si votre volume gonfle, passez en annuel, affiché à moins trente-trois pour cent...",
       "sceneIntent": "show_data_metric",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -1390,12 +1475,12 @@
           "element": "ligne facturation annuelle"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2155,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3856,
+          "offsetMs": 2770,
           "action": "reveal_score",
           "element": "−33 % (affiché)"
         }
@@ -1404,8 +1489,8 @@
     },
     {
       "sceneId": "S054",
-      "startUs": 231150000,
-      "endUs": 233720000,
+      "startUs": 201300845,
+      "endUs": 203793156,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "ou surveillez le compteur chaque mois.",
       "sceneIntent": "compare_evaluate",
@@ -1414,7 +1499,12 @@
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 428,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 415,
           "action": "fade_in",
           "element": "« surveiller le compteur »"
         }
@@ -1423,10 +1513,10 @@
     },
     {
       "sceneId": "S055",
-      "startUs": 233720000,
-      "endUs": 239290000,
+      "startUs": 203793156,
+      "endUs": 208859656,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le compteur de Make, voyons-le : le plan Pro affiche seize dollars par mois,",
+      "narrationExcerpt": "Du côté de Make maintenant. Le plan Pro affiche seize dollars par mois,",
       "sceneIntent": "show_data_metric",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -1443,7 +1533,7 @@
           "element": "ligne Make Pro : 16 $/mois (affiché)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2728,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1452,8 +1542,8 @@
     },
     {
       "sceneId": "S056",
-      "startUs": 239290000,
-      "endUs": 244000000,
+      "startUs": 208859656,
+      "endUs": 212567594,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "et la page affiche aussi un dollar soixante les mille crédits.",
       "sceneIntent": "prove_fact_source",
@@ -1467,7 +1557,7 @@
           "element": "tarif « $1.60 /1,000 credits » sur la page Make"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2361,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1476,10 +1566,10 @@
     },
     {
       "sceneId": "S057",
-      "startUs": 244000000,
-      "endUs": 249140000,
+      "startUs": 212567594,
+      "endUs": 217323812,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Dix mille crédits à ce tarif donnent seize dollars : c'est un calcul,",
+      "narrationExcerpt": "Dix mille crédits à ce tarif donnent seize dollars... mais attention, ça c'est un calcul,",
       "sceneIntent": "show_data_metric",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -1491,12 +1581,12 @@
           "element": "10 000 crédits"
         },
         {
-          "offsetMs": 2142,
+          "offsetMs": 1982,
           "action": "reveal_node",
           "element": "× 1,60 $ / 1 000"
         },
         {
-          "offsetMs": 2998,
+          "offsetMs": 2774,
           "action": "reveal_node",
           "element": "= 16 $ (calculé)"
         }
@@ -1505,8 +1595,8 @@
     },
     {
       "sceneId": "S058",
-      "startUs": 249140000,
-      "endUs": 251710000,
+      "startUs": 217323812,
+      "endUs": 219823812,
       "transitionOut": "face_a_face_flip",
       "narrationExcerpt": "la page n'écrit pas ce total.",
       "sceneIntent": "prove_fact_source",
@@ -1524,10 +1614,10 @@
     },
     {
       "sceneId": "S059",
-      "startUs": 251710000,
-      "endUs": 257280000,
+      "startUs": 219823812,
+      "endUs": 226747943,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Seize dollars affichés, un total calculé. Et la remise de quinze pour cent ?",
+      "narrationExcerpt": "Seize dollars affichés sur la carte, un total recalculé à côté... et la remise de quinze pour cent qu'on voit en badge",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
@@ -1544,7 +1634,12 @@
           "element": "A : 16 $ affiché / B : total calculé"
         },
         {
-          "offsetMs": 2999,
+          "offsetMs": 1864,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 3728,
           "action": "pulse_badge",
           "element": "badge « Save 15 % »"
         }
@@ -1553,10 +1648,10 @@
     },
     {
       "sceneId": "S060",
-      "startUs": 257280000,
-      "endUs": 263710000,
+      "startUs": 226747943,
+      "endUs": 231986729,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Quinze pour cent affichés, sans que je puisse confirmer le mode de facturation par défaut.",
+      "narrationExcerpt": "Quinze pour cent affichés, mais impossible de confirmer le mode de facturation par défaut à partir de la page lue.",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -1573,12 +1668,12 @@
           "element": "badge « Save 15% » sur la carte Pro"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2444,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4287,
+          "offsetMs": 3492,
           "action": "highlight",
           "element": "bascule de facturation non confirmée"
         }
@@ -1587,10 +1682,10 @@
     },
     {
       "sceneId": "S061",
-      "startUs": 263710000,
-      "endUs": 270210000,
+      "startUs": 231986729,
+      "endUs": 237012254,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Et pour les crédits supplémentaires ? Make les vend par lots de mille ou de dix mille,",
+      "narrationExcerpt": "Et si on a besoin de crédits en plus Make les vend par lots de mille ou de dix mille,",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -1602,17 +1697,17 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2319,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4875,
+          "offsetMs": 3769,
           "action": "highlight_tile",
           "element": "tuile « lot de 1 000 »"
         },
         {
-          "offsetMs": 6094,
+          "offsetMs": 4711,
           "action": "highlight_tile",
           "element": "tuile « lot de 10 000 »"
         }
@@ -1621,12 +1716,12 @@
     },
     {
       "sceneId": "S062",
-      "startUs": 270210000,
-      "endUs": 274920000,
+      "startUs": 237012254,
+      "endUs": 239850896,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "à un prix fixe que la page lue ne montre pas.",
+      "narrationExcerpt": "à un prix fixe que la page ne montre pas |pas",
       "sceneIntent": "prove_fact_source",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -1636,31 +1731,41 @@
           "element": "ligne « prix du lot »"
         },
         {
-          "offsetMs": 3425,
+          "offsetMs": 2064,
           "action": "stamp",
           "element": "« non affiché »"
         }
       ],
-      "oneLineJustification": "Le prix du lot reçoit le tampon « non affiché »."
+      "oneLineJustification": "Le prix du lot reçoit le tampon « non affiché ». | Format recalé sur 2.84 s : kpi_counter_card."
     },
     {
       "sceneId": "S063",
-      "startUs": 274920000,
-      "endUs": 279630000,
+      "startUs": 239850896,
+      "endUs": 244910386,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Voilà le défaut de Make : on ne peut pas chiffrer l'excédent.",
+      "narrationExcerpt": "très transparent| Voilà le défaut de Make... on ne peut pas chiffrer l'excédent.",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 856,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 919,
           "action": "highlight_tile",
           "element": "tuile « défaut Make : excédent non chiffrable »"
         },
         {
-          "offsetMs": 3856,
+          "offsetMs": 2530,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 4142,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1669,10 +1774,10 @@
     },
     {
       "sceneId": "S064",
-      "startUs": 279630000,
-      "endUs": 282630000,
+      "startUs": 244910386,
+      "endUs": 247704857,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un constat chiffré, mais calculé : en annuel,",
+      "narrationExcerpt": "Un constat chiffré, mais bien calculé celui-là...",
       "sceneIntent": "show_data_metric",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -1684,7 +1789,7 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 1714,
+          "offsetMs": 1596,
           "action": "fade_in",
           "element": "« Constat 1 · calculé »"
         }
@@ -1693,10 +1798,10 @@
     },
     {
       "sceneId": "S065",
-      "startUs": 282630000,
-      "endUs": 288200000,
+      "startUs": 247704857,
+      "endUs": 253164190,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Zapier Pro coûte plus de huit fois le plan Pro affiché par Make,",
+      "narrationExcerpt": "en annuel, Zapier Pro coûte plus de huit fois le plan Pro affiché par Make,",
       "sceneIntent": "show_data_metric",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -1708,17 +1813,22 @@
           "element": "barres 129 $ et 16 $"
         },
         {
-          "offsetMs": 2142,
+          "offsetMs": 2099,
           "action": "highlight_value",
           "element": "×8,06 (calculé)"
+        },
+        {
+          "offsetMs": 3779,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
         }
       ],
       "oneLineJustification": "Deux barres, 129 $ et 16 $ : le rapport calculé, environ huit fois, s'allume sur « huit fois »."
     },
     {
       "sceneId": "S066",
-      "startUs": 288200000,
-      "endUs": 291200000,
+      "startUs": 253164190,
+      "endUs": 255308604,
       "transitionOut": "face_a_face_flip",
       "narrationExcerpt": "cent vingt-neuf divisé par seize, en dollars.",
       "sceneIntent": "show_data_metric",
@@ -1736,10 +1846,10 @@
     },
     {
       "sceneId": "S067",
-      "startUs": 291200000,
-      "endUs": 296340000,
+      "startUs": 255308604,
+      "endUs": 259898638,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Huit fois, mais on n'achète pas la même chose : dix mille tâches,",
+      "narrationExcerpt": "Huit fois, oui, mais on n'achète pas la même chose... dix mille tâches,",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
@@ -1756,7 +1866,7 @@
           "element": "A : 129 $ = 10 000 tâches / B : 16 $ = 10 000 crédits"
         },
         {
-          "offsetMs": 2142,
+          "offsetMs": 1912,
           "action": "highlight",
           "element": "unités différentes"
         }
@@ -1765,10 +1875,10 @@
     },
     {
       "sceneId": "S068",
-      "startUs": 296340000,
-      "endUs": 298910000,
+      "startUs": 259898638,
+      "endUs": 261971344,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "dix mille crédits, dix mille exécutions.",
+      "narrationExcerpt": "dix mille crédits et dix mille exécutions.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -1780,7 +1890,7 @@
           "element": "10 000 tâches · crédits · exécutions"
         },
         {
-          "offsetMs": 2142,
+          "offsetMs": 1727,
           "action": "pulse",
           "element": "trois unités côte à côte"
         }
@@ -1789,10 +1899,10 @@
     },
     {
       "sceneId": "S069",
-      "startUs": 298910000,
-      "endUs": 305410000,
+      "startUs": 261971344,
+      "endUs": 267970000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Dix mille de quoi, justement : comparer des montants sans comparer les unités donne une réponse fausse.",
+      "narrationExcerpt": "Exactement, dix mille de quoi Comparer des montants sans comparer les unités mène à une réponse fausse.",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -1809,12 +1919,12 @@
           "element": "tuile « 10 000 de quoi ? »"
         },
         {
-          "offsetMs": 3250,
+          "offsetMs": 2999,
           "action": "dim_tile",
           "element": "tuile « montants »"
         },
         {
-          "offsetMs": 4875,
+          "offsetMs": 4498,
           "action": "highlight_tile",
           "element": "tuile « unités »"
         }
@@ -1823,12 +1933,12 @@
     },
     {
       "sceneId": "S070",
-      "startUs": 305410000,
-      "endUs": 309700000,
+      "startUs": 267970000,
+      "endUs": 269970000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Deuxième constat, sur la méthode : une page de prix change,",
+      "narrationExcerpt": "Et deuxième rappel de méthode...",
       "sceneIntent": "explain_mechanism",
-      "formatId": "scrolling_timeline",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
@@ -1838,36 +1948,41 @@
           "element": "frise : 21.12.2026"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 1398,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3990,
+          "offsetMs": 1860,
           "action": "pulse_marker",
           "element": "marqueur 21.12.2026"
         }
       ],
-      "oneLineJustification": "Deuxième constat sur une frise : la page lue à la date du 21.12.2026."
+      "oneLineJustification": "Deuxième constat sur une frise : la page lue à la date du 21.12.2026. | Format recalé sur 2.00 s : kpi_counter_card."
     },
     {
       "sceneId": "S071",
-      "startUs": 309700000,
-      "endUs": 316130000,
+      "startUs": 269970000,
+      "endUs": 274373781,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et celle que je lis aujourd'hui peut ne plus être la même dans six mois.",
+      "narrationExcerpt": "une page de prix bouge vite. Celle que je lis aujourd'hui peut déjà changer dans six mois.",
       "sceneIntent": "explain_mechanism",
       "formatId": "scrolling_timeline",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 3000,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 2054,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 5573,
+          "offsetMs": 3816,
           "action": "scroll_to",
           "element": "marqueur « + 6 mois : page possiblement différente »"
         }
@@ -1876,10 +1991,10 @@
     },
     {
       "sceneId": "S072",
-      "startUs": 316130000,
-      "endUs": 322630000,
+      "startUs": 274373781,
+      "endUs": 278985354,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Six mois, c'est court. Reprenez ces chiffres plus tard, et relisez d'abord trois éléments : la date,",
+      "narrationExcerpt": "Six mois, ça passe vite. Si vous reprenez ces chiffres plus tard, relisez d'abord trois choses...",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -1896,7 +2011,7 @@
           "element": "tuile « date »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2128,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -1905,22 +2020,32 @@
     },
     {
       "sceneId": "S073",
-      "startUs": 322630000,
-      "endUs": 326060000,
+      "startUs": 278985354,
+      "endUs": 283341719,
       "transitionOut": "chapter_wipe",
-      "narrationExcerpt": "le mode de facturation, le nom de l'unité.",
+      "narrationExcerpt": "la date, le mode de facturation et le nom exact de l'unité.",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 429,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 544,
           "action": "highlight_tile",
           "element": "tuile « mode de facturation »"
         },
         {
-          "offsetMs": 3130,
+          "offsetMs": 2259,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 3975,
           "action": "highlight_tile",
           "element": "tuile « unité »"
         }
@@ -1929,10 +2054,10 @@
     },
     {
       "sceneId": "S074",
-      "startUs": 326060000,
-      "endUs": 329060000,
+      "startUs": 283341719,
+      "endUs": 285341719,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Unité, justement : passons à un cas concret.",
+      "narrationExcerpt": "Passons au cas concret.",
       "sceneIntent": "transition_cta_chapter",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -1953,10 +2078,10 @@
     },
     {
       "sceneId": "S075",
-      "startUs": 329060000,
-      "endUs": 333770000,
+      "startUs": 285341719,
+      "endUs": 289642857,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un scénario de cinq étapes tourne dix mille fois par mois,",
+      "narrationExcerpt": "Imaginez un scénario de cinq étapes qui tourne dix mille fois par mois,",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -1968,7 +2093,7 @@
           "element": "cinq nœuds d'étapes"
         },
         {
-          "offsetMs": 2569,
+          "offsetMs": 2345,
           "action": "count_up",
           "element": "10 000 / mois"
         }
@@ -1977,15 +2102,20 @@
     },
     {
       "sceneId": "S076",
-      "startUs": 333770000,
-      "endUs": 335770000,
+      "startUs": 289642857,
+      "endUs": 291642857,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et chaque étape réussit.",
+      "narrationExcerpt": "où chaque étape réussit.",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
+        {
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
         {
           "offsetMs": 1500,
           "action": "check_mark",
@@ -1996,22 +2126,27 @@
     },
     {
       "sceneId": "S077",
-      "startUs": 335770000,
-      "endUs": 341770000,
+      "startUs": 291642857,
+      "endUs": 296284073,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Attention : c'est un calcul à partir des règles de comptage publiées, pas une mesure.",
+      "narrationExcerpt": "Attention, c'est un calcul tiré des règles publiées... pas une mesure en réel.",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 1714,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1325,
           "action": "highlight_tile",
           "element": "tuile « calculé »"
         },
         {
-          "offsetMs": 5143,
+          "offsetMs": 3978,
           "action": "dim_tile",
           "element": "tuile « mesuré » grisée"
         }
@@ -2020,10 +2155,10 @@
     },
     {
       "sceneId": "S078",
-      "startUs": 341770000,
-      "endUs": 346060000,
+      "startUs": 296284073,
+      "endUs": 299815571,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Pas une mesure : donc aucun test chronométré dans cette vidéo,",
+      "narrationExcerpt": "Pas une mesure, c'est clair. Donc aucun test chronométré ici,",
       "sceneIntent": "prove_fact_source",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -2040,7 +2175,7 @@
           "element": "« 0 test chronométré »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2469,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -2049,17 +2184,22 @@
     },
     {
       "sceneId": "S079",
-      "startUs": 346060000,
-      "endUs": 349060000,
+      "startUs": 299815571,
+      "endUs": 302206135,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et aucun calcul présenté comme un résultat.",
+      "narrationExcerpt": "et aucun calcul déguisé en résultat.",
       "sceneIntent": "prove_fact_source",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 857,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 682,
           "action": "stamp",
           "element": "étiquette « calculé »"
         }
@@ -2068,10 +2208,10 @@
     },
     {
       "sceneId": "S080",
-      "startUs": 349060000,
-      "endUs": 353770000,
+      "startUs": 302206135,
+      "endUs": 305640000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un calcul, donc : chez n8n, le scénario compte dix mille exécutions,",
+      "narrationExcerpt": "Sur le papier, chez n8n, le scénario compte dix mille exécutions.",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -2088,7 +2228,7 @@
           "element": "n8n : 10 000 exécutions (calculé)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2187,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -2097,31 +2237,36 @@
     },
     {
       "sceneId": "S081",
-      "startUs": 353770000,
-      "endUs": 357630000,
+      "startUs": 305640000,
+      "endUs": 308382958,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et les cinq étapes ne changent rien au compteur.",
+      "narrationExcerpt": "Les cinq étapes ne changent rien au compteur...",
       "sceneIntent": "explain_mechanism",
-      "formatId": "process_flow_diagram",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 6,
       "timingCues": [
         {
-          "offsetMs": 1716,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1219,
           "action": "lock_value",
           "element": "compteur verrouillé à 10 000"
         }
       ],
-      "oneLineJustification": "Les cinq nœuds défilent, le compteur reste verrouillé à 10 000."
+      "oneLineJustification": "Les cinq nœuds défilent, le compteur reste verrouillé à 10 000. | Format recalé sur 2.74 s : kpi_counter_card."
     },
     {
       "sceneId": "S082",
-      "startUs": 357630000,
-      "endUs": 362340000,
+      "startUs": 308382958,
+      "endUs": 311436552,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le plan Pro suffit, à cinquante euros par mois en annuel.",
+      "narrationExcerpt": "le plan Pro suffit à cinquante euros par mois en annuel.",
       "sceneIntent": "show_data_metric",
-      "formatId": "spec_table_scorecard",
+      "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -2131,19 +2276,19 @@
           "element": "ligne n8n Pro : 50 € suffit"
         },
         {
-          "offsetMs": 2141,
+          "offsetMs": 1388,
           "action": "reveal_score",
           "element": "50 €/mois annuel (affiché)"
         }
       ],
-      "oneLineJustification": "Verdict de ligne : le plan Pro à 50 € couvre les 10 000 exécutions."
+      "oneLineJustification": "Verdict de ligne : le plan Pro à 50 € couvre les 10 000 exécutions. | Format recalé sur 3.05 s : animated_chart_graph."
     },
     {
       "sceneId": "S083",
-      "startUs": 362340000,
-      "endUs": 365340000,
+      "startUs": 311436552,
+      "endUs": 314323677,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Cinquante euros, avec le plafond côté dépassement.",
+      "narrationExcerpt": "Cinquante euros par mois, avec le plafond côté dépassement.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -2160,7 +2305,7 @@
           "element": "50 € + icône plafond"
         },
         {
-          "offsetMs": 1714,
+          "offsetMs": 1649,
           "action": "pulse_badge",
           "element": "badge « plafond »"
         }
@@ -2169,12 +2314,12 @@
     },
     {
       "sceneId": "S084",
-      "startUs": 365340000,
-      "endUs": 368770000,
+      "startUs": 314323677,
+      "endUs": 317109355,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "Chez Zapier, chaque étape réussie consomme une tâche.",
       "sceneIntent": "explain_mechanism",
-      "formatId": "process_flow_diagram",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 6,
       "timingCues": [
@@ -2184,19 +2329,19 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 858,
+          "offsetMs": 696,
           "action": "count_up",
           "element": "+1 tâche par étape réussie"
         }
       ],
-      "oneLineJustification": "Retour au flux Zapier : chaque étape réussie ajoute une tâche."
+      "oneLineJustification": "Retour au flux Zapier : chaque étape réussie ajoute une tâche. | Format recalé sur 2.79 s : kpi_counter_card."
     },
     {
       "sceneId": "S085",
-      "startUs": 368770000,
-      "endUs": 374770000,
+      "startUs": 317109355,
+      "endUs": 321969722,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le déclencheur ne comptant pas, on compte environ quatre à cinq tâches par exécution,",
+      "narrationExcerpt": "Comme le déclencheur ne compte pas, ça fait environ quatre à cinq tâches par exécution...",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -2208,7 +2353,7 @@
           "element": "déclencheur grisé"
         },
         {
-          "offsetMs": 3429,
+          "offsetMs": 2777,
           "action": "count_up",
           "element": "4–5 tâches / exécution (calculé)"
         }
@@ -2217,12 +2362,12 @@
     },
     {
       "sceneId": "S086",
-      "startUs": 374770000,
-      "endUs": 378200000,
+      "startUs": 321969722,
+      "endUs": 323969722,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "soit quarante à cinquante mille tâches par mois.",
       "sceneIntent": "show_data_metric",
-      "formatId": "animated_chart_graph",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -2232,19 +2377,19 @@
           "element": "barre vs ligne du palier"
         },
         {
-          "offsetMs": 429,
+          "offsetMs": 250,
           "action": "highlight_value",
           "element": "40–50 k tâches (calculé)"
         }
       ],
-      "oneLineJustification": "Barre de 40 à 50 mille tâches contre le palier de 10 000, étiquetée « calculé »."
+      "oneLineJustification": "Barre de 40 à 50 mille tâches contre le palier de 10 000, étiquetée « calculé ». | Format recalé sur 2.00 s : kpi_counter_card."
     },
     {
       "sceneId": "S087",
-      "startUs": 378200000,
-      "endUs": 383770000,
+      "startUs": 323969722,
+      "endUs": 328321918,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Quarante à cinquante mille contre dix mille : quatre à cinq fois le palier,",
+      "narrationExcerpt": "Quarante à cinquante mille contre dix mille |cinquante mille ça fait quatre à cinq fois le palier,",
       "sceneIntent": "compare_evaluate",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -2261,7 +2406,7 @@
           "element": "ligne du palier 10 000"
         },
         {
-          "offsetMs": 3428,
+          "offsetMs": 2678,
           "action": "highlight_value",
           "element": "×4–5 le palier (calculé)"
         }
@@ -2270,10 +2415,10 @@
     },
     {
       "sceneId": "S088",
-      "startUs": 383770000,
-      "endUs": 388480000,
+      "startUs": 328321918,
+      "endUs": 332140864,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "donc la facture monte vers les paliers supérieurs. Et chez Make ?",
+      "narrationExcerpt": "donc la facture grimpe vite vers les paliers supérieurs. Et chez Make",
       "sceneIntent": "compare_evaluate",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -2285,7 +2430,7 @@
           "element": "ligne « palier supérieur »"
         },
         {
-          "offsetMs": 3425,
+          "offsetMs": 2777,
           "action": "flip",
           "element": "bascule vers la ligne Make"
         }
@@ -2294,10 +2439,10 @@
     },
     {
       "sceneId": "S089",
-      "startUs": 388480000,
-      "endUs": 394480000,
+      "startUs": 332140864,
+      "endUs": 338130000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Chez Make, chaque action de module consomme un crédit : avec cinq modules par exécution,",
+      "narrationExcerpt": "Chez Make, chaque action de module consomme un crédit. Avec cinq modules par exécution,",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -2309,17 +2454,17 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 857,
+          "offsetMs": 855,
           "action": "count_up",
           "element": "+1 crédit par module"
         },
         {
-          "offsetMs": 3857,
+          "offsetMs": 3850,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4714,
+          "offsetMs": 4705,
           "action": "reveal_node",
           "element": "cinq modules"
         }
@@ -2328,10 +2473,10 @@
     },
     {
       "sceneId": "S090",
-      "startUs": 394480000,
-      "endUs": 400480000,
+      "startUs": 338130000,
+      "endUs": 342914470,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "environ cinquante mille crédits par mois. Le palier de dix mille ne suffit plus.",
+      "narrationExcerpt": "on tourne autour de cinquante mille crédits par mois... le palier de dix mille ne suffit plus du tout.",
       "sceneIntent": "show_data_metric",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -2343,12 +2488,12 @@
           "element": "barre 50 000 crédits vs palier 10 000"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2392,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4714,
+          "offsetMs": 3758,
           "action": "pulse",
           "element": "dépasse le palier"
         }
@@ -2357,12 +2502,12 @@
     },
     {
       "sceneId": "S091",
-      "startUs": 400480000,
-      "endUs": 403480000,
+      "startUs": 342914470,
+      "endUs": 344914470,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Il faut alors acheter des crédits supplémentaires,",
+      "narrationExcerpt": "Il faut donc racheter des crédits en plus,",
       "sceneIntent": "compare_evaluate",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
@@ -2377,16 +2522,16 @@
           "element": "tuile « crédits supplémentaires »"
         }
       ],
-      "oneLineJustification": "Le Pragmatique enchaîne : les crédits supplémentaires s'allument comme tuile."
+      "oneLineJustification": "Le Pragmatique enchaîne : les crédits supplémentaires s'allument comme tuile. | Format recalé sur 2.00 s : kpi_counter_card."
     },
     {
       "sceneId": "S092",
-      "startUs": 403480000,
-      "endUs": 406910000,
+      "startUs": 344914470,
+      "endUs": 346914470,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "au prix que la page ne montre pas.",
+      "narrationExcerpt": "à un prix que la page ne montre pas.",
       "sceneIntent": "prove_fact_source",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -2396,19 +2541,19 @@
           "element": "ligne « prix du lot »"
         },
         {
-          "offsetMs": 2144,
+          "offsetMs": 1250,
           "action": "stamp",
           "element": "« non affiché »"
         }
       ],
-      "oneLineJustification": "Même tampon qu'à l'acte 3 : le prix du lot reste « non affiché »."
+      "oneLineJustification": "Même tampon qu'à l'acte 3 : le prix du lot reste « non affiché ». | Format recalé sur 2.00 s : kpi_counter_card."
     },
     {
       "sceneId": "S093",
-      "startUs": 406910000,
-      "endUs": 411620000,
+      "startUs": 346914470,
+      "endUs": 350272687,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un prix inconnu, et ce n'est pas tout : d'après ma lecture,",
+      "narrationExcerpt": "Un prix inconnu, et ce n'est même pas tout... d'après ma lecture,",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -2425,7 +2570,7 @@
           "element": "tuile « prix inconnu »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2138,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -2434,12 +2579,12 @@
     },
     {
       "sceneId": "S094",
-      "startUs": 411620000,
-      "endUs": 414620000,
+      "startUs": 350272687,
+      "endUs": 352334000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "routeurs et outils consomment aussi des crédits,",
+      "narrationExcerpt": "les routeurs et les outils consomment aussi",
       "sceneIntent": "explain_mechanism",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
@@ -2449,19 +2594,19 @@
           "element": "tuile « routeur : consomme des crédits »"
         },
         {
-          "offsetMs": 857,
+          "offsetMs": 588,
           "action": "highlight_tile",
           "element": "tuile « outil : consomme des crédits »"
         }
       ],
-      "oneLineJustification": "Routeurs et outils s'allument comme tuiles « consomme des crédits » (lecture de page)."
+      "oneLineJustification": "Routeurs et outils s'allument comme tuiles « consomme des crédits » (lecture de page). | Format recalé sur 2.06 s : kpi_counter_card."
     },
     {
       "sceneId": "S095",
-      "startUs": 414620000,
-      "endUs": 418050000,
+      "startUs": 352334000,
+      "endUs": 356100896,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "donc le total réel peut dépasser cinquante mille.",
+      "narrationExcerpt": "des crédits, donc le total réel peut dépasser cinquante mille.",
       "sceneIntent": "show_data_metric",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -2473,7 +2618,7 @@
           "element": "barre 50 000"
         },
         {
-          "offsetMs": 2144,
+          "offsetMs": 2354,
           "action": "extend_bar",
           "element": "extension hachurée « au-delà de 50 000 »"
         }
@@ -2482,8 +2627,8 @@
     },
     {
       "sceneId": "S096",
-      "startUs": 418050000,
-      "endUs": 422760000,
+      "startUs": 356100896,
+      "endUs": 359490000,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "Ce calcul ne mesure ni le temps passé, ni les erreurs,",
       "sceneIntent": "explain_mechanism",
@@ -2492,12 +2637,17 @@
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 2569,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1848,
           "action": "highlight_tile",
           "element": "tuile « temps passé » hors calcul"
         },
         {
-          "offsetMs": 4282,
+          "offsetMs": 3081,
           "action": "highlight_tile",
           "element": "tuile « erreurs » hors calcul"
         }
@@ -2506,10 +2656,10 @@
     },
     {
       "sceneId": "S097",
-      "startUs": 422760000,
-      "endUs": 429260000,
+      "startUs": 359490000,
+      "endUs": 364535729,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "ni le coût des relances. Il montre seulement comment chaque compteur réagit quand le scénario grandit.",
+      "narrationExcerpt": "ni le coût des relances. Il montre juste comment chaque compteur réagit quand le scénario grandit.",
       "sceneIntent": "explain_mechanism",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -2521,12 +2671,12 @@
           "element": "trois compteurs, deux scénarios (calculés)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2328,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 6094,
+          "offsetMs": 4730,
           "action": "highlight_value",
           "element": "5 étapes : n8n 10 k / Zapier 40–50 k / Make 50 k"
         }
@@ -2535,10 +2685,10 @@
     },
     {
       "sceneId": "S098",
-      "startUs": 429260000,
-      "endUs": 433550000,
+      "startUs": 364535729,
+      "endUs": 368550000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Quand le scénario grandit, c'est la vraie question du titre :",
+      "narrationExcerpt": "Quand le scénario grandit, c'est là que revient la vraie question...",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -2550,12 +2700,12 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2807,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3861,
+          "offsetMs": 3612,
           "action": "fade_in",
           "element": "titre verrouillé : le coût réel à 10 000 unités"
         }
@@ -2564,22 +2714,27 @@
     },
     {
       "sceneId": "S099",
-      "startUs": 433550000,
-      "endUs": 438690000,
+      "startUs": 368550000,
+      "endUs": 373200958,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "qu'est-ce qui coûte le moins cher pour votre volume et votre structure ?",
+      "narrationExcerpt": "qu'est-ce qui coûte le moins cher pour votre volume et votre façon de construire",
       "sceneIntent": "compare_evaluate",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 3427,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 3100,
           "action": "highlight",
           "element": "côté A : votre volume"
         },
         {
-          "offsetMs": 4712,
+          "offsetMs": 4263,
           "action": "highlight",
           "element": "côté B : votre structure"
         }
@@ -2588,10 +2743,10 @@
     },
     {
       "sceneId": "S100",
-      "startUs": 438690000,
-      "endUs": 440830000,
+      "startUs": 373200958,
+      "endUs": 375230000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Plus un scénario compte d'étapes,",
+      "narrationExcerpt": "Plus un scénario empile d'étapes,",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -2603,7 +2758,7 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 1712,
+          "offsetMs": 1623,
           "action": "scale_punch",
           "element": "« + d'étapes »"
         }
@@ -2612,8 +2767,8 @@
     },
     {
       "sceneId": "S101",
-      "startUs": 440830000,
-      "endUs": 446400000,
+      "startUs": 375230000,
+      "endUs": 379289510,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "plus l'écart se creuse entre un compteur d'exécutions et un compteur par action.",
       "sceneIntent": "compare_evaluate",
@@ -2627,12 +2782,12 @@
           "element": "A : compteur d'exécutions (plat) / B : compteur par action (monte)"
         },
         {
-          "offsetMs": 857,
+          "offsetMs": 624,
           "action": "widen_gap",
           "element": "écart entre A et B"
         },
         {
-          "offsetMs": 3857,
+          "offsetMs": 2811,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -2641,22 +2796,27 @@
     },
     {
       "sceneId": "S102",
-      "startUs": 446400000,
-      "endUs": 451110000,
+      "startUs": 379289510,
+      "endUs": 383720417,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un scénario court réduit cet écart, un scénario long le multiplie.",
+      "narrationExcerpt": "Un scénario court resserre cet écart... un scénario long le multiplie.",
       "sceneIntent": "compare_evaluate",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 856,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 805,
           "action": "highlight_value",
           "element": "scénario court : écart faible"
         },
         {
-          "offsetMs": 3425,
+          "offsetMs": 3222,
           "action": "highlight_value",
           "element": "scénario long : écart multiplié"
         }
@@ -2665,10 +2825,10 @@
     },
     {
       "sceneId": "S103",
-      "startUs": 451110000,
-      "endUs": 454970000,
+      "startUs": 383720417,
+      "endUs": 387967562,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un scénario court, ça donne quoi ? Prenons deux étapes.",
+      "narrationExcerpt": "Et un scénario court, ça donne quoi en chiffres Prenons deux étapes.",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -2680,7 +2840,12 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 3431,
+          "offsetMs": 1887,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 3775,
           "action": "scale_punch",
           "element": "« 2 étapes »"
         }
@@ -2689,8 +2854,8 @@
     },
     {
       "sceneId": "S104",
-      "startUs": 454970000,
-      "endUs": 457970000,
+      "startUs": 387967562,
+      "endUs": 389967562,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "Deux étapes, dix mille fois par mois.",
       "sceneIntent": "explain_mechanism",
@@ -2713,22 +2878,27 @@
     },
     {
       "sceneId": "S105",
-      "startUs": 457970000,
-      "endUs": 463110000,
+      "startUs": 389967562,
+      "endUs": 394253042,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Chez n8n, rien ne change : dix mille exécutions, le même plan Pro.",
+      "narrationExcerpt": "Chez n8n, rien ne bouge... dix mille exécutions, toujours le même plan Pro.",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 857,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 714,
           "action": "hold_value",
           "element": "10 000 exécutions (inchangé)"
         },
         {
-          "offsetMs": 3857,
+          "offsetMs": 3215,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -2737,10 +2907,10 @@
     },
     {
       "sceneId": "S106",
-      "startUs": 463110000,
-      "endUs": 469110000,
+      "startUs": 394253042,
+      "endUs": 398263188,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Chez Zapier, une à deux tâches par exécution, soit dix à vingt mille tâches.",
+      "narrationExcerpt": "Chez Zapier, une à deux tâches par exécution, donc dix à vingt mille tâches.",
       "sceneIntent": "show_data_metric",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -2752,12 +2922,12 @@
           "element": "ligne Zapier, 2 étapes"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2005,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3857,
+          "offsetMs": 2577,
           "action": "reveal_score",
           "element": "10–20 k tâches (calculé)"
         }
@@ -2766,12 +2936,12 @@
     },
     {
       "sceneId": "S107",
-      "startUs": 469110000,
-      "endUs": 472540000,
+      "startUs": 398263188,
+      "endUs": 400826487,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "Chez Make, deux modules, environ vingt mille crédits.",
       "sceneIntent": "show_data_metric",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -2781,19 +2951,19 @@
           "element": "ligne Make, 2 modules"
         },
         {
-          "offsetMs": 2144,
+          "offsetMs": 1602,
           "action": "reveal_score",
           "element": "≈ 20 k crédits (calculé)"
         }
       ],
-      "oneLineJustification": "Make à deux modules : environ 20 mille crédits, même ligne de tableau."
+      "oneLineJustification": "Make à deux modules : environ 20 mille crédits, même ligne de tableau. | Format recalé sur 2.56 s : kpi_counter_card."
     },
     {
       "sceneId": "S108",
-      "startUs": 472540000,
-      "endUs": 477250000,
+      "startUs": 400826487,
+      "endUs": 404642500,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Dix à vingt mille chez Zapier : le palier peut encore suffire.",
+      "narrationExcerpt": "Dix à vingt mille chez Zapier, le palier peut encore tenir.",
       "sceneIntent": "compare_evaluate",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -2810,12 +2980,12 @@
           "element": "barre 10–20 k vs palier 10 k"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2430,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3854,
+          "offsetMs": 3122,
           "action": "highlight_value",
           "element": "10 k = palier"
         }
@@ -2824,17 +2994,22 @@
     },
     {
       "sceneId": "S109",
-      "startUs": 477250000,
-      "endUs": 481110000,
+      "startUs": 404642500,
+      "endUs": 407962813,
       "transitionOut": "face_a_face_flip",
-      "narrationExcerpt": "Chez Make, vingt mille crédits, c'est déjà le double.",
+      "narrationExcerpt": "Chez Make, vingt mille crédits... c'est déjà le double.",
       "sceneIntent": "compare_evaluate",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 3002,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 2582,
           "action": "highlight_value",
           "element": "×2 le palier (calculé)"
         }
@@ -2843,12 +3018,12 @@
     },
     {
       "sceneId": "S110",
-      "startUs": 481110000,
-      "endUs": 484540000,
+      "startUs": 407962813,
+      "endUs": 410013043,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le double, justement : l'écart se réduit sans disparaître,",
+      "narrationExcerpt": "Le double, oui. L'écart se réduit sans disparaître,",
       "sceneIntent": "compare_evaluate",
-      "formatId": "split_screen_ab",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
@@ -2863,50 +3038,60 @@
           "element": "A : écart à 5 étapes / B : écart à 2 étapes"
         },
         {
-          "offsetMs": 3001,
+          "offsetMs": 1793,
           "action": "shrink_gap",
           "element": "écart réduit mais non nul"
         }
       ],
-      "oneLineJustification": "« Le double » relie l'écart de Make au face-à-face : l'écart à deux étapes est plus petit, mais n'est pas nul."
+      "oneLineJustification": "« Le double » relie l'écart de Make au face-à-face : l'écart à deux étapes est plus petit, mais n'est pas nul. | Format recalé sur 2.05 s : kpi_counter_card."
     },
     {
       "sceneId": "S111",
-      "startUs": 484540000,
-      "endUs": 488400000,
+      "startUs": 410013043,
+      "endUs": 412210000,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "parce que la règle de comptage reste la même.",
       "sceneIntent": "compare_evaluate",
-      "formatId": "split_screen_ab",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 1287,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 732,
           "action": "highlight",
           "element": "même règle des deux côtés"
         }
       ],
-      "oneLineJustification": "Même écran A/B : la règle de comptage identique des deux côtés est surlignée."
+      "oneLineJustification": "Même écran A/B : la règle de comptage identique des deux côtés est surlignée. | Format recalé sur 2.20 s : kpi_counter_card."
     },
     {
       "sceneId": "S112",
-      "startUs": 488400000,
-      "endUs": 494400000,
+      "startUs": 412210000,
+      "endUs": 417053323,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Ce qui change la facture, c'est le produit de trois chiffres : le nombre d'exécutions,",
+      "narrationExcerpt": "Au fond, ce qui fait la facture, c'est le produit de trois éléments... le nombre d'exécutions,",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
       "assetCount": 4,
       "timingCues": [
         {
-          "offsetMs": 3000,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 2421,
           "action": "reveal_node",
           "element": "formule : exécutions × étapes réussies × unité"
         },
         {
-          "offsetMs": 5571,
+          "offsetMs": 4497,
           "action": "highlight_node",
           "element": "facteur 1 : exécutions"
         }
@@ -2915,8 +3100,8 @@
     },
     {
       "sceneId": "S113",
-      "startUs": 494400000,
-      "endUs": 497830000,
+      "startUs": 417053323,
+      "endUs": 420553323,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "le nombre d'étapes qui réussissent, et l'unité facturée.",
       "sceneIntent": "explain_mechanism",
@@ -2925,12 +3110,17 @@
       "assetCount": 4,
       "timingCues": [
         {
-          "offsetMs": 1286,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1312,
           "action": "highlight_node",
           "element": "facteur 2 : étapes réussies"
         },
         {
-          "offsetMs": 3001,
+          "offsetMs": 3062,
           "action": "highlight_node",
           "element": "facteur 3 : unité facturée"
         }
@@ -2939,10 +3129,10 @@
     },
     {
       "sceneId": "S114",
-      "startUs": 497830000,
-      "endUs": 501690000,
+      "startUs": 420553323,
+      "endUs": 423557760,
       "transitionOut": "chapter_wipe",
-      "narrationExcerpt": "Trois chiffres à multiplier, pas un prix à lire.",
+      "narrationExcerpt": "Trois chiffres à multiplier... pas juste un prix à lire.",
       "sceneIntent": "explain_mechanism",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -2959,7 +3149,7 @@
           "element": "« 3 chiffres × »"
         },
         {
-          "offsetMs": 1716,
+          "offsetMs": 1335,
           "action": "strike_through",
           "element": "« un prix à lire »"
         }
@@ -2968,12 +3158,12 @@
     },
     {
       "sceneId": "S115",
-      "startUs": 501690000,
-      "endUs": 506400000,
+      "startUs": 423557760,
+      "endUs": 426031510,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Voici ce que je retiens du produit de ces trois chiffres,",
+      "narrationExcerpt": "Voici ce que je retiens de ce calcul,",
       "sceneIntent": "compare_evaluate",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -2988,19 +3178,19 @@
           "element": "en-tête du verdict : trois lignes n8n / Zapier / Make"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 1575,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
       ],
-      "oneLineJustification": "Tableau de verdict : l'en-tête et les trois lignes apparaissent."
+      "oneLineJustification": "Tableau de verdict : l'en-tête et les trois lignes apparaissent. | Format recalé sur 2.47 s : kpi_counter_card."
     },
     {
       "sceneId": "S116",
-      "startUs": 506400000,
-      "endUs": 508970000,
+      "startUs": 426031510,
+      "endUs": 428531510,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "à partir de ces pages seulement.",
+      "narrationExcerpt": "en me tenant uniquement à ces pages.",
       "sceneIntent": "prove_fact_source",
       "formatId": "screencast_ui_zoom",
       "generationMethod": "video_broll",
@@ -3016,12 +3206,12 @@
     },
     {
       "sceneId": "S117",
-      "startUs": 508970000,
-      "endUs": 514540000,
+      "startUs": 428531510,
+      "endUs": 431273052,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Si vous payez au nombre d'exécutions et que vos scénarios ont beaucoup d'étapes,",
+      "narrationExcerpt": "Si vous payez au nombre d'exécutions et que vos scénarios sont longs,",
       "sceneIntent": "compare_evaluate",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -3031,19 +3221,19 @@
           "element": "ligne n8n : condition « beaucoup d'étapes »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 1476,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
       ],
-      "oneLineJustification": "Ligne n8n du verdict : la condition, beaucoup d'étapes, s'affiche."
+      "oneLineJustification": "Ligne n8n du verdict : la condition, beaucoup d'étapes, s'affiche. | Format recalé sur 2.74 s : kpi_counter_card."
     },
     {
       "sceneId": "S118",
-      "startUs": 514540000,
-      "endUs": 516680000,
+      "startUs": 431273052,
+      "endUs": 433622688,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "n8n a l'avantage du compteur.",
+      "narrationExcerpt": "n8n garde l'avantage du compteur.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -3059,10 +3249,10 @@
     },
     {
       "sceneId": "S119",
-      "startUs": 516680000,
-      "endUs": 521820000,
+      "startUs": 433622688,
+      "endUs": 437547562,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le compteur de n8n a une limite : le plafond sans tarif d'excédent.",
+      "narrationExcerpt": "Avec sa limite bien connue, le plafond sans tarif d'excédent affiché.",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -3079,7 +3269,7 @@
           "element": "tuile « limite n8n : plafond sans tarif »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2290,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3088,10 +3278,10 @@
     },
     {
       "sceneId": "S120",
-      "startUs": 521820000,
-      "endUs": 525680000,
+      "startUs": 437547562,
+      "endUs": 440365969,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Et le plan Business à six cent soixante-sept euros ?",
+      "narrationExcerpt": "Et le plan Business à six cent soixante-sept euros, alors",
       "sceneIntent": "show_data_metric",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -3103,7 +3293,7 @@
           "element": "667 €"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2190,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3112,10 +3302,10 @@
     },
     {
       "sceneId": "S121",
-      "startUs": 525680000,
-      "endUs": 530820000,
+      "startUs": 440365969,
+      "endUs": 444470490,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Six cent soixante-sept euros par mois en annuel, mais réservé à l'auto-hébergement :",
+      "narrationExcerpt": "Six cent soixante-sept euros par mois en annuel, mais réservé à l'auto-hébergement...",
       "sceneIntent": "show_data_metric",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -3132,12 +3322,12 @@
           "element": "ligne Business : 667 €/mois annuel"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2395,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 4840,
+          "offsetMs": 3864,
           "action": "pulse_badge",
           "element": "badge « auto-hébergé »"
         }
@@ -3146,22 +3336,27 @@
     },
     {
       "sceneId": "S122",
-      "startUs": 530820000,
-      "endUs": 537320000,
+      "startUs": 444470490,
+      "endUs": 448059521,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "ce n'est pas un plan cloud, donc il ne répond pas à la question du palier.",
+      "narrationExcerpt": "ce n'est pas un plan cloud, donc il ne règle pas la question du palier.",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 812,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 448,
           "action": "strike_through",
           "element": "« cloud »"
         },
         {
-          "offsetMs": 3812,
+          "offsetMs": 2104,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3170,10 +3365,10 @@
     },
     {
       "sceneId": "S123",
-      "startUs": 537320000,
-      "endUs": 540320000,
+      "startUs": 448059521,
+      "endUs": 450059521,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Pas de plan cloud, donc côté usage,",
+      "narrationExcerpt": "Pas de plan cloud de ce côté.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
@@ -3185,7 +3380,7 @@
           "element": "pastille Pragmatique s'allume"
         },
         {
-          "offsetMs": 2143,
+          "offsetMs": 1428,
           "action": "fade_in",
           "element": "« côté usage »"
         }
@@ -3194,36 +3389,41 @@
     },
     {
       "sceneId": "S124",
-      "startUs": 540320000,
-      "endUs": 543750000,
+      "startUs": 450059521,
+      "endUs": 452337510,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "pour des scénarios courts avec beaucoup de connecteurs :",
+      "narrationExcerpt": "Pour des scénarios courts avec beaucoup de connecteurs, Zapier reste à",
       "sceneIntent": "compare_evaluate",
-      "formatId": "bento_grid_focus",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 858,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 569,
           "action": "highlight_tile",
           "element": "tuile « scénarios courts »"
         },
         {
-          "offsetMs": 3001,
+          "offsetMs": 1993,
           "action": "highlight_tile",
           "element": "tuile « connecteurs »"
         }
       ],
-      "oneLineJustification": "Deux tuiles pour l'avis d'usage : scénarios courts et connecteurs."
+      "oneLineJustification": "Deux tuiles pour l'avis d'usage : scénarios courts et connecteurs. | Format recalé sur 2.28 s : kpi_counter_card."
     },
     {
       "sceneId": "S125",
-      "startUs": 543750000,
-      "endUs": 547610000,
+      "startUs": 452337510,
+      "endUs": 454980000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Zapier reste la prise en main la plus simple.",
+      "narrationExcerpt": "mon avis la prise en main la plus simple...",
       "sceneIntent": "compare_evaluate",
-      "formatId": "bento_grid_focus",
+      "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
@@ -3233,19 +3433,19 @@
           "element": "tuile « Zapier : prise en main »"
         },
         {
-          "offsetMs": 2573,
+          "offsetMs": 1761,
           "action": "pulse_badge",
           "element": "badge « avis »"
         }
       ],
-      "oneLineJustification": "La tuile Zapier s'allume avec un badge « avis » : la prise en main est une opinion d'usage, pas une donnée."
+      "oneLineJustification": "La tuile Zapier s'allume avec un badge « avis » : la prise en main est une opinion d'usage, pas une donnée. | Format recalé sur 2.64 s : kinetic_typography_pure."
     },
     {
       "sceneId": "S126",
-      "startUs": 547610000,
-      "endUs": 552750000,
+      "startUs": 454980000,
+      "endUs": 458299094,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "C'est un avis d'usage, pas un chiffre de la page. Son défaut,",
+      "narrationExcerpt": "et je précise bien que c'est un avis d'usage, pas un chiffre de la page.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -3257,12 +3457,12 @@
           "element": "« avis d'usage » ≠ chiffre de la page"
         },
         {
-          "offsetMs": 1713,
+          "offsetMs": 1106,
           "action": "strike_through",
           "element": "« chiffre de la page »"
         },
         {
-          "offsetMs": 4283,
+          "offsetMs": 2765,
           "action": "flip",
           "element": "bascule vers le défaut de Zapier"
         }
@@ -3271,10 +3471,10 @@
     },
     {
       "sceneId": "S127",
-      "startUs": 552750000,
-      "endUs": 558320000,
+      "startUs": 458299094,
+      "endUs": 463198802,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "le dépassement en mensuel à deux virgule cinq fois le tarif de base.",
+      "narrationExcerpt": "Son défaut, lui, reste le dépassement mensuel à deux virgule cinq fois le tarif de base.",
       "sceneIntent": "compare_evaluate",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -3286,7 +3486,7 @@
           "element": "×2,5 (mensuel, affiché)"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2638,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3295,10 +3495,10 @@
     },
     {
       "sceneId": "S128",
-      "startUs": 558320000,
-      "endUs": 563460000,
+      "startUs": 463198802,
+      "endUs": 467334490,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Côté tarif, Make affiche le prix d'entrée le plus bas des trois,",
+      "narrationExcerpt": "Côté tarif pur, Make affiche le prix d'entrée le plus bas des trois...",
       "sceneIntent": "compare_evaluate",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -3315,7 +3515,7 @@
           "element": "ligne « prix d'entrée affiché »"
         },
         {
-          "offsetMs": 2998,
+          "offsetMs": 2412,
           "action": "highlight_row",
           "element": "Make : 16 $ affiché"
         }
@@ -3324,17 +3524,22 @@
     },
     {
       "sceneId": "S129",
-      "startUs": 563460000,
-      "endUs": 567750000,
+      "startUs": 467334490,
+      "endUs": 471220875,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "à condition de maîtriser le nombre de modules par scénario.",
+      "narrationExcerpt": "à condition de garder la main sur le nombre de modules dans chaque scénario.",
       "sceneIntent": "explain_mechanism",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 2145,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1943,
           "action": "highlight_node",
           "element": "nœud « nombre de modules »"
         }
@@ -3343,10 +3548,10 @@
     },
     {
       "sceneId": "S130",
-      "startUs": 567750000,
-      "endUs": 572890000,
+      "startUs": 471220875,
+      "endUs": 476112031,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Son défaut, c'est l'unité : les crédits changent avec la structure du scénario,",
+      "narrationExcerpt": "Et son défaut, c'est l'unité. Les crédits enflent avec la structure du scénario,",
       "sceneIntent": "compare_evaluate",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -3363,7 +3568,7 @@
           "element": "tuile « défaut Make : unité variable »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2854,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3372,10 +3577,10 @@
     },
     {
       "sceneId": "S131",
-      "startUs": 572890000,
-      "endUs": 579320000,
+      "startUs": 476112031,
+      "endUs": 480512062,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et les achats supplémentaires se font à un prix que la page ne montre pas.",
+      "narrationExcerpt": "et les lots supplémentaires sont vendus à un prix qu'on ne voit pas sur la page.",
       "sceneIntent": "prove_fact_source",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -3387,12 +3592,12 @@
           "element": "ligne « prix des lots »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2052,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 5144,
+          "offsetMs": 3520,
           "action": "stamp",
           "element": "« non affiché »"
         }
@@ -3401,10 +3606,10 @@
     },
     {
       "sceneId": "S132",
-      "startUs": 579320000,
-      "endUs": 584460000,
+      "startUs": 480512062,
+      "endUs": 484490000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un prix, justement : reste le titre de départ, dix fois moins cher.",
+      "narrationExcerpt": "Il reste la promesse de départ, le fameux dix fois moins cher.",
       "sceneIntent": "hook_attention",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -3416,12 +3621,12 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2321,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 3855,
+          "offsetMs": 2983,
           "action": "highlight_tile",
           "element": "tuile « 10x moins cher ? »"
         }
@@ -3430,22 +3635,27 @@
     },
     {
       "sceneId": "S133",
-      "startUs": 584460000,
-      "endUs": 587460000,
+      "startUs": 484490000,
+      "endUs": 487526094,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Les pages ne démontrent pas ce ratio,",
+      "narrationExcerpt": "Les pages officielles ne démontrent pas ce ratio...",
       "sceneIntent": "prove_fact_source",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 857,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 867,
           "action": "strike_through",
           "element": "« 10x »"
         },
         {
-          "offsetMs": 2571,
+          "offsetMs": 2601,
           "action": "fade_in",
           "element": "étiquette « non démontré »"
         }
@@ -3454,12 +3664,12 @@
     },
     {
       "sceneId": "S134",
-      "startUs": 587460000,
-      "endUs": 591750000,
+      "startUs": 487526094,
+      "endUs": 489968552,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "donc je ne le garde pas à l'écran sans preuve.",
+      "narrationExcerpt": "donc je refuse de l'afficher à l'écran sans preuve.",
       "sceneIntent": "prove_fact_source",
-      "formatId": "spec_table_scorecard",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -3469,19 +3679,19 @@
           "element": "ligne « ratio 10x »"
         },
         {
-          "offsetMs": 3432,
+          "offsetMs": 1953,
           "action": "stamp",
           "element": "« retiré du titre »"
         }
       ],
-      "oneLineJustification": "Décision éditoriale en tableau : ratio 10x non démontré, retiré du titre."
+      "oneLineJustification": "Décision éditoriale en tableau : ratio 10x non démontré, retiré du titre. | Format recalé sur 2.44 s : kpi_counter_card."
     },
     {
       "sceneId": "S135",
-      "startUs": 591750000,
-      "endUs": 597320000,
+      "startUs": 489968552,
+      "endUs": 494610635,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "L'écart entre Make et Zapier est d'environ huit fois sur les plans affichés,",
+      "narrationExcerpt": "Entre Make et Zapier, l'écart est d'environ huit fois sur les plans affichés,",
       "sceneIntent": "show_data_metric",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -3498,7 +3708,7 @@
           "element": "barres 129 $ et 16 $"
         },
         {
-          "offsetMs": 2999,
+          "offsetMs": 2499,
           "action": "highlight_value",
           "element": "≈ ×8 (calculé)"
         }
@@ -3507,12 +3717,12 @@
     },
     {
       "sceneId": "S136",
-      "startUs": 597320000,
-      "endUs": 602030000,
+      "startUs": 494610635,
+      "endUs": 497001938,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "et il dépend de la règle de comptage de chaque outil.",
+      "narrationExcerpt": "et il dépend de la règle de comptage de chacun.",
       "sceneIntent": "compare_evaluate",
-      "formatId": "split_screen_ab",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 2,
       "timingCues": [
@@ -3522,38 +3732,43 @@
           "element": "A : règle Zapier (tâches) / B : règle Make (crédits)"
         },
         {
-          "offsetMs": 2141,
+          "offsetMs": 1087,
           "action": "highlight",
           "element": "les deux règles"
         }
       ],
-      "oneLineJustification": "L'écart dépend de la règle de comptage : deux règles côte à côte, tâches et crédits."
+      "oneLineJustification": "L'écart dépend de la règle de comptage : deux règles côte à côte, tâches et crédits. | Format recalé sur 2.39 s : kpi_counter_card."
     },
     {
       "sceneId": "S137",
-      "startUs": 602030000,
-      "endUs": 606320000,
+      "startUs": 497001938,
+      "endUs": 499946250,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le ratio se mesurera dans un test réel ; d'ici là,",
+      "narrationExcerpt": "Le vrai ratio se mesurera dans un test réel...",
       "sceneIntent": "explain_mechanism",
-      "formatId": "process_flow_diagram",
+      "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 2574,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1766,
           "action": "reveal_node",
           "element": "nœud « test réel (à faire) »"
         }
       ],
-      "oneLineJustification": "Le test réel est montré comme étape à venir, pas comme résultat."
+      "oneLineJustification": "Le test réel est montré comme étape à venir, pas comme résultat. | Format recalé sur 2.94 s : kinetic_typography_pure."
     },
     {
       "sceneId": "S138",
-      "startUs": 606320000,
-      "endUs": 609750000,
+      "startUs": 499946250,
+      "endUs": 503857542,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "cette vidéo montre des chiffres datés et sourcés.",
+      "narrationExcerpt": "d'ici là, cette vidéo pose des chiffres datés et sourcés.",
       "sceneIntent": "prove_fact_source",
       "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
@@ -3563,23 +3778,33 @@
           "offsetMs": 0,
           "action": "fade_in_card",
           "element": "21.12.2026 · sources officielles"
+        },
+        {
+          "offsetMs": 1955,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
         }
       ],
       "oneLineJustification": "Rappel en une carte : chiffres datés du 21.12.2026, sources officielles."
     },
     {
       "sceneId": "S139",
-      "startUs": 609750000,
-      "endUs": 612750000,
+      "startUs": 503857542,
+      "endUs": 506854874,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Mais si vous hésitez, quel calcul faire ?",
+      "narrationExcerpt": "Mais si vous hésitez demain, vous faites quel calcul",
       "sceneIntent": "transition_cta_chapter",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 1714,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1712,
           "action": "fade_in",
           "element": "« Quel calcul ? »"
         }
@@ -3588,10 +3813,10 @@
     },
     {
       "sceneId": "S140",
-      "startUs": 612750000,
-      "endUs": 616610000,
+      "startUs": 506854874,
+      "endUs": 510961333,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le calcul, vous le faites vous-même avec quatre éléments.",
+      "narrationExcerpt": "Vous prenez quatre éléments. Le nombre d'exécutions par mois,",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
@@ -3603,7 +3828,7 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 3002,
+          "offsetMs": 3193,
           "action": "reveal_tile",
           "element": "quatre tuiles vides"
         }
@@ -3612,27 +3837,32 @@
     },
     {
       "sceneId": "S141",
-      "startUs": 616610000,
-      "endUs": 621750000,
+      "startUs": 510961333,
+      "endUs": 514555217,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Le nombre d'exécutions par mois, le nombre d'étapes qui réussissent, l'unité facturée,",
+      "narrationExcerpt": "le nombre d'étapes qui réussissent, l'unité facturée...",
       "sceneIntent": "explain_mechanism",
       "formatId": "bento_grid_focus",
       "generationMethod": "template_svg_html",
       "assetCount": 4,
       "timingCues": [
         {
-          "offsetMs": 1285,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 898,
           "action": "highlight_tile",
           "element": "tuile 1 : exécutions par mois"
         },
         {
-          "offsetMs": 3427,
+          "offsetMs": 2396,
           "action": "highlight_tile",
           "element": "tuile 2 : étapes réussies"
         },
         {
-          "offsetMs": 4712,
+          "offsetMs": 3294,
           "action": "highlight_tile",
           "element": "tuile 3 : unité facturée"
         }
@@ -3641,8 +3871,8 @@
     },
     {
       "sceneId": "S142",
-      "startUs": 621750000,
-      "endUs": 626890000,
+      "startUs": 514555217,
+      "endUs": 519290073,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "et le palier qui couvre ce total, en annuel puis en mensuel.",
       "sceneIntent": "explain_mechanism",
@@ -3656,7 +3886,7 @@
           "element": "ligne 4 : palier qui couvre le total"
         },
         {
-          "offsetMs": 3427,
+          "offsetMs": 3156,
           "action": "reveal_score",
           "element": "annuel puis mensuel"
         }
@@ -3665,12 +3895,12 @@
     },
     {
       "sceneId": "S143",
-      "startUs": 626890000,
-      "endUs": 630750000,
+      "startUs": 519290073,
+      "endUs": 521478218,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Et si le résultat tombe juste sous un palier ?",
+      "narrationExcerpt": "Et si vous tombez juste en dessous d'un palier",
       "sceneIntent": "compare_evaluate",
-      "formatId": "animated_chart_graph",
+      "formatId": "kpi_counter_card",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
@@ -3685,19 +3915,19 @@
           "element": "barre juste sous la ligne du palier"
         },
         {
-          "offsetMs": 2144,
+          "offsetMs": 1215,
           "action": "highlight_value",
           "element": "juste sous le palier"
         }
       ],
-      "oneLineJustification": "Le Pragmatique pose le cas limite : une barre collée sous la ligne du palier."
+      "oneLineJustification": "Le Pragmatique pose le cas limite : une barre collée sous la ligne du palier. | Format recalé sur 2.19 s : kpi_counter_card."
     },
     {
       "sceneId": "S144",
-      "startUs": 630750000,
-      "endUs": 637180000,
+      "startUs": 521478218,
+      "endUs": 526224385,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Un palier serré, ajoutez dix à quinze pour cent pour les relances et les erreurs.",
+      "narrationExcerpt": "Si le palier est serré, ajoutez dix à quinze pour cent de marge pour les relances et les erreurs.",
       "sceneIntent": "compare_evaluate",
       "formatId": "animated_chart_graph",
       "generationMethod": "template_svg_html",
@@ -3709,12 +3939,12 @@
           "element": "pastille Analyste s'allume"
         },
         {
-          "offsetMs": 1715,
+          "offsetMs": 1265,
           "action": "extend_bar",
           "element": "marge +10–15 % (précaution de méthode)"
         },
         {
-          "offsetMs": 4715,
+          "offsetMs": 3480,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3723,17 +3953,22 @@
     },
     {
       "sceneId": "S145",
-      "startUs": 637180000,
-      "endUs": 640610000,
+      "startUs": 526224385,
+      "endUs": 529014365,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Cette marge n'est pas dans les pages officielles,",
+      "narrationExcerpt": "Attention, cette marge ne vient pas des pages officielles...",
       "sceneIntent": "prove_fact_source",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 1286,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1046,
           "action": "fade_in",
           "element": "« marge ≠ source officielle »"
         }
@@ -3742,8 +3977,8 @@
     },
     {
       "sceneId": "S146",
-      "startUs": 640610000,
-      "endUs": 645320000,
+      "startUs": 529014365,
+      "endUs": 533428521,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "c'est une précaution de méthode à vérifier sur votre propre historique.",
       "sceneIntent": "compare_evaluate",
@@ -3752,7 +3987,17 @@
       "assetCount": 2,
       "timingCues": [
         {
-          "offsetMs": 3425,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1604,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 3209,
           "action": "highlight_tile",
           "element": "tuile « à vérifier sur votre historique »"
         }
@@ -3761,10 +4006,10 @@
     },
     {
       "sceneId": "S147",
-      "startUs": 645320000,
-      "endUs": 650030000,
+      "startUs": 533428521,
+      "endUs": 539483385,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Pages officielles, et transparence : cette vidéo ne contient aucun lien affilié,",
+      "narrationExcerpt": "Des pages officielles, et une transparence totale... cette vidéo ne contient aucun lien affilié,",
       "sceneIntent": "prove_fact_source",
       "formatId": "spec_table_scorecard",
       "generationMethod": "template_svg_html",
@@ -3781,7 +4026,12 @@
           "element": "ligne « liens affiliés : 0 »"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 1928,
+          "action": "push_in_focus",
+          "element": "élément clé du plan"
+        },
+        {
+          "offsetMs": 3856,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         }
@@ -3790,8 +4040,8 @@
     },
     {
       "sceneId": "S148",
-      "startUs": 650030000,
-      "endUs": 652600000,
+      "startUs": 539483385,
+      "endUs": 541635740,
       "transitionOut": "hard_cut",
       "narrationExcerpt": "et aucun sponsor n'a été sollicité.",
       "sceneIntent": "prove_fact_source",
@@ -3800,7 +4050,12 @@
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 857,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 717,
           "action": "count_up_to_value",
           "element": "0 sponsor sollicité"
         }
@@ -3809,10 +4064,10 @@
     },
     {
       "sceneId": "S149",
-      "startUs": 652600000,
-      "endUs": 658600000,
+      "startUs": 541635740,
+      "endUs": 547057771,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Si vous avez un scénario précis, dites-moi son nombre d'étapes et son volume mensuel :",
+      "narrationExcerpt": "Si vous avez un scénario précis en tête, donnez-moi son nombre d'étapes et son volume mensuel...",
       "sceneIntent": "transition_cta_chapter",
       "formatId": "process_flow_diagram",
       "generationMethod": "template_svg_html",
@@ -3829,12 +4084,12 @@
           "element": "formule : étapes × volume mensuel"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2711,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 5143,
+          "offsetMs": 4647,
           "action": "highlight_node",
           "element": "champ « volume mensuel »"
         }
@@ -3843,8 +4098,8 @@
     },
     {
       "sceneId": "S150",
-      "startUs": 658600000,
-      "endUs": 664170000,
+      "startUs": 547057771,
+      "endUs": 551116000,
       "transitionOut": "face_a_face_flip",
       "narrationExcerpt": "je refais le même calcul sur les trois outils dans une prochaine vidéo.",
       "sceneIntent": "transition_cta_chapter",
@@ -3853,7 +4108,12 @@
       "assetCount": 3,
       "timingCues": [
         {
-          "offsetMs": 2999,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 2185,
           "action": "highlight_tile",
           "element": "trois tuiles n8n / Make / Zapier"
         }
@@ -3862,10 +4122,10 @@
     },
     {
       "sceneId": "S151",
-      "startUs": 664170000,
-      "endUs": 669740000,
+      "startUs": 551116000,
+      "endUs": 556231073,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "Et si ce comparatif vous a fait gagner une facture, dites-le en commentaire :",
+      "narrationExcerpt": "Et si ce comparatif vous évite une mauvaise surprise sur votre facture, dites-le en commentaire...",
       "sceneIntent": "transition_cta_chapter",
       "formatId": "split_screen_ab",
       "generationMethod": "template_svg_html",
@@ -3882,12 +4142,12 @@
           "element": "A : bulle de commentaire vide / B : facture gagnée"
         },
         {
-          "offsetMs": 3000,
+          "offsetMs": 2754,
           "action": "slow_push_in",
           "element": "plan entier, dérive 3 %"
         },
         {
-          "offsetMs": 5142,
+          "offsetMs": 4722,
           "action": "pulse",
           "element": "bulle de commentaire"
         }
@@ -3896,17 +4156,22 @@
     },
     {
       "sceneId": "S152",
-      "startUs": 669740000,
-      "endUs": 674030000,
+      "startUs": 556231073,
+      "endUs": 558860000,
       "transitionOut": "hard_cut",
-      "narrationExcerpt": "c'est le meilleur signal pour savoir quel sujet traiter ensuite.",
+      "narrationExcerpt": "c'est le meilleur signal pour choisir notre prochain sujet.",
       "sceneIntent": "transition_cta_chapter",
       "formatId": "kinetic_typography_pure",
       "generationMethod": "template_svg_html",
       "assetCount": 1,
       "timingCues": [
         {
-          "offsetMs": 2574,
+          "offsetMs": 0,
+          "action": "fade_in",
+          "element": "visuel principal"
+        },
+        {
+          "offsetMs": 1577,
           "action": "scale_punch",
           "element": "« Quel sujet ensuite ? »"
         }

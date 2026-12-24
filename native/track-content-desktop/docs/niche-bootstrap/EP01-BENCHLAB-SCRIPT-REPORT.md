@@ -215,3 +215,71 @@ Lecture : **aucun fichier de code source modifié** (aucune entrée `src/`, `res
 ## 11. Arrêt
 
 Hook et script Duo validés par `voice plan` (4 contrôles Duo sans avertissement), beats et shot-list recalés, trois auditions du Hook générées. **Aucune narration complète lancée, étape 06 non clôturée.** Prochaine décision humaine : écouter A / B / C et choisir la paire.
+
+## 12. Master vocal Duo complet & porte humaine ◆ audio (2026-12-22)
+
+Binaire : `native/track-content-desktop/target/debug/track-content-desktop.exe` (HEAD `3071cc0f`), sans modification de code source ni relance `cargo`/`pnpm`.
+
+### Contrôles initiaux (lecture seule)
+- `workspace status` : chaîne active confirmée `ch_c79df4bc63454c628e44a7ad84c3f297` (BenchLab — Comparatifs Logiciels & Outils IA).
+- `editing-studio audio voice status` : `geminiKeyConfigured: true` (`env_process`), `activeChannelVoiceId: "Kore"`, `dailyGeminiRequests`: **3** (avant).
+- `niche-voices list --channel-id ch_c79df4bc63454c628e44a7ad84c3f297` : `#1 Kore / Fenrir` (`gemini`, `gemini-3.8-flash-tts`, `mode: duo`, `masteringProfile: podcast_close`, `presetId: vcp_48d422a3bf694d86bd89674f38b1168f`).
+
+### Oralisation & sortie exacte `editing-studio audio voice plan`
+- Chiffres vérifiés du 21/12/2026 strictement conservés (distinction affiché / calculé, zéro invention).
+- 62 répliques, **1 713 mots parlés** (Locuteur 1 : 986 soit 57,6 % / Locuteur 2 : 727 soit 42,4 %), tour le plus long : **58 mots** (≤ 75), **0 deux-points littéraire** hors préfixes `Locuteur N:`, **0 occurrence de « justement »**, **0 tic béni-oui-oui**.
+- Prosodie : accents toniques discrets (`CRÉDITS`, `TÂCHES`, `EXÉCUTIONS`), points de suspension naturels, **6 balises officielles Gemini** (`<exhales>`, `<short pause>`, `<breath>`, `<chuckle>` sur le ×2,5 mensuel Zapier, `<short pause>`, `<breath>`), **3 micro-chevauchements `|...|`** dans les Actes 3 et 4 (`|attends, quoi ?|`, `|pas très transparent|`, `|cinquante mille ?|`), **0 dans le Hook**.
+
+```json
+{
+  "ok": true,
+  "plan": {
+    "auditionTextTooLong": false,
+    "charCount": 10871,
+    "chunkTargetChars": 1200,
+    "chunksPerVoice": 10,
+    "concurrency": 1,
+    "estimatedDurationSec": 701.4,
+    "estimatedWaitSec": 96,
+    "mode": "duo",
+    "model": "gemini-3.8-flash-tts",
+    "oralAudit": {
+      "inlineTagCount": 6,
+      "longSentenceCount": 0,
+      "score": 100,
+      "strippedIncompatibleTags": 0,
+      "styleDriftRisk": false,
+      "warnings": []
+    },
+    "pacingMs": 4000,
+    "provider": "gemini",
+    "purpose": "full_narration",
+    "totalRequests": 10,
+    "voiceCount": 1,
+    "warnings": [],
+    "wordCount": 1863
+  }
+}
+```
+
+### Génération du master Duo (`gemini-3.8-flash-tts`, 0 € Free Tier, aucun repli Edge TTS)
+- L'appel initial `voice generate` a créé `vs_44ee2d2e21db4d40a48697f8de315483` (`interrupted` à 0/10 car le binaire subsystem Windows avait été détaché par le shell) ; repris proprement via `editing-studio audio voice resume vs_44ee2d2e21db4d40a48697f8de315483` (`Start-Process -Wait`).
+- **`sessionId`** : `vs_44ee2d2e21db4d40a48697f8de315483`
+- **`status`** : `completed` (`10 / 10` chunks, `lastError: null`, aucune erreur HTTP 429)
+- **Durée réelle WAV** : **558,86 s** (9 min 18,86 s)
+- **LUFS mesuré** : **−14,39 LUFS** (dans la cible −14 ± 0,5)
+- **True peak** : **−1,5 dBTP**
+- **Fichier** : `C:\Users\kevin\.track-content\TrackContent\Desktop\editing-studio\voice-studio-work\vs_44ee2d2e21db4d40a48697f8de315483\final_voice.wav` (53 650 638 octets)
+- **`dailyGeminiRequests`** : **3 → 13** (+10 requêtes)
+
+### Porte humaine ◆ audio (GOV3) — sans insertion timeline ni clôture étape 06
+- **`decisionId`** : `decision_a135d73be53243a98517d347ee633d63`
+- **`runId`** : `run_69fa9144f7c742ce80626e5fb74017da`
+- **`stage`** : `audio` · **`kind`** : `review_segment` · **`blocking`** : `true` · **`status`** : `pending`
+- **`title`** : `Valider le master audio Duo — EP01 BenchLab (Kore / Fenrir)`
+- **`audioSessionIds`** : `["vs_44ee2d2e21db4d40a48697f8de315483"]` · **`targetStudioView`** : `audio_workshop` · **`requestedByAgent`** : `ep01-benchlab-audio`
+
+### Nettoyage & intégrité
+- Dossier temporaire `$env:TEMP\tc-ep01-audio-full\` supprimé.
+- Sortie exacte de `git status --short` avant mise à jour de ce rapport : *(vide — aucun fichier suivi modifié, aucun fichier non suivi ajouté dans le dépôt)*.
+- Aucune insertion dans la timeline, aucune modification de la composition, étape 06 non clôturée.

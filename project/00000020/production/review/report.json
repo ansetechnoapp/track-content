@@ -1,0 +1,67 @@
+{
+  "format": "track-content-media-acquisition-v1",
+  "schemaVersion": 1,
+  "scope": "research",
+  "topic": "man typing on computer desk",
+  "researchDate": "2026-12-23",
+  "sourceSearch": {
+    "provider": "openverse",
+    "authentication": "anonymous",
+    "licenseFilter": "cc0,pdm",
+    "resultCount": 20,
+    "termsUrl": "https://github.com/WordPress/openverse/blob/main/documentation/terms_of_service.md"
+  },
+  "assets": [
+    {
+      "id": "openverse-4ab8a595-7564-4ba7-93fa-37a20830db1f",
+      "mediaId": "4ab8a595-7564-4ba7-93fa-37a20830db1f",
+      "provider": "openverse",
+      "kind": "image",
+      "title": "Laptop Typing",
+      "creator": "Matt Moloney",
+      "creatorUrl": "https://mjmolo.com",
+      "sourceUrl": "https://stocksnap.io/photo/laptop-typing-JXHUVN906T",
+      "openverseDetailUrl": "https://api.openverse.org/v1/images/4ab8a595-7564-4ba7-93fa-37a20830db1f/",
+      "downloadUrl": "https://api.openverse.org/v1/images/4ab8a595-7564-4ba7-93fa-37a20830db1f/thumb/?full_size=true",
+      "licenseCode": "cc0",
+      "licenseName": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "licenseCheckedAt": "2026-12-23",
+      "licenseMetadataObservedAt": "2026-12-23",
+      "licenseVerificationBasis": "Métadonnées Openverse uniquement; vérifier la page source et les droits de tiers avant usage.",
+      "urlObservedAt": "2026-12-23",
+      "attribution": "\"Laptop Typing\" by Matt Moloney is marked with CC0 1.0. To view the terms, visit https://creativecommons.org/publicdomain/zero/1.0/.",
+      "originalProvider": "stocksnap",
+      "width": 6000,
+      "height": 4000,
+      "usage": "production_candidate",
+      "rightsStatus": "unreviewed",
+      "localPath": "hub/00000020/01_sources/images/GLOBAL_IMG_openverse-4ab8a595-7564-4ba7-93fa-37a20830db1f_raw.jpg",
+      "mediaStorage": "media-hub",
+      "bytes": 264966,
+      "mimeType": "image/png",
+      "retrievedAt": "2026-12-23T04:51:08.514Z",
+      "acquisitionRoute": "observed_public_url",
+      "sha256": "c5c6ccf4147bcd9789093684cb74c9737953049530c4bcfc0d0d3ff39be6e200",
+      "probe": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "png",
+            "codec_type": "video",
+            "width": 960,
+            "height": 640,
+            "avg_frame_rate": "25/1"
+          }
+        ],
+        "format": {}
+      },
+      "preview": "hub/00000020/04_rendus/previews_360p/REVUE_IMG_media-research-openverse-4ab8a595-7564-4ba7-93fa-37a20830db1f-d0e77784_360p.jpg"
+    }
+  ],
+  "transcripts": [],
+  "localProjectId": "00000020",
+  "mediaStorage": "media-hub",
+  "reviewedAt": "2026-12-23T04:51:09.485Z"
+}
