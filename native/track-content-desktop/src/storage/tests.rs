@@ -1668,3 +1668,15 @@ fn native_project_creation_links_capcut_atomically_and_resumes_without_replacing
     drop(database);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn add_column_tolerates_a_concurrent_migration_only() {
+    let connection = rusqlite::Connection::open_in_memory().expect("base en mémoire");
+    connection
+        .execute_batch("CREATE TABLE t (id INTEGER);")
+        .expect("table");
+    let statement = "ALTER TABLE t ADD COLUMN extra TEXT NOT NULL DEFAULT ''";
+    super::add_column(&connection, statement).expect("premier ajout");
+    super::add_column(&connection, statement).expect("ajout déjà fait par une autre ouverture");
+    assert!(super::add_column(&connection, "ALTER TABLE absente ADD COLUMN extra TEXT").is_err());
+}

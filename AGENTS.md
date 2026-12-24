@@ -17,6 +17,7 @@ Ce fichier reste le marqueur de racine du dépôt et l’entrée vers les consig
 | Insertion de quiz et de titres comme clips natifs groupés | [Skill Quiz Video Generator](.agents/skills/quiz-video-generator/SKILL.md), avec les manifestes TemplateManifest intégrés |
 | Retouche contextuelle d’images et automatisation GIMP | [Skill GIMP image treatment](.agents/skills/gimp-image-treatment/SKILL.md), selon la règle propriétaire du fichier 03 |
 | Animation de personnages 2D découpés depuis des images générées | [Skill OpenToonz](.agents/skills/opentoonz-character-animation/SKILL.md), selon le parcours du fichier 03 |
+| Panne du Studio pendant un montage (écriture CLI absente de l’écran, appels en boucle, `duplicate column name`, rendu Motion Craft refusé) | [Skill dépannage Studio montage](.agents/skills/studio-montage-depannage/SKILL.md) |
 | Voix Google Gemini sur demande explicite, par API ou page Google pilotée | [Skill Google Gemini TTS](.agents/skills/google-gemini-tts/SKILL.md), section Voix de synthèse du fichier 03 |
 | Balises audio expressives et direction vocale | [Skill Audio Expressive Tags](.agents/skills/audio-expressive-tags/SKILL.md), section Studio de montage / Skills / Texte & Voix |
 | Identité des projets et liaison CapCut | [04-identite-projets-production.md](memory/agents/04-identite-projets-production.md) |

@@ -530,8 +530,11 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
         }
     };
 
+    // Une lecture (`*.state`) renvoie aussi `composition` : la diffuser ferait relire la vue qui
+    // l'écoute, qui rediffuserait, sans fin.
     if let Ok(ref value) = result
         && request.method.starts_with("studio.")
+        && !request.method.ends_with(".state")
         && request.method != "studio.media.pick_import"
         && let Some(composition) = value.get("composition")
     {

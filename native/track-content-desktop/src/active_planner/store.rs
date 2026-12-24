@@ -211,12 +211,11 @@ impl ActivePlannerStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(database_error)?;
         if !columns.iter().any(|column| column == "review_policy_json") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE active_plans ADD COLUMN review_policy_json TEXT NOT NULL DEFAULT '{}';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE active_plans ADD COLUMN review_policy_json TEXT NOT NULL DEFAULT '{}'",
+            )
+            .map_err(database_error)?;
         }
         Ok(())
     }

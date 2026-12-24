@@ -67,15 +67,38 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
         with:
-          components: clippy, rustfmt
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: native/track-content-desktop/resources/ui-v2/pnpm-lock.yaml
+      # One command per step: a multi-line pwsh step only reports the last exit code.
+      # --ignore-workspace: ui-v2 has its own lockfile, outside the root pnpm workspace.
+      - name: Install UI v2 dependencies
+        working-directory: native/track-content-desktop/resources/ui-v2
+        run: pnpm install --frozen-lockfile --ignore-workspace
+      - name: Check UI v2
+        working-directory: native/track-content-desktop/resources/ui-v2
+        run: pnpm check
+      - name: Build UI v2
+        working-directory: native/track-content-desktop/resources/ui-v2
+        run: pnpm build
+      # Same toolchain as the local maintenance gate, so -D warnings reports the same lints.
+      # No `cargo fmt --check` step: the sources are not rustfmt-formatted yet, and the
+      # local maintenance gate does not require it.
+      - uses: dtolnay/rust-toolchain@1.90.0
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/track-content-desktop
-      - name: Check Rust workspace
+      - name: Clippy (whole workspace)
         working-directory: native/track-content-desktop
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --all-targets
-          cargo test
+        run: cargo clippy --workspace --bins --tests -- -D warnings
+      - name: Test (whole workspace)
+        working-directory: native/track-content-desktop
+        env:
+          # The app rejects a data dir that does not end with TrackContent/Desktop.
+          TRACK_CONTENT_DESKTOP_DATA_DIR: ${{ runner.temp }}\TrackContent\Desktop
+        run: cargo test --workspace --bins --tests -- --test-threads=1

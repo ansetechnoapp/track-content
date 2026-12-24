@@ -6,6 +6,14 @@ members = [
     "crates/tc-studio",
     "crates/tc-agent-cli",
 ]
+# Keep identical to `members`: without this, `cargo test`/`clippy` without
+# `--workspace` only covers the root package and skips the internal crates.
+default-members = [
+    ".",
+    "crates/tc-core",
+    "crates/tc-studio",
+    "crates/tc-agent-cli",
+]
 
 [workspace.dependencies]
 tao = "=0.34.8"

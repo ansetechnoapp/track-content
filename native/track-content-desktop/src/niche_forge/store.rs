@@ -151,28 +151,25 @@ impl NicheForgeStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(database_error)?;
         if !columns.iter().any(|column| column == "review_policy_json") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE niche_style_profiles ADD COLUMN review_policy_json TEXT NOT NULL DEFAULT '{}';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE niche_style_profiles ADD COLUMN review_policy_json TEXT NOT NULL DEFAULT '{}'",
+            )
+            .map_err(database_error)?;
         }
         if !columns.iter().any(|column| column == "domain_archetype") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE niche_style_profiles ADD COLUMN domain_archetype TEXT NOT NULL DEFAULT 'custom';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE niche_style_profiles ADD COLUMN domain_archetype TEXT NOT NULL DEFAULT 'custom'",
+            )
+            .map_err(database_error)?;
         }
         if !columns.iter().any(|column| column == "style_variations_json") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE niche_style_profiles ADD COLUMN style_variations_json TEXT NOT NULL DEFAULT '[]';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE niche_style_profiles ADD COLUMN style_variations_json TEXT NOT NULL DEFAULT '[]'",
+            )
+            .map_err(database_error)?;
         }
         Ok(())
     }
@@ -192,12 +189,11 @@ impl NicheForgeStore {
             .iter()
             .any(|column| column == "extends_global_skills_json")
         {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE niche_skills ADD COLUMN extends_global_skills_json TEXT NOT NULL DEFAULT '[]';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE niche_skills ADD COLUMN extends_global_skills_json TEXT NOT NULL DEFAULT '[]'",
+            )
+            .map_err(database_error)?;
         }
         Ok(())
     }

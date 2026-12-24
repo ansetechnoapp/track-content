@@ -1,43 +1,38 @@
-export const STUDIO_VIEWS = [
-  { id: 'montage_video', folder: 'Montage vidéo', label: 'Montage vidéo' },
-  { id: 'reference_comparison', folder: 'Comparaison', label: 'Comparaison' },
-  { id: 'timeline', folder: 'Timeline', label: 'Timeline' },
-  { id: 'text_audio_workshop', folder: 'Texte', label: 'Texte' },
-  { id: 'audio_workshop', folder: 'Audio', label: 'Audio' },
-  { id: 'script_visuals', folder: 'Visuels', label: 'Visuels' },
-  { id: 'rhythm', folder: 'Rythme', label: 'Rythme' },
-  { id: 'code_artefacts', folder: 'Code & Artefacts', label: 'Code & Artefacts' },
-  { id: 'frame_review', folder: 'Frame sélectionnée', label: 'Frame sélectionnée' },
-  { id: 'video_review', folder: 'Lecteur vidéo', label: 'Lecteur vidéo' },
-];
+// Les listes d'écrans, vues, panneaux et popovers sont lues dans les sources UI v2 :
+// les recopier ici les avait laissées prendre du retard sur l'application.
+import fs from 'node:fs';
 
-export const WORKSPACE_SCREENS = [
-  { id: 'home', folder: 'Accueil agents', label: 'Accueil agents', fixedRightDock: false },
-  { id: 'planner_canvas', folder: 'Planificateur actif', label: 'Planificateur actif', fixedRightDock: false },
-  { id: 'agent_scripts', folder: 'Scripts agents', label: 'Scripts agents', fixedRightDock: false },
-  { id: 'production', folder: 'Nouvelle production', label: 'Nouvelle production', fixedRightDock: false },
-  { id: 'settings', folder: 'Paramètres', label: 'Paramètres', fixedRightDock: false },
-  { id: 'browser', folder: 'Navigateur', label: 'Navigateur', fixedRightDock: false, noDock: true },
-  { id: 'motion', folder: 'Motion natif', label: 'Motion natif', fixedRightDock: false },
-  { id: 'hyperframes_studio', folder: 'HyperFrames Studio', label: 'HyperFrames Studio', fixedRightDock: true },
-  { id: 'projects', folder: 'Projets & Médias', label: 'Projets & Médias', fixedRightDock: false },
-  { id: 'import', folder: 'Importer les projets', label: 'Importer les projets', fixedRightDock: false },
-];
+const UI_LIB = new URL('../../native/track-content-desktop/resources/ui-v2/src/lib/', import.meta.url);
+const CATALOG_TS = fs.readFileSync(new URL('catalog.ts', UI_LIB), 'utf8').replace(/\r\n/g, '\n');
+const TYPES_TS = fs.readFileSync(new URL('types.ts', UI_LIB), 'utf8').replace(/\r\n/g, '\n');
 
-export const COMPOSITION_PANELS = ['Médias', 'Texte', 'Effects', 'Template', 'Skills', 'Séquences'];
-export const WORK_PANEL_TABS = ['home', 'dossier', 'terminal', 'ports', 'journal', 'media_viewer', 'artifact_preview', 'browser'];
-export const SETTINGS_TABS = ['overview', 'google_drive', 'appearance', 'system'];
-export const POPOVERS = [
-  'app-menu',
-  'section-selector',
-  'create-menu',
-  'messages',
-  'studio-views',
-  'new-tab',
-  'drive',
-  'context',
-  'work-panel-add',
+/** Toutes les captures de `pattern` dans le bloc `block`; échoue bruyamment si la source a changé de forme. */
+function readList(source, block, pattern, name) {
+  const found = [...(source.match(block)?.[1] ?? '').matchAll(pattern)];
+  if (found.length === 0) throw new Error(`Catalogue UI v2 : ${name} introuvable dans les sources.`);
+  return found;
+}
+
+const SCREENS = readList(CATALOG_TS, /export const SCREEN_META[^=]*=\s*\{([\s\S]*?)\n\};/, /^ {2}(\w+):\s*\{\s*label:\s*'([^']*)'/gm, 'SCREEN_META')
+  .map(([, id, label]) => ({ id, folder: label, label }));
+
+export const SCREEN_IDS = SCREENS.map((screen) => screen.id);
+/** `editing_studio` est couvert par ses vues (`STUDIO_VIEWS`). */
+export const WORKSPACE_SCREENS = SCREENS.filter((screen) => screen.id !== 'editing_studio')
+  .map((screen) => ({ ...screen, noDock: screen.id === 'browser' }));
+export const STUDIO_VIEWS = readList(CATALOG_TS, /export const STUDIO_VIEWS[^=]*=\s*\[([\s\S]*?)\n\];/, /\bid:\s*'(\w+)',\s*label:\s*'([^']*)'/g, 'STUDIO_VIEWS')
+  .map(([, id, label]) => ({ id, folder: label, label }));
+export const COMPOSITION_PANELS = readList(CATALOG_TS, /export const COMPOSITION_PANELS\s*=\s*\[([\s\S]*?)\]/, /'([^']+)'/g, 'COMPOSITION_PANELS')
+  .map((match) => match[1]);
+/** `artifact_preview` est un onglet ouvert à la demande, absent de la liste du menu. */
+export const WORK_PANEL_TABS = [
+  ...readList(CATALOG_TS, /export const WORK_PANEL_TABS[^=]*=\s*\[([\s\S]*?)\n\];/, /\bid:\s*'(\w+)'/g, 'WORK_PANEL_TABS').map((match) => match[1]),
+  'artifact_preview',
 ];
+export const SETTINGS_TABS = readList(TYPES_TS, /export type SettingsDashboardTab\s*=([^;]*);/, /'([^']+)'/g, 'SettingsDashboardTab')
+  .map((match) => match[1]);
+export const POPOVERS = readList(TYPES_TS, /export type PopoverKind\s*=([^;]*);/, /'([^']+)'/g, 'PopoverKind')
+  .map((match) => match[1]);
 
 export const VIEWPORT_MEDIUM = { width: 1360, height: 860 };
 export const VIEWPORT_MAX = { width: 1920, height: 1028 };
@@ -189,19 +184,11 @@ function standardAnglesForWorkspaceScreen(screen, { project, theme }) {
       viewport: VIEWPORT_MAX,
       state: { ...base, sidebarOpen: true, workPanelVisible: true, workPanelTab: 'home', workPanelDock: 'right' },
     });
-    if (!screen.fixedRightDock) {
-      items.push({
-        label: `${screen.label} — Fenêtre standard (1360×860), sidebar ouverte, panneau bas Terminal`,
-        viewport: VIEWPORT_MEDIUM,
-        state: { ...base, sidebarOpen: true, workPanelVisible: true, workPanelTab: 'terminal', workPanelDock: 'bottom' },
-      });
-    } else {
-      items.push({
-        label: `${screen.label} — Fenêtre standard (1360×860), sidebar ouverte, panneau droit Dossier & Prompts`,
-        viewport: VIEWPORT_MEDIUM,
-        state: { ...base, sidebarOpen: true, workPanelVisible: true, workPanelTab: 'dossier', workPanelDock: 'right' },
-      });
-    }
+    items.push({
+      label: `${screen.label} — Fenêtre standard (1360×860), sidebar ouverte, panneau bas Terminal`,
+      viewport: VIEWPORT_MEDIUM,
+      state: { ...base, sidebarOpen: true, workPanelVisible: true, workPanelTab: 'terminal', workPanelDock: 'bottom' },
+    });
   }
 
   if (screen.id === 'planner_canvas') {
@@ -227,14 +214,15 @@ function standardAnglesForWorkspaceScreen(screen, { project, theme }) {
   if (screen.id === 'production') {
     items.push(
       {
-        label: `${screen.label} — Hub Créateurs & Veille (1920×1028)`,
+        label: `${screen.label} — Recettes rapides (1920×1028)`,
         viewport: VIEWPORT_MAX,
-        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Hub Créateurs' },
+        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Recettes rapides' },
       },
       {
-        label: `${screen.label} — Hub Créateurs & Veille (1360×860)`,
+        // Suit la capture précédente : la section reste ouverte, son bouton n'est plus affiché.
+        label: `${screen.label} — Recettes rapides (1360×860)`,
         viewport: VIEWPORT_MEDIUM,
-        state: { ...base, sidebarOpen: true, workPanelVisible: false, clickText: 'Hub Créateurs' },
+        state: { ...base, sidebarOpen: true, workPanelVisible: false },
       },
     );
   }
@@ -315,11 +303,11 @@ export function buildAllScreensPlan({ project = null, theme = 'light', includeMo
     groups.push({
       folder: 'Montage vidéo - Panneaux',
       items: [
-        { label: 'Montage vidéo — Panneau Texte (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Texte' } },
-        { label: 'Montage vidéo — Panneau Effects (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Effects' } },
-        { label: 'Montage vidéo — Panneau Template (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Template' } },
-        { label: 'Montage vidéo — Panneau Skills (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Skills' } },
-        { label: 'Montage vidéo — Panneau Séquences (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Séquences' } },
+        ...COMPOSITION_PANELS.filter((panel) => panel !== 'Médias').map((panel) => ({
+          label: `Montage vidéo — Panneau ${panel} (1920×1028)`,
+          viewport: VIEWPORT_MAX,
+          state: { ...base, leftTab: panel },
+        })),
         { label: 'Montage vidéo — Tiroir Bibliothèque ouvert (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Médias', libraryDrawerOpen: true } },
         { label: 'Montage vidéo — Thème sombre (1920×1028)', viewport: VIEWPORT_MAX, state: { ...base, leftTab: 'Médias', theme: 'dark' } },
         { label: 'Montage vidéo — Panneau droit agrandi (1360×860)', viewport: VIEWPORT_MEDIUM, state: { ...base, leftTab: 'Médias', workPanelVisible: true, workPanelTab: 'home', workPanelExpanded: true } },

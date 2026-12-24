@@ -14,7 +14,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireUiBridge } from './ui-v2-capture/bridge-session.mjs';
 import { launchHeadlessBrowser } from './ui-v2-capture/cdp-client.mjs';
-import { buildAllScreensPlan, getCatalogSummary } from './ui-v2-capture/catalog.mjs';
+import {
+  buildAllScreensPlan,
+  getCatalogSummary,
+  COMPOSITION_PANELS,
+  POPOVERS,
+  SCREEN_IDS,
+  SETTINGS_TABS,
+  STUDIO_VIEWS,
+} from './ui-v2-capture/catalog.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -218,8 +226,8 @@ Modes :
                                   Capture tous les écrans sous tous les angles classés par dossier
 
 Options de ciblage :
-  --screen <id>                   Écran (editing_studio, home, planner_canvas, agent_scripts, production, settings, browser, motion, hyperframes_studio, projects, import)
-  --view <id>                     Vue Studio (montage_video, reference_comparison, timeline, text_audio_workshop, audio_workshop, script_visuals, rhythm, code_artefacts, frame_review, video_review)
+  --screen <id>                   Écran (${SCREEN_IDS.join(', ')})
+  --view <id>                     Vue Studio (${STUDIO_VIEWS.map((view) => view.id).join(', ')})
   --planner-mode <mode>           Mode Planificateur actif (channel, forge, plan)
   --activity-drawer <id>          Tiroir Barre d’activité (studio, projects, agents, workspaces, activity)
   --activity-bar <pos>            Position Barre d’activité (bottom, side, top, hidden)
@@ -230,12 +238,12 @@ Options de ciblage :
   --dock closed|home|dossier|terminal|ports|journal|media_viewer|browser
   --dock-side right|bottom        Ancrage du panneau partagé
   --dock-expanded                 Agrandir le panneau partagé
-  --panel <nom>                   Onglet gauche Montage (Médias, Texte, Effects, Template, Skills, Séquences)
+  --panel <nom>                   Onglet gauche Montage (${COMPOSITION_PANELS.join(', ')})
   --library-drawer                Ouvrir le tiroir Bibliothèque
-  --settings-tab <id>             Onglet Paramètres (overview, google_drive, appearance, system)
+  --settings-tab <id>             Onglet Paramètres (${SETTINGS_TABS.join(', ')})
   --theme light|dark|auto         Thème visuel (défaut: light)
   --density standard|compact      Densité UI
-  --popover <kind>                Ouvrir un popover (app-menu, section-selector, create-menu, messages, studio-views, new-tab, drive, context, work-panel-add)
+  --popover <kind>                Ouvrir un popover (${POPOVERS.join(', ')})
   --create-modal                  Ouvrir la modale Nouveau projet
   --click-text <texte>            Cliquer un bouton/onglet par son libellé (répétable)
   --click-selector <css>          Cliquer un sélecteur CSS (répétable)

@@ -1,15 +1,9 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
   import StudioRetentionDashboardCard from '../StudioRetentionDashboardCard.svelte';
-
-  $effect(() => {
-    studioProxies.init();
-    if (app.activeProject.projectId) {
-      void studioProxies.refresh(app.activeProject.projectId, comp?.composition_id);
-    }
-  });
 
   const proxyStatus = $derived(studioProxies.status);
   const proxyBadgeText = $derived.by(() => {
@@ -19,6 +13,19 @@
   });
 
   const comp = $derived(studio.activeComp);
+
+  const projectId = $derived(app.activeProject.projectId);
+  const compositionId = $derived(comp?.composition_id);
+
+  $effect(() => {
+    const pid = projectId;
+    const cid = compositionId;
+    // `refresh` lit puis réécrit `status` : suivi par l'effet, il se relancerait sans fin.
+    untrack(() => {
+      studioProxies.init();
+      if (pid) void studioProxies.refresh(pid, cid);
+    });
+  });
 
   const currentAspect = $derived.by<'16:9' | '9:16' | null>(() => {
     if (!comp) return null;

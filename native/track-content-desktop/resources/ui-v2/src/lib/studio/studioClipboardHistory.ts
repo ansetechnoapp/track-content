@@ -23,6 +23,8 @@ export interface StudioClipboardHistoryHost {
   clipboardTrackId: string | null;
   workArea: { inUs: number | null; outUs: number | null; trackIds: string[] | null };
   playheadUs: number;
+  /** Nombre d'écritures poussées par le pont : détecte une relecture périmée. */
+  pushCount: number;
   stop(): void;
   enqueueMutation<T>(fn: () => Promise<T>): Promise<T>;
   replaceComposition(composition: Composition): void;
@@ -48,7 +50,17 @@ export async function bootstrapStudioAction(
   s.loading = true;
   s.error = null;
   try {
-    const res = await bridge.call<StudioBootstrapData>('studio.bootstrap', { projectId: pid });
+    let res: StudioBootstrapData;
+    let seen: number;
+    let attempts = 0;
+    // Une réponse calculée avant un push arrivé entre-temps l'effacerait : on relit.
+    do {
+      seen = s.pushCount;
+      res = await bridge.call<StudioBootstrapData>('studio.bootstrap', { projectId: pid });
+      attempts += 1;
+    } while (s.pushCount !== seen && attempts < 3);
+    // Écritures continues : l'état déjà à l'écran, tenu à jour par les push, reste le plus récent.
+    if (s.pushCount !== seen && s.data?.projectId === res.projectId) return;
     s.data = res;
     if (res.compositionWarning) s.error = res.compositionWarning;
     if (!res.compositions.some((c) => c.composition_id === s.activeCompId)) {

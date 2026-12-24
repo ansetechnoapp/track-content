@@ -33,6 +33,14 @@ export class CdpSession {
     this.ws = null;
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
+  }
+
+  /** Abonne un gestionnaire à un événement CDP (ex. `Runtime.exceptionThrown`). */
+  on(method, handler) {
+    const handlers = this.listeners.get(method) || [];
+    handlers.push(handler);
+    this.listeners.set(method, handlers);
   }
 
   async connect() {
@@ -48,6 +56,10 @@ export class CdpSession {
         } catch {
           return;
         }
+        if (msg.method) {
+          for (const handler of this.listeners.get(msg.method) || []) handler(msg.params ?? {});
+          return;
+        }
         if (msg.id && this.pending.has(msg.id)) {
           const { resolve: res, reject: rej } = this.pending.get(msg.id);
           this.pending.delete(msg.id);
@@ -60,7 +72,7 @@ export class CdpSession {
       });
       ws.addEventListener('close', () => {
         for (const [, entry] of this.pending) {
-          entry.rej(new Error('CDP WebSocket fermé.'));
+          entry.reject(new Error('CDP WebSocket fermé.'));
         }
         this.pending.clear();
       });
@@ -143,12 +155,20 @@ export class CdpSession {
   }
 }
 
-export async function launchHeadlessBrowser({ browserPath, width = 1360, height = 860 } = {}) {
+/** Sans `--guest` ET `msImplicitSignin`, un profil Edge neuf se connecte au compte Windows et importe ses données. */
+const ACCOUNT_FEATURES = [
+  'msImplicitSignin', 'msAccountConsistency', 'msEdgeAccountConsistency', 'EdgeAccountConsistency',
+  'msEdgeSignIn', 'msEdgeSync', 'SyncEnableHistoryDataType', 'WebAuthenticationAmbientSignin',
+];
+
+export async function launchHeadlessBrowser({ browserPath, width = 1360, height = 860, disableFeatures = [] } = {}) {
   const exe = findBrowserExecutable(browserPath);
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-ui-v2-capture-'));
 
   const args = [
     '--headless=new',
+    '--guest',
+    `--disable-features=${[...ACCOUNT_FEATURES, ...disableFeatures].join(',')}`,
     '--disable-gpu-sandbox',
     '--no-first-run',
     '--no-default-browser-check',
@@ -228,7 +248,7 @@ export async function launchHeadlessBrowser({ browserPath, width = 1360, height 
       }
       await sleep(250);
       try {
-        fs.rmSync(profileDir, { recursive: true, force: true });
+        fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       } catch {
         // ignore
       }

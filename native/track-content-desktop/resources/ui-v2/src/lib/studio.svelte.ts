@@ -254,6 +254,7 @@ export class StudioState {
   timelineDragActive = $state(false);
 
   private deferredComposition: { composition: Composition; fromCli: boolean } | null = null;
+  pushCount = 0;
   private playback = new StudioPlaybackController();
   pollTimer: number | null = null;
   private initialized = false;
@@ -290,6 +291,7 @@ export class StudioState {
       if (event === 'studio.composition.updated' && payload && typeof payload === 'object') {
         const msg = payload as { projectId?: string; composition?: Composition; source?: string };
         if (msg.composition && (!msg.projectId || msg.projectId === app.activeProject.projectId)) {
+          this.pushCount += 1;
           if (this.timelineDragActive) {
             this.deferredComposition = { composition: msg.composition, fromCli: msg.source === 'cli' };
           } else {
@@ -299,6 +301,7 @@ export class StudioState {
       } else if (event === 'studio.compositions.reordered' && payload && typeof payload === 'object') {
         const msg = payload as CompositionOrderPayload & { projectId?: string };
         if (!msg.projectId || msg.projectId === app.activeProject.projectId) {
+          this.pushCount += 1;
           applyCompositionOrder(this, msg);
         }
       } else if (event === 'studio.silence.changed' && !this.silenceStarting) {

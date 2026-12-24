@@ -237,12 +237,11 @@ impl CreatorsRadarStore {
             existing.insert(column.map_err(database_error)?);
         }
         if !existing.contains("visual_format_id") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE radar_video_patterns ADD COLUMN visual_format_id TEXT NOT NULL DEFAULT '';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE radar_video_patterns ADD COLUMN visual_format_id TEXT NOT NULL DEFAULT ''",
+            )
+            .map_err(database_error)?;
         }
         Ok(())
     }
@@ -304,9 +303,7 @@ impl CreatorsRadarStore {
         ];
         for (column, sql) in migrations {
             if !existing.contains(column) {
-                self.database
-                    .connection
-                    .execute(sql, [])
+                crate::storage::add_column(&self.database.connection, sql)
                     .map_err(database_error)?;
             }
         }

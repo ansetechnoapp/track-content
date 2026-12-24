@@ -73,13 +73,14 @@ export function findDesktopExecutable(repoRoot, explicitExe) {
 
   if (existing.length === 0) {
     throw new Error(
-      'Aucun binaire Track Content Desktop trouvé. Compilez avec : cargo build --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop-agent-update --jobs 2',
+      'Aucun binaire Track Content Desktop trouvé. Compilez avec : cargo build --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop-agent-update',
     );
   }
   return existing[0].path;
 }
 
-export async function acquireUiBridge({ repoRoot, executable, preferLive = true, devUrl = null } = {}) {
+/** `env` s'ajoute à l'environnement du pont lancé ici; il est sans effet sur une session live réutilisée. */
+export async function acquireUiBridge({ repoRoot, executable, preferLive = true, devUrl = null, env = null } = {}) {
   if (preferLive && !devUrl) {
     const live = await discoverLiveBridge(repoRoot);
     if (live) return live;
@@ -91,6 +92,7 @@ export async function acquireUiBridge({ repoRoot, executable, preferLive = true,
 
   const child = spawn(exe, args, {
     cwd: repoRoot,
+    env: env ? { ...process.env, ...env } : process.env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });

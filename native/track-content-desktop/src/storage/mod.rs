@@ -239,6 +239,15 @@ pub struct AgentTaskClaim {
     pub lease_expires_at_ms: i64,
 }
 
+/// Ajoute une colonne absente à la lecture du schéma. Deux ouvertures simultanées peuvent décider
+/// d'ajouter la même : la seconde n'a alors plus rien à faire.
+pub fn add_column(connection: &Connection, statement: &str) -> rusqlite::Result<()> {
+    match connection.execute(statement, []) {
+        Err(error) if !error.to_string().contains("duplicate column name") => Err(error),
+        _ => Ok(()),
+    }
+}
+
 impl Database {
     pub fn open() -> Result<Self, String> {
         let local_app_data = crate::desktop_data::local_root_os()

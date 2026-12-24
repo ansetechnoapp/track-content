@@ -151,20 +151,18 @@ impl ChannelPlanStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(database_error)?;
         if !columns.iter().any(|c| c == "monetization_plan_json") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE channel_plan_items ADD COLUMN monetization_plan_json TEXT NOT NULL DEFAULT '{}';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE channel_plan_items ADD COLUMN monetization_plan_json TEXT NOT NULL DEFAULT '{}'",
+            )
+            .map_err(database_error)?;
         }
         if !columns.iter().any(|c| c == "style_variation_id") {
-            self.database
-                .connection
-                .execute_batch(
-                    "ALTER TABLE channel_plan_items ADD COLUMN style_variation_id TEXT NOT NULL DEFAULT '';",
-                )
-                .map_err(database_error)?;
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE channel_plan_items ADD COLUMN style_variation_id TEXT NOT NULL DEFAULT ''",
+            )
+            .map_err(database_error)?;
         }
         Ok(())
     }
