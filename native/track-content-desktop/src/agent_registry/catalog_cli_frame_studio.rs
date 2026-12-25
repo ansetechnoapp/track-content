@@ -1,4 +1,4 @@
-//! Entrées SSOT `agent_registry` pour les 12 commandes `editing-studio frame-studio *`.
+//! Entrées SSOT `agent_registry` pour les 13 commandes `editing-studio frame-studio *`.
 
 use super::{
     Category, CommandDescriptor, Domain, HumanGate, RiskLevel, catalog_cli::cli,
@@ -120,10 +120,10 @@ pub fn cli_frame_studio_commands() -> Vec<CommandDescriptor> {
         fs_cli(
             "cli.editing_studio.frame_studio.decompose",
             Edit,
-            "Décomposer la Frame (Pur Rust / Gemini Free / Flow CEF)",
-            "Sépare sujet et clean plate sans IA locale ou prépare flow-handoff-prompt.json.",
+            "Décomposer la Frame (Pur Rust / Gemini Free / Flow CEF / Cloud 0 €)",
+            "Sépare sujet et clean plate sans IA locale ou prépare flow-handoff-prompt.json. auto_cloud_cutout : Cloudinary → ImageKit → Poof → Flow/pur Rust.",
             "editing-studio frame-studio decompose <request.json>",
-            &["frame-studio", "decompose", "clean plate", "flow", "gemini vision", "chroma"],
+            &["frame-studio", "decompose", "clean plate", "flow", "gemini vision", "chroma", "détourage", "cloudinary", "imagekit"],
             Some("frame-studio-decompose.v1"),
             R::Write,
             true,
@@ -202,12 +202,26 @@ pub fn cli_frame_studio_commands() -> Vec<CommandDescriptor> {
             "track-content-desktop --compact editing-studio frame-studio generate-bg req.json --dry-run",
         ),
         fs_cli(
+            "cli.editing_studio.frame_studio.enhance",
+            Edit,
+            "Upscaler, Restaurer ou Changer le Fond (0 €)",
+            "Traite une image avec ImageKit ou Cloudinary en mode éphémère : l'image envoyée est supprimée du cloud aussitôt après. --dry-run donne le coût et le solde sans réseau.",
+            "editing-studio frame-studio enhance <request.json> [--dry-run]",
+            &["frame-studio", "enhance", "upscale", "restauration", "archive", "retouche", "fond", "cloudinary", "imagekit", "0 euro"],
+            Some("frame-studio-enhance.v1"),
+            R::Write,
+            true,
+            "studio.frame_studio.enhance",
+            &["cli.editing_studio.frame_studio.inspect", "cli.editing_studio.frame_studio.cloud_config"],
+            "track-content-desktop --compact editing-studio frame-studio enhance req.json --dry-run",
+        ),
+        fs_cli(
             "cli.editing_studio.frame_studio.cloud_config",
             Manage,
             "Configurer les Clés Créatives (0 €)",
-            "Enregistre ou supprime la clé Poof dans Windows Keyring. Sans option : statut masqué de Poof, Cloudflare et Gemini, et quotas du jour et du mois.",
-            "editing-studio frame-studio cloud-config [--provider <poof>] [--api-key <key>] [--delete]",
-            &["frame-studio", "cloud-config", "poof", "cloudflare", "keyring", "quota", "neurons"],
+            "Enregistre ou supprime les clés Poof, Cloudinary ou ImageKit dans Windows Keyring. Sans option : statut masqué des fournisseurs et quotas du jour, du mois et des 30 derniers jours.",
+            "editing-studio frame-studio cloud-config [--provider <poof|cloudinary|imagekit>] [--api-key <key>] [--cloud-name <name>] [--api-secret <secret>] [--private-key <key>] [--url-endpoint <url>] [--delete]",
+            &["frame-studio", "cloud-config", "poof", "cloudinary", "imagekit", "cloudflare", "keyring", "quota", "neurons"],
             Some("frame-studio-cloud-config.v1"),
             R::Write,
             false,

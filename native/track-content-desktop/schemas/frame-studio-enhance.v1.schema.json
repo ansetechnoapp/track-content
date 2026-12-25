@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/frame-studio-enhance.v1.schema.json",
+  "title": "FrameStudioEnhanceRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["docId"],
+  "properties": {
+    "docId": { "type": "string", "minLength": 1 },
+    "mode": {
+      "type": "string",
+      "enum": ["auto_upscale", "imagekit_upscale", "imagekit_retouch", "cloudinary_enhance", "cloudinary_bg_replace"],
+      "default": "auto_upscale"
+    },
+    "targetLayerId": { "type": "string", "description": "Calque à traiter. Défaut : le fond du document." },
+    "prompt": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 240,
+      "description": "Description du nouveau fond : requise par cloudinary_bg_replace, refusée ailleurs."
+    },
+    "dryRun": { "type": "boolean", "default": false }
+  },
+  "if": {
+    "required": ["mode"],
+    "properties": { "mode": { "const": "cloudinary_bg_replace" } }
+  },
+  "then": { "required": ["prompt"] },
+  "else": { "not": { "required": ["prompt"] } }
+}

@@ -2,7 +2,7 @@
 
 use super::{
     FrameCanvasDocument, FrameLayer, FrameLayerGrade, FrameLayerKind, StageSemanticRole,
-    cloud, creative_cloud, creative_quota, new_layer_id, parse_hex_rgba, store,
+    cloud, creative_cloud, creative_quota, ephemeral_media, new_layer_id, parse_hex_rgba, store,
 };
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,10 @@ pub struct FrameStudioRuntimeProbe {
     pub cf_flux_ready: bool,
     pub cf_neurons_remaining_for_images: f64,
     pub cf_stt_reserved_neurons: f64,
+    pub cloudinary_ready: bool,
+    pub imagekit_ready: bool,
+    pub cloudinary_tx_remaining: u32,
+    pub imagekit_units_remaining: u32,
     pub commercial_notice_fr: String,
     pub recommended_free_strategy: String,
     pub summary_fr: String,
@@ -50,6 +54,10 @@ pub fn probe_frame_studio_runtime() -> FrameStudioRuntimeProbe {
         cf_flux_ready: creative.cf_flux_ready,
         cf_neurons_remaining_for_images: creative.neurons_remaining_for_images,
         cf_stt_reserved_neurons: creative_quota::CF_STT_RESERVED_NEURONS,
+        cloudinary_ready: creative.cloudinary_ready,
+        imagekit_ready: creative.imagekit_ready,
+        cloudinary_tx_remaining: creative.cloudinary_tx_remaining,
+        imagekit_units_remaining: creative.imagekit_units_remaining,
         commercial_notice_fr: "Poof et Cloudflare Flux sont facultatifs : vérifiez leurs conditions d'usage commercial avant de publier.".to_owned(),
         recommended_free_strategy,
         summary_fr: if gemini_vision_free_ready {
@@ -515,19 +523,22 @@ fn prepare_flow_and_native(
     Ok((handoff, layers))
 }
 
-pub struct PoofOutcome {
+pub struct CloudCutoutOutcome {
     pub fallback_reason: Option<String>,
     pub flow_handoff_path: Option<String>,
     pub layers: Option<(String, String)>,
 }
 
-fn install_poof_cutout(
+fn install_cloud_cutout(
     doc: &mut FrameCanvasDocument,
     doc_dir: &Path,
     cutout: RgbaImage,
     subject_label: Option<&str>,
 ) -> Result<(String, String), String> {
-    let source = image::open(&doc.source_frame_path)
+    // Format lu dans le contenu : une archive JPEG est copiée sous le nom `source_frame.png`.
+    let source = std::fs::read(&doc.source_frame_path)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| image::load_from_memory(&bytes).map_err(|e| e.to_string()))
         .map_err(|e| format!("Lecture image source impossible : {e}"))?
         .to_rgba8();
     let (w, h) = source.dimensions();
@@ -537,7 +548,7 @@ fn install_poof_cutout(
         image::imageops::resize(&cutout, w, h, image::imageops::FilterType::Lanczos3)
     };
     if !creative_cloud::subject_mask(&cutout).contains(&true) {
-        return Err("Poof n'a trouvé aucun sujet dans cette image.".to_owned());
+        return Err("Le détourage cloud n'a trouvé aucun sujet dans cette image.".to_owned());
     }
     let clean_plate = creative_cloud::clean_plate_from_alpha_mask(&source, &cutout);
     let paths = install_cutout_layers(doc, doc_dir, &clean_plate, &cutout, subject_label)?;
@@ -548,27 +559,27 @@ fn install_poof_cutout(
     Ok(paths)
 }
 
-/// Applique un détourage Poof (`None` : simulation). Tout échec bascule vers Flow et le pur Rust.
-pub fn apply_poof_cutout(
+/// Applique un détourage cloud (`None` : simulation). Tout échec bascule vers Flow et le pur Rust.
+pub fn apply_cloud_cutout(
     doc: &mut FrameCanvasDocument,
     doc_dir: &Path,
     req: &DecomposeRequest,
     cutout: Result<Option<RgbaImage>, String>,
-) -> Result<PoofOutcome, String> {
+) -> Result<CloudCutoutOutcome, String> {
     let installed = cutout.and_then(|cutout| {
         cutout
-            .map(|cutout| install_poof_cutout(doc, doc_dir, cutout, req.subject_label.as_deref()))
+            .map(|cutout| install_cloud_cutout(doc, doc_dir, cutout, req.subject_label.as_deref()))
             .transpose()
     });
     match installed {
-        Ok(layers) => Ok(PoofOutcome {
+        Ok(layers) => Ok(CloudCutoutOutcome {
             fallback_reason: None,
             flow_handoff_path: None,
             layers,
         }),
         Err(reason) => {
             let (handoff, layers) = prepare_flow_and_native(doc, doc_dir, req)?;
-            Ok(PoofOutcome {
+            Ok(CloudCutoutOutcome {
                 fallback_reason: Some(reason),
                 flow_handoff_path: Some(handoff),
                 layers,
@@ -654,17 +665,31 @@ pub fn decompose_frame_document(req: &DecomposeRequest) -> Result<DecomposeResul
                 subject_layer_path = Some(sp);
             }
         }
-        "poof_cutout_free" => {
-            let cutout = if req.dry_run {
-                creative_cloud::check_poof_ready().map(|()| None)
-            } else {
-                creative_cloud::remove_background_with_poof(Path::new(&doc.source_frame_path)).map(Some)
+        "poof_cutout_free" | "auto_cloud_cutout" | "cloudinary_cutout_free" | "imagekit_cutout_free" => {
+            let source = PathBuf::from(&doc.source_frame_path);
+            let poof = || {
+                if req.dry_run {
+                    creative_cloud::check_poof_ready().map(|()| None)
+                } else {
+                    creative_cloud::remove_background_with_poof(&source).map(Some)
+                }
             };
-            let outcome = apply_poof_cutout(&mut doc, &doc_dir, req, cutout)?;
+            let mut skipped = None;
+            let cutout = if req.strategy == "poof_cutout_free" {
+                poof()
+            } else {
+                ephemeral_media::cutout_with_ephemeral_cascade(&source, &req.strategy, req.dry_run, poof).map(|found| {
+                    strategy_used = found.strategy.to_owned();
+                    skipped = found.skipped;
+                    found.image
+                })
+            };
+            let outcome = apply_cloud_cutout(&mut doc, &doc_dir, req, cutout)?;
             if outcome.fallback_reason.is_some() {
                 strategy_used = "google_flow_cef".to_owned();
             }
-            fallback_reason = outcome.fallback_reason;
+            // Sur un succès de la cascade, dit pourquoi un moteur prioritaire a été passé.
+            fallback_reason = outcome.fallback_reason.or(skipped);
             flow_handoff_path = outcome.flow_handoff_path;
             if let Some((cp, sp)) = outcome.layers {
                 clean_plate_path = Some(cp);

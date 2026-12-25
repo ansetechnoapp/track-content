@@ -1,4 +1,4 @@
-//! Centre unifié « Connexions & Clés API » (12 services, 4 groupes métier).
+//! Centre unifié « Connexions & Clés API » (14 services, 4 groupes métier).
 //!
 //! Aucun secret n'est dupliqué ni exposé en clair : les statuts sont agrégés
 //! depuis les stores Windows Keyring canoniques existants et seules des formes
@@ -13,7 +13,7 @@ mod tests;
 use crate::creators_radar::keyring_store as youtube_store;
 use crate::editing_studio::asset_vault::{VaultPaths, VaultSettings, keyring as vault_keyring};
 use crate::editing_studio::cloud_stt::keyring as stt_keyring;
-use crate::editing_studio::frame_studio::creative_cloud;
+use crate::editing_studio::frame_studio::{creative_cloud, ephemeral_media};
 use crate::editing_studio::voice_studio::keyring_store::mask_api_key;
 use crate::google_drive;
 use crate::storage::Database;
@@ -77,7 +77,20 @@ pub fn build_service_status_entry(
     })
 }
 
-/// Agrège l'état des 12 services du logiciel (0 appel réseau, 0 secret brut).
+/// Carte d'un connecteur créatif, d'après sa sonde déjà masquée (fonction pure).
+pub fn creative_status_entry(guide: &guides::ServiceGuide, probe: &Value) -> Value {
+    let configured = probe["configured"].as_bool().unwrap_or(false);
+    build_service_status_entry(
+        guide,
+        configured,
+        if configured { "api_key" } else { "none" },
+        probe["source"].as_str().unwrap_or("none"),
+        probe["maskedHint"].as_str().map(str::to_owned),
+        json!({ "keyStored": probe["stored"].as_bool().unwrap_or(configured) }),
+    )
+}
+
+/// Agrège l'état des 14 services du logiciel (0 appel réseau, 0 secret brut).
 pub fn connections_status() -> Result<Value, String> {
     let drive_cfg = Database::open()
         .ok()
@@ -100,7 +113,6 @@ pub fn connections_status() -> Result<Value, String> {
     let vault_settings = VaultPaths::desktop()
         .map(|paths| VaultSettings::load(&paths))
         .unwrap_or_default();
-    let poof_probe = creative_cloud::probe_poof_status();
     let oauth_clients = oauth_clients::load_oauth_clients();
 
     let (pexels_ok, pexels_src, pexels_hint) = read_sites_keyring_masked("pexels-api-key");
@@ -203,17 +215,11 @@ pub fn connections_status() -> Result<Value, String> {
                     }),
                 )
             }
-            "poof" => {
-                let configured = poof_probe["configured"].as_bool().unwrap_or(false);
-                build_service_status_entry(
-                    guide,
-                    configured,
-                    if configured { "api_key" } else { "none" },
-                    poof_probe["source"].as_str().unwrap_or("none"),
-                    poof_probe["maskedHint"].as_str().map(str::to_owned),
-                    json!({}),
-                )
+            "poof" => creative_status_entry(guide, &creative_cloud::probe_poof_status()),
+            "cloudinary" => {
+                creative_status_entry(guide, &ephemeral_media::probe_cloudinary_status())
             }
+            "imagekit" => creative_status_entry(guide, &ephemeral_media::probe_imagekit_status()),
             "hf" | "github" | "b2" => {
                 let probe = vault_probes.iter().find(|p| p.id == guide.id);
                 let configured = probe.is_some_and(|p| p.configured);

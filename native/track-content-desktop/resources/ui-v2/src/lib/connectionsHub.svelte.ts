@@ -86,7 +86,7 @@ export class ConnectionsHubStore {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   get totalCount(): number {
-    return this.status?.totalCount ?? 12;
+    return this.status?.totalCount ?? 14;
   }
 
   get configuredCount(): number {
@@ -381,6 +381,11 @@ export class ConnectionsHubStore {
             apiKey: values.apiKey,
           });
           break;
+        case 'cloudinary':
+        case 'imagekit':
+          // Seuls les champs saisis partent : les autres gardent leur valeur enregistrée.
+          await bridge.call('studio.frame_studio.cloud_config', { provider: serviceId, ...values });
+          break;
         case 'youtube':
           await bridge.call('creators.api_key.save', { apiKey: values.apiKey ?? '' });
           break;
@@ -426,7 +431,9 @@ export class ConnectionsHubStore {
           await bridge.call('studio.vault.config', { provider: serviceId, delete: true });
           break;
         case 'poof':
-          await bridge.call('studio.frame_studio.cloud_config', { provider: 'poof', delete: true });
+        case 'cloudinary':
+        case 'imagekit':
+          await bridge.call('studio.frame_studio.cloud_config', { provider: serviceId, delete: true });
           break;
         case 'youtube':
           await bridge.call('creators.api_key.delete', {});

@@ -1,4 +1,4 @@
-//! Catalogue déclaratif SSOT des 12 services externes, regroupés en 4 groupes métier,
+//! Catalogue déclaratif SSOT des 14 services externes, regroupés en 4 groupes métier,
 //! avec guides `?` étape par étape et liste blanche stricte des URL officielles.
 
 use serde::Serialize;
@@ -225,6 +225,50 @@ pub const ALL_SERVICE_GUIDES: &[ServiceGuide] = &[
                 "Vérifier les conditions commerciales Poof avant un usage YouTube monétisé.",
             ],
             security_tip: "Service strictement optionnel : l'image envoyée est traitée sur les serveurs Poof.",
+        },
+        oauth_setup_guide: None,
+    },
+    ServiceGuide {
+        id: "cloudinary",
+        label: "Cloudinary",
+        category: ServiceCategory::AiMedia,
+        category_label: ServiceCategory::AiMedia.label(),
+        used_by: &["Frame & Design", "Détourage IA (~250/mois)", "Restauration & Fond IA"],
+        auth_modes: &["api_key"],
+        zero_cost_note: "0 € · Sans carte (25 crédits / 30 j · commercial OK)",
+        shared_note: None,
+        guide: GuideDetails {
+            url: "https://console.cloudinary.com/settings/api-keys",
+            url_label: "Ouvrir Cloudinary API Keys",
+            steps: &[
+                "Créer un compte Cloudinary gratuit (sans carte bancaire).",
+                "Ouvrir Settings → API Keys (en bas à gauche de la console).",
+                "Relever ton Cloud Name (en haut), puis copier API Key et API Secret.",
+                "Coller les 3 valeurs ici : chaque image envoyée est supprimée aussitôt après traitement (0 Mo stocké).",
+            ],
+            security_tip: "L'API Secret donne accès à tout le compte : il reste dans Windows Keyring et n'est jamais placé dans une URL.",
+        },
+        oauth_setup_guide: None,
+    },
+    ServiceGuide {
+        id: "imagekit",
+        label: "ImageKit",
+        category: ServiceCategory::AiMedia,
+        category_label: ServiceCategory::AiMedia.label(),
+        used_by: &["Frame & Design", "Upscale Archives (130/mois)", "Détourage Repli (65/mois)"],
+        auth_modes: &["api_key"],
+        zero_cost_note: "0 € · Sans carte (650 Extension Units / mois · plafond dur)",
+        shared_note: None,
+        guide: GuideDetails {
+            url: "https://imagekit.io/dashboard/developer/api-keys",
+            url_label: "Ouvrir ImageKit API Keys",
+            steps: &[
+                "Créer un compte ImageKit Forever Free (sans carte bancaire).",
+                "Ouvrir Developer options → API Keys.",
+                "Copier ton URL-endpoint (https://ik.imagekit.io/...) et ta Private Key (private_...).",
+                "Coller les 2 valeurs ici : chaque image traitée est supprimée aussitôt du DAM (0 Mo stocké).",
+            ],
+            security_tip: "Copier la Private Key, pas la Public Key. Elle reste dans Windows Keyring et n'est jamais placée dans une URL.",
         },
         oauth_setup_guide: None,
     },

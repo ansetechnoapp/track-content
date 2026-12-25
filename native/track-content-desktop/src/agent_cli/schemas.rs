@@ -57,6 +57,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("frame-review-thumbnail-export.v1.schema.json"),
     schema!("frame-studio-cloud-config.v1.schema.json"),
     schema!("frame-studio-decompose.v1.schema.json"),
+    schema!("frame-studio-enhance.v1.schema.json"),
     schema!("frame-studio-generate-bg.v1.schema.json"),
     schema!("frame-studio-import-layers.v1.schema.json"),
     schema!("frame-studio-patch.v1.schema.json"),

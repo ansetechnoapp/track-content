@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::creative_cloud::*;
 use super::creative_quota::*;
-use super::decompose::{DecomposeRequest, apply_poof_cutout, decompose_frame_document};
+use super::decompose::{DecomposeRequest, apply_cloud_cutout, decompose_frame_document};
 use super::ops::{OpenFrameRequest, open_frame_document_at};
 use super::*;
 use crate::editing_studio::cloud_stt::chunker::TempDirCleanup;
@@ -320,7 +320,7 @@ fn decompose_poof_without_key_falls_back_cleanly_to_flow_and_native_rust() {
         serde_json::from_value(json!({ "docId": doc.doc_id, "strategy": "poof_cutout_free" }))
             .unwrap();
     let missing = remove_background_at(&paths, &source, None, NOW, no_poof).map(Some);
-    let outcome = apply_poof_cutout(&mut doc, dir.path(), &req, missing).unwrap();
+    let outcome = apply_cloud_cutout(&mut doc, dir.path(), &req, missing).unwrap();
     assert!(
         outcome
             .fallback_reason
@@ -343,7 +343,7 @@ fn decompose_poof_without_key_falls_back_cleanly_to_flow_and_native_rust() {
     );
     // Un sujet introuvable bascule aussi, sans calque vide.
     let empty = Ok(Some(RgbaImage::new(96, 54)));
-    let outcome = apply_poof_cutout(&mut doc, dir.path(), &req, empty).unwrap();
+    let outcome = apply_cloud_cutout(&mut doc, dir.path(), &req, empty).unwrap();
     assert!(outcome.fallback_reason.unwrap().contains("aucun sujet"));
 
     let flow: DecomposeRequest =
@@ -360,7 +360,7 @@ fn poof_cutout_replaces_layers_and_hides_the_opaque_source() {
     let (mut doc, _) = document(dir.path());
     let req: DecomposeRequest = serde_json::from_value(json!({ "docId": doc.doc_id })).unwrap();
     // Poof peut rendre une autre taille : le sujet est remis à celle de la source.
-    let outcome = apply_poof_cutout(&mut doc, dir.path(), &req, Ok(Some(cutout(48, 27)))).unwrap();
+    let outcome = apply_cloud_cutout(&mut doc, dir.path(), &req, Ok(Some(cutout(48, 27)))).unwrap();
     assert!(outcome.fallback_reason.is_none());
     let (clean, subject) = outcome.layers.unwrap();
     assert_eq!(image::image_dimensions(&clean).unwrap(), (96, 54));
@@ -391,4 +391,23 @@ fn clean_plate_from_alpha_mask_fills_subject_without_transparent_holes() {
         center[2] > 150 && center[0] < 60,
         "le sujet rouge a disparu : {center:?}"
     );
+}
+
+#[test]
+fn cloud_config_accepts_only_the_fields_of_its_provider() {
+    const SECRET: &str = "SECRET-factice-0123456789";
+    let check = |value: Value| check_config_request(&serde_json::from_value(value).unwrap());
+    let all = json!({ "provider": "cloudinary", "cloudName": "demo", "apiKey": "123456", "apiSecret": SECRET });
+    assert!(check(all).unwrap());
+    assert!(check(json!({ "provider": "cloudinary", "delete": true })).unwrap());
+    assert!(!check(json!({ "provider": "cloudinary" })).unwrap());
+    for bad in [
+        json!({ "provider": "cloudinary", "cloudName": "Demo", "apiKey": "123456" }),
+        json!({ "provider": "cloudinary", "privateKey": SECRET }),
+        json!({ "provider": "cloudinary", "apiSecret": SECRET, "delete": true }),
+        json!({ "provider": "publitio", "apiKey": SECRET }),
+        json!({ "apiSecret": SECRET }),
+    ] {
+        assert!(!check(bad).unwrap_err().contains(SECRET));
+    }
 }

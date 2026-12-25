@@ -2,7 +2,7 @@
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::frame_studio::{
-    components, creative_cloud, decompose, inspect, materialize, ops, store,
+    components, creative_cloud, decompose, ephemeral_media, inspect, materialize, ops, store,
 };
 use serde_json::json;
 use std::fs;
@@ -132,15 +132,29 @@ pub fn run(sub: &str, rest: &[String]) -> Result<(), String> {
             }
             print_json(&creative_cloud::generate_background_with_cf_flux(&req)?)
         }
+        "enhance" => {
+            let arg = rest
+                .first()
+                .ok_or("Usage: editing-studio frame-studio enhance <request.json> [--dry-run]")?;
+            let mut req: ephemeral_media::EnhanceFrameRequest = read_json_arg(arg)?;
+            if dry_run {
+                req.dry_run = true;
+            }
+            print_json(&ephemeral_media::enhance_frame_document(&req)?)
+        }
         "cloud-config" => print_json(&creative_cloud::cloud_config(
             &creative_cloud::CreativeCloudConfigRequest {
                 provider: strict_flag(rest, "--provider")?,
                 api_key: strict_flag(rest, "--api-key")?,
+                cloud_name: strict_flag(rest, "--cloud-name")?,
+                api_secret: strict_flag(rest, "--api-secret")?,
+                private_key: strict_flag(rest, "--private-key")?,
+                url_endpoint: strict_flag(rest, "--url-endpoint")?,
                 delete: rest.iter().any(|a| a == "--delete"),
             },
         )?),
         other => Err(format!(
-            "Sous-commande frame-studio inconnue : {other}. Attendu : probe|components|list|get|open|decompose|import-layers|patch|inspect|materialize|generate-bg|cloud-config"
+            "Sous-commande frame-studio inconnue : {other}. Attendu : probe|components|list|get|open|decompose|import-layers|patch|inspect|materialize|generate-bg|enhance|cloud-config"
         )),
     }
 }

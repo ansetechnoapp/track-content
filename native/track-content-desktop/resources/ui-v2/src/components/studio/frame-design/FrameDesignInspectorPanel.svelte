@@ -16,10 +16,19 @@
 
 	const poof = $derived(frameDesign.cloud?.providers.find((p) => p.id === 'poof') ?? null);
 	const cloudflare = $derived(frameDesign.cloud?.providers.find((p) => p.id === 'cloudflare') ?? null);
+	const cloudinary = $derived(frameDesign.cloud?.providers.find((p) => p.id === 'cloudinary') ?? null);
+	const imagekit = $derived(frameDesign.cloud?.providers.find((p) => p.id === 'imagekit') ?? null);
 	const quotas = $derived(frameDesign.cloud?.quotas ?? null);
 
 	function loadCloudStatus(event: Event) {
 		if ((event.currentTarget as HTMLDetailsElement).open) void frameDesign.saveCloudConfig({});
+	}
+
+	/** Ouvre la carte du premier moteur éphémère à configurer. */
+	function openConnections() {
+		connectionsHub.setFocusService(cloudinary?.configured && !imagekit?.configured ? 'imagekit' : 'cloudinary');
+		settingsStore.setTab('connections');
+		app.openScreen('settings');
 	}
 
 	async function savePoofKey() {
@@ -120,6 +129,24 @@
 			type="button"
 			class="fd-btn"
 			disabled={!frameDesign.activeDoc || frameDesign.busy}
+			title="Cascade éphémère : Cloudinary → ImageKit → Poof → Flow/Rust"
+			onclick={() => frameDesign.decompose('auto_cloud_cutout')}
+		>
+			Détourage Cloud 0 € (Auto)
+		</button>
+		<button
+			type="button"
+			class="fd-btn"
+			disabled={!frameDesign.activeDoc || frameDesign.busy}
+			title="ImageKit e-upscale (130/mois) → Cloudinary e_enhance · 0 Mo stocké"
+			onclick={() => void frameDesign.enhance('auto_upscale')}
+		>
+			Upscale / Restaurer Archive (0 €)
+		</button>
+		<button
+			type="button"
+			class="fd-btn"
+			disabled={!frameDesign.activeDoc || frameDesign.busy}
 			title="100/mois gratuits — vérifier les droits commerciaux. L’image est envoyée à Poof."
 			onclick={() => frameDesign.decompose('poof_cutout_free')}
 		>
@@ -131,7 +158,7 @@
 	</div>
 
 	<details class="fd-section" ontoggle={loadCloudStatus}>
-		<summary class="fd-section-title fd-summary">Fonds Cloudflare Flux & Clés 0 €</summary>
+		<summary class="fd-section-title fd-summary">Fonds Flux & Outils Cloud 0 €</summary>
 		<div class="fd-cloud">
 			<textarea
 				class="fd-btn fd-field"
@@ -158,15 +185,13 @@
 			<div class="fd-status">
 				Cloudflare : {cloudflare?.configured ? (cloudflare.maskedHint ?? 'configuré') : 'non configuré'}. Clés partagées avec Légendes → Clés Cloud 0 €.
 			</div>
-			<button
-				type="button"
-				class="fd-btn"
-				onclick={() => {
-					connectionsHub.setFocusService('poof');
-					settingsStore.setTab('connections');
-					app.openScreen('settings');
-				}}
-			>
+			<div class="fd-status">
+				Cloudinary : {cloudinary?.configured ? (cloudinary.maskedHint ?? 'configuré') : 'non configuré'}{quotas ? ` · ${quotas.cloudinaryTxRemaining.toLocaleString('fr-FR')} / ${quotas.cloudinarySafeTxLimit.toLocaleString('fr-FR')} tx sur 30 j` : ''}
+			</div>
+			<div class="fd-status">
+				ImageKit : {imagekit?.configured ? (imagekit.maskedHint ?? 'configuré') : 'non configuré'}{quotas ? ` · ${quotas.imagekitUnitsRemaining} / ${quotas.imagekitSafeUnitsLimit} unités ce mois` : ''}
+			</div>
+			<button type="button" class="fd-btn" onclick={openConnections}>
 				Tout gérer dans Paramètres →
 			</button>
 			<input

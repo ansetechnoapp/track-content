@@ -16,13 +16,15 @@
         "groq",
         "cloudflare",
         "poof",
+        "cloudinary",
+        "imagekit",
         "hf",
         "github",
         "b2",
         "pexels",
         "pixabay"
       ],
-      "description": "Identifiant canonique d'un des 12 services externes."
+      "description": "Identifiant canonique d'un des 14 services externes."
     },
     "provider": {
       "type": "string",

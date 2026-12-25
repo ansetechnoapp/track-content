@@ -1,4 +1,5 @@
-//! Verrou 0 € des images et compteur local des quotas créatifs (Cloudflare Flux, Poof).
+//! Verrou 0 € des images et compteur local des quotas créatifs
+//! (Cloudflare Flux, Poof, Cloudinary, ImageKit).
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +18,57 @@ const CF_STT_NEURONS_PER_MINUTE: f64 = 46.63;
 pub const POOF_MONTHLY_LIMIT: u32 = 100;
 /// Bascule préventive : les derniers crédits du mois ne sont jamais consommés.
 pub const POOF_SAFE_LIMIT: u32 = 95;
+
+/// 25 crédits Cloudinary = 25 000 transformations, sur 30 jours glissants.
+pub const CLOUDINARY_MONTHLY_TX_BUDGET: u32 = 25_000;
+pub const CLOUDINARY_SAFE_TX_LIMIT: u32 = 22_000;
+const CLOUDINARY_WINDOW_SEC: i64 = 30 * 86_400;
+
+pub const IMAGEKIT_MONTHLY_UNITS_LIMIT: u32 = 650;
+pub const IMAGEKIT_SAFE_UNITS_LIMIT: u32 = 620;
+
+/// Listes blanches : transformation et coût exact pour une image.
+const CLOUDINARY_TRANSFORMS: [(&str, u32); 3] = [
+    ("e_background_removal", 75),
+    ("e_enhance", 100),
+    ("e_gen_background_replace", 230),
+];
+const IMAGEKIT_TRANSFORMS: [(&str, u32); 3] =
+    [("e-upscale", 5), ("e-retouch", 5), ("e-bgremove", 10)];
+
+fn whitelisted_cost(provider: &str, list: &[(&str, u32)], transform: &str) -> Result<u32, String> {
+    list.iter()
+        .find(|(name, _)| *name == transform)
+        .map(|(_, cost)| *cost)
+        .ok_or_else(|| {
+            let allowed: Vec<&str> = list.iter().map(|(name, _)| *name).collect();
+            format!(
+                "BILLING_REQUIRED_BLOCKED: Transformation {provider} '{transform}' non autorisée en mode 0 €. Autorisées : {}.",
+                allowed.join(", ")
+            )
+        })
+}
+
+/// Coût en transformations. Seul le remplacement de fond accepte un argument : `:prompt_<encodé>`.
+pub fn assert_allowed_cloudinary_transform(transform: &str) -> Result<u32, String> {
+    let name = match transform.split_once(":prompt_") {
+        Some((name @ "e_gen_background_replace", prompt))
+            if !prompt.is_empty()
+                && prompt
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(&b)) =>
+        {
+            name
+        }
+        _ => transform,
+    };
+    whitelisted_cost("Cloudinary", &CLOUDINARY_TRANSFORMS, name)
+}
+
+/// Coût en Extension Units. `e-removedotbg` (130 unités par image) est toujours refusé.
+pub fn assert_allowed_imagekit_transform(transform: &str) -> Result<u32, String> {
+    whitelisted_cost("ImageKit", &IMAGEKIT_TRANSFORMS, transform)
+}
 
 pub fn assert_free_cf_image_model(model: &str) -> Result<(), String> {
     if model == FREE_CF_FLUX_MODEL {
@@ -38,6 +90,12 @@ pub fn estimate_flux_neurons(width: u32, height: u32, steps: u32) -> f64 {
     round2(tiles * 4.80 + f64::from(steps) * 9.60)
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+struct CloudinaryTxEvent {
+    at: i64,
+    tx: u32,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 struct CreativeUsage {
@@ -46,6 +104,8 @@ struct CreativeUsage {
     cf_flux_images_count: u32,
     utc_month: String,
     poof_cutouts_used: u32,
+    imagekit_units_used: u32,
+    cloudinary_events: Vec<CloudinaryTxEvent>,
 }
 
 impl CreativeUsage {
@@ -60,7 +120,10 @@ impl CreativeUsage {
         if self.utc_month != month {
             self.utc_month = month;
             self.poof_cutouts_used = 0;
+            self.imagekit_units_used = 0;
         }
+        self.cloudinary_events
+            .retain(|event| event.at > now - CLOUDINARY_WINDOW_SEC);
         self
     }
 }
@@ -112,6 +175,60 @@ impl CreativeQuotaStore {
             usage.cf_flux_neurons_used += neurons;
             usage.cf_flux_images_count += 1;
         })
+    }
+
+    pub fn cloudinary_tx_used(&self, now: i64) -> u32 {
+        let usage = self.usage.clone().rolled_to(now);
+        usage
+            .cloudinary_events
+            .iter()
+            .fold(0, |total, event| total.saturating_add(event.tx))
+    }
+
+    /// Solde avant l'arrêt préventif, sur 30 jours glissants.
+    pub fn cloudinary_tx_remaining(&self, now: i64) -> u32 {
+        CLOUDINARY_SAFE_TX_LIMIT.saturating_sub(self.cloudinary_tx_used(now))
+    }
+
+    pub fn check_cloudinary(&self, cost: u32, now: i64) -> Result<(), String> {
+        if cost <= self.cloudinary_tx_remaining(now) {
+            return Ok(());
+        }
+        Err(format!(
+            "Quota Cloudinary sur 30 jours atteint ({}/{CLOUDINARY_MONTHLY_TX_BUDGET} transformations, arrêt préventif à {CLOUDINARY_SAFE_TX_LIMIT}).",
+            self.cloudinary_tx_used(now)
+        ))
+    }
+
+    pub fn record_cloudinary(&mut self, tx: u32, now: i64) -> Result<(), String> {
+        self.update(now, |usage| {
+            usage
+                .cloudinary_events
+                .push(CloudinaryTxEvent { at: now, tx });
+        })
+    }
+
+    pub fn imagekit_units_used(&self, now: i64) -> u32 {
+        self.usage.clone().rolled_to(now).imagekit_units_used
+    }
+
+    /// Solde du mois UTC avant l'arrêt préventif.
+    pub fn imagekit_units_remaining(&self, now: i64) -> u32 {
+        IMAGEKIT_SAFE_UNITS_LIMIT.saturating_sub(self.imagekit_units_used(now))
+    }
+
+    pub fn check_imagekit(&self, cost: u32, now: i64) -> Result<(), String> {
+        if cost <= self.imagekit_units_remaining(now) {
+            return Ok(());
+        }
+        Err(format!(
+            "Quota mensuel ImageKit atteint ({}/{IMAGEKIT_MONTHLY_UNITS_LIMIT} unités, arrêt préventif à {IMAGEKIT_SAFE_UNITS_LIMIT}).",
+            self.imagekit_units_used(now)
+        ))
+    }
+
+    pub fn record_imagekit(&mut self, units: u32, now: i64) -> Result<(), String> {
+        self.update(now, |usage| usage.imagekit_units_used += units)
     }
 
     fn update(&mut self, now: i64, change: impl FnOnce(&mut CreativeUsage)) -> Result<(), String> {

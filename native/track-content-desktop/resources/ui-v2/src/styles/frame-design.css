@@ -3,8 +3,8 @@
 	grid-template-rows: auto 1fr;
 	height: 100%;
 	min-height: 0;
-	background: var(--bg);
-	color: var(--fg);
+	background: var(--bg-canvas);
+	color: var(--text-primary);
 }
 
 .fd-toolbar {
@@ -12,7 +12,7 @@
 	align-items: center;
 	gap: 8px;
 	padding: 8px 12px;
-	background: var(--panel);
+	background: var(--bg-panel);
 	border-bottom: 1px solid var(--border);
 	flex-wrap: wrap;
 }
@@ -23,9 +23,9 @@
 	gap: 6px;
 	padding: 4px 10px;
 	border-radius: 999px;
-	background: var(--panel-2);
+	background: var(--bg-surface);
 	border: 1px solid var(--border);
-	color: var(--fg);
+	color: var(--text-primary);
 	font-size: 12px;
 	font-weight: 600;
 }
@@ -47,7 +47,7 @@
 	flex-direction: column;
 	gap: 10px;
 	padding: 10px;
-	background: var(--panel);
+	background: var(--bg-panel);
 	border-right: 1px solid var(--border);
 	overflow-y: auto;
 }
@@ -62,7 +62,7 @@
 	align-items: center;
 	justify-content: center;
 	padding: 16px;
-	background: var(--bg);
+	background: var(--bg-canvas);
 	overflow: hidden;
 	position: relative;
 }
@@ -72,7 +72,7 @@
 	width: 100%;
 	max-width: 960px;
 	aspect-ratio: 16 / 9;
-	background: var(--panel-2);
+	background: var(--bg-surface);
 	border: 1px solid var(--border);
 	border-radius: 10px;
 	overflow: hidden;
@@ -85,11 +85,11 @@
 	gap: 6px;
 	padding: 6px 8px;
 	border-radius: 8px;
-	background: var(--panel-2);
+	background: var(--bg-surface);
 	border: 1px solid var(--border);
 	cursor: pointer;
 	font-size: 12px;
-	color: var(--fg);
+	color: var(--text-primary);
 }
 
 .fd-layer-item.selected {
@@ -104,8 +104,8 @@
 	padding: 5px 10px;
 	border-radius: 8px;
 	border: 1px solid var(--border);
-	background: var(--panel-2);
-	color: var(--fg);
+	background: var(--bg-surface);
+	color: var(--text-primary);
 	font-size: 12px;
 	font-weight: 500;
 	cursor: pointer;
@@ -114,7 +114,7 @@
 .fd-btn.primary {
 	background: var(--accent);
 	border-color: var(--accent);
-	color: var(--bg);
+	color: var(--accent-fg);
 	font-weight: 600;
 }
 
@@ -129,7 +129,7 @@
 	gap: 6px;
 	padding: 8px;
 	border-radius: 8px;
-	background: var(--panel-2);
+	background: var(--bg-surface);
 	border: 1px solid var(--border);
 }
 
@@ -138,12 +138,12 @@
 	font-weight: 700;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-	color: var(--muted);
+	color: var(--text-muted);
 }
 
 .fd-status {
 	font-size: 12px;
-	color: var(--muted);
+	color: var(--text-muted);
 }
 
 .fd-status.err {
@@ -155,7 +155,7 @@
 	align-items: center;
 	justify-content: center;
 	height: 100%;
-	color: var(--muted);
+	color: var(--text-muted);
 	font-size: 13px;
 }
 
@@ -178,7 +178,7 @@
 	width: 10px;
 	height: 10px;
 	background: var(--accent);
-	border: 1px solid var(--bg);
+	border: 1px solid var(--bg-canvas);
 	border-radius: 2px;
 	z-index: 5;
 }
@@ -238,7 +238,7 @@
 	gap: 8px;
 	padding: 6px 10px;
 	border-radius: 999px;
-	background: var(--panel);
+	background: var(--bg-panel);
 	border: 1px solid var(--border);
 	z-index: 10;
 }
@@ -260,9 +260,9 @@
 	justify-content: center;
 	padding: 8px 12px;
 	border-radius: 10px;
-	background: var(--panel);
+	background: var(--bg-panel);
 	border: 2px solid var(--accent);
-	color: var(--fg);
+	color: var(--text-primary);
 	box-sizing: border-box;
 	overflow: hidden;
 }
@@ -275,7 +275,7 @@
 
 .fd-callout-label {
 	font-size: clamp(10px, 1.1vw, 13px);
-	color: var(--fg);
+	color: var(--text-primary);
 	opacity: 0.9;
 }
 
@@ -289,7 +289,7 @@
 .fd-modal-backdrop {
 	position: fixed;
 	inset: 0;
-	background: var(--overlay);
+	background: var(--preview-vignette);
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -298,7 +298,7 @@
 
 .fd-modal {
 	width: min(92vw, 1020px);
-	background: var(--panel);
+	background: var(--bg-panel);
 	border: 1px solid var(--border);
 	border-radius: 12px;
 	padding: 14px;

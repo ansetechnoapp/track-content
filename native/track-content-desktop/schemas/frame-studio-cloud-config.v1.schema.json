@@ -5,8 +5,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "provider": { "type": "string", "enum": ["poof"] },
-    "apiKey": { "type": "string", "minLength": 16, "maxLength": 200 },
+    "provider": { "type": "string", "enum": ["poof", "cloudinary", "imagekit"] },
+    "apiKey": { "type": "string", "minLength": 6, "maxLength": 200, "description": "Poof (16 à 200) ou Cloudinary (6 à 64)." },
+    "cloudName": { "type": "string", "pattern": "^[a-z0-9_-]{1,64}$", "description": "Cloudinary." },
+    "apiSecret": { "type": "string", "minLength": 12, "maxLength": 128, "description": "Cloudinary." },
+    "privateKey": { "type": "string", "minLength": 16, "maxLength": 200, "description": "ImageKit." },
+    "urlEndpoint": { "type": "string", "pattern": "^https://ik\\.imagekit\\.io/[A-Za-z0-9_-]{1,64}/?$", "description": "ImageKit." },
     "delete": { "type": "boolean", "default": false }
   }
 }

@@ -13,7 +13,8 @@ use super::oauth_flows::{
     parse_github_device_poll_response, parse_http_json, parse_huggingface_token_response,
     validate_oauth_provider_for_disconnect,
 };
-use super::{build_service_status_entry, cloudflare_configured, get_guide};
+use super::{build_service_status_entry, cloudflare_configured, creative_status_entry, get_guide};
+use crate::editing_studio::frame_studio::ephemeral_media::ephemeral_probe;
 use crate::creators_radar::youtube::{
     YouTubeAuth, build_youtube_api_request_parts, select_youtube_auth,
 };
@@ -21,8 +22,8 @@ use serde_json::json;
 use std::collections::HashSet;
 
 #[test]
-fn catalog_lists_all_12_services_with_unique_ids_and_valid_https_guides() {
-    assert_eq!(ALL_SERVICE_GUIDES.len(), 12);
+fn catalog_lists_all_14_services_with_unique_ids_and_valid_https_guides() {
+    assert_eq!(ALL_SERVICE_GUIDES.len(), 14);
     let mut ids = HashSet::new();
     for entry in ALL_SERVICE_GUIDES {
         assert!(ids.insert(entry.id), "duplicate id: {}", entry.id);
@@ -233,7 +234,7 @@ fn connections_status_payload_masks_all_secrets_and_counts_services() {
     assert_eq!(entry["configured"], true);
     assert_eq!(entry["maskedHint"], "gsk_…1234");
     assert_eq!(entry["category"], "ai_media");
-    assert_eq!(ALL_SERVICE_GUIDES.len(), 12);
+    assert_eq!(ALL_SERVICE_GUIDES.len(), 14);
 }
 
 #[test]
@@ -244,7 +245,7 @@ fn oauth_disconnect_validator_accepts_only_oauth_providers() {
             valid
         );
     }
-    for invalid in ["groq", "b2", "poof", "pexels", "pixabay", "google_flow", ""] {
+    for invalid in ["groq", "b2", "poof", "cloudinary", "imagekit", "pexels", "pixabay", "google_flow", ""] {
         assert!(validate_oauth_provider_for_disconnect(invalid).is_err());
     }
 }
@@ -425,4 +426,47 @@ fn youtube_auth_selection_errors_when_oauth_refresh_fails_without_api_key() {
         Some(YouTubeAuth::OAuthBearer("ya29.new".to_owned()))
     );
     assert_eq!(select_youtube_auth(false, None, None).unwrap(), None);
+}
+
+#[test]
+fn ephemeral_services_are_ai_media_cards_with_masked_and_erasable_keys() {
+    for (id, host) in [
+        ("cloudinary", "https://console.cloudinary.com/"),
+        ("imagekit", "https://imagekit.io/"),
+    ] {
+        let guide = find_guide(id).unwrap();
+        assert_eq!(guide.category.id(), "ai_media");
+        assert!(whitelist_guide_url(id).unwrap().starts_with(host));
+        assert!(whitelist_guide_url_for_target(id, "oauth_setup").is_err());
+
+        let secret = "SECRET-factice-0123456789";
+        let full = [Some((secret.to_owned(), "keyring")), Some((secret.to_owned(), "keyring"))];
+        let entry = creative_status_entry(guide, &ephemeral_probe(id, guide.label, &full));
+        assert_eq!(entry["configured"], true);
+        assert_eq!(entry["authMode"], "api_key");
+        assert!(!entry.to_string().contains(secret));
+
+        // Saisie incomplète : pas « configuré », mais toujours effaçable.
+        let partial = [Some((secret.to_owned(), "keyring")), None];
+        let entry = creative_status_entry(guide, &ephemeral_probe(id, guide.label, &partial));
+        assert_eq!(entry["configured"], false);
+        assert_eq!(entry["maskedHint"], serde_json::Value::Null);
+        assert_eq!(entry["extra"]["keyStored"], true);
+    }
+}
+
+#[test]
+fn request_schema_lists_exactly_the_catalog_services() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../schemas/connections-hub-request.v1.schema.json"
+    ))
+    .unwrap();
+    let listed: HashSet<&str> = schema["properties"]["service"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|id| id.as_str())
+        .collect();
+    let catalog: HashSet<&str> = ALL_SERVICE_GUIDES.iter().map(|entry| entry.id).collect();
+    assert_eq!(listed, catalog);
 }

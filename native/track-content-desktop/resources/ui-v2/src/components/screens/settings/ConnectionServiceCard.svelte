@@ -5,6 +5,7 @@
     connectionsHub,
     type ConnectionServiceStatus,
   } from '../../../lib/connectionsHub.svelte';
+  import ConnectionKeyFields from './ConnectionKeyFields.svelte';
   import GithubDeviceFlowBox from './GithubDeviceFlowBox.svelte';
 
   let {
@@ -17,13 +18,6 @@
     onToggleExpand: (serviceId: string) => void;
   } = $props();
 
-  let secretInput = $state('');
-  let cfAccountId = $state('');
-  let cfEdgeUrl = $state('');
-  let cfEdgeToken = $state('');
-  let b2KeyId = $state('');
-  let b2AppKey = $state('');
-  let b2BucketId = $state('');
   let oauthClientDraft = $state('');
   let confirmAction = $state<'delete' | 'delete_edge' | 'disconnect' | null>(null);
 
@@ -46,7 +40,7 @@
       ? Boolean(service.extra?.apiKeyConfigured)
       : service.id === 'cloudflare'
         ? Boolean(service.extra?.workersConfigured)
-        : service.configured && !oauthConfigured,
+        : Boolean(service.extra?.keyStored ?? service.configured) && !oauthConfigured,
   );
   const edgeStored = $derived(
     service.id === 'cloudflare' && Boolean(service.extra?.edgeTokenConfigured),
@@ -70,43 +64,13 @@
     return false;
   });
 
-  async function saveKey() {
-    let ok = false;
-    if (service.id === 'cloudflare') {
-      ok = await connectionsHub.saveApiKey('cloudflare', {
-        accountId: cfAccountId.trim() || undefined,
-        apiKey: secretInput.trim() || undefined,
-        edgeUrl: cfEdgeUrl.trim() || undefined,
-        edgeToken: cfEdgeToken.trim() || undefined,
-      });
-      if (ok) {
-        cfAccountId = '';
-        secretInput = '';
-        cfEdgeUrl = '';
-        cfEdgeToken = '';
-      }
-    } else if (service.id === 'b2') {
-      ok = await connectionsHub.saveApiKey('b2', {
-        keyId: b2KeyId.trim() || undefined,
-        appKey: b2AppKey.trim() || undefined,
-        bucketId: b2BucketId.trim() || undefined,
-      });
-      if (ok) {
-        b2KeyId = '';
-        b2AppKey = '';
-        b2BucketId = '';
-      }
-    } else if (service.id === 'hf' || service.id === 'github') {
-      ok = await connectionsHub.saveApiKey(service.id, { token: secretInput.trim() });
-      if (ok) secretInput = '';
-    } else {
-      ok = await connectionsHub.saveApiKey(service.id, { apiKey: secretInput.trim() });
-      if (ok) secretInput = '';
-    }
+  async function saveKey(values: Record<string, string>): Promise<boolean> {
+    const ok = await connectionsHub.saveApiKey(service.id, values);
     if (ok) {
       confirmAction = null;
       onToggleExpand(service.id);
     }
+    return ok;
   }
 
   async function saveOAuthClient() {
@@ -266,20 +230,8 @@
       {#if hasApiKey}
         <div class="drawer-group">
           <div class="drawer-label">{service.id === 'github' || service.id === 'hf' ? 'Jeton Fine-grained (recommandé, 3 clics)' : 'Clé API (Windows Keyring)'}</div>
-          {#if service.id === 'cloudflare'}
-            <input type="password" class="svc-input" autocomplete="off" placeholder="Cloudflare Account ID" bind:value={cfAccountId} />
-            <input type="password" class="svc-input" autocomplete="off" placeholder="Cloudflare API Token (Workers AI)" bind:value={secretInput} />
-            <input type="url" class="svc-input" autocomplete="off" placeholder={String(service.extra?.edgeUrl ?? 'URL Index Edge *.workers.dev (optionnel)')} bind:value={cfEdgeUrl} />
-            <input type="password" class="svc-input" autocomplete="off" placeholder="EDGE_ADMIN_TOKEN (optionnel)" bind:value={cfEdgeToken} />
-          {:else if service.id === 'b2'}
-            <input type="password" class="svc-input" autocomplete="off" placeholder="Backblaze keyID" bind:value={b2KeyId} />
-            <input type="password" class="svc-input" autocomplete="off" placeholder="Backblaze applicationKey (affichée 1 seule fois)" bind:value={b2AppKey} />
-            <input type="password" class="svc-input" autocomplete="off" placeholder="Backblaze bucketId" bind:value={b2BucketId} />
-          {:else}
-            <input type="password" class="svc-input" autocomplete="off" placeholder="Coller la clé ou le jeton…" bind:value={secretInput} />
-          {/if}
-          <div class="drawer-row">
-            <button type="button" class="svc-btn primary" disabled={busy || (service.id === 'cloudflare' ? !(cfAccountId.trim() || secretInput.trim() || cfEdgeUrl.trim() || cfEdgeToken.trim()) : service.id === 'b2' ? !(b2KeyId.trim() || b2AppKey.trim() || b2BucketId.trim()) : !secretInput.trim())} onclick={() => void saveKey()}>Enregistrer</button>
+          <ConnectionKeyFields {service} {busy} onSave={saveKey}>
+            {#snippet actions()}
             {#if keyStored}
               <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'delete')}>{service.id === 'cloudflare' ? 'Effacer clé Workers AI' : 'Effacer clé API'}</button>
             {/if}
@@ -289,7 +241,8 @@
             {#if oauthConfigured && service.id !== 'google_drive'}
               <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'disconnect')}>Déconnecter OAuth</button>
             {/if}
-          </div>
+            {/snippet}
+          </ConnectionKeyFields>
         </div>
       {/if}
       {#if isOAuth && (service.id === 'github' || service.id === 'hf')}

@@ -1,7 +1,7 @@
 //! Dispatcher JSON-RPC `studio.frame_studio.*` pour UI v2 (`Frame & Design`).
 
 use crate::editing_studio::frame_studio::{
-    components, creative_cloud, decompose, inspect, materialize, ops, store,
+    components, creative_cloud, decompose, ephemeral_media, inspect, materialize, ops, store,
 };
 use crate::ui_bridge::protocol::PushEvent;
 use serde_json::{Value, json};
@@ -190,6 +190,25 @@ pub fn dispatch(
                 Err(e) => Err(("invalid_params", format!("Requête generate_bg invalide : {e}"))),
             }
         }
+        "studio.frame_studio.enhance" => {
+            let req: Result<ephemeral_media::EnhanceFrameRequest, _> = serde_json::from_value(params.clone());
+            match req {
+                Ok(r) => match ephemeral_media::enhance_frame_document(&r) {
+                    Ok(out) => {
+                        // Absent en simulation.
+                        if let Some(document) = out.get("document") {
+                            events.push(PushEvent::new(
+                                "studio.frame_studio.updated",
+                                json!({ "projectId": document["projectId"], "docId": document["docId"], "document": document }),
+                            ));
+                        }
+                        Ok(out)
+                    }
+                    Err(e) => Err(to_rpc_err(e)),
+                },
+                Err(e) => Err(("invalid_params", format!("Requête enhance invalide : {e}"))),
+            }
+        }
         "studio.frame_studio.cloud_config" => {
             // Le message de serde pourrait citer la valeur reçue : il n'est pas renvoyé.
             let req = if params.is_null() {
@@ -201,7 +220,7 @@ pub fn dispatch(
                 Ok(r) => creative_cloud::cloud_config(&r).map_err(to_rpc_err),
                 Err(_) => Err((
                     "invalid_params",
-                    "Requête cloud_config invalide (attendu : provider, apiKey, delete).".to_owned(),
+                    "Requête cloud_config invalide (attendu : provider, apiKey, cloudName, apiSecret, privateKey, urlEndpoint, delete).".to_owned(),
                 )),
             }
         }

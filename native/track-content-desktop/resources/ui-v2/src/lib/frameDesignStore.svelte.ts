@@ -120,13 +120,17 @@ export interface FrameStudioProbe {
 	cfFluxReady: boolean;
 	cfNeuronsRemainingForImages: number;
 	cfSttReservedNeurons: number;
+	cloudinaryReady: boolean;
+	imagekitReady: boolean;
+	cloudinaryTxRemaining: number;
+	imagekitUnitsRemaining: number;
 	commercialNoticeFr: string;
 	summaryFr: string;
 }
 
 export interface CreativeCloudStatus {
 	providers: {
-		id: 'poof' | 'cloudflare' | 'gemini';
+		id: 'poof' | 'cloudinary' | 'imagekit' | 'cloudflare' | 'gemini';
 		label: string;
 		configured: boolean;
 		source: string;
@@ -138,8 +142,29 @@ export interface CreativeCloudStatus {
 		cfSttReservedNeurons: number;
 		poofCutoutsUsedThisMonth: number;
 		poofMonthlyLimit: number;
+		cloudinaryTxRemaining: number;
+		cloudinarySafeTxLimit: number;
+		imagekitUnitsRemaining: number;
+		imagekitSafeUnitsLimit: number;
 	};
 }
+
+export type DecomposeStrategy =
+	| 'native_rust'
+	| 'google_flow_cef'
+	| 'gemini_vision_free'
+	| 'auto_cloud_cutout'
+	| 'cloudinary_cutout_free'
+	| 'imagekit_cutout_free'
+	| 'poof_cutout_free'
+	| 'gemini_image_paid';
+
+export type EnhanceMode =
+	| 'auto_upscale'
+	| 'imagekit_upscale'
+	| 'imagekit_retouch'
+	| 'cloudinary_enhance'
+	| 'cloudinary_bg_replace';
 
 class FrameDesignStore {
 	probe = $state<FrameStudioProbe | null>(null);
@@ -293,7 +318,7 @@ class FrameDesignStore {
 		}
 	}
 
-	async decompose(strategy: 'native_rust' | 'google_flow_cef' | 'gemini_vision_free' | 'poof_cutout_free' | 'gemini_image_paid') {
+	async decompose(strategy: DecomposeStrategy) {
 		if (!this.activeDoc) return;
 		this.busy = true;
 		this.error = null;
@@ -315,11 +340,42 @@ class FrameDesignStore {
 				this.message = res.fallbackReason
 					? `Stratégie ${res.strategyUsed} (${res.fallbackReason})`
 					: `Décomposition ${res.strategyUsed} terminée.`;
-				if (strategy === 'poof_cutout_free' && this.cloud) await this.saveCloudConfig({});
+				if (strategy.includes('cutout') && this.cloud) await this.saveCloudConfig({});
 			}
 		} catch (e) {
 			this.message = null;
 			this.error = String(e);
+		} finally {
+			this.busy = false;
+		}
+	}
+
+	/** Traite le fond du document. L'image envoyée est supprimée du cloud aussitôt après. */
+	async enhance(mode: EnhanceMode, prompt?: string): Promise<boolean> {
+		if (!this.activeDoc || this.busy) return false;
+		this.busy = true;
+		this.error = null;
+		this.message = 'Restauration en cours… (jusqu’à une minute)';
+		try {
+			const res = await bridge.call<{
+				providerUsed: string;
+				width: number;
+				height: number;
+				layerId: string;
+				cleanedRemote: boolean;
+				document: FrameCanvasDocument;
+			}>('studio.frame_studio.enhance', { docId: this.activeDoc.docId, mode, prompt: prompt?.trim() || undefined });
+			this.activeDoc = res.document;
+			this.selectedLayerId = res.layerId;
+			if (this.cloud) await this.saveCloudConfig({});
+			this.message = `Image restaurée par ${res.providerUsed} (${res.width} × ${res.height}).${
+				res.cleanedRemote ? '' : ' Suppression distante non confirmée : vérifiez les fichiers tc_tmp dans votre compte.'
+			}`;
+			return true;
+		} catch (e) {
+			this.message = null;
+			this.error = String(e);
+			return false;
 		} finally {
 			this.busy = false;
 		}

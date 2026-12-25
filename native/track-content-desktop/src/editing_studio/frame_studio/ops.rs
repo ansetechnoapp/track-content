@@ -46,8 +46,15 @@ pub fn open_frame_document_at(req: &OpenFrameRequest) -> Result<FrameCanvasDocum
         if !p.is_file() {
             return Err(format!("Image source introuvable : {src}"));
         }
-        std::fs::copy(p, &frame_dest).map_err(|e| format!("Copie frame source impossible : {e}"))?;
-        image::image_dimensions(&frame_dest).unwrap_or((1920, 1080))
+        // Le format vient du contenu, pas de l'extension : `source_frame.png` est toujours un vrai PNG.
+        let img = image::ImageReader::open(p)
+            .and_then(|reader| reader.with_guessed_format())
+            .map_err(|e| format!("Lecture image source impossible : {e}"))?
+            .decode()
+            .map_err(|e| format!("Image source illisible (PNG, JPEG, WebP ou BMP attendu) : {e}"))?
+            .to_rgba8();
+        img.save(&frame_dest).map_err(|e| format!("Écriture frame source impossible : {e}"))?;
+        img.dimensions()
     } else if let Some(dims) = capture_real_frame_from_store(&project_id, &composition_id, timecode_us, &frame_dest) {
         dims
     } else {

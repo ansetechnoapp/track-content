@@ -1,16 +1,23 @@
 //! Atelier Instant `t` — Frame & Design (0 EUR · Zéro IA Locale · Pur Rust + Gemini Free Vision + Google Flow CEF).
 
 pub mod cloud;
+pub mod cloud_http;
 pub mod components;
 pub mod creative_cloud;
 pub mod creative_quota;
 pub mod decompose;
+pub mod ephemeral_enhance;
+pub mod ephemeral_media;
 pub mod inspect;
 pub mod materialize;
 pub mod ops;
 pub mod store;
 #[cfg(test)]
 mod creative_cloud_tests;
+#[cfg(test)]
+mod ephemeral_media_tests;
+#[cfg(test)]
+mod ephemeral_test_support;
 #[cfg(test)]
 mod tests;
 

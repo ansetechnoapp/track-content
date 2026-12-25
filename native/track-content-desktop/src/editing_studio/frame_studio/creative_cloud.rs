@@ -1,12 +1,11 @@
 //! Connecteurs créatifs 0 € facultatifs : détourage Poof et fonds Cloudflare Flux-1-schnell.
+//! Porte aussi la configuration commune des clés, dont celles de [`super::ephemeral_media`].
 //!
 //! Tout est contrôlé avant l'appel : modèle gratuit, saisie, quota. Cloudflare partage 10 000
 //! Neurons par jour entre les images et la transcription ; 3 000 restent réservés à cette dernière.
 
-use std::io::Read;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::PoisonError;
 
 use base64::Engine;
 use image::RgbaImage;
@@ -14,13 +13,17 @@ use image::imageops::FilterType;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::cloud_http::{
+    JPEG_MAGIC, PNG_MAGIC, SPEND_LOCK, build_multipart_body, http_client, read_body,
+};
 use super::creative_quota::{
-    CF_IMAGE_MAX_COMBINED, CF_STT_RESERVED_NEURONS, CreativePaths, FREE_CF_FLUX_MODEL,
-    POOF_MONTHLY_LIMIT, assert_free_cf_image_model, estimate_flux_neurons, round2,
+    CF_IMAGE_MAX_COMBINED, CF_STT_RESERVED_NEURONS, CLOUDINARY_SAFE_TX_LIMIT, CreativePaths,
+    FREE_CF_FLUX_MODEL, IMAGEKIT_SAFE_UNITS_LIMIT, POOF_MONTHLY_LIMIT, assert_free_cf_image_model,
+    estimate_flux_neurons, round2,
 };
 use super::{
     FrameCanvasDocument, FrameLayer, FrameLayerGrade, FrameLayerKind, StageSemanticRole, decompose,
-    new_layer_id, store,
+    ephemeral_media, new_layer_id, store,
 };
 use crate::editing_studio::asset_vault::keyring::{SecretSlot, validate_ascii_secret};
 use crate::editing_studio::cloud_stt::CloudSttProviderKind;
@@ -37,21 +40,14 @@ const ALLOWED_SIDES: [u32; 3] = [512, 768, 1024];
 
 const POOF_ENDPOINT: &str = "https://api.poof.bg/v1/remove";
 const MAX_POOF_INPUT_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
-const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
-const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
 /// Au-delà de cette opacité, un pixel appartient au sujet détouré.
 const SUBJECT_ALPHA: u8 = 24;
 
-const POOF_KEY: SecretSlot = SecretSlot {
+static POOF_KEY: SecretSlot = SecretSlot {
     entry: "poof-api-key:default",
     env: &["POOF_API_KEY"],
     validate: validate_poof_key,
 };
-
-/// Une seule dépense à la fois : deux appels simultanés ne peuvent pas franchir le même plafond.
-static SPEND_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn validate_poof_key(raw: &str) -> Result<String, String> {
     validate_ascii_secret(raw, "La clé API Poof", 16..=200)
@@ -67,58 +63,11 @@ fn cloudflare_credentials() -> Option<(String, String)> {
     }
 }
 
-fn http_client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .timeout(HTTP_TIMEOUT)
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("TrackContentDesktop")
-        .build()
-        .map_err(|error| format!("Client HTTP indisponible : {error}"))
-}
-
-fn read_body(response: reqwest::blocking::Response) -> Result<Vec<u8>, String> {
-    let mut body = Vec::new();
-    response
-        .take(MAX_RESPONSE_BYTES)
-        .read_to_end(&mut body)
-        .map_err(|_| "Réponse du fournisseur interrompue.".to_owned())?;
-    Ok(body)
-}
-
 // --- Poof -----------------------------------------------------------------------------------
 
 pub fn build_poof_multipart_body(boundary: &str, filename: &str, image_bytes: &[u8]) -> Vec<u8> {
-    let filename: String = filename
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '_' | '-' => c,
-            _ => '_',
-        })
-        .collect();
-    let mime = if image_bytes.starts_with(PNG_MAGIC) {
-        "image/png"
-    } else if image_bytes.starts_with(JPEG_MAGIC) {
-        "image/jpeg"
-    } else {
-        "application/octet-stream"
-    };
-    let mut body = Vec::with_capacity(image_bytes.len() + 512);
-    for (name, value) in [("format", "png"), ("channels", "rgba")] {
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-            )
-            .as_bytes(),
-        );
-    }
-    body.extend_from_slice(
-        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"image_file\"; filename=\"{filename}\"\r\nContent-Type: {mime}\r\n\r\n")
-            .as_bytes(),
-    );
-    body.extend_from_slice(image_bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    body
+    let fields = [("format", "png"), ("channels", "rgba")];
+    build_multipart_body(boundary, &fields, "image_file", filename, image_bytes)
 }
 
 pub fn validate_poof_png(bytes: &[u8]) -> Result<(), String> {
@@ -478,16 +427,33 @@ pub struct CreativeReadiness {
     pub poof_cutout_ready: bool,
     pub cf_flux_ready: bool,
     pub neurons_remaining_for_images: f64,
+    pub cloudinary_ready: bool,
+    pub imagekit_ready: bool,
+    pub cloudinary_tx_remaining: u32,
+    pub imagekit_units_remaining: u32,
 }
 
 pub fn creative_readiness() -> CreativeReadiness {
-    let remaining =
-        CreativePaths::desktop().map_or(0.0, |paths| paths.remaining_neurons(now_epoch_sec()));
+    let now = now_epoch_sec();
+    let paths = CreativePaths::desktop().ok();
+    let remaining = paths
+        .as_ref()
+        .map_or(0.0, |paths| paths.remaining_neurons(now));
+    let quota = paths.map(|paths| paths.quota());
+    let cloudinary = quota
+        .as_ref()
+        .map_or(0, |quota| quota.cloudinary_tx_remaining(now));
+    let imagekit = quota.map_or(0, |quota| quota.imagekit_units_remaining(now));
     let one_image = estimate_flux_neurons(FLUX_NATIVE_SIDE, FLUX_NATIVE_SIDE, DEFAULT_STEPS);
     CreativeReadiness {
         poof_cutout_ready: check_poof_ready().is_ok(),
         cf_flux_ready: remaining >= one_image && cloudflare_credentials().is_some(),
         neurons_remaining_for_images: remaining,
+        // Prêt : clés présentes et solde suffisant pour un détourage (75 et 10).
+        cloudinary_ready: cloudinary >= 75 && ephemeral_media::resolve_cloudinary().is_some(),
+        imagekit_ready: imagekit >= 10 && ephemeral_media::resolve_imagekit().is_some(),
+        cloudinary_tx_remaining: cloudinary,
+        imagekit_units_remaining: imagekit,
     }
 }
 
@@ -496,6 +462,10 @@ pub fn creative_readiness() -> CreativeReadiness {
 pub struct CreativeCloudConfigRequest {
     pub provider: Option<String>,
     pub api_key: Option<String>,
+    pub cloud_name: Option<String>,
+    pub api_secret: Option<String>,
+    pub private_key: Option<String>,
+    pub url_endpoint: Option<String>,
     pub delete: bool,
 }
 
@@ -516,30 +486,73 @@ pub fn probe_poof_status() -> Value {
     poof_probe(poof.as_ref().map(|(key, source)| (key.as_str(), *source)))
 }
 
-/// Contrôle la demande sans rien écrire. Rend `true` si une clé doit être modifiée.
-pub fn check_config_request(req: &CreativeCloudConfigRequest) -> Result<bool, String> {
+type SlotInput<'a> = (&'static SecretSlot, Option<&'a str>);
+
+/// Entrées Keyring du fournisseur, avec la valeur proposée pour chacune.
+fn config_slots(req: &CreativeCloudConfigRequest) -> Result<Vec<SlotInput<'_>>, String> {
+    let api_key = req.api_key.as_deref();
     match req.provider.as_deref().map(str::trim) {
-        None if req.api_key.is_none() && !req.delete => Ok(false),
-        None => Err("Précisez le fournisseur : poof.".to_owned()),
-        Some("poof") => match (&req.api_key, req.delete) {
-            (Some(_), true) => Err("Choisissez : enregistrer une clé ou la supprimer.".to_owned()),
-            (Some(key), false) => validate_poof_key(key).map(|_| true),
-            (None, true) => Ok(true),
-            (None, false) => Ok(false),
-        },
+        None => Ok(Vec::new()),
+        Some("poof") => Ok(vec![(&POOF_KEY, api_key)]),
+        Some("cloudinary") => Ok(vec![
+            (&ephemeral_media::CLOUDINARY_NAME, req.cloud_name.as_deref()),
+            (&ephemeral_media::CLOUDINARY_KEY, api_key),
+            (
+                &ephemeral_media::CLOUDINARY_SECRET,
+                req.api_secret.as_deref(),
+            ),
+        ]),
+        Some("imagekit") => Ok(vec![
+            (&ephemeral_media::IMAGEKIT_KEY, req.private_key.as_deref()),
+            (
+                &ephemeral_media::IMAGEKIT_ENDPOINT,
+                req.url_endpoint.as_deref(),
+            ),
+        ]),
         Some("cloudflare") => Err(
             "Cloudflare réutilise les clés enregistrées dans Légendes → Clés Cloud 0 €.".to_owned(),
         ),
-        Some(_) => Err("Fournisseur inconnu (attendu : poof).".to_owned()),
+        Some(_) => Err("Fournisseur inconnu (attendu : poof, cloudinary ou imagekit).".to_owned()),
     }
 }
 
-/// Enregistre ou supprime la clé Poof, puis rend l'état masqué. Sans argument : état seul.
+/// Contrôle toute la demande sans rien écrire. Rend `true` si une clé doit être modifiée.
+pub fn check_config_request(req: &CreativeCloudConfigRequest) -> Result<bool, String> {
+    let given = [
+        &req.api_key,
+        &req.cloud_name,
+        &req.api_secret,
+        &req.private_key,
+        &req.url_endpoint,
+    ]
+    .into_iter()
+    .flatten()
+    .count();
+    if req.provider.is_none() && (given > 0 || req.delete) {
+        return Err("Précisez le fournisseur : poof, cloudinary ou imagekit.".to_owned());
+    }
+    let slots = config_slots(req)?;
+    if given > 0 && req.delete {
+        return Err("Choisissez : enregistrer une clé ou la supprimer.".to_owned());
+    }
+    if slots.iter().filter(|(_, value)| value.is_some()).count() != given {
+        return Err("Un des champs ne concerne pas ce fournisseur.".to_owned());
+    }
+    for (slot, value) in &slots {
+        value.map(slot.validate).transpose()?;
+    }
+    Ok(given > 0 || req.delete)
+}
+
+/// Enregistre ou supprime les clés d'un fournisseur, puis rend l'état masqué. Sans argument : état seul.
 pub fn cloud_config(req: &CreativeCloudConfigRequest) -> Result<Value, String> {
     if check_config_request(req)? {
-        match req.api_key.as_deref() {
-            Some(key) => POOF_KEY.save(key)?,
-            None => POOF_KEY.delete()?,
+        for (slot, value) in config_slots(req)? {
+            match value {
+                Some(value) => slot.save(value)?,
+                None if req.delete => slot.delete()?,
+                None => {}
+            }
         }
     }
     let now = now_epoch_sec();
@@ -550,6 +563,8 @@ pub fn cloud_config(req: &CreativeCloudConfigRequest) -> Result<Value, String> {
     let mut providers = vec![poof_probe(
         poof.as_ref().map(|(key, source)| (key.as_str(), *source)),
     )];
+    providers.push(ephemeral_media::probe_cloudinary_status());
+    providers.push(ephemeral_media::probe_imagekit_status());
     // Clés partagées avec les légendes et Voice Studio : lues ici, jamais recopiées.
     for (id, label) in [("cloudflare", "Cloudflare"), ("gemini", "Gemini")] {
         if let Some(probe) = shared.iter().find(|probe| probe.id == id) {
@@ -573,6 +588,10 @@ pub fn cloud_config(req: &CreativeCloudConfigRequest) -> Result<Value, String> {
             "cfSttReservedNeurons": CF_STT_RESERVED_NEURONS,
             "poofCutoutsUsedThisMonth": quota.poof_used(now),
             "poofMonthlyLimit": POOF_MONTHLY_LIMIT,
+            "cloudinaryTxRemaining": quota.cloudinary_tx_remaining(now),
+            "cloudinarySafeTxLimit": CLOUDINARY_SAFE_TX_LIMIT,
+            "imagekitUnitsRemaining": quota.imagekit_units_remaining(now),
+            "imagekitSafeUnitsLimit": IMAGEKIT_SAFE_UNITS_LIMIT,
         },
     }))
 }
