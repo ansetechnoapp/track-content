@@ -35,6 +35,7 @@ pub mod studio_stage_compose;
 pub mod studio_stage_ops;
 pub mod studio_text_audio;
 pub mod studio_timeline_ops;
+pub mod studio_vault;
 pub mod studio_video_review;
 pub mod studio_visuals;
 pub mod studio_voice;

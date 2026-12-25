@@ -6,9 +6,11 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::asset_vault;
 use super::catalog_sources::{
     collect_audio_sfx, collect_effects, collect_filters_worlds, collect_subprojects,
-    collect_templates_and_bricks, collect_text_styles, collect_transitions,
+    collect_templates_and_bricks, collect_text_styles, collect_transitions, collect_vault_assets,
+    merge_vault_assets,
 };
 use super::composition::{Composition, CompositionClipEffect, CompositionClipEffectKind};
 use super::stage_worlds::find_stage_world_preset;
@@ -288,6 +290,7 @@ pub fn search_studio_catalog_with_context(
     if domain_filter.is_none() || domain_filter == Some("audio_sfx") {
         all.extend(collect_audio_sfx(favorites));
     }
+    merge_vault_assets(&mut all, collect_vault_assets(favorites), domain_filter);
 
     for item in &mut all {
         score_item_for_niche(item, dna, target_format);
@@ -586,6 +589,12 @@ pub fn apply_catalog_item_to_composition(
         return Ok(());
     }
 
+    if item_id.starts_with(asset_vault::CATALOG_PREFIX) {
+        let asset = asset_vault::vault_materialize_asset(item_id)?;
+        asset_vault::insert_asset_in_composition(comp, &asset, start_us)?;
+        return Ok(());
+    }
+
     Err(format!("Identifiant catalogue non pris en charge : {item_id}"))
 }
 
@@ -596,6 +605,12 @@ pub fn apply_catalog_item(
     playhead_us: Option<i64>,
     clip_id: Option<&str>,
 ) -> Result<Value, String> {
+    // Un actif du Coffre peut demander un long téléchargement : il se termine avant la lecture de
+    // la composition, pour ne pas enregistrer ensuite une version devenue périmée.
+    let vault_asset = item_id
+        .starts_with(asset_vault::CATALOG_PREFIX)
+        .then(|| asset_vault::vault_materialize_asset(item_id))
+        .transpose()?;
     let mut store = StudioStore::open()?;
     let comps = store.list_compositions(project_id)?;
     let mut comp = if let Some(cid) = composition_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -610,12 +625,26 @@ pub fn apply_catalog_item(
             .ok_or_else(|| format!("Aucune composition trouvée pour {project_id}"))?
     };
 
-    apply_catalog_item_to_composition(&mut comp, item_id, playhead_us, clip_id)?;
-    let saved = store.save_composition(&comp)?;
+    let Some(asset) = vault_asset else {
+        apply_catalog_item_to_composition(&mut comp, item_id, playhead_us, clip_id)?;
+        let saved = store.save_composition(&comp)?;
+        return Ok(json!({
+            "ok": true,
+            "appliedItemId": item_id,
+            "composition": saved,
+        }));
+    };
+    let start_us = playhead_us.unwrap_or(0).max(0);
+    let inserted = asset_vault::insert_asset_in_composition(&mut comp, &asset, start_us)?;
+    if inserted {
+        comp = store.save_composition(&comp)?;
+    }
     Ok(json!({
         "ok": true,
         "appliedItemId": item_id,
-        "composition": saved,
+        "insertedInComposition": inserted,
+        "localPath": asset.path.to_string_lossy(),
+        "composition": comp,
     }))
 }
 

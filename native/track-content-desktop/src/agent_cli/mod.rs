@@ -249,6 +249,9 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, group, rest @ ..] if command == "editing-studio" && group == "captions" => {
             editing_studio::audio_captions::handle_captions_cli(rest)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "vault" => {
+            editing_studio::vault::handle_vault_cli(rest)
+        }
         [command, group, rest @ ..] if command == "editing-studio" && group == "copyright" => {
             editing_studio::audio_captions::handle_copyright_cli(rest)
         }

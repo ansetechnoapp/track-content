@@ -23,6 +23,7 @@ mod script_visuals;
 mod skills;
 pub mod stage_director;
 pub mod frame_studio;
+pub mod vault;
 pub mod visual_formats;
 mod template;
 mod text_audio;

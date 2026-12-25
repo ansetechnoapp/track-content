@@ -1,7 +1,7 @@
 # Plan Directeur — Architecture Cloud Gratuite 0 € & Sans Carte Bancaire (`FREE-1 → FREE-3`)
 
 Date : 2026-12-25  
-Statut global : **EN COURS — Lot FREE-1 VALIDÉ & COMMITÉ (`b8b1ecb3`) · Lot FREE-2 PRÊT POUR IMPLÉMENTATION (`LOT-FREE2-SPEC.md`)**  
+Statut global : **EN COURS — Lot FREE-1 VALIDÉ & COMMITÉ (`b8b1ecb3`) · Lot FREE-2 VALIDÉ (`LOT-FREE2-REPORT.md`)**  
 Socle actif : `main @ b8b1ecb3`, UI v2 unique (`tao` + `wry`/WebView2 + Svelte 5), politique **0 € · Zéro IA Locale lourde · Sans Carte Bancaire**, coffre-fort Windows Keyring (`TrackContentDesktop`), garde-fou `BILLING_REQUIRED_BLOCKED`.
 
 ---
@@ -36,7 +36,7 @@ Toutes les décisions ci-dessous sont calibrées sur les quotas et CGU vérifié
 | Lot | Nom | Périmètre & Livrables Clés | Statut |
 | :--- | :--- | :--- | :--- |
 | **Lot FREE-1** | **Cascade STT Cloud 0 € (`cloud_stt/`) & Pré-encodage Opus 12 min** | 6 modules `src/editing_studio/cloud_stt/{mod,keyring,quota,chunker,providers,tests}.rs`, raccordement rétrocompatible `auto_captions.rs`, parité CLI/RPC/Schéma/SSOT (`studio.captions.cloud_config`), `StudioCaptionsPanel.svelte` (100 % `tokens.css`), 16 tests hors-ligne + 149 tests ciblés verts, 0 warning Clippy (`LOT-FREE1-REPORT.md`). | **VALIDÉ & COMMITÉ (`b8b1ecb3`)** *(1er test réel API à faire avec clés actives)* |
-| **Lot FREE-2** | **Coffre d'Actifs Cloud (`asset_vault/`) & Cache Local LRU SHA-256** | 7 modules `src/editing_studio/asset_vault/{mod,keyring,manifest,cache,downloader,b2_backup,tests}.rs`, manifeste léger `catalog-index.v1.json`, téléchargeur résilient HTTP `Range` + vérification SHA-256 (**Hugging Face Private Buckets / Datasets** `resolve` + `Bearer`, **GitHub Releases** public/privé), sauvegarde SQLite WAL-safe sur **Backblaze B2** (API v3 + SHA-1 pur Rust + `--dry-run`), cache local LRU 2 Go avec épinglage projet actif & réhydratation transparente dans `StudioCatalog`, 6 routes CLI ↔ 6 RPC ↔ 6 SSOT (`studio.vault.*`) + schéma `studio-vault-request.v1.schema.json` + panneau compact `StudioVaultPanel.svelte`. | **SPEC PRÊTE (`LOT-FREE2-SPEC.md`)** |
+| **Lot FREE-2** | **Coffre d'Actifs Cloud (`asset_vault/`) & Cache Local LRU SHA-256** | 7 modules `src/editing_studio/asset_vault/{mod,keyring,manifest,cache,downloader,b2_backup,tests}.rs`, manifeste léger `catalog-index.v1.json`, téléchargeur résilient HTTP `Range` + vérification SHA-256 (**Hugging Face Private Buckets / Datasets** `resolve` + `Bearer`, **GitHub Releases** public/privé), sauvegarde SQLite WAL-safe sur **Backblaze B2** (API v3 + SHA-1 pur Rust + `--dry-run`), cache local LRU 2 Go avec épinglage projet actif & réhydratation transparente dans `StudioCatalog`, 6 routes CLI ↔ 6 RPC ↔ 6 SSOT (`studio.vault.*`) + schéma `studio-vault-request.v1.schema.json` + panneau compact `StudioVaultPanel.svelte`. | **VALIDÉ (`LOT-FREE2-REPORT.md`)** *(accès privés HF/GitHub et envoi B2 à tester avec de vraies clés)* |
 | **Lot FREE-3** | **Index Edge Cloudflare D1 & Connecteurs Créatifs Optionnels** | Synchronisation légère de l'index `StudioCatalog` via **Cloudflare Workers Free + D1** (PoP Lagos/Accra), connecteur optionnel **Poof API** (détourage 1-clic) et générateur de textures/fonds **Cloudflare `@cf/black-forest-labs/flux-1-schnell`** dans `frame_studio/cloud.rs` avec matelas Neurons réservé au STT. | Planifié (après clôture FREE-2) |
 
 ---

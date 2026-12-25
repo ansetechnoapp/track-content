@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/studio-vault-request.v1.schema.json",
+  "title": "StudioVaultRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projectId": { "type": "string" },
+    "provider": { "type": "string", "enum": ["hf", "github", "b2"] },
+    "token": { "type": "string", "minLength": 16, "maxLength": 400 },
+    "keyId": { "type": "string", "minLength": 8, "maxLength": 64 },
+    "appKey": { "type": "string", "minLength": 16, "maxLength": 128 },
+    "bucketId": { "type": "string", "minLength": 8, "maxLength": 64 },
+    "manifestUrl": { "type": "string", "pattern": "^https://" },
+    "manifestPath": { "type": "string" },
+    "maxCacheMb": { "type": "integer", "minimum": 64, "maximum": 51200 },
+    "itemId": { "type": "string" },
+    "slug": { "type": "string", "pattern": "^[a-z0-9_-]{2,80}$" },
+    "includePinned": { "type": "boolean" },
+    "dryRun": { "type": "boolean" },
+    "delete": { "type": "boolean" }
+  }
+}

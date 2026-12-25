@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import StudioVaultPanel from './StudioVaultPanel.svelte';
   import { app } from '../../lib/state.svelte';
   import { studioCatalog, type StudioCatalogItem } from '../../lib/studio/studioCatalog.svelte';
 
@@ -53,6 +54,10 @@
     void studioCatalog.search(domain, {
       aspectFilter: studioCatalog.aspectFilter === ar ? '' : ar,
     });
+  }
+
+  function isVaultCached(item: StudioCatalogItem): boolean {
+    return (item.previewStyle as { vaultCached?: boolean } | undefined)?.vaultCached === true;
   }
 
   function handleDragStart(e: DragEvent, item: StudioCatalogItem): void {
@@ -207,7 +212,11 @@
                 >
                   +
                 </button>
-                {#if onPreviewItem}
+                {#if item.id.startsWith('vault:')}
+                  <span class="cb-vault-badge" class:cached={isVaultCached(item)}>
+                    {isVaultCached(item) ? 'En cache' : 'Cloud 0 €'}
+                  </span>
+                {:else if onPreviewItem}
                   <button
                     type="button"
                     class="cb-preview-btn"
@@ -231,10 +240,13 @@
       {/if}
     </div>
   </div>
+
+  <StudioVaultPanel />
 </div>
 
 <style>
   .catalog-browser {
+    position: relative;
     container-type: inline-size;
     display: flex;
     flex-direction: column;
@@ -320,6 +332,7 @@
     border-color: var(--accent-stroke);
   }
   .cb-body {
+    overflow: hidden;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -460,6 +473,20 @@
   .cb-card:hover .cb-apply-btn,
   .cb-card:focus-within .cb-apply-btn {
     opacity: 1;
+  }
+  .cb-vault-badge {
+    position: absolute;
+    left: 4px;
+    bottom: 4px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--bg-canvas) 84%, transparent);
+    color: var(--accent);
+    font-size: 9px;
+    line-height: 14px;
+  }
+  .cb-vault-badge.cached {
+    color: var(--success);
   }
   .cb-fav-btn {
     left: 4px;

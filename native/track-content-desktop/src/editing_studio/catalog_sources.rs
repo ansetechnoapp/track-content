@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
+use super::asset_vault::{CATALOG_PREFIX, VaultPaths, cache, manifest};
 use super::catalog::{CatalogDomain, StudioCatalogItem};
 use super::composition::CompositionClipEffectKind;
 use super::stage_worlds::stage_world_catalog;
@@ -436,6 +437,97 @@ pub(super) fn collect_audio_sfx(favorites: &HashSet<String>) -> Vec<StudioCatalo
             }
         })
         .collect()
+}
+
+/// Actifs du Coffre Cloud décrits par le manifeste local. Aucun réseau : sans manifeste lisible,
+/// la liste est vide et `vault status` explique pourquoi.
+pub(super) fn collect_vault_assets(favorites: &HashSet<String>) -> Vec<StudioCatalogItem> {
+    VaultPaths::desktop()
+        .map(|paths| collect_vault_assets_at(&paths, favorites))
+        .unwrap_or_default()
+}
+
+pub(super) fn collect_vault_assets_at(
+    paths: &VaultPaths,
+    favorites: &HashSet<String>,
+) -> Vec<StudioCatalogItem> {
+    let Ok(Some(index)) = manifest::load_local_manifest(&paths.manifest()) else {
+        return Vec::new();
+    };
+    let cached = cache::cached_file_names(paths.root());
+    index
+        .assets
+        .into_iter()
+        .map(|entry| {
+            let id = format!("{CATALOG_PREFIX}{}", entry.slug);
+            let is_cached =
+                cached.contains(&cache::cache_file_name(&entry.sha256, &entry.extension));
+            let mut style = safe_preview_style(entry.preview_style.as_ref());
+            if style.get("pill").is_none() {
+                style["pill"] = json!(entry.extension.to_uppercase());
+            }
+            style["vaultCached"] = json!(is_cached);
+            style["vaultSizeBytes"] = json!(entry.size_bytes);
+            style["vaultProvider"] = json!(entry.source.provider_slug());
+            style["vaultSha256"] = json!(entry.sha256);
+            StudioCatalogItem {
+                favorite: favorites.contains(&id),
+                id,
+                domain: entry.domain,
+                category: entry.category,
+                title: entry.title,
+                subtitle: entry.subtitle,
+                tags: entry.tags,
+                aspect_ratio: entry.aspect_ratio,
+                slot_count: None,
+                duration_sec: entry.duration_sec,
+                license: entry.license,
+                niche_score: 0,
+                niche_matched: false,
+                preview_style: style,
+            }
+        })
+        .collect()
+}
+
+/// L'interface pose ces valeurs dans un attribut `style` : on ne garde que des couleurs et des
+/// dégradés simples, jamais une adresse distante.
+fn safe_preview_style(raw: Option<&Value>) -> Value {
+    let mut style = json!({});
+    let text = |key: &str| raw.and_then(|value| value.get(key)).and_then(Value::as_str);
+    for key in ["colorHex", "bgHex", "borderHex"] {
+        if let Some(hex) = text(key).filter(|value| {
+            matches!(value.len(), 4 | 7 | 9)
+                && value.starts_with('#')
+                && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            style[key] = json!(hex);
+        }
+    }
+    if let Some(gradient) = text("gradientHex").filter(|value| {
+        value.len() <= 200
+            && value.starts_with("linear-gradient(")
+            && !value.to_ascii_lowercase().contains("url")
+            && !value.contains([';', '\\'])
+    }) {
+        style["gradientHex"] = json!(gradient);
+    }
+    if let Some(pill) = text("pill").filter(|value| (1..=24).contains(&value.chars().count())) {
+        style["pill"] = json!(pill);
+    }
+    style
+}
+
+/// Ajoute les actifs du Coffre au résultat, filtrés par domaine et sans identifiant en double.
+pub(super) fn merge_vault_assets(
+    all: &mut Vec<StudioCatalogItem>,
+    vault_items: Vec<StudioCatalogItem>,
+    domain_filter: Option<&str>,
+) {
+    let mut seen: HashSet<String> = all.iter().map(|item| item.id.clone()).collect();
+    all.extend(vault_items.into_iter().filter(|item| {
+        domain_filter.is_none_or(|domain| domain == item.domain) && seen.insert(item.id.clone())
+    }));
 }
 
 pub(super) fn collect_subprojects(

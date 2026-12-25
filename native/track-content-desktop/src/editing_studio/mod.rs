@@ -1,5 +1,6 @@
 //! Revue durable de rendus présentés par les agents ou ajoutés localement.
 
+pub mod asset_vault;
 pub mod auto_captions;
 pub mod catalog;
 mod catalog_sources;

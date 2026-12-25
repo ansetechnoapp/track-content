@@ -74,6 +74,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("stage-compose-shot.v1.schema.json"),
     schema!("studio-captions-request.v1.schema.json"),
     schema!("studio-catalog-request.v1.schema.json"),
+    schema!("studio-vault-request.v1.schema.json"),
     schema!("visual-fx-ir.v1.schema.json"),
     schema!("visual-format-upsert.v1.schema.json"),
     schema!("visual-shot-list.v1.schema.json"),
