@@ -227,14 +227,14 @@ if (makePreview) {
     try {
       if (!previewEncoder) throw new Error(previewEncoderError || "Aucun encodeur vidéo compatible pour l’aperçu.");
       const result = await withResourceLease(RENDER_RESOURCES, () => spawnSync(previewFfmpeg,
-        ["-y", "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "2", "-filter_complex", `[0:v]scale=${canvas.width}:${canvas.height}[ov];[1:v][ov]overlay=format=auto`, "-t", String(item.durationSeconds), "-threads:v", "2", ...overlayPreviewCodecArgs(previewEncoder), mp4Out],
+        ["-y", "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "0", "-filter_complex", `[0:v]scale=${canvas.width}:${canvas.height}[ov];[1:v][ov]overlay=format=auto`, "-t", String(item.durationSeconds), "-threads:v", "0", ...overlayPreviewCodecArgs(previewEncoder), mp4Out],
         { encoding: "utf8", windowsHide: true, timeout: 120_000, env: resourceLeaseEnvironment() }), { onWaiting: () => console.log("En attente du budget RAM/CPU partagé…") });
       if (result.status !== 0) throw new Error((result.stderr || "").slice(-400));
       item.preview = path.relative(outputRoot, mp4Out).replaceAll("\\", "/");
     } catch (mp4Error) {
       try {
         const still = await withResourceLease(RENDER_RESOURCES, () => spawnSync(previewFfmpeg,
-          ["-y", "-ss", stillAt, "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "2", "-filter_complex", "[1:v][0:v]overlay=format=auto", "-threads:v", "2", "-frames:v", "1", pngOut],
+          ["-y", "-ss", stillAt, "-i", src, "-f", "lavfi", "-i", `color=c=0x0b1220:s=${canvas.width}x${canvas.height}:r=${canvas.fps}`, "-filter_complex_threads", "0", "-filter_complex", "[1:v][0:v]overlay=format=auto", "-threads:v", "0", "-frames:v", "1", pngOut],
           { encoding: "utf8", windowsHide: true, timeout: 60_000, env: resourceLeaseEnvironment() }), { onWaiting: () => console.log("En attente du budget RAM/CPU partagé…") });
         if (still.status !== 0 && !existsSync(pngOut)) throw new Error((still.stderr || "").slice(-400));
         item.preview = path.relative(outputRoot, pngOut).replaceAll("\\", "/");

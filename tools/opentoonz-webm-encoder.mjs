@@ -176,7 +176,7 @@ export function webmEncodeArgs({ inputPattern, outputPath, frameCount, frameRate
     "-frames:v", String(frameCount),
     "-an", "-sn", "-dn",
     "-c:v", "libvpx-vp9",
-    "-threads:v", "2",
+    "-threads:v", "0",
     "-pix_fmt", "yuva420p",
     "-lossless", "1",
     "-auto-alt-ref", "0",

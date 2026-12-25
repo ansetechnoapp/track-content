@@ -57,7 +57,7 @@ const workDir = path.join(os.tmpdir(), `overlay-compose-${localProjectId}-${Date
 mkdirSync(workDir, { recursive: true });
 const cleanup = () => { if (!args.includes("--keep-workdir")) rmSync(workDir, { recursive: true, force: true }); };
 try {
-  const videoArgs = ["-threads:v", "2", "-c:v", "libopenh264", "-b:v", "8M", "-pix_fmt", "yuv420p"];
+  const videoArgs = ["-threads:v", "0", "-c:v", "libopenh264", "-b:v", "8M", "-pix_fmt", "yuv420p"];
   const audioArgs = ["-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2"];
   const scaleFilter = `scale=${canvas.width}:${canvas.height},fps=${canvas.fps},setsar=1`;
 
@@ -90,7 +90,7 @@ try {
   // Une unique commande filtre et encode la vidéo entière; l'audio reste celui
   // du brouillon. Le fichier final est temporaire jusqu'à la réussite complète.
   const finalPath = path.join(workDir, "final.mp4");
-  ffmpegArgs.push("-filter_complex_threads", "2", "-filter_complex", filters.join(";"), "-map", `[${currentVideo}]`, "-map", "0:a?", "-t", String(outputDuration), "-r", String(canvas.fps), "-fps_mode", "cfr", ...videoArgs, ...audioArgs, finalPath);
+  ffmpegArgs.push("-filter_complex_threads", "0", "-filter_complex", filters.join(";"), "-map", `[${currentVideo}]`, "-map", "0:a?", "-t", String(outputDuration), "-r", String(canvas.fps), "-fps_mode", "cfr", ...videoArgs, ...audioArgs, finalPath);
   await withResourceLease({ profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] }, () => run(ffmpegArgs, "composition en une passe"), {
     onWaiting: () => console.log("En attente du budget RAM/CPU partagé…"),
   });

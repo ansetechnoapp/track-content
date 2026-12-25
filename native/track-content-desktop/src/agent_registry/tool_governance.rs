@@ -81,6 +81,96 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         rationale: "Worker FFmpeg/pHash appele par scene-media-runner.mjs",
     },
     GovernedToolEntry {
+        rel_path: "tools/agent-script-registry.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: None,
+        rationale: "Facade publique du registre de scripts allowlistes (delegue a tools/registry/*.mjs)",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/agent-script-manager.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: None,
+        rationale: "Gestionnaire CLI officiel des scripts agents",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/agent-script-runner.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Executeur local des runs allowlistes avec baux resource-scheduler",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/resource-scheduler.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Ordonnanceur partage RAM/CPU/verrous inter-worktrees",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/script-visuals-orchestrator.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: Some("cli.editing_studio.pipeline.status"),
+        rationale: "Orchestrateur plan-route / execute-route / ingest-acquired des visuels",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/media-archive-search.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: Some("cli.editing_studio.pipeline.status"),
+        rationale: "Client multi-sources sans cle (Wikimedia, IA, NASA, Iconify, musees)",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/openverse-image-search.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: Some("cli.editing_studio.pipeline.status"),
+        rationale: "Recherche d images Openverse sans cle",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/svg-asset-prepare.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.motion.import_svg"),
+        rationale: "Validation securite et optimisation SVGO des calques vectoriels",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/project-dossier-manager.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: Some("cli.projects.list"),
+        rationale: "Gestionnaire Node canonique des dossiers-projets et d Index.md",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/dsl.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "DSL partage des modules du registre de scripts",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/diagnostics-and-media.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Sous-module registre : diagnostic et recherche medias",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/motion-and-canvas.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Sous-module registre : motion, canvas, vectorize et OpenToonz",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/audio-and-speech.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Sous-module registre : audio, Audacity, paroles et TTS",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/projects-and-studio.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Sous-module registre : projets, Studio et orchestration",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/capcut-and-legacy.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Sous-module registre : integrations CapCut et entrees legacy",
+    },
+    GovernedToolEntry {
         rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-scene-engine.js",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
@@ -132,6 +222,8 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
 
 /// Moteurs de scène livrés avec l’application : chaque fichier de ce dossier doit être déclaré.
 const MOTION_RUNTIMES_DIR: &str = "native/track-content-desktop/resources/motion-runtimes";
+/// Sous-modules du registre de scripts : chaque fichier de ce dossier doit être déclaré.
+const REGISTRY_MODULES_DIR: &str = "tools/registry";
 
 pub fn audit_governed_tools(repo_root: &Path) -> Result<ToolGovernanceAuditReport, String> {
     let tools_dir = repo_root.join("tools");
@@ -207,6 +299,18 @@ pub fn audit_governed_tools(repo_root: &Path) -> Result<ToolGovernanceAuditRepor
             unclassified_files.push(rel);
         }
     }
+    for item in fs::read_dir(repo_root.join(REGISTRY_MODULES_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|item| item.path().is_file())
+    {
+        total_tools_scanned += 1;
+        let rel = format!("{REGISTRY_MODULES_DIR}/{}", item.file_name().to_string_lossy());
+        if !governed_set.contains(rel.as_str()) {
+            unclassified_files.push(rel);
+        }
+    }
 
     Ok(ToolGovernanceAuditReport {
         total_tools_scanned,
@@ -249,6 +353,26 @@ mod tests {
             !report
                 .missing_files
                 .contains(&format!("{MOTION_RUNTIMES_DIR}/tc-osr-stage.html"))
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn an_undeclared_registry_module_is_reported() {
+        let tmp = std::env::temp_dir().join(format!("tc_gov_reg_{}", std::process::id()));
+        fs::create_dir_all(tmp.join("tools")).unwrap();
+        fs::create_dir_all(tmp.join(REGISTRY_MODULES_DIR)).unwrap();
+        fs::write(tmp.join(REGISTRY_MODULES_DIR).join("dsl.mjs"), "").unwrap();
+        fs::write(tmp.join(REGISTRY_MODULES_DIR).join("rogue.mjs"), "").unwrap();
+        let report = audit_governed_tools(&tmp).expect("audit should run");
+        assert_eq!(
+            report.unclassified_files,
+            vec![format!("{REGISTRY_MODULES_DIR}/rogue.mjs")]
+        );
+        assert!(
+            !report
+                .missing_files
+                .contains(&format!("{REGISTRY_MODULES_DIR}/dsl.mjs"))
         );
         let _ = fs::remove_dir_all(&tmp);
     }

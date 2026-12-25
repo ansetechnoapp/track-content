@@ -158,7 +158,7 @@ for (const asset of manifest.assets) {
   const metadata = JSON.parse(probe.stdout);
   if (!metadata.streams?.some(stream => stream.codec_type === 'video')) throw new Error('Aucune image décodable : ' + asset.id);
   const preview = path.join(getProjectMediaDir(localProjectId, '04_rendus/previews_360p'), `REVUE_IMG_media-research-${slugify(asset.id)}-${cryptoRandomId()}_360p.jpg`);
-  const snapshot = await runLocalCommand(ffmpeg, ['-hide_banner', '-y', ...(asset.kind === 'video' ? ['-ss', '0'] : []), '-threads', '2', '-i', local, '-frames:v', '1', '-vf', 'scale=640:-2', '-threads', '2', preview], { timeoutMs: 30000, resources: { profile: 'render', memoryMiB: 512, cpuThreads: 2, locks: ['heavy-render'] } });
+  const snapshot = await runLocalCommand(ffmpeg, ['-hide_banner', '-y', ...(asset.kind === 'video' ? ['-ss', '0'] : []), '-threads', '0', '-i', local, '-frames:v', '1', '-vf', 'scale=640:-2', '-threads', '0', preview], { timeoutMs: 30000, resources: { profile: 'render', memoryMiB: 512, cpuThreads: 2, locks: ['heavy-render'] } });
   if (snapshot.code) throw new Error(snapshot.stderr);
   updateAssetPath(asset, local, mediaRoot);
   reviewed.push({ ...asset, ...receipt, mediaStorage: 'media-hub', localPath: `hub/${asset.localPath}`, bytes: (await stat(local)).size, sha256: digest, probe: metadata, preview: `hub/${path.relative(mediaRoot, preview).replaceAll('\\', '/')}` });

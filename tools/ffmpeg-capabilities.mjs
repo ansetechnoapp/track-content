@@ -4,3 +4,12 @@ export function parseFfmpegFilterNames(output) {
       .map((match) => match[1]),
   );
 }
+
+/**
+ * Returns the FFmpeg thread count respecting an explicit reservation override,
+ * defaulting to "0" (use all available logical CPU cores).
+ */
+export function resolveFfmpegThreads(env = process.env) {
+  const parsed = Number.parseInt(String(env?.TRACK_CONTENT_RESERVED_CPU_THREADS || ""), 10);
+  return Number.isInteger(parsed) && parsed > 0 ? String(parsed) : "0";
+}

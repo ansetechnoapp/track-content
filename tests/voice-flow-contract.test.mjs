@@ -115,7 +115,15 @@ test("la voix par défaut du projet est Vivienne et vient d’un propriétaire u
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/tts-voice-catalog.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/generate-voice-auditions.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
+    (async () => {
+      const { readdir } = await import("node:fs/promises");
+      const dir = new URL("../tools/registry/", import.meta.url);
+      const parts = [
+        await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
+        ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, dir), "utf8")))),
+      ];
+      return parts.join("\n");
+    })(),
   ]);
 
   assert.match(catalog, /export const TTS_DEFAULT_VOICE_KEY = "female";/);

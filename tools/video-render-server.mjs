@@ -115,9 +115,9 @@ async function render(request) {
     await writeFile(path.join(tempDir, "hook.txt"), hook, "utf8");
     await runFfmpeg(command, [
       "-hide_banner", "-loglevel", "error", "-y", "-i", inputPath,
-      "-filter_complex_threads", "2", "-filter_complex", buildFilter(),
+      "-filter_complex_threads", "0", "-filter_complex", buildFilter(),
       "-map", "[v]", "-map", "0:a:0?", "-t", String(duration), "-r", "30", "-fps_mode", "cfr",
-      "-threads:v", "2", "-c:v", codec,
+      "-threads:v", "0", "-c:v", codec,
       ...(codec === "libx264"
         ? ["-preset", "medium", "-crf", "18", "-maxrate", "16M", "-bufsize", "32M"]
         : ["-b:v", codec === "mpeg4" ? "8M" : "12M"]),

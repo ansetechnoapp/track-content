@@ -107,6 +107,7 @@ pub(super) fn run_agent_script(request_path: &str) -> Result<(), String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "Le moteur n’a pas renvoyé de runId.".to_owned())?
         .to_owned();
+    let mut poll_ms = 25u64;
     loop {
         let status = run
             .get("status")
@@ -115,7 +116,8 @@ pub(super) fn run_agent_script(request_path: &str) -> Result<(), String> {
         if !matches!(status, "queued" | "running") {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(std::time::Duration::from_millis(poll_ms));
+        poll_ms = (poll_ms * 2).min(250);
         run = bridge.request(
             "cli.scripts.status",
             "status",

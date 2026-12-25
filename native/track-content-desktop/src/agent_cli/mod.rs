@@ -208,6 +208,9 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         {
             schemas::show(identifier, options)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "pipeline" => {
+            editing_studio::pipeline::handle_pipeline_cli(rest)
+        }
         [command, group, rest @ ..] if command == "editing-studio" && group == "audio" => {
             editing_studio::audio_ops::handle_audio_cli(rest)
         }
@@ -1394,6 +1397,7 @@ fn print_help() {
   editing-studio stage rig-set|rig-auto-fit|compose-shot <request.json> [--dry-run]\n\
   editing-studio frame-review thumbnail-export <request.json> [--dry-run]\n\
   editing-studio code-artefacts scan|classify|purge\n\
+  editing-studio pipeline capabilities|status|animate-stills|pilot-review|delivery-gate\n\
   editing-studio script-visuals check <project-id>\n\
   speech validate|export|separation-plan <request.json>\n\
   projects sync\n\

@@ -7,6 +7,14 @@ import test from "node:test";
 const execFileAsync = promisify(execFile);
 
 async function source(file) {
+  if (file === "tools/agent-script-registry.mjs") {
+    const dir = new URL("../tools/registry/", import.meta.url);
+    const parts = [
+      await readFile(new URL(`../${file}`, import.meta.url), "utf8"),
+      ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, dir), "utf8")))),
+    ];
+    return parts.join("\n");
+  }
   return readFile(new URL(`../${file}`, import.meta.url), "utf8");
 }
 

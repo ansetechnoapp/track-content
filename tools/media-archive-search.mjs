@@ -469,6 +469,46 @@ export function toManifestAsset(item) {
   };
 }
 
+export async function searchArchiveMedia({
+  provider,
+  query,
+  kind = 'image',
+  limit = 8,
+  collection,
+  lang,
+}) {
+  let items = [];
+  switch (provider) {
+    case 'wikimedia':
+      items = await searchWikimedia(query, { kind, limit });
+      break;
+    case 'internet-archive':
+      items = await searchInternetArchive(query, { collection, limit });
+      break;
+    case 'nasa':
+      items = await searchNasa(query, { kind, limit });
+      break;
+    case 'met-museum':
+      items = await searchMetMuseum(query, { limit });
+      break;
+    case 'art-institute-chicago':
+      items = await searchArtInstituteChicago(query, { limit });
+      break;
+    case 'iconify':
+      items = await searchIconify(query, { limit });
+      break;
+    case 'wikipedia':
+      items = await searchWikipedia(query, { lang, limit });
+      break;
+    case 'loc':
+      items = await searchLibraryOfCongress(query, { kind, limit });
+      break;
+    default:
+      throw new Error(`Fournisseur inconnu : ${provider}`);
+  }
+  return { provider, query, kind, count: items.length, items };
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help || !opts.provider || !opts.query) {
@@ -479,35 +519,14 @@ async function main() {
     return;
   }
 
-  let items = [];
-  switch (opts.provider) {
-    case 'wikimedia':
-      items = await searchWikimedia(opts.query, { kind: opts.kind, limit: opts.limit });
-      break;
-    case 'internet-archive':
-      items = await searchInternetArchive(opts.query, { collection: opts.collection, limit: opts.limit });
-      break;
-    case 'nasa':
-      items = await searchNasa(opts.query, { kind: opts.kind, limit: opts.limit });
-      break;
-    case 'met-museum':
-      items = await searchMetMuseum(opts.query, { limit: opts.limit });
-      break;
-    case 'art-institute-chicago':
-      items = await searchArtInstituteChicago(opts.query, { limit: opts.limit });
-      break;
-    case 'iconify':
-      items = await searchIconify(opts.query, { limit: opts.limit });
-      break;
-    case 'wikipedia':
-      items = await searchWikipedia(opts.query, { lang: opts.lang, limit: opts.limit });
-      break;
-    case 'loc':
-      items = await searchLibraryOfCongress(opts.query, { kind: opts.kind, limit: opts.limit });
-      break;
-    default:
-      throw new Error(`Fournisseur inconnu : ${opts.provider}`);
-  }
+  const { items } = await searchArchiveMedia({
+    provider: opts.provider,
+    query: opts.query,
+    kind: opts.kind,
+    limit: opts.limit,
+    collection: opts.collection,
+    lang: opts.lang,
+  });
 
   let picked = null;
   if (opts.pick) {

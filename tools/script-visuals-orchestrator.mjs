@@ -16,6 +16,9 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { getMediaRoot } from './media-path-resolver.mjs';
+import { searchArchiveMedia, toManifestAsset } from './media-archive-search.mjs';
+import { inferMediaExtension } from './media-research-core.mjs';
+import { prepareSvgSource } from './svg-asset-prepare.mjs';
 import { resolvePrimaryWorktreeRoot } from './worktree-runtime.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -383,12 +386,254 @@ export async function buildImportFromAcquisition({
   };
 }
 
+const KEYLESS_PROVIDER_BY_SKILL = Object.freeze({
+  search_wikimedia_archives: { provider: 'wikimedia', kind: 'image' },
+  search_internet_archive: { provider: 'internet-archive', kind: 'video' },
+  search_open_museums_science: { provider: 'nasa', kind: 'image' },
+  search_svg_vectors_icons: { provider: 'iconify', kind: 'svg' },
+});
+
+function sanitizeFileSlug(value) {
+  return (
+    String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/gu, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/gu, '-')
+      .replace(/^-+|-+$/gu, '')
+      .slice(0, 48) || 'asset'
+  );
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const count = Math.max(1, Math.min(concurrency, items.length || 1));
+  await Promise.all(
+    Array.from({ length: count }, async () => {
+      while (cursor < items.length) {
+        const current = cursor;
+        cursor += 1;
+        results[current] = await worker(items[current], current);
+      }
+    }),
+  );
+  return results;
+}
+
+/**
+ * Execute les recherches sans cle d'un plan de routage en concurrence bornee (4),
+ * deduplique les candidats entre beats de l'acte, telecharge optionnellement
+ * vers `medias/<folderId>/` et isole les beats necessitant CEF/Studio.
+ */
+export async function executeRoutingPlan(
+  showDoc,
+  {
+    actId = null,
+    folderId,
+    limitPerBeat = 3,
+    download = false,
+    mediaRoot = getMediaRoot(),
+    searchFn = searchArchiveMedia,
+    fetchFn = fetch,
+    concurrency = 4,
+  } = {},
+) {
+  const cleanFolder = String(folderId || '').trim();
+  if (!/^\d{8,}$/u.test(cleanFolder)) {
+    throw new Error('--folder-id doit être un identifiant numérique d’au moins 8 chiffres.');
+  }
+  const safeLimit = Math.max(1, Math.min(20, Number(limitPerBeat) || 3));
+  const plan = buildRoutingPlan(showDoc, { actId, folderId: cleanFolder });
+
+  const keylessBeats = [];
+  const pendingCefOrStudio = [];
+  for (const beat of plan.beats) {
+    const target = KEYLESS_PROVIDER_BY_SKILL[beat.skill];
+    if (target) {
+      keylessBeats.push({ beat, target });
+    } else {
+      pendingCefOrStudio.push({
+        passage_id: beat.passage_id,
+        act_id: beat.act_id,
+        start_us: beat.start_us,
+        end_us: beat.end_us,
+        skill: beat.skill,
+        target_medium: beat.target_medium,
+        visual_role: beat.visual_role,
+        visual_brief: beat.visual_brief,
+        provider_commands: beat.provider_commands,
+      });
+    }
+  }
+
+  const searchResults = await runWithConcurrency(keylessBeats, concurrency, async ({ beat, target }) => {
+    const query = String(beat.visual_brief || beat.text || '').replace(/\s+/gu, ' ').trim().slice(0, 140);
+    if (!query) {
+      return { beat, target, query, items: [], error: 'Requête vide pour ce beat.' };
+    }
+    try {
+      const response = await searchFn({
+        provider: target.provider,
+        query,
+        kind: target.kind,
+        limit: safeLimit,
+      });
+      return {
+        beat,
+        target,
+        query,
+        items: Array.isArray(response?.items) ? response.items : [],
+        error: null,
+      };
+    } catch (error) {
+      return {
+        beat,
+        target,
+        query,
+        items: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  const usedKeys = new Set();
+  const resolvedBeats = [];
+  const manifestAssets = [];
+  let downloadedAssets = 0;
+  let failedQueries = 0;
+
+  for (const entry of searchResults) {
+    const { beat, target, query, items, error } = entry;
+    if (error) {
+      failedQueries += 1;
+      resolvedBeats.push({
+        passage_id: beat.passage_id,
+        skill: beat.skill,
+        provider: target.provider,
+        query,
+        status: 'error',
+        error,
+        candidates_count: 0,
+        selected_asset_id: null,
+        downloaded_path: null,
+      });
+      continue;
+    }
+
+    const picked = items.find((item) => {
+      const dedupKey = String(item?.downloadUrl || item?.id || '').trim();
+      return dedupKey && !usedKeys.has(dedupKey);
+    }) || null;
+
+    if (!picked) {
+      resolvedBeats.push({
+        passage_id: beat.passage_id,
+        skill: beat.skill,
+        provider: target.provider,
+        query,
+        status: items.length ? 'exhausted_duplicates' : 'no_match',
+        error: null,
+        candidates_count: items.length,
+        selected_asset_id: null,
+        downloaded_path: null,
+      });
+      continue;
+    }
+
+    const dedupKey = String(picked.downloadUrl || picked.id).trim();
+    usedKeys.add(dedupKey);
+    const assetEntry = {
+      ...toManifestAsset(picked),
+      passageIds: [beat.passage_id],
+      recommendationRole: 'recommended',
+    };
+    let downloadedRelPath = null;
+    let downloadError = null;
+
+    if (download && picked.downloadUrl) {
+      try {
+        const res = await fetchFn(picked.downloadUrl, {
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} lors du téléchargement de ${picked.id}`);
+        }
+        let payload;
+        let destSubdir;
+        let ext;
+        if (target.kind === 'svg') {
+          const rawSvg = await res.text();
+          const prepared = prepareSvgSource(rawSvg);
+          payload = Buffer.from(`${prepared.svg}\n`, 'utf8');
+          destSubdir = path.join('03_travail_scenes', 'assets_graphiques');
+          ext = '.svg';
+        } else if (target.kind === 'video' || picked.kind === 'video') {
+          payload = Buffer.from(await res.arrayBuffer());
+          destSubdir = path.join('01_sources', 'videos');
+          ext = inferMediaExtension(picked) || '.mp4';
+        } else {
+          payload = Buffer.from(await res.arrayBuffer());
+          destSubdir = path.join('01_sources', 'images');
+          ext = inferMediaExtension(picked) || '.png';
+        }
+        const fileName = `${sanitizeFileSlug(beat.passage_id.slice(0, 8))}-${sanitizeFileSlug(picked.id)}${ext}`;
+        const absDest = path.join(mediaRoot, cleanFolder, destSubdir, fileName);
+        await mkdir(path.dirname(absDest), { recursive: true });
+        await writeFile(absDest, payload);
+        downloadedRelPath = `medias/${cleanFolder}/${path.join(destSubdir, fileName).replaceAll('\\', '/')}`;
+        assetEntry.localPath = downloadedRelPath;
+        assetEntry.sha256 = createHash('sha256').update(payload).digest('hex');
+        assetEntry.bytes = payload.byteLength;
+        downloadedAssets += 1;
+      } catch (err) {
+        downloadError = err instanceof Error ? err.message : String(err);
+        failedQueries += 1;
+      }
+    }
+
+    manifestAssets.push(assetEntry);
+    resolvedBeats.push({
+      passage_id: beat.passage_id,
+      skill: beat.skill,
+      provider: target.provider,
+      query,
+      status: downloadError ? 'download_error' : download ? 'downloaded' : 'matched',
+      error: downloadError,
+      candidates_count: items.length,
+      selected_asset_id: assetEntry.id,
+      downloaded_path: downloadedRelPath,
+    });
+  }
+
+  return {
+    schema_version: 1,
+    format: 'track-content-visual-execution-v1',
+    folder_id: cleanFolder,
+    act_id: actId,
+    summary: {
+      total_beats: plan.beats.length,
+      resolved_keyless_beats: resolvedBeats.filter((b) => b.status === 'downloaded' || b.status === 'matched').length,
+      downloaded_assets: downloadedAssets,
+      pending_cef_or_studio_count: pendingCefOrStudio.length,
+      failed_queries: failedQueries,
+    },
+    resolved_beats: resolvedBeats,
+    pending_cef_or_studio_beats: pendingCefOrStudio,
+    acquisition_manifest: {
+      format: 'track-content-media-acquisition-v1',
+      schemaVersion: 1,
+      assets: manifestAssets,
+    },
+  };
+}
+
 function parseCliArgs(argv) {
   const [subcommand, ...rest] = argv;
   const opts = {};
   for (let i = 0; i < rest.length; i += 1) {
     const key = rest[i];
-    if (key === '--skip-phash' || key === '--auto-approve' || key === '--new-chronology' || key === '--help') {
+    if (key === '--skip-phash' || key === '--auto-approve' || key === '--new-chronology' || key === '--download' || key === '--help') {
       opts[key.slice(2)] = true;
       continue;
     }
@@ -406,6 +651,7 @@ async function runCli() {
     console.log(
       'Usage:\n' +
         '  node tools/script-visuals-orchestrator.mjs plan-route --show-json <show.json> [--folder-id <id>] [--act <act-id>] [--output <routing.json>]\n' +
+        '  node tools/script-visuals-orchestrator.mjs execute-route --show-json <show.json> --folder-id <id> [--act <act-id>] [--limit <3>] [--download] [--output <execution.json>] [--manifest-out <acquisition.json>]\n' +
         '  node tools/script-visuals-orchestrator.mjs ingest-acquired --manifest <acq.json> --project-id <id> --folder-id <id> --expected-revision <rev> [--composition-id <id> | --new-chronology] [--show-json <show.json>] [--output <import.json>] [--skip-phash]',
     );
     return;
@@ -422,6 +668,31 @@ async function runCli() {
       const outPath = path.resolve(REPO_ROOT, opts.output);
       await mkdir(path.dirname(outPath), { recursive: true });
       await writeFile(outPath, text, 'utf8');
+    }
+    process.stdout.write(text);
+    return;
+  }
+  if (subcommand === 'execute-route') {
+    if (!opts['show-json'] || !opts['folder-id']) {
+      throw new Error('--show-json <show.json> et --folder-id <id> sont obligatoires pour execute-route.');
+    }
+    const showDoc = JSON.parse(await readFile(path.resolve(REPO_ROOT, opts['show-json']), 'utf8'));
+    const execution = await executeRoutingPlan(showDoc, {
+      actId: opts.act || null,
+      folderId: opts['folder-id'],
+      limitPerBeat: opts.limit ? Number(opts.limit) : 3,
+      download: Boolean(opts.download),
+    });
+    const text = JSON.stringify(execution, null, 2) + '\n';
+    if (opts.output) {
+      const outPath = path.resolve(REPO_ROOT, opts.output);
+      await mkdir(path.dirname(outPath), { recursive: true });
+      await writeFile(outPath, text, 'utf8');
+    }
+    if (opts['manifest-out']) {
+      const manifestOutPath = path.resolve(REPO_ROOT, opts['manifest-out']);
+      await mkdir(path.dirname(manifestOutPath), { recursive: true });
+      await writeFile(manifestOutPath, JSON.stringify(execution.acquisition_manifest, null, 2) + '\n', 'utf8');
     }
     process.stdout.write(text);
     return;

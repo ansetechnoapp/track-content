@@ -92,7 +92,17 @@ function parseWorktrees(output) {
   return entries.filter((candidate) => !candidate.prunable && existsSync(candidate.path));
 }
 
+const CHECKOUT_CONTEXT_CACHE = new Map();
+
+export function clearWorktreeContextCache() {
+  CHECKOUT_CONTEXT_CACHE.clear();
+}
+
 function checkoutContext(cwd) {
+  const cacheKey = normalizePath(cwd);
+  if (CHECKOUT_CONTEXT_CACHE.has(cacheKey)) {
+    return CHECKOUT_CONTEXT_CACHE.get(cacheKey);
+  }
   let root;
   let entries;
   try {
@@ -106,11 +116,15 @@ function checkoutContext(cwd) {
     if (existsSync(path.join(MODULE_ROOT, ".git"))) {
       throw new Error(`Impossible d’identifier les worktrees Git; vérifie que Git est disponible. ${error.message}`);
     }
-    return { root: MODULE_ROOT, primaryRoot: MODULE_ROOT, entries: [{ path: MODULE_ROOT, prunable: false }] };
+    const fallback = { root: MODULE_ROOT, primaryRoot: MODULE_ROOT, entries: [{ path: MODULE_ROOT, prunable: false }] };
+    CHECKOUT_CONTEXT_CACHE.set(cacheKey, fallback);
+    return fallback;
   }
   if (!entries.some((entry) => samePath(entry.path, root))) entries.push({ path: root, prunable: false });
   const primaryRoot = path.resolve(entries[0]?.path || root);
-  return { root, primaryRoot, entries };
+  const resolved = { root, primaryRoot, entries };
+  CHECKOUT_CONTEXT_CACHE.set(cacheKey, resolved);
+  return resolved;
 }
 
 export function resolvePrimaryWorktreeRoot(cwd = process.cwd()) {

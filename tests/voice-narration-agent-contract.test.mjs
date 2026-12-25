@@ -102,7 +102,15 @@ test("le duo crée un reçu local pour le Studio et les anciens contrats web son
     readFile(new URL("../tools/voice-review-status.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/generate-voice-narration.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/voice-narration-review-status.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
+    (async () => {
+      const { readdir } = await import("node:fs/promises");
+      const dir = new URL("../tools/registry/", import.meta.url);
+      const parts = [
+        await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
+        ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, dir), "utf8")))),
+      ];
+      return parts.join("\n");
+    })(),
     readFile(new URL("../tools/agent-script-runner.mjs", import.meta.url), "utf8"),
   ]);
   assert.match(duo, /production", "audio"/);

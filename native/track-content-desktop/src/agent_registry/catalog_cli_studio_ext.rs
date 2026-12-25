@@ -441,6 +441,27 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "Contrôle titre, texte de miniature, badge et anti-répétition face aux derniers sujets de la chaîne (score /100, déterministe).",
             "editing-studio packaging audit [--project <id>] [--channel-id <id>] [--title \"<titre>\"] [--thumbnail-headline \"<texte>\"] [--badge \"<badge>\"] [--max-words <n>]", &["packaging audit"], &["packaging", "miniature", "titre", "thumbnail", "audit", "repetition", "répétition", "feed"],
             Some("studio-packaging-audit-request.v1.schema.json"), R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.retention.audit"], "track-content-desktop --compact editing-studio packaging audit --title \"n8n vs Make vs Zapier : le test sur 10 000 taches\" --thumbnail-headline \"10x MOINS CHER\""),
+        // --- Pipeline Macros (5) ---
+        cli("cli.editing_studio.pipeline.capabilities", Montage, Discover, "Capacités Pipeline Montage",
+            "Liste les macros natives editing-studio pipeline, les presets d'animation et l'ordre d'exécution recommandé.",
+            "editing-studio pipeline capabilities", &["pipeline capabilities"], &["pipeline", "macro", "workflow", "capacites", "montage"],
+            None, R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.pipeline.status"], "track-content-desktop --compact editing-studio pipeline capabilities"),
+        cli("cli.editing_studio.pipeline.status", Montage, Inspect, "Statut Pipeline Montage",
+            "Diagnostic unifié d'un projet (composition, images statiques, text-audio, rétention, script-visuals) et prochaines commandes.",
+            "editing-studio pipeline status <project-id> [--composition-id <id>] [--act <act-id>]", &["pipeline status"], &["pipeline", "status", "diagnostic", "montage", "etape"],
+            None, R::Read, H::None, true, false, &[ActiveProject], &["cli.editing_studio.pipeline.capabilities"], &["cli.editing_studio.pipeline.animate_stills", "cli.editing_studio.pipeline.pilot_review"], "track-content-desktop --compact editing-studio pipeline status proj_1"),
+        cli("cli.editing_studio.pipeline.animate_stills", Montage, Edit, "Animer Images Fixes par Lot",
+            "Applique atomiquement 5 presets cinématiques (zoom/pan) via keyframes sur les images fixes en un seul point d'annulation.",
+            "editing-studio pipeline animate-stills <request.json> [--dry-run]", &["pipeline animate-stills"], &["pipeline", "animate-stills", "animer", "images fixes", "image fixe", "ken burns", "keyframes", "static_image_forbidden"],
+            None, R::Write, H::None, false, true, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.pipeline.status"], &["cli.editing_studio.pipeline.pilot_review"], "track-content-desktop --compact editing-studio pipeline animate-stills req.json --dry-run"),
+        cli("cli.editing_studio.pipeline.pilot_review", VideoReview, Review, "Revue Pilote Planche-Contact",
+            "Génère la planche-contact PNG d'une plage ou d'un acte avec les audits script-visuals, text-audio et rétention en un seul appel.",
+            "editing-studio pipeline pilot-review <project-id> <composition-id> [--act <act-id>] [--contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]", &["pipeline pilot-review"], &["pipeline", "pilot-review", "planche contact", "acte 1", "revue", "pilote"],
+            None, R::Read, H::None, true, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.pipeline.animate_stills"], &["cli.editing_studio.pipeline.delivery_gate"], "track-content-desktop --compact editing-studio pipeline pilot-review proj_1 comp_1 --act acte-01"),
+        cli("cli.editing_studio.pipeline.delivery_gate", VideoReview, Review, "Porte Finale Pré-Export",
+            "Agrège script-visuals check, text-audio, rétention, médias présents et verrous de rendu avant export master.",
+            "editing-studio pipeline delivery-gate <project-id> <composition-id> [--act <act-id>] [--strict] [--enforce]", &["pipeline delivery-gate"], &["pipeline", "delivery-gate", "qualite", "export", "porte finale", "verification"],
+            None, R::Read, H::None, true, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.pipeline.pilot_review"], &[], "track-content-desktop --compact editing-studio pipeline delivery-gate proj_1 comp_1 --enforce"),
     ];
     cmds.extend(super::catalog_cli_stage::cli_stage_commands());
     // Équivalents RPC du pont UI v2 : chaque commande CLI porte le nom RPC réellement

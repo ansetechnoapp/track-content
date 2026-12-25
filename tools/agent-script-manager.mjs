@@ -58,9 +58,9 @@ Usage:
   node tools/agent-script-manager.mjs <commande> [...]   (ou pnpm run agent:scripts -- <commande> [...])
 
 Commandes:
-  list [--json]
+  list [--json] [--active-only | --exclude-legacy]
   commands [--json]
-  search <mot-clé> [--json]
+  search <mot-clé> [--json] [--active-only | --exclude-legacy]
   quick [alias] [--project-id <id>] [--dry-run] [--json]
   show <script-id>
   plan <script-id> [--inputs-file <fichier.json>] [--input clé=valeur]
@@ -87,6 +87,7 @@ function parseArgs(argv) {
     inputsFile: "",
     json: false,
     dryRun: false,
+    excludeLegacy: false,
     projectId: "cli-local",
     projectIdProvided: false,
     approvalText: "",
@@ -96,6 +97,7 @@ function parseArgs(argv) {
     const value = argv[index];
     if (value === "--dry-run") options.dryRun = true;
     else if (value === "--json") options.json = true;
+    else if (value === "--active-only" || value === "--exclude-legacy") options.excludeLegacy = true;
     else if (value === "--inputs-file") {
       const inputsFile = argv[++index] || "";
       if (!inputsFile || inputsFile.startsWith("--")) throw new Error("--inputs-file exige un chemin de fichier JSON.");
@@ -191,10 +193,12 @@ async function printCommands(asJson = false) {
   for (const { name, command } of scripts) console.log(`pnpm run ${name} | ${command}`);
 }
 
-async function search(term, asJson = false) {
+async function search(term, asJson = false, excludeLegacy = false) {
   const normalized = String(term || "").trim().toLocaleLowerCase("fr");
   if (!normalized) throw new Error("Indique un mot-clé, par exemple « capcut » ou « voice ».");
-  const agents = listAgentScripts().filter((script) => [script.id, script.name, script.family, script.description].join(" ").toLocaleLowerCase("fr").includes(normalized));
+  const agents = listAgentScripts()
+    .filter((script) => !excludeLegacy || (!script.executionDisabledReason && script.legacy !== true))
+    .filter((script) => [script.id, script.name, script.family, script.description].join(" ").toLocaleLowerCase("fr").includes(normalized));
   const commands = (await readPackageScripts()).filter(({ name, command }) => `${name} ${command}`.toLocaleLowerCase("fr").includes(normalized));
   if (asJson) {
     console.log(JSON.stringify({ query: term, scripts: agents, commands }, null, 2));
@@ -228,7 +232,7 @@ async function main() {
     return;
   }
   if (options.command === "list") {
-    const scripts = listAgentScripts();
+    const scripts = listAgentScripts().filter((script) => !options.excludeLegacy || (!script.executionDisabledReason && script.legacy !== true));
     if (options.json) {
       console.log(JSON.stringify(scripts, null, 2));
       return;
@@ -237,7 +241,7 @@ async function main() {
     return;
   }
   if (options.command === "commands") return printCommands(options.json);
-  if (options.command === "search") return search(options.scriptId, options.json);
+  if (options.command === "search") return search(options.scriptId, options.json, options.excludeLegacy);
   if (options.command === "quick") {
     const actions = await readQuickActions();
     if (!options.scriptId || options.scriptId === "list") return printQuickActions(actions, options.json);

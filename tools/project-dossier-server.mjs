@@ -37,7 +37,7 @@ async function createCanonicalProject(input) {
   }
   if (input.productionIntent) args.push("--intent-json", JSON.stringify(input.productionIntent));
   try {
-    const { stdout } = await execute("bun", args, { cwd: process.cwd(), windowsHide: true, timeout: 300_000, maxBuffer: 2 * 1024 * 1024 });
+    const { stdout } = await execute(process.execPath, args, { cwd: process.cwd(), windowsHide: true, timeout: 300_000, maxBuffer: 2 * 1024 * 1024 });
     return JSON.parse(stdout);
   } catch (error) { throw Object.assign(new Error(error.stderr?.trim() || error.message), { status: 409 }); }
 }

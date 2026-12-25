@@ -8,6 +8,7 @@ import {
   buildImportFromAcquisition,
   buildRoutingPlan,
   computePhashHammingDistance,
+  executeRoutingPlan,
 } from '../tools/script-visuals-orchestrator.mjs';
 import { buildFlowJobFromRouting } from '../native/track-content-desktop/agent-control/flow-batch-plan.mjs';
 import {
@@ -216,6 +217,98 @@ test('flow-batch-plan --from-routing and flow-collect generate receipt and verif
     assert.equal(collected.importRequest.candidates[0].source_skill, 'google_flow_images');
     assert.equal(collected.importRequest.placements[0].start_us, 13_000_000);
     assert.equal(collected.importRequest.placements[0].end_us, 18_000_000);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('script-visuals-orchestrator executeRoutingPlan resolves keyless beats, deduplicates across beats, downloads with SHA-256, and isolates CEF beats', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'track-exec-route-'));
+  const mediaRoot = path.join(root, 'medias');
+  const pngA = minimalPng(800, 450, 0x33);
+  const pngB = minimalPng(800, 450, 0x44);
+
+  try {
+    const showDoc = {
+      passages: [
+        {
+          passage_id: '11111111-1111-4111-8111-111111111111',
+          act_id: 'acte-01',
+          start_us: 0,
+          end_us: 4_000_000,
+          text: 'Parking du Martinet',
+          visual_role: 'archive_proof',
+          target_medium: 'local_image',
+          visual_brief: 'Parking montagne foret',
+        },
+        {
+          passage_id: '22222222-2222-4222-8222-222222222222',
+          act_id: 'acte-01',
+          start_us: 4_000_000,
+          end_us: 8_000_000,
+          text: 'Route alpine',
+          visual_role: 'archive_proof',
+          target_medium: 'local_image',
+          visual_brief: 'Route forestiere etroite',
+        },
+        {
+          passage_id: '33333333-3333-4333-8333-333333333333',
+          act_id: 'acte-01',
+          start_us: 8_000_000,
+          end_us: 12_000_000,
+          text: 'Illustration ambiance',
+          visual_role: 'flow_illustration',
+          target_medium: 'flow_image',
+          visual_brief: 'Break sombre talus brumeux',
+        },
+      ],
+    };
+
+    const sharedItems = [
+      {
+        id: 'wm-1',
+        provider: 'wikimedia',
+        kind: 'image',
+        title: 'Martinet',
+        creator: 'Auteur A',
+        sourceUrl: 'https://commons.wikimedia.org/wiki/File:A.png',
+        downloadUrl: 'https://upload.example.test/a.png',
+        mime: 'image/png',
+      },
+      {
+        id: 'wm-2',
+        provider: 'wikimedia',
+        kind: 'image',
+        title: 'Route',
+        creator: 'Auteur B',
+        sourceUrl: 'https://commons.wikimedia.org/wiki/File:B.png',
+        downloadUrl: 'https://upload.example.test/b.png',
+        mime: 'image/png',
+      },
+    ];
+
+    const execution = await executeRoutingPlan(showDoc, {
+      actId: 'acte-01',
+      folderId: '00000016',
+      download: true,
+      mediaRoot,
+      searchFn: async () => ({ provider: 'wikimedia', kind: 'image', count: 2, items: sharedItems }),
+      fetchFn: async (url) => {
+        const buf = url.endsWith('a.png') ? pngA : pngB;
+        return new Response(buf, { status: 200, headers: { 'Content-Type': 'image/png' } });
+      },
+    });
+
+    assert.equal(execution.summary.total_beats, 3);
+    assert.equal(execution.summary.resolved_keyless_beats, 2);
+    assert.equal(execution.summary.downloaded_assets, 2);
+    assert.equal(execution.summary.pending_cef_or_studio_count, 1);
+    assert.equal(execution.summary.failed_queries, 0);
+    assert.equal(execution.resolved_beats[0].selected_asset_id, 'wm-1');
+    assert.equal(execution.resolved_beats[1].selected_asset_id, 'wm-2');
+    assert.equal(execution.acquisition_manifest.assets[0].sha256, createHash('sha256').update(pngA).digest('hex'));
+    assert.equal(execution.acquisition_manifest.assets[1].sha256, createHash('sha256').update(pngB).digest('hex'));
+    assert.equal(execution.pending_cef_or_studio_beats[0].skill, 'google_flow_images');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -11,6 +11,7 @@ use std::{fs, io::Read, path::Path, time::Duration};
 mod code_artefacts;
 mod creative_proposals;
 pub mod motion_studio;
+pub mod pipeline;
 pub mod audio_captions;
 pub mod audio_ops;
 pub mod catalog;
@@ -229,6 +230,11 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio code-artefacts scan <project-id>",
     "editing-studio code-artefacts classify <request.json>",
     "editing-studio code-artefacts purge <request.json> --confirm",
+    "editing-studio pipeline capabilities",
+    "editing-studio pipeline status <project-id> [--composition-id <id>] [--act <act-id>]",
+    "editing-studio pipeline animate-stills <request.json> [--dry-run]",
+    "editing-studio pipeline pilot-review <project-id> <composition-id> [--act <act-id>] [--contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]",
+    "editing-studio pipeline delivery-gate <project-id> <composition-id> [--act <act-id>] [--strict] [--enforce]",
     "editing-studio motion capabilities",
     "editing-studio motion validate <spec-or-request.json>",
     "editing-studio motion preview-frames <request.json>",
@@ -402,6 +408,7 @@ pub fn catalog() -> Result<serde_json::Value, String> {
             ],
         },
         "code_artefacts": code_artefacts::capabilities(),
+        "pipeline": pipeline::capabilities_value(),
         "library_routing": [
             {"library":"Catalogue médias du projet","use":"Choisir les vidéos, images et sons à placer dans Timeline.","commands":["media list <project-id>","media search <project-id> <query>","editing-studio timeline insert-media <request.json>"]},
             {"library":"Rendus","use":"Lire et comparer les versions déjà exportées; ce n’est pas le bac des médias à insérer.","commands":["editing-studio renders <project-id> <offset> <limit>","editing-studio versions <project-id> <render-id> <offset> <limit>"]},

@@ -88,7 +88,12 @@ impl ScriptBridgeRouter {
                             }
                         }
                         Ok(None) => {
-                            thread::sleep(Duration::from_millis(8));
+                            let idle = reader_pending
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .is_empty();
+                            let sleep_ms = if idle { 50 } else { 4 };
+                            thread::sleep(Duration::from_millis(sleep_ms));
                         }
                         Err(err) => {
                             let mut map = reader_pending

@@ -12,5 +12,19 @@
         ]
       }
     ]
+  },
+  "enforce-montage-workflows": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/enforce-montage-workflows.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }

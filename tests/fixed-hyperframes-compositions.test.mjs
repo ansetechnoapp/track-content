@@ -40,7 +40,13 @@ test("Desktop video renderers use HyperFrames and retain failed-job diagnostics"
     assert.match(runner, /shouldCleanupHyperFramesRender/);
     assert.doesNotMatch(runner, /\bRemotion\b|from ["']remotion/u);
   }
-  const registry = await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8");
+  const { readdir } = await import("node:fs/promises");
+  const registryDir = new URL("../tools/registry/", import.meta.url);
+  const registryParts = [
+    await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
+    ...(await Promise.all((await readdir(registryDir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, registryDir), "utf8")))),
+  ];
+  const registry = registryParts.join("\n");
   assert.match(registry, /id: "video\.codex-training-render"[\s\S]*?entrypoint: "tools\/render-codex-training\.mjs"/);
   assert.match(registry, /id: "video\.overlay-render"[\s\S]*?entrypoint: "tools\/render-overlay-illustrations\.mjs --project/);
 });
