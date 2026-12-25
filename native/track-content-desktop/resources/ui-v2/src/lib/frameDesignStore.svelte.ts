@@ -116,11 +116,34 @@ export interface FrameStudioProbe {
 	geminiVisionFreeReady: boolean;
 	geminiImageApiFreeTierAvailable: boolean;
 	recommendedFreeStrategy: string;
+	poofCutoutReady: boolean;
+	cfFluxReady: boolean;
+	cfNeuronsRemainingForImages: number;
+	cfSttReservedNeurons: number;
+	commercialNoticeFr: string;
 	summaryFr: string;
+}
+
+export interface CreativeCloudStatus {
+	providers: {
+		id: 'poof' | 'cloudflare' | 'gemini';
+		label: string;
+		configured: boolean;
+		source: string;
+		maskedHint?: string | null;
+	}[];
+	quotas: {
+		cfNeuronsRemainingForImages: number;
+		cfImageMaxNeurons: number;
+		cfSttReservedNeurons: number;
+		poofCutoutsUsedThisMonth: number;
+		poofMonthlyLimit: number;
+	};
 }
 
 class FrameDesignStore {
 	probe = $state<FrameStudioProbe | null>(null);
+	cloud = $state<CreativeCloudStatus | null>(null);
 	documents = $state<FrameCanvasDocument[]>([]);
 	activeDoc = $state<FrameCanvasDocument | null>(null);
 	components = $state<EditorialComponentInfo[]>([]);
@@ -270,10 +293,11 @@ class FrameDesignStore {
 		}
 	}
 
-	async decompose(strategy: 'native_rust' | 'google_flow_cef' | 'gemini_vision_free' | 'gemini_image_paid') {
+	async decompose(strategy: 'native_rust' | 'google_flow_cef' | 'gemini_vision_free' | 'poof_cutout_free' | 'gemini_image_paid') {
 		if (!this.activeDoc) return;
 		this.busy = true;
 		this.error = null;
+		this.message = 'Découpage en cours…';
 		try {
 			const res = await bridge.call<{
 				ok: boolean;
@@ -291,9 +315,48 @@ class FrameDesignStore {
 				this.message = res.fallbackReason
 					? `Stratégie ${res.strategyUsed} (${res.fallbackReason})`
 					: `Décomposition ${res.strategyUsed} terminée.`;
+				if (strategy === 'poof_cutout_free' && this.cloud) await this.saveCloudConfig({});
 			}
 		} catch (e) {
+			this.message = null;
 			this.error = String(e);
+		} finally {
+			this.busy = false;
+		}
+	}
+
+	/** Sans argument, relit seulement l'état masqué et les quotas. */
+	async saveCloudConfig(input: { provider?: 'poof'; apiKey?: string; delete?: boolean }): Promise<boolean> {
+		this.error = null;
+		try {
+			this.cloud = await bridge.call<CreativeCloudStatus>('studio.frame_studio.cloud_config', { ...input });
+			if (input.provider) this.message = input.delete ? 'Clé Poof effacée.' : 'Clé Poof enregistrée.';
+			return true;
+		} catch (e) {
+			this.error = String(e);
+			return false;
+		}
+	}
+
+	async generateBackground(prompt: string): Promise<boolean> {
+		if (!this.activeDoc || this.busy) return false;
+		this.busy = true;
+		this.error = null;
+		this.message = 'Génération du fond en cours…';
+		try {
+			const res = await bridge.call<{ layerId: string; estimatedNeurons: number; document: FrameCanvasDocument }>(
+				'studio.frame_studio.generate_bg',
+				{ docId: this.activeDoc.docId, prompt: prompt.trim() }
+			);
+			this.activeDoc = res.document;
+			this.selectedLayerId = res.layerId;
+			await this.saveCloudConfig({});
+			this.message = `Fond Flux ajouté (${res.estimatedNeurons} Neurons).`;
+			return true;
+		} catch (e) {
+			this.message = null;
+			this.error = String(e);
+			return false;
 		} finally {
 			this.busy = false;
 		}

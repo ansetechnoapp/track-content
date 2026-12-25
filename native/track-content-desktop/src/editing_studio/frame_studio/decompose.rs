@@ -2,7 +2,7 @@
 
 use super::{
     FrameCanvasDocument, FrameLayer, FrameLayerGrade, FrameLayerKind, StageSemanticRole,
-    cloud, new_layer_id, parse_hex_rgba, store,
+    cloud, creative_cloud, creative_quota, new_layer_id, parse_hex_rgba, store,
 };
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,11 @@ pub struct FrameStudioRuntimeProbe {
     pub gemini_vision_free_ready: bool,
     pub gemini_image_api_free_tier_available: bool,
     pub cloud_layered_endpoint_ready: bool,
+    pub poof_cutout_ready: bool,
+    pub cf_flux_ready: bool,
+    pub cf_neurons_remaining_for_images: f64,
+    pub cf_stt_reserved_neurons: f64,
+    pub commercial_notice_fr: String,
     pub recommended_free_strategy: String,
     pub summary_fr: String,
 }
@@ -32,6 +37,7 @@ pub fn probe_frame_studio_runtime() -> FrameStudioRuntimeProbe {
     } else {
         "google_flow_cef".to_owned()
     };
+    let creative = creative_cloud::creative_readiness();
     FrameStudioRuntimeProbe {
         zero_local_ai: true,
         zero_cost_policy: true,
@@ -40,6 +46,11 @@ pub fn probe_frame_studio_runtime() -> FrameStudioRuntimeProbe {
         gemini_vision_free_ready,
         gemini_image_api_free_tier_available: false,
         cloud_layered_endpoint_ready,
+        poof_cutout_ready: creative.poof_cutout_ready,
+        cf_flux_ready: creative.cf_flux_ready,
+        cf_neurons_remaining_for_images: creative.neurons_remaining_for_images,
+        cf_stt_reserved_neurons: creative_quota::CF_STT_RESERVED_NEURONS,
+        commercial_notice_fr: "Poof et Cloudflare Flux sont facultatifs : vérifiez leurs conditions d'usage commercial avant de publier.".to_owned(),
         recommended_free_strategy,
         summary_fr: if gemini_vision_free_ready {
             "0 EUR · Zéro IA locale : Gemini Vision Free (v1beta) + Google Flow CEF + Pur Rust prêts.".to_owned()
@@ -392,6 +403,18 @@ pub fn build_native_layers(
     }
 
     let clean_plate = inpaint_zone_native_rust(&src_img, &subject_mask, 4, 6);
+    install_cutout_layers(doc, doc_dir, &clean_plate, &subject_img, subject_label)
+}
+
+/// Enregistre le fond et le sujet sous un nom versionné, puis remplace les calques précédents.
+/// Un plan déjà matérialisé garde ainsi ses propres images.
+fn install_cutout_layers(
+    doc: &mut FrameCanvasDocument,
+    doc_dir: &Path,
+    clean_plate: &RgbaImage,
+    subject_img: &RgbaImage,
+    subject_label: Option<&str>,
+) -> Result<(String, String), String> {
     let clean_path = doc_dir.join(format!("clean_plate_v{}.png", doc.revision + 1));
     let subj_path = doc_dir.join(format!("subject_cutout_v{}.png", doc.revision + 1));
     clean_plate
@@ -465,6 +488,95 @@ pub fn build_native_layers(
     Ok((clean_str, subj_str))
 }
 
+/// Repli commun : consigne Google Flow et, si autorisé, découpage pur Rust.
+fn prepare_flow_and_native(
+    doc: &mut FrameCanvasDocument,
+    doc_dir: &Path,
+    req: &DecomposeRequest,
+) -> Result<(String, Option<(String, String)>), String> {
+    let handoff = write_flow_handoff_json(doc, doc_dir, None, None, req.subject_label.as_deref())?;
+    let handoff = handoff.to_string_lossy().to_string();
+    doc.flow_handoff_path = Some(handoff.clone());
+    let layers = if req.allow_native_preview && !req.dry_run {
+        Some(build_native_layers(
+            doc,
+            doc_dir,
+            &req.native_mode,
+            req.chroma_hex.as_deref(),
+            req.tolerance,
+            req.feather_px,
+            req.subject_bbox_norm,
+            req.polygon_norm.as_deref(),
+            req.subject_label.as_deref(),
+        )?)
+    } else {
+        None
+    };
+    Ok((handoff, layers))
+}
+
+pub struct PoofOutcome {
+    pub fallback_reason: Option<String>,
+    pub flow_handoff_path: Option<String>,
+    pub layers: Option<(String, String)>,
+}
+
+fn install_poof_cutout(
+    doc: &mut FrameCanvasDocument,
+    doc_dir: &Path,
+    cutout: RgbaImage,
+    subject_label: Option<&str>,
+) -> Result<(String, String), String> {
+    let source = image::open(&doc.source_frame_path)
+        .map_err(|e| format!("Lecture image source impossible : {e}"))?
+        .to_rgba8();
+    let (w, h) = source.dimensions();
+    let cutout = if cutout.dimensions() == (w, h) {
+        cutout
+    } else {
+        image::imageops::resize(&cutout, w, h, image::imageops::FilterType::Lanczos3)
+    };
+    if !creative_cloud::subject_mask(&cutout).contains(&true) {
+        return Err("Poof n'a trouvé aucun sujet dans cette image.".to_owned());
+    }
+    let clean_plate = creative_cloud::clean_plate_from_alpha_mask(&source, &cutout);
+    let paths = install_cutout_layers(doc, doc_dir, &clean_plate, &cutout, subject_label)?;
+    // L'image d'origine, opaque, masquerait le fond reconstruit.
+    for layer in doc.layers.iter_mut().filter(|l| l.layer_id == "layer_base") {
+        layer.visible = false;
+    }
+    Ok(paths)
+}
+
+/// Applique un détourage Poof (`None` : simulation). Tout échec bascule vers Flow et le pur Rust.
+pub fn apply_poof_cutout(
+    doc: &mut FrameCanvasDocument,
+    doc_dir: &Path,
+    req: &DecomposeRequest,
+    cutout: Result<Option<RgbaImage>, String>,
+) -> Result<PoofOutcome, String> {
+    let installed = cutout.and_then(|cutout| {
+        cutout
+            .map(|cutout| install_poof_cutout(doc, doc_dir, cutout, req.subject_label.as_deref()))
+            .transpose()
+    });
+    match installed {
+        Ok(layers) => Ok(PoofOutcome {
+            fallback_reason: None,
+            flow_handoff_path: None,
+            layers,
+        }),
+        Err(reason) => {
+            let (handoff, layers) = prepare_flow_and_native(doc, doc_dir, req)?;
+            Ok(PoofOutcome {
+                fallback_reason: Some(reason),
+                flow_handoff_path: Some(handoff),
+                layers,
+            })
+        }
+    }
+}
+
 pub fn decompose_frame_document(req: &DecomposeRequest) -> Result<DecomposeResult, String> {
     let mut doc = store::load_document(&req.doc_id)?;
     let doc_dir = store::frame_doc_media_dir(&doc.project_id, &doc.doc_id)?;
@@ -525,21 +637,9 @@ pub fn decompose_frame_document(req: &DecomposeRequest) -> Result<DecomposeResul
                 Err(err) => {
                     fallback_reason = Some(err);
                     strategy_used = "google_flow_cef".to_owned();
-                    let hf = write_flow_handoff_json(&doc, &doc_dir, None, None, req.subject_label.as_deref())?;
-                    flow_handoff_path = Some(hf.to_string_lossy().to_string());
-                    doc.flow_handoff_path = flow_handoff_path.clone();
-                    if req.allow_native_preview && !req.dry_run {
-                        let (cp, sp) = build_native_layers(
-                            &mut doc,
-                            &doc_dir,
-                            &req.native_mode,
-                            req.chroma_hex.as_deref(),
-                            req.tolerance,
-                            req.feather_px,
-                            req.subject_bbox_norm,
-                            req.polygon_norm.as_deref(),
-                            req.subject_label.as_deref(),
-                        )?;
+                    let (hf, layers) = prepare_flow_and_native(&mut doc, &doc_dir, req)?;
+                    flow_handoff_path = Some(hf);
+                    if let Some((cp, sp)) = layers {
                         clean_plate_path = Some(cp);
                         subject_layer_path = Some(sp);
                     }
@@ -547,21 +647,26 @@ pub fn decompose_frame_document(req: &DecomposeRequest) -> Result<DecomposeResul
             }
         }
         "google_flow_cef" => {
-            let hf = write_flow_handoff_json(&doc, &doc_dir, None, None, req.subject_label.as_deref())?;
-            flow_handoff_path = Some(hf.to_string_lossy().to_string());
-            doc.flow_handoff_path = flow_handoff_path.clone();
-            if req.allow_native_preview && !req.dry_run {
-                let (cp, sp) = build_native_layers(
-                    &mut doc,
-                    &doc_dir,
-                    &req.native_mode,
-                    req.chroma_hex.as_deref(),
-                    req.tolerance,
-                    req.feather_px,
-                    req.subject_bbox_norm,
-                    req.polygon_norm.as_deref(),
-                    req.subject_label.as_deref(),
-                )?;
+            let (hf, layers) = prepare_flow_and_native(&mut doc, &doc_dir, req)?;
+            flow_handoff_path = Some(hf);
+            if let Some((cp, sp)) = layers {
+                clean_plate_path = Some(cp);
+                subject_layer_path = Some(sp);
+            }
+        }
+        "poof_cutout_free" => {
+            let cutout = if req.dry_run {
+                creative_cloud::check_poof_ready().map(|()| None)
+            } else {
+                creative_cloud::remove_background_with_poof(Path::new(&doc.source_frame_path)).map(Some)
+            };
+            let outcome = apply_poof_cutout(&mut doc, &doc_dir, req, cutout)?;
+            if outcome.fallback_reason.is_some() {
+                strategy_used = "google_flow_cef".to_owned();
+            }
+            fallback_reason = outcome.fallback_reason;
+            flow_handoff_path = outcome.flow_handoff_path;
+            if let Some((cp, sp)) = outcome.layers {
                 clean_plate_path = Some(cp);
                 subject_layer_path = Some(sp);
             }

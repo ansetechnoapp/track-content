@@ -1,6 +1,7 @@
 //! Moteur Cloud 0 € (`gemini_vision_free` sur `v1beta` gratuit) & garde-fou strict `BILLING_REQUIRED_BLOCKED` sur `gemini_image_paid`.
 
 use super::FrameCanvasDocument;
+use crate::editing_studio::voice_studio::{self, keyring_store};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -8,19 +9,16 @@ use std::path::Path;
 pub const DEFAULT_VISION_MODEL: &str = "gemini-3.8-flash";
 pub const DEFAULT_PAID_IMAGE_MODEL: &str = "gemini-nano-banana-3";
 
+/// Même ordre que la transcription : compte actif de Voice Studio, entrée `default`, puis
+/// `GEMINI_API_KEY`.
 pub fn read_gemini_api_key() -> Option<String> {
-    if let Ok(key) = std::env::var("GEMINI_API_KEY")
-        && !key.trim().is_empty()
+    let account_id = voice_studio::active_account_id();
+    if let Ok(Some(key)) = keyring_store::load_keyring_key(&account_id)
+        && keyring_store::validate_api_key(&key).is_ok()
     {
-        return Some(key.trim().to_owned());
+        return Some(key);
     }
-    if let Some((key, _source)) =
-        crate::editing_studio::voice_studio::keyring_store::resolve_gemini_api_key("default")
-        && !key.trim().is_empty()
-    {
-        return Some(key.trim().to_owned());
-    }
-    None
+    keyring_store::resolve_gemini_api_key("default").map(|(key, _source)| key)
 }
 
 pub fn has_gemini_api_key() -> bool {
@@ -63,7 +61,7 @@ pub fn analyze_frame_with_gemini_vision_free(
         .map_err(|e| format!("Lecture frame source impossible : {e}"))?;
     let b64 = base64::engine::general_purpose::STANDARD.encode(img_bytes);
     let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     );
     let prompt = "Analyze this video frame for 2.5D parallax decomposition. Return ONLY strict JSON with keys: subjectLabel (string), subjectBboxNorm ([x,y,w,h] in 0..1), safeTitlePlacement (\"behind_subject\"|\"top_left_safe\"|\"top_right_safe\"|\"bottom_left_safe\"), flowCleanPlatePrompt (string), flowSubjectPrompt (string).";
     let body = serde_json::json!({
@@ -82,9 +80,10 @@ pub fn analyze_frame_with_gemini_vision_free(
         .map_err(|e| format!("Client HTTP Gemini Vision impossible : {e}"))?;
     let resp = client
         .post(&url)
+        .header("x-goog-api-key", api_key)
         .json(&body)
         .send()
-        .map_err(|e| format!("Requête Gemini Vision Free échouée : {e}"))?;
+        .map_err(|e| format!("Requête Gemini Vision Free échouée : {}", e.without_url()))?;
     let status = resp.status();
     let payload: serde_json::Value = resp
         .json()

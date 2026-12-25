@@ -9,7 +9,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use super::{b2_backup::*, cache::*, downloader::*, keyring::*, manifest::*};
+use super::{b2_backup::*, cache::*, downloader::*, edge_sync::*, keyring::*, manifest::*};
 use crate::editing_studio::catalog::{StudioCatalogQuery, search_studio_catalog_with_context};
 use crate::editing_studio::catalog_sources::{collect_vault_assets_at, merge_vault_assets};
 use crate::editing_studio::sfx_pack::materialize_sfx_in_dir;
@@ -422,40 +422,6 @@ fn range_resume_state_machine_handles_206_200_416_and_size_overflow() {
 }
 
 #[test]
-fn b2_authorize_and_upload_parsers_and_cap_exceeded_error_classification() {
-    let v3 = json!({
-        "authorizationToken": "jeton-compte",
-        "apiInfo": { "storageApi": { "apiUrl": "https://api001.backblazeb2.com" } }
-    });
-    let account = parse_authorize_response(&v3).unwrap();
-    assert_eq!(account.url, "https://api001.backblazeb2.com");
-    assert_eq!(account.token, "jeton-compte");
-
-    let upload = json!({
-        "authorizationToken": "jeton-envoi",
-        "uploadUrl": "https://pod-000-1005-03.backblaze.com/b2api/v3/b2_upload_file/abc"
-    });
-    assert_eq!(
-        parse_upload_url_response(&upload).unwrap().token,
-        "jeton-envoi"
-    );
-    let hijacked = json!({ "authorizationToken": "t", "uploadUrl": "https://pirate.example/x" });
-    assert!(parse_upload_url_response(&hijacked).is_err());
-    assert!(parse_authorize_response(&json!({})).is_err());
-
-    for code in [
-        "cap_exceeded",
-        "storage_cap_exceeded",
-        "transaction_cap_exceeded",
-    ] {
-        let message = classify_b2_error(403, &json!({ "code": code }).to_string());
-        assert!(message.contains("Plafond gratuit"), "{message}");
-    }
-    let denied = classify_b2_error(401, r#"{"code":"unauthorized","message":"cle-secrete"}"#);
-    assert!(denied.contains("Accès refusé") && !denied.contains("cle-secrete"));
-}
-
-#[test]
 fn b2_backup_dry_run_creates_valid_wal_safe_sqlite_snapshot_with_hashes() {
     let dir = temp();
     let source = Connection::open(dir.path().join("source.db")).unwrap();
@@ -530,14 +496,15 @@ fn keyring_validators_reject_invalid_secrets_and_mask_without_leaking() {
             },
             "env_process",
         )),
+        edge_token: Some((EDGE_TOKEN.to_owned(), "env_process")),
     };
     let probes = build_provider_probes(&credentials);
     let text = serde_json::to_string(&probes).unwrap();
-    assert!(!text.contains(HF) && !text.contains(B2), "{text}");
+    assert!(!text.contains(HF) && !text.contains(B2) && !text.contains(EDGE_TOKEN));
     assert_eq!(probes[0].masked_hint.as_deref(), Some("hf_F…abcd"));
     assert!(!probes[1].configured && probes[2].configured);
-    let redacted = credentials.redact(&format!("échec avec {HF} et {B2}"));
-    assert!(!redacted.contains(HF) && !redacted.contains(B2));
+    let redacted = credentials.redact(&format!("échec avec {HF}, {B2} et {EDGE_TOKEN}"));
+    assert!(!redacted.contains(HF) && !redacted.contains(B2) && !redacted.contains(EDGE_TOKEN));
 }
 
 #[test]
@@ -627,4 +594,143 @@ fn apply_cached_vault_sfx_inserts_audio_clip_into_composition() {
     };
     assert!(!insert_asset_in_composition(&mut comp, &lut, 0).unwrap());
     assert_eq!(comp, before);
+}
+
+const EDGE: &str = "https://demo.exemple.workers.dev";
+const EDGE_TOKEN: &str = "edge_FACTICE0123456789abcd";
+
+#[test]
+fn edge_index_host_allows_workers_dev_and_blocks_r2_with_billing_code() {
+    for url in [EDGE, &format!("{EDGE}/"), &format!("{EDGE}/v1/manifest")] {
+        assert_eq!(assert_allowed_edge_index_url(url).unwrap(), EDGE);
+        let target = manifest_target(url).unwrap();
+        assert_eq!(target.url, format!("{EDGE}/v1/manifest"));
+        assert_eq!(target.auth, VaultAuth::EdgeIndex);
+    }
+    for url in ["https://pub-1.r2.dev", "https://a.r2.cloudflarestorage.com"] {
+        let error = assert_allowed_edge_index_url(url).unwrap_err();
+        assert!(error.starts_with("BILLING_REQUIRED_BLOCKED"), "{error}");
+    }
+    for url in [
+        "https://workers.dev",
+        "https://exemple.workers.dev",
+        "https://a.b.c.workers.dev",
+        "https://demo.exemple.workers.dev.pirate.example",
+        "http://demo.exemple.workers.dev",
+        "https://moi:secret@demo.exemple.workers.dev",
+        "https://demo.exemple.workers.dev:8443",
+        "https://demo.exemple.workers.dev/autre",
+        "https://demo.exemple.workers.dev/?a=1",
+        "https://huggingface.co",
+    ] {
+        assert!(assert_allowed_edge_index_url(url).is_err(), "{url}");
+    }
+    // Le jeton ne part que vers l'adresse enregistrée.
+    let mut settings = VaultSettings::default();
+    let auth = |settings: &VaultSettings| {
+        restrict_edge_token(settings, manifest_target(EDGE).unwrap()).auth
+    };
+    assert_eq!(auth(&settings), VaultAuth::None);
+    settings.edge_index_url = Some("https://autre.exemple.workers.dev".to_owned());
+    assert_eq!(auth(&settings), VaultAuth::None);
+    settings.edge_index_url = Some(EDGE.to_owned());
+    assert_eq!(auth(&settings), VaultAuth::EdgeIndex);
+}
+
+#[test]
+fn edge_sync_honors_etag_304_without_overwriting_local_manifest() {
+    let dir = temp();
+    let paths = VaultPaths::at(dir.path());
+    let url = manifest_endpoint(EDGE);
+    let bytes =
+        serde_json::to_vec(&manifest_of(vec![entry("boom", "audio_sfx", "wav", b"x")])).unwrap();
+    let fresh = |etag: &str| {
+        Ok(ManifestFetch::Fresh {
+            bytes: bytes.clone(),
+            etag: Some(etag.to_owned()),
+        })
+    };
+    let first = sync_from_remote(&paths, &url, |known| {
+        assert_eq!(known, None);
+        fresh("\"v1\"")
+    });
+    assert_eq!(first.unwrap()["notModified"], false);
+
+    let before = std::fs::read(paths.manifest()).unwrap();
+    let second = sync_from_remote(&paths, &url, |known| {
+        assert_eq!(known, Some("\"v1\""));
+        Ok(ManifestFetch::NotModified)
+    })
+    .unwrap();
+    assert_eq!(
+        (&second["notModified"], &second["assetCount"]),
+        (&json!(true), &json!(1))
+    );
+    assert_eq!(std::fs::read(paths.manifest()).unwrap(), before);
+
+    // Autre adresse, ou fichier local supprimé : pas d'ETag, donc téléchargement complet.
+    sync_from_remote(
+        &paths,
+        "https://autre.exemple.workers.dev/v1/manifest",
+        |known| {
+            assert_eq!(known, None);
+            fresh("\"v2\"")
+        },
+    )
+    .unwrap();
+    std::fs::remove_file(paths.manifest()).unwrap();
+    let missing = sync_from_remote(
+        &paths,
+        "https://autre.exemple.workers.dev/v1/manifest",
+        |known| {
+            assert_eq!(known, None);
+            Ok(ManifestFetch::NotModified)
+        },
+    );
+    assert!(missing.is_err());
+}
+
+#[test]
+fn edge_push_manifest_dry_run_validates_endpoint_and_hashes_payload() {
+    let dir = temp();
+    let paths = VaultPaths::at(dir.path());
+    let never = |_: &PushPlan| -> Result<String, String> { panic!("aucun envoi attendu") };
+    let dry = |url: Option<&str>| push_manifest_from(&paths, url, None, true, false, never);
+    assert!(
+        dry(Some(EDGE))
+            .unwrap_err()
+            .contains("Aucun manifeste local")
+    );
+    let manifest = manifest_of(vec![entry("boom", "audio_sfx", "wav", b"x")]);
+    save_local_manifest(&paths.manifest(), &manifest).unwrap();
+    assert!(dry(None).unwrap_err().contains("--edge-url"));
+    assert!(
+        dry(Some("https://pub-1.r2.dev"))
+            .unwrap_err()
+            .starts_with("BILLING_REQUIRED_BLOCKED")
+    );
+    let payload = serde_json::to_vec(&manifest).unwrap();
+    let report = dry(Some(EDGE)).unwrap();
+    assert_eq!(report["endpoint"], format!("{EDGE}/v1/manifest"));
+    assert_eq!(report["sha256"], sha256(&payload));
+    assert_eq!(
+        (&report["payloadBytes"], &report["assetCount"]),
+        (&json!(payload.len()), &json!(1))
+    );
+    assert!(VaultSettings::load(&paths).edge_manifest_etag.is_none());
+
+    // Après un envoi réel, l'ETag n'est gardé que si le manifeste local est celui publié.
+    let push = |path: Option<&str>| {
+        push_manifest_from(&paths, Some(EDGE), path, false, true, |plan| {
+            assert_eq!(plan.payload, payload);
+            parse_push_reply(br#"{ "ok": true, "etag": "\"abc\"" }"#)
+        })
+    };
+    assert_eq!(push(None).unwrap()["etag"], "\"abc\"");
+    assert!(VaultSettings::load(&paths).edge_manifest_etag.is_some());
+    let other = dir.path().join("autre.json");
+    std::fs::write(&other, &payload).unwrap();
+    push(other.to_str()).unwrap();
+    assert!(VaultSettings::load(&paths).edge_manifest_etag.is_none());
+    assert!(parse_push_reply(b"<html>").is_err());
 }

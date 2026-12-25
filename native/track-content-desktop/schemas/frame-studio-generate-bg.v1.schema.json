@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/frame-studio-generate-bg.v1.schema.json",
+  "title": "FrameStudioGenerateBgRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["prompt"],
+  "properties": {
+    "docId": { "type": "string" },
+    "prompt": { "type": "string", "minLength": 3, "maxLength": 600 },
+    "width": { "type": "integer", "enum": [512, 768, 1024], "default": 1024 },
+    "height": { "type": "integer", "enum": [512, 768, 1024], "default": 1024 },
+    "steps": { "type": "integer", "minimum": 1, "maximum": 8, "default": 4 },
+    "model": { "type": "string", "enum": ["@cf/black-forest-labs/flux-1-schnell"] },
+    "layerName": { "type": "string" },
+    "dryRun": { "type": "boolean", "default": false }
+  }
+}

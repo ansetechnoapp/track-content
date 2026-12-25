@@ -1,7 +1,9 @@
 //! Dispatcher CLI `editing-studio frame-studio <subcommand>`.
 
 use crate::agent_cli::print_json;
-use crate::editing_studio::frame_studio::{components, decompose, inspect, materialize, ops, store};
+use crate::editing_studio::frame_studio::{
+    components, creative_cloud, decompose, inspect, materialize, ops, store,
+};
 use serde_json::json;
 use std::fs;
 
@@ -17,6 +19,17 @@ fn read_json_arg<T: serde::de::DeserializeOwned>(path_or_json: &str) -> Result<T
 
 fn flag_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone())
+}
+
+/// Une clé oubliée après `--api-key` est une erreur, pas une option prise pour une clé.
+fn strict_flag(args: &[String], name: &str) -> Result<Option<String>, String> {
+    if !args.iter().any(|arg| arg == name) {
+        return Ok(None);
+    }
+    flag_value(args, name)
+        .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+        .map(Some)
+        .ok_or_else(|| format!("Valeur manquante pour {name}."))
 }
 
 pub fn run(sub: &str, rest: &[String]) -> Result<(), String> {
@@ -109,8 +122,25 @@ pub fn run(sub: &str, rest: &[String]) -> Result<(), String> {
             let res = materialize::materialize_frame_document(&req)?;
             print_json(&serde_json::to_value(res).map_err(|e| e.to_string())?)
         }
+        "generate-bg" => {
+            let arg = rest
+                .first()
+                .ok_or("Usage: editing-studio frame-studio generate-bg <request.json> [--dry-run]")?;
+            let mut req: creative_cloud::GenerateBgRequest = read_json_arg(arg)?;
+            if dry_run {
+                req.dry_run = true;
+            }
+            print_json(&creative_cloud::generate_background_with_cf_flux(&req)?)
+        }
+        "cloud-config" => print_json(&creative_cloud::cloud_config(
+            &creative_cloud::CreativeCloudConfigRequest {
+                provider: strict_flag(rest, "--provider")?,
+                api_key: strict_flag(rest, "--api-key")?,
+                delete: rest.iter().any(|a| a == "--delete"),
+            },
+        )?),
         other => Err(format!(
-            "Sous-commande frame-studio inconnue : {other}. Attendu : probe|components|list|get|open|decompose|import-layers|patch|inspect|materialize"
+            "Sous-commande frame-studio inconnue : {other}. Attendu : probe|components|list|get|open|decompose|import-layers|patch|inspect|materialize|generate-bg|cloud-config"
         )),
     }
 }

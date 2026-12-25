@@ -2,7 +2,7 @@ import { bridge } from '../ipc';
 import { app } from '../state.svelte';
 import { studioCatalog } from './studioCatalog.svelte';
 
-export type VaultProviderId = 'hf' | 'github' | 'b2';
+export type VaultProviderId = 'hf' | 'github' | 'b2' | 'edge';
 
 export interface VaultProviderProbe {
   id: VaultProviderId;
@@ -21,6 +21,7 @@ export interface VaultStatus {
     assetCount: number;
     error?: string | null;
   };
+  edge: { url?: string | null };
   providers: VaultProviderProbe[];
 }
 
@@ -32,10 +33,11 @@ export interface VaultConfigInput {
   bucketId?: string;
   manifestUrl?: string;
   maxCacheMb?: number;
+  edgeUrl?: string;
   delete?: boolean;
 }
 
-export type VaultAction = 'sync' | 'prune' | 'backup' | 'config';
+export type VaultAction = 'sync' | 'prune' | 'backup' | 'push' | 'config';
 
 export function formatVaultBytes(bytes: number): string {
   const mib = bytes / (1024 * 1024);
@@ -81,9 +83,14 @@ class StudioVaultStore {
 
   sync(): Promise<boolean> {
     return this.run('sync', async () => {
-      const res = await bridge.call<{ assetCount: number }>('studio.vault.sync', {});
+      const res = await bridge.call<{ assetCount: number; notModified?: boolean }>(
+        'studio.vault.sync',
+        {},
+      );
       await Promise.all([this.refresh(), studioCatalog.search()]);
-      return `${res.assetCount} actifs dans le manifeste.`;
+      return res.notModified
+        ? `Manifeste déjà à jour (${res.assetCount} actifs).`
+        : `${res.assetCount} actifs dans le manifeste.`;
     });
   }
 
@@ -97,6 +104,14 @@ class StudioVaultStore {
       return res.evictedCount > 0
         ? `${res.evictedCount} actifs purgés, ${formatVaultBytes(res.freedBytes)} libérés.`
         : 'Rien à purger : le cache respecte sa limite.';
+    });
+  }
+
+  pushManifest(): Promise<boolean> {
+    return this.run('push', async () => {
+      const res = await bridge.call<{ assetCount: number }>('studio.vault.push_manifest', {});
+      await this.refresh();
+      return `Manifeste publié sur l'Index Edge (${res.assetCount} actifs).`;
     });
   }
 

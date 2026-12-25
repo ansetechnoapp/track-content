@@ -119,6 +119,7 @@ impl VaultManifest {
 pub enum VaultAuth {
     HuggingFace,
     Github,
+    EdgeIndex,
     None,
 }
 
@@ -392,19 +393,19 @@ pub fn save_local_manifest(path: &Path, manifest: &VaultManifest) -> Result<(), 
 }
 
 /// Écrit à côté puis renomme : un lecteur ne voit jamais un fichier à moitié écrit.
-pub(super) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let parent = path
         .parent()
-        .ok_or_else(|| "Emplacement du Coffre invalide.".to_owned())?;
+        .ok_or_else(|| "Emplacement local invalide.".to_owned())?;
     std::fs::create_dir_all(parent)
-        .map_err(|error| format!("Dossier du Coffre inaccessible : {error}"))?;
+        .map_err(|error| format!("Dossier local inaccessible : {error}"))?;
     let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|error| format!("Sérialisation du Coffre impossible : {error}"))?;
+        .map_err(|error| format!("Sérialisation locale impossible : {error}"))?;
     let staging = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
     std::fs::write(&staging, bytes)
         .and_then(|()| std::fs::rename(&staging, path))
         .map_err(|error| {
             let _ = std::fs::remove_file(&staging);
-            format!("Écriture du Coffre impossible : {error}")
+            format!("Écriture locale impossible : {error}")
         })
 }

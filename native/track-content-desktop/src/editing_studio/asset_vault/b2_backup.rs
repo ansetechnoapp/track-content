@@ -354,6 +354,8 @@ pub fn upload_snapshot(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -376,5 +378,40 @@ mod tests {
             streamed.finalize_hex(),
             "34aa973cd4c4daa4f61eeb2bdbad27316534016f"
         );
+    }
+
+    #[test]
+    fn b2_authorize_and_upload_parsers_and_cap_exceeded_error_classification() {
+        let v3 = json!({
+            "authorizationToken": "jeton-compte",
+            "apiInfo": { "storageApi": { "apiUrl": "https://api001.backblazeb2.com" } }
+        });
+        let account = parse_authorize_response(&v3).unwrap();
+        assert_eq!(account.url, "https://api001.backblazeb2.com");
+        assert_eq!(account.token, "jeton-compte");
+
+        let upload = json!({
+            "authorizationToken": "jeton-envoi",
+            "uploadUrl": "https://pod-000-1005-03.backblaze.com/b2api/v3/b2_upload_file/abc"
+        });
+        assert_eq!(
+            parse_upload_url_response(&upload).unwrap().token,
+            "jeton-envoi"
+        );
+        let hijacked =
+            json!({ "authorizationToken": "t", "uploadUrl": "https://pirate.example/x" });
+        assert!(parse_upload_url_response(&hijacked).is_err());
+        assert!(parse_authorize_response(&json!({})).is_err());
+
+        for code in [
+            "cap_exceeded",
+            "storage_cap_exceeded",
+            "transaction_cap_exceeded",
+        ] {
+            let message = classify_b2_error(403, &json!({ "code": code }).to_string());
+            assert!(message.contains("Plafond gratuit"), "{message}");
+        }
+        let denied = classify_b2_error(401, r#"{"code":"unauthorized","message":"cle-secrete"}"#);
+        assert!(denied.contains("Accès refusé") && !denied.contains("cle-secrete"));
     }
 }

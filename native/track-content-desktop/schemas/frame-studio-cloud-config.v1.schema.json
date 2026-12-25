@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/frame-studio-cloud-config.v1.schema.json",
+  "title": "FrameStudioCloudConfigRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "provider": { "type": "string", "enum": ["poof"] },
+    "apiKey": { "type": "string", "minLength": 16, "maxLength": 200 },
+    "delete": { "type": "boolean", "default": false }
+  }
+}

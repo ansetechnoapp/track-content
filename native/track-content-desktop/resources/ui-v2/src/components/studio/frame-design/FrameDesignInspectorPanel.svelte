@@ -9,6 +9,20 @@
 	let cleanPlateInput = $state('');
 	let extraLayerInput = $state('');
 	let autoChromaKey = $state(false);
+	let bgPrompt = $state('');
+	let poofKey = $state('');
+
+	const poof = $derived(frameDesign.cloud?.providers.find((p) => p.id === 'poof') ?? null);
+	const cloudflare = $derived(frameDesign.cloud?.providers.find((p) => p.id === 'cloudflare') ?? null);
+	const quotas = $derived(frameDesign.cloud?.quotas ?? null);
+
+	function loadCloudStatus(event: Event) {
+		if ((event.currentTarget as HTMLDetailsElement).open) void frameDesign.saveCloudConfig({});
+	}
+
+	async function savePoofKey() {
+		if (await frameDesign.saveCloudConfig({ provider: 'poof', apiKey: poofKey.trim() })) poofKey = '';
+	}
 
 	const selectedLayer = $derived(
 		frameDesign.activeDoc?.layers.find((l) => l.layerId === frameDesign.selectedLayerId) ?? null
@@ -81,6 +95,11 @@
 </script>
 
 <aside class="fd-side right">
+	{#if frameDesign.error}
+		<div class="fd-status fd-notice err" role="alert">{frameDesign.error}</div>
+	{:else if frameDesign.message}
+		<div class="fd-status fd-notice" role="status">{frameDesign.message}</div>
+	{/if}
 	<div class="fd-section">
 		<div class="fd-section-title">Moteur 0 € · Zéro IA Locale</div>
 		<button type="button" class="fd-btn primary" disabled={!frameDesign.activeDoc || frameDesign.busy} onclick={() => frameDesign.decompose('gemini_vision_free')}>
@@ -95,10 +114,70 @@
 		<button type="button" class="fd-btn" disabled={!frameDesign.activeDoc || frameDesign.busy} onclick={() => frameDesign.decompose('native_rust')}>
 			Découpage Pur Rust
 		</button>
+		<button
+			type="button"
+			class="fd-btn"
+			disabled={!frameDesign.activeDoc || frameDesign.busy}
+			title="100/mois gratuits — vérifier les droits commerciaux. L’image est envoyée à Poof."
+			onclick={() => frameDesign.decompose('poof_cutout_free')}
+		>
+			Détourage Poof (0 € opt-in)
+		</button>
 		<button type="button" class="fd-btn" disabled={true} title="Tier payant requis (verrouillé 0 € par défaut)">
 			API Gemini Image (Tier payant)
 		</button>
 	</div>
+
+	<details class="fd-section" ontoggle={loadCloudStatus}>
+		<summary class="fd-section-title fd-summary">Fonds Cloudflare Flux & Clés 0 €</summary>
+		<div class="fd-cloud">
+			<textarea
+				class="fd-btn fd-field"
+				rows="3"
+				maxlength="600"
+				aria-label="Description du fond ou de la texture"
+				placeholder="Texture ou fond (ex. papier sombre froissé)"
+				bind:value={bgPrompt}
+			></textarea>
+			<button
+				type="button"
+				class="fd-btn primary"
+				disabled={!frameDesign.activeDoc || frameDesign.busy || !cloudflare?.configured || bgPrompt.trim().length < 3}
+				onclick={() => void frameDesign.generateBackground(bgPrompt)}
+			>
+				Générer fond Flux (0 €)
+			</button>
+			{#if quotas}
+				<div class="fd-status">
+					{Math.floor(quotas.cfNeuronsRemainingForImages).toLocaleString('fr-FR')} / {quotas.cfImageMaxNeurons.toLocaleString('fr-FR')} Neurons ·
+					{quotas.cfSttReservedNeurons.toLocaleString('fr-FR')} réservés STT
+				</div>
+			{/if}
+			<div class="fd-status">
+				Cloudflare : {cloudflare?.configured ? (cloudflare.maskedHint ?? 'configuré') : 'non configuré'}. Clés partagées avec Légendes → Clés Cloud 0 €.
+			</div>
+			<input
+				class="fd-btn fd-field"
+				type="password"
+				autocomplete="off"
+				aria-label="Clé Poof API"
+				placeholder="Clé Poof API"
+				bind:value={poofKey}
+			/>
+			<div class="fd-row">
+				<button type="button" class="fd-btn" disabled={!poofKey.trim()} onclick={() => void savePoofKey()}>Enregistrer</button>
+				{#if poof?.source === 'keyring'}
+					<button type="button" class="fd-btn" onclick={() => void frameDesign.saveCloudConfig({ provider: 'poof', delete: true })}>Effacer</button>
+				{/if}
+			</div>
+			<div class="fd-status">
+				Poof : {poof?.configured ? (poof.maskedHint ?? 'configuré') : 'non configuré'}{quotas ? ` · ${quotas.poofCutoutsUsedThisMonth} / ${quotas.poofMonthlyLimit} ce mois` : ''}
+			</div>
+			{#if frameDesign.probe}
+				<div class="fd-status">{frameDesign.probe.commercialNoticeFr}</div>
+			{/if}
+		</div>
+	</details>
 
 	<div class="fd-section">
 		<div class="fd-section-title">Importer calques Flow / PNG</div>
@@ -182,9 +261,35 @@
 		</button>
 	</div>
 
-	{#if frameDesign.error}
-		<div class="fd-status err">{frameDesign.error}</div>
-	{:else if frameDesign.message}
-		<div class="fd-status">{frameDesign.message}</div>
-	{/if}
 </aside>
+
+<style>
+	.fd-notice {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		padding: 8px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		background: var(--bg-panel);
+	}
+	.fd-cloud {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	.fd-summary {
+		cursor: pointer;
+	}
+	.fd-field {
+		width: 100%;
+		min-width: 0;
+		cursor: text;
+		resize: vertical;
+	}
+	.fd-status {
+		overflow-wrap: anywhere;
+	}
+</style>

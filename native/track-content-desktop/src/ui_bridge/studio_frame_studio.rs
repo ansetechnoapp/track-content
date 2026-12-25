@@ -1,6 +1,8 @@
 //! Dispatcher JSON-RPC `studio.frame_studio.*` pour UI v2 (`Frame & Design`).
 
-use crate::editing_studio::frame_studio::{components, decompose, inspect, materialize, ops, store};
+use crate::editing_studio::frame_studio::{
+    components, creative_cloud, decompose, inspect, materialize, ops, store,
+};
 use crate::ui_bridge::protocol::PushEvent;
 use serde_json::{Value, json};
 
@@ -168,6 +170,39 @@ pub fn dispatch(
                     Err(e) => Err(to_rpc_err(e)),
                 },
                 Err(e) => Err(("invalid_params", format!("Requête materialize invalide : {e}"))),
+            }
+        }
+        "studio.frame_studio.generate_bg" => {
+            let req: Result<creative_cloud::GenerateBgRequest, _> = serde_json::from_value(params.clone());
+            match req {
+                Ok(r) => match creative_cloud::generate_background_with_cf_flux(&r) {
+                    Ok(out) => {
+                        if let Some(document) = out.get("document") {
+                            events.push(PushEvent::new(
+                                "studio.frame_studio.updated",
+                                json!({ "projectId": document["projectId"], "docId": document["docId"], "document": document }),
+                            ));
+                        }
+                        Ok(out)
+                    }
+                    Err(e) => Err(to_rpc_err(e)),
+                },
+                Err(e) => Err(("invalid_params", format!("Requête generate_bg invalide : {e}"))),
+            }
+        }
+        "studio.frame_studio.cloud_config" => {
+            // Le message de serde pourrait citer la valeur reçue : il n'est pas renvoyé.
+            let req = if params.is_null() {
+                Ok(creative_cloud::CreativeCloudConfigRequest::default())
+            } else {
+                serde_json::from_value(params.clone())
+            };
+            match req {
+                Ok(r) => creative_cloud::cloud_config(&r).map_err(to_rpc_err),
+                Err(_) => Err((
+                    "invalid_params",
+                    "Requête cloud_config invalide (attendu : provider, apiKey, delete).".to_owned(),
+                )),
             }
         }
         _ => return None,

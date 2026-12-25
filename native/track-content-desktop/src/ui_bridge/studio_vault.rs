@@ -1,10 +1,10 @@
-//! Handlers RPC `studio.vault.*` (Lot FREE-2) : coffre d'actifs, cache local, sauvegarde B2.
+//! Handlers RPC `studio.vault.*` : coffre d'actifs, cache local, sauvegarde B2, Index Edge.
 
 use serde_json::Value;
 
 use crate::editing_studio::asset_vault::{
     VaultConfigRequest, vault_apply_config, vault_backup_sqlite, vault_prefetch_asset,
-    vault_prune_cache, vault_status, vault_sync_manifest,
+    vault_prune_cache, vault_push_manifest, vault_status, vault_sync_manifest,
 };
 use crate::ui_bridge::protocol::PushEvent;
 
@@ -74,6 +74,11 @@ pub(super) fn dispatch(
             )
         }),
         "studio.vault.backup" => vault_backup_sqlite(opt_bool(params, "dryRun", "dry_run")),
+        "studio.vault.push_manifest" => vault_push_manifest(
+            opt_str(params, "edgeUrl", "edge_url").as_deref(),
+            opt_str(params, "manifestPath", "manifest_path").as_deref(),
+            opt_bool(params, "dryRun", "dry_run"),
+        ),
         _ => return None,
     };
     Some(res.map_err(to_rpc_err))
@@ -89,6 +94,7 @@ fn handle_config(params: &Value) -> Result<Value, String> {
         bucket_id: opt_str(params, "bucketId", "bucket_id"),
         manifest_url: opt_str(params, "manifestUrl", "manifest_url"),
         max_cache_mb: opt_cache_mb(params)?,
+        edge_url: opt_str(params, "edgeUrl", "edge_url"),
         delete: opt_bool(params, "delete", "delete"),
     })
 }

@@ -1,11 +1,14 @@
 //! Coffre d'actifs cloud 0 € : manifeste, cache local LRU et sauvegarde SQLite.
 //!
+//! Le manifeste peut être publié sur un Index Edge gratuit (Cloudflare Workers et D1).
+//!
 //! Le catalogue lit le manifeste local sans réseau. Un actif n'est téléchargé qu'au premier usage,
 //! contrôlé par SHA-256, puis partagé entre tous les projets.
 
 pub mod b2_backup;
 pub mod cache;
 pub mod downloader;
+pub mod edge_sync;
 pub mod keyring;
 pub mod manifest;
 #[cfg(test)]
@@ -20,8 +23,9 @@ use serde_json::{Value, json};
 
 use self::cache::{DEFAULT_MAX_CACHE_BYTES, VaultCacheStore, collect_pinned_sha256s};
 use self::downloader::{DownloadSpec, download_verified_with_resume};
+use self::edge_sync::{ManifestFetch, PushPlan, SavedEtag};
 use self::keyring::SecretInput;
-use self::manifest::{VaultAssetEntry, VaultManifest};
+use self::manifest::{DownloadTarget, VaultAssetEntry, VaultAuth, VaultManifest};
 use super::cloud_stt::chunker::TempDirCleanup;
 use super::composition::{
     AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind,
@@ -40,16 +44,22 @@ pub enum VaultProvider {
     HuggingFace,
     Github,
     BackblazeB2,
+    EdgeIndex,
 }
 
 impl VaultProvider {
-    pub const ALL: [Self; 3] = [Self::HuggingFace, Self::Github, Self::BackblazeB2];
+    pub const ALL: [Self; 4] = [
+        Self::HuggingFace,
+        Self::Github,
+        Self::BackblazeB2,
+        Self::EdgeIndex,
+    ];
 
     pub fn parse(raw: &str) -> Result<Self, String> {
         Self::ALL
             .into_iter()
             .find(|provider| provider.id() == raw.trim())
-            .ok_or_else(|| "Fournisseur inconnu (attendu : hf, github ou b2).".to_owned())
+            .ok_or_else(|| "Fournisseur inconnu (attendu : hf, github, b2 ou edge).".to_owned())
     }
 
     pub fn id(self) -> &'static str {
@@ -57,6 +67,7 @@ impl VaultProvider {
             Self::HuggingFace => "hf",
             Self::Github => "github",
             Self::BackblazeB2 => "b2",
+            Self::EdgeIndex => "edge",
         }
     }
 
@@ -65,6 +76,7 @@ impl VaultProvider {
             Self::HuggingFace => "Hugging Face",
             Self::Github => "GitHub Releases",
             Self::BackblazeB2 => "Backblaze B2",
+            Self::EdgeIndex => "Index Edge (Cloudflare D1)",
         }
     }
 }
@@ -118,6 +130,10 @@ impl VaultPaths {
 pub struct VaultSettings {
     pub manifest_url: Option<String>,
     pub max_cache_bytes: u64,
+    /// Adresse de base de l'Index Edge, sans `/v1/manifest`.
+    pub edge_index_url: Option<String>,
+    /// Version du manifeste local, telle que l'a nommée le serveur d'où il vient.
+    pub edge_manifest_etag: Option<SavedEtag>,
 }
 
 impl Default for VaultSettings {
@@ -125,6 +141,8 @@ impl Default for VaultSettings {
         Self {
             manifest_url: None,
             max_cache_bytes: DEFAULT_MAX_CACHE_BYTES,
+            edge_index_url: None,
+            edge_manifest_etag: None,
         }
     }
 }
@@ -151,6 +169,7 @@ pub struct VaultConfigRequest {
     pub bucket_id: Option<String>,
     pub manifest_url: Option<String>,
     pub max_cache_mb: Option<u64>,
+    pub edge_url: Option<String>,
     pub delete: bool,
 }
 
@@ -196,7 +215,7 @@ fn find_entry(paths: &VaultPaths, item_id: &str) -> Result<VaultAssetEntry, Stri
         .ok_or_else(|| format!("Actif absent du manifeste : {slug}"))
 }
 
-/// État du cache, du manifeste et des trois fournisseurs. Aucun secret brut, aucun réseau.
+/// État du cache, du manifeste et des fournisseurs. Aucun secret brut, aucun réseau.
 pub fn vault_status(project_id: Option<&str>) -> Result<Value, String> {
     let paths = VaultPaths::desktop()?;
     let settings = VaultSettings::load(&paths);
@@ -237,6 +256,7 @@ pub fn vault_status(project_id: Option<&str>) -> Result<Value, String> {
                 "assetCount": manifest.as_ref().map_or(0, |m| m.assets.len()),
                 "error": manifest_error,
             },
+            "edge": { "url": settings.edge_index_url },
             "providers": keyring::build_provider_probes(&keyring::resolve_credentials()),
             "project": project,
         })
@@ -262,7 +282,7 @@ pub fn vault_apply_config(request: &VaultConfigRequest) -> Result<Value, String>
         .any(Option::is_some);
     match provider {
         None if has_secret || request.delete => {
-            return Err("Précisez le fournisseur : hf, github ou b2.".to_owned());
+            return Err("Précisez le fournisseur : hf, github, b2 ou edge.".to_owned());
         }
         Some(_) if request.delete && has_secret => {
             return Err("Choisissez : enregistrer une clé ou la supprimer.".to_owned());
@@ -274,6 +294,9 @@ pub fn vault_apply_config(request: &VaultConfigRequest) -> Result<Value, String>
     let mut settings = VaultSettings::load(&paths);
     if let Some(url) = request.manifest_url.as_deref() {
         settings.manifest_url = Some(downloader::assert_allowed_free_vault_host(url)?.into());
+    }
+    if let Some(url) = request.edge_url.as_deref() {
+        settings.edge_index_url = Some(edge_sync::assert_allowed_edge_index_url(url)?);
     }
     if let Some(max_cache_mb) = request.max_cache_mb {
         settings.max_cache_bytes = cache_mb_to_bytes(max_cache_mb)?;
@@ -291,43 +314,189 @@ pub fn vault_apply_config(request: &VaultConfigRequest) -> Result<Value, String>
 
 fn store_manifest(paths: &VaultPaths, manifest: &VaultManifest) -> Result<Value, String> {
     manifest::save_local_manifest(&paths.manifest(), manifest)?;
+    Ok(manifest_report(paths, manifest))
+}
+
+fn manifest_report(paths: &VaultPaths, manifest: &VaultManifest) -> Value {
     let cached = cache::cached_file_names(paths.root());
     let cached_count = manifest
         .assets
         .iter()
         .filter(|e| cached.contains(&cache::cache_file_name(&e.sha256, &e.extension)))
         .count();
-    Ok(json!({
+    json!({
         "ok": true,
         "assetCount": manifest.assets.len(),
         "cachedCount": cached_count,
         "updatedAt": manifest.updated_at,
-    }))
+    })
 }
 
-/// Remplace le manifeste local depuis un fichier, une adresse, ou l'adresse enregistrée.
+fn remember_etag(paths: &VaultPaths, etag: Option<SavedEtag>) -> Result<(), String> {
+    let mut settings = VaultSettings::load(paths);
+    if settings.edge_manifest_etag == etag {
+        return Ok(());
+    }
+    settings.edge_manifest_etag = etag;
+    settings.save(paths)
+}
+
+/// `workers.dev` est partagé par tous les clients Cloudflare : le jeton Edge ne part que vers une
+/// adresse enregistrée par l'utilisateur, jamais vers une adresse donnée au passage.
+fn restrict_edge_token(settings: &VaultSettings, mut target: DownloadTarget) -> DownloadTarget {
+    let is_saved = [&settings.edge_index_url, &settings.manifest_url]
+        .into_iter()
+        .flatten()
+        .filter_map(|url| downloader::manifest_target(url).ok())
+        .any(|saved| saved.url == target.url);
+    if target.auth == VaultAuth::EdgeIndex && !is_saved {
+        target.auth = VaultAuth::None;
+    }
+    target
+}
+
+/// Cœur testable : `fetch` reçoit l'`ETag` connu si le manifeste local en provient encore.
+fn sync_from_remote(
+    paths: &VaultPaths,
+    url: &str,
+    fetch: impl FnOnce(Option<&str>) -> Result<ManifestFetch, String>,
+) -> Result<Value, String> {
+    let local = manifest::load_local_manifest(&paths.manifest())
+        .ok()
+        .flatten();
+    let known = VaultSettings::load(paths)
+        .edge_manifest_etag
+        .filter(|saved| saved.url == url && local.is_some());
+    match fetch(known.as_ref().map(|saved| saved.value.as_str()))? {
+        ManifestFetch::NotModified => {
+            let (manifest, etag) = local.zip(known).ok_or_else(|| {
+                "Le serveur annonce un manifeste inchangé, mais aucun n'est enregistré ici."
+                    .to_owned()
+            })?;
+            let mut report = manifest_report(paths, &manifest);
+            report["notModified"] = true.into();
+            report["etag"] = etag.value.into();
+            Ok(report)
+        }
+        ManifestFetch::Fresh { bytes, etag } => {
+            let mut report = store_manifest(paths, &manifest::parse_manifest(&bytes)?)?;
+            report["notModified"] = false.into();
+            report["etag"] = etag.clone().into();
+            remember_etag(
+                paths,
+                etag.map(|value| SavedEtag {
+                    url: url.to_owned(),
+                    value,
+                }),
+            )?;
+            Ok(report)
+        }
+    }
+}
+
+/// Remplace le manifeste local depuis un fichier, une adresse, ou l'adresse enregistrée (à défaut,
+/// l'Index Edge).
 pub fn vault_sync_manifest(
     manifest_url: Option<&str>,
     manifest_path: Option<&str>,
 ) -> Result<Value, String> {
     let paths = VaultPaths::desktop()?;
-    let manifest = match (manifest_url, manifest_path) {
-        (Some(_), Some(_)) => {
+    if let Some(path) = manifest_path {
+        if manifest_url.is_some() {
             return Err("Choisissez une adresse ou un fichier, pas les deux.".to_owned());
         }
-        (None, Some(path)) => manifest::read_manifest_file(Path::new(path))?,
-        (url, None) => {
-            let saved = VaultSettings::load(&paths).manifest_url;
-            let url = url.map(str::to_owned).or(saved).ok_or_else(|| {
-                "Aucune adresse de manifeste : précisez-la ou enregistrez-la dans Clés Coffre Cloud."
-                    .to_owned()
-            })?;
-            let target = downloader::manifest_target(&url)?;
-            let credentials = keyring::resolve_credentials();
-            manifest::parse_manifest(&downloader::fetch_manifest_bytes(&target, &credentials)?)?
-        }
+        let report = store_manifest(&paths, &manifest::read_manifest_file(Path::new(path))?)?;
+        remember_etag(&paths, None)?;
+        return Ok(report);
+    }
+    let settings = VaultSettings::load(&paths);
+    let url = manifest_url
+        .or(settings.manifest_url.as_deref())
+        .or(settings.edge_index_url.as_deref())
+        .ok_or_else(|| {
+            "Aucune adresse de manifeste : précisez-la ou enregistrez-la dans Clés Coffre Cloud."
+                .to_owned()
+        })?;
+    let target = restrict_edge_token(&settings, downloader::manifest_target(url)?);
+    let credentials = keyring::resolve_credentials();
+    sync_from_remote(&paths, &target.url, |etag| {
+        edge_sync::fetch_manifest_with_etag(&target, &credentials, etag)
+    })
+}
+
+/// Cœur testable : `send` publie et rend le nouvel `ETag`. Il n'est jamais appelé en `dry_run`.
+fn push_manifest_from(
+    paths: &VaultPaths,
+    edge_url: Option<&str>,
+    manifest_path: Option<&str>,
+    dry_run: bool,
+    edge_token_configured: bool,
+    send: impl FnOnce(&PushPlan) -> Result<String, String>,
+) -> Result<Value, String> {
+    let settings = VaultSettings::load(paths);
+    let base = edge_url
+        .or(settings.edge_index_url.as_deref())
+        .ok_or_else(|| {
+            "Aucune adresse d'Index Edge : précisez --edge-url ou enregistrez-la dans Clés Coffre Cloud."
+                .to_owned()
+        })
+        .and_then(edge_sync::assert_allowed_edge_index_url)?;
+    let manifest = match manifest_path {
+        Some(path) => manifest::read_manifest_file(Path::new(path))?,
+        None => manifest::load_local_manifest(&paths.manifest())?.ok_or_else(|| {
+            "Aucun manifeste local à publier : lancez d'abord « editing-studio vault sync » ou précisez --manifest-path."
+                .to_owned()
+        })?,
     };
-    store_manifest(&paths, &manifest)
+    let plan = PushPlan::new(&base, &manifest)?;
+    let mut report = json!({
+        "ok": true,
+        "dryRun": dry_run,
+        "endpoint": plan.endpoint,
+        "assetCount": manifest.assets.len(),
+        "payloadBytes": plan.payload.len(),
+        "sha256": plan.sha256,
+        "edgeTokenConfigured": edge_token_configured,
+    });
+    if dry_run {
+        return Ok(report);
+    }
+    let etag = send(&plan)?;
+    // L'ETag ne vaut que si le manifeste local est celui publié. Sinon, la prochaine
+    // synchronisation doit le retélécharger.
+    if manifest_path.is_none() {
+        remember_etag(
+            paths,
+            Some(SavedEtag {
+                url: plan.endpoint.clone(),
+                value: etag.clone(),
+            }),
+        )?;
+    } else if settings
+        .edge_manifest_etag
+        .is_some_and(|saved| saved.url == plan.endpoint)
+    {
+        remember_etag(paths, None)?;
+    }
+    report["etag"] = etag.into();
+    Ok(report)
+}
+
+/// Publie le manifeste sur l'Index Edge. `dry_run` contrôle tout sans réseau.
+pub fn vault_push_manifest(
+    edge_url: Option<&str>,
+    manifest_path: Option<&str>,
+    dry_run: bool,
+) -> Result<Value, String> {
+    let credentials = keyring::resolve_credentials();
+    push_manifest_from(
+        &VaultPaths::desktop()?,
+        edge_url,
+        manifest_path,
+        dry_run,
+        credentials.edge_token.is_some(),
+        |plan| edge_sync::push_manifest_to_edge(plan, &credentials),
+    )
 }
 
 /// Actif présent sur disque, prêt à être utilisé.

@@ -1015,7 +1015,21 @@ pub(crate) fn is_allowed_ui_media_path(path: &Path, context: &BridgeContext) -> 
     {
         return true;
     }
-    false
+    crate::desktop_data::root()
+        .is_ok_and(|root| is_frame_studio_media_file(path, &root.join("projects")))
+}
+
+/// Images de l'atelier Frame & Design : `<project>/media/frame_studio/<...>`, et rien d'autre
+/// sous `projects/`. Le contrôle porte sur le chemin réel, après résolution des `..` et des liens.
+fn is_frame_studio_media_file(path: &Path, projects_root: &Path) -> bool {
+    let (Ok(canonical), Ok(root)) = (path.canonicalize(), projects_root.canonicalize()) else {
+        return false;
+    };
+    let Ok(relative) = canonical.strip_prefix(&root) else {
+        return false;
+    };
+    let parts: Vec<_> = relative.iter().collect();
+    canonical.is_file() && parts.len() >= 4 && parts[1] == "media" && parts[2] == "frame_studio"
 }
 
 fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
@@ -1113,7 +1127,7 @@ fn write_http_response_with_cache(
 mod tests {
     use super::protocol::{RpcRequest, WindowCommand};
     use super::{
-        UiBridgeServer, handlers, parse_byte_range, percent_decode, sanitize_drop_filename,
+        UiBridgeServer, handlers, is_frame_studio_media_file, parse_byte_range, percent_decode, sanitize_drop_filename,
         studio_assets, ws,
     };
     use serde_json::json;
@@ -1504,5 +1518,40 @@ mod tests {
             .find_map(|line| line.strip_prefix("ETag: ").map(|v| v.trim().to_owned()))
             .expect("ETag3 header");
         assert_ne!(etag, etag3);
+    }
+
+    #[test]
+    fn only_frame_studio_images_are_served_from_the_projects_folder() {
+        let temp = std::env::temp_dir().join(format!("tc_media_scope_{}", uuid::Uuid::new_v4()));
+        let projects = temp.join("projects");
+        let file = |relative: &str| {
+            let path = temp.join(relative);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(&path, b"png").expect("write file");
+            path
+        };
+        let image = file("projects/p/media/frame_studio/doc/img.png");
+        let refused = [
+            file("projects/p/secret.txt"),
+            file("projects/p/media/autre.png"),
+            file("projects/p/media/frame_studio_bis/img.png"),
+            file("projects/p/autre/frame_studio/img.png"),
+            file("projects/media/frame_studio/img.png"),
+            file("projects/p/sous/media/frame_studio/img.png"),
+            file("hors/p/media/frame_studio/img.png"),
+            image.parent().expect("doc dir").to_path_buf(),
+            image.with_file_name("absent.png"),
+            // Le préfixe est bon, mais `..` ressort du dossier autorisé.
+            image.with_file_name("..").join("..").join("autre.png"),
+            image.with_file_name("..").join("..").join("..").join("secret.txt"),
+        ];
+        let allowed = is_frame_studio_media_file(&image, &projects);
+        let leaked: Vec<_> = refused
+            .iter()
+            .filter(|path| is_frame_studio_media_file(path, &projects))
+            .collect();
+        assert!(allowed, "image de l'atelier refusée");
+        assert!(leaked.is_empty(), "accès non prévus : {leaked:?}");
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

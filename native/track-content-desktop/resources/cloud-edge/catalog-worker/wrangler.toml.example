@@ -1,0 +1,10 @@
+# Copier en wrangler.toml, puis remplacer database_id par la valeur donnée par « wrangler d1 create ».
+# Aucun binding R2 : R2 exige un moyen de paiement.
+name = "tc-catalog-edge"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tc-catalog"
+database_id = "REMPLACER_PAR_DATABASE_ID"

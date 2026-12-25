@@ -1,12 +1,13 @@
-//! CLI Lot FREE-2 : coffre d'actifs cloud 0 €, cache local et sauvegarde B2.
+//! CLI Lots FREE-2 et FREE-3 : coffre d'actifs cloud 0 €, cache local, sauvegarde B2, Index Edge.
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::asset_vault::{
     VaultConfigRequest, vault_apply_config, vault_backup_sqlite, vault_prefetch_asset,
-    vault_prune_cache, vault_status, vault_sync_manifest,
+    vault_prune_cache, vault_push_manifest, vault_status, vault_sync_manifest,
 };
 
-const USAGE: &str = "Usage: editing-studio vault <status|config|sync|prefetch|prune|backup> ...";
+const USAGE: &str =
+    "Usage: editing-studio vault <status|config|sync|prefetch|prune|backup|push-manifest> ...";
 
 /// Valeur d'une option. Une option présente sans valeur est une erreur, pas une absence.
 fn take_flag(args: &[String], name: &str) -> Result<Option<String>, String> {
@@ -44,6 +45,7 @@ pub fn handle_vault_cli(args: &[String]) -> Result<(), String> {
             bucket_id: take_flag(rest, "--bucket-id")?,
             manifest_url: take_flag(rest, "--manifest-url")?,
             max_cache_mb: take_cache_mb(rest)?,
+            edge_url: take_flag(rest, "--edge-url")?,
             delete: has_flag(rest, "--delete"),
         }),
         "sync" => vault_sync_manifest(
@@ -60,6 +62,11 @@ pub fn handle_vault_cli(args: &[String]) -> Result<(), String> {
             has_flag(rest, "--dry-run"),
         ),
         "backup" => vault_backup_sqlite(has_flag(rest, "--dry-run")),
+        "push-manifest" => vault_push_manifest(
+            take_flag(rest, "--edge-url")?.as_deref(),
+            take_flag(rest, "--manifest-path")?.as_deref(),
+            has_flag(rest, "--dry-run"),
+        ),
         other => Err(format!("Sous-commande vault inconnue : {other}. {USAGE}")),
     }?;
     print_json(&value)

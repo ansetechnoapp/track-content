@@ -1,7 +1,7 @@
 //! Téléchargement vérifié, avec reprise HTTP `Range` et garde-fou 0 €.
 //!
 //! La machine de reprise reçoit ses réponses par une fonction injectée : elle est testée sans
-//! réseau. Seuls [`http_fetcher`] et [`fetch_manifest_bytes`] ouvrent une connexion.
+//! réseau. Ici, seul [`http_fetcher`] ouvre une connexion.
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -13,10 +13,11 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_RANGE, RANGE};
 use sha2::{Digest, Sha256};
 
 use super::cache::cache_file_name;
+use super::edge_sync;
 use super::keyring::VaultCredentials;
-use super::manifest::{DownloadTarget, MAX_MANIFEST_BYTES, MAX_VAULT_ASSET_BYTES, VaultAuth};
+use super::manifest::{DownloadTarget, MAX_VAULT_ASSET_BYTES, VaultAuth};
 
-const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REDIRECTS: usize = 5;
 const BLOCK_BYTES: usize = 64 * 1024;
@@ -70,6 +71,18 @@ pub(super) fn parse_https_url(raw_url: &str) -> Result<(url::Url, String), Strin
     Ok((url, host))
 }
 
+pub(super) fn assert_not_billed_host(host: &str) -> Result<(), String> {
+    if BILLED_HOSTS
+        .iter()
+        .any(|base| is_host_or_subdomain(host, base))
+    {
+        return Err(format!(
+            "BILLING_REQUIRED_BLOCKED: Hôte '{host}' non autorisé en mode Coffre Cloud 0 € sans carte. Utilisez Hugging Face, GitHub Releases ou Backblaze B2."
+        ));
+    }
+    Ok(())
+}
+
 /// N'accepte que des hôtes gratuits sans carte bancaire.
 pub fn assert_allowed_free_vault_host(raw_url: &str) -> Result<url::Url, String> {
     let (url, host) = parse_https_url(raw_url)?;
@@ -78,17 +91,11 @@ pub fn assert_allowed_free_vault_host(raw_url: &str) -> Result<url::Url, String>
         .any(|base| is_host_or_subdomain(&host, base))
         || GITHUB_HOSTS.contains(&host.as_str())
         || is_host_or_subdomain(&host, "backblazeb2.com")
+        || edge_sync::is_edge_host(&host)
     {
         return Ok(url);
     }
-    if BILLED_HOSTS
-        .iter()
-        .any(|base| is_host_or_subdomain(&host, base))
-    {
-        return Err(format!(
-            "BILLING_REQUIRED_BLOCKED: Hôte '{host}' non autorisé en mode Coffre Cloud 0 € sans carte. Utilisez Hugging Face, GitHub Releases ou Backblaze B2."
-        ));
-    }
+    assert_not_billed_host(&host)?;
     Err(format!(
         "Hôte non reconnu pour le Coffre Cloud 0 € : {host}"
     ))
@@ -98,6 +105,14 @@ pub fn assert_allowed_free_vault_host(raw_url: &str) -> Result<url::Url, String>
 pub fn manifest_target(raw_url: &str) -> Result<DownloadTarget, String> {
     let url = assert_allowed_free_vault_host(raw_url)?;
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    if edge_sync::is_edge_host(&host) {
+        let base = edge_sync::assert_allowed_edge_index_url(raw_url)?;
+        return Ok(DownloadTarget {
+            url: edge_sync::manifest_endpoint(&base),
+            auth: VaultAuth::EdgeIndex,
+            accept: None,
+        });
+    }
     let (auth, accept) = if HF_HOSTS.contains(&host.as_str()) {
         (VaultAuth::HuggingFace, None)
     } else if host == "api.github.com" {
@@ -137,7 +152,7 @@ pub(super) fn http_client(timeout: Duration) -> Result<Client, String> {
         .map_err(|error| format!("Client HTTP indisponible : {error}"))
 }
 
-fn build_request(
+pub(super) fn build_request(
     client: &Client,
     target: &DownloadTarget,
     credentials: &VaultCredentials,
@@ -146,6 +161,7 @@ fn build_request(
     let token = match target.auth {
         VaultAuth::HuggingFace => credentials.hf_token.as_ref(),
         VaultAuth::Github => credentials.github_token.as_ref(),
+        VaultAuth::EdgeIndex => credentials.edge_token.as_ref(),
         VaultAuth::None => None,
     };
     if let Some((token, _)) = token {
@@ -157,11 +173,11 @@ fn build_request(
     request
 }
 
-fn network_error(error: reqwest::Error, credentials: &VaultCredentials) -> String {
+pub(super) fn network_error(error: reqwest::Error, credentials: &VaultCredentials) -> String {
     credentials.redact(&format!("Connexion interrompue : {}", error.without_url()))
 }
 
-fn status_error(status: u16) -> String {
+pub(super) fn status_error(status: u16) -> String {
     match status {
         401 | 403 => format!(
             "Accès refusé (HTTP {status}) : vérifiez votre jeton dans Clés Coffre Cloud."
@@ -210,26 +226,6 @@ pub fn http_fetcher<'a>(
             body: Box::new(response),
         })
     })
-}
-
-pub fn fetch_manifest_bytes(
-    target: &DownloadTarget,
-    credentials: &VaultCredentials,
-) -> Result<Vec<u8>, String> {
-    assert_allowed_free_vault_host(&target.url)?;
-    let response = build_request(&http_client(HTTP_TIMEOUT)?, target, credentials)
-        .send()
-        .map_err(|error| network_error(error, credentials))?;
-    let status = response.status().as_u16();
-    if status != 200 {
-        return Err(status_error(status));
-    }
-    let mut bytes = Vec::new();
-    response
-        .take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Lecture du manifeste interrompue.".to_owned())?;
-    Ok(bytes)
 }
 
 /// Ce que l'on fait d'un fichier `.part` trouvé au départ.

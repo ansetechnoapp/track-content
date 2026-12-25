@@ -9,7 +9,7 @@
     "docId": { "type": "string", "minLength": 1 },
     "strategy": {
       "type": "string",
-      "enum": ["native_rust", "google_flow_cef", "gemini_vision_free", "gemini_image_paid", "layered_rest"],
+      "enum": ["native_rust", "google_flow_cef", "gemini_vision_free", "poof_cutout_free", "gemini_image_paid", "layered_rest"],
       "default": "native_rust"
     },
     "nativeMode": {

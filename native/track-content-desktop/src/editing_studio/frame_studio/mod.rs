@@ -2,11 +2,15 @@
 
 pub mod cloud;
 pub mod components;
+pub mod creative_cloud;
+pub mod creative_quota;
 pub mod decompose;
 pub mod inspect;
 pub mod materialize;
 pub mod ops;
 pub mod store;
+#[cfg(test)]
+mod creative_cloud_tests;
 #[cfg(test)]
 mod tests;
 

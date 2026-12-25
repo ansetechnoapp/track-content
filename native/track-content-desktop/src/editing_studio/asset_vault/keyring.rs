@@ -1,4 +1,4 @@
-//! Clés du Coffre (Hugging Face, GitHub, Backblaze B2) dans Windows Keyring.
+//! Clés du Coffre (Hugging Face, GitHub, Backblaze B2, Index Edge) dans Windows Keyring.
 //!
 //! Même service que Voice Studio et `cloud_stt` (`TrackContentDesktop`). [`VaultCredentials`]
 //! n'implémente ni `Debug` ni `Serialize` : aucun secret brut ne peut finir dans un journal.
@@ -12,11 +12,25 @@ use crate::editing_studio::voice_studio::keyring_store::mask_api_key;
 
 const KEYRING_SERVICE: &str = "TrackContentDesktop";
 
-/// Une valeur du Coffre : son entrée Keyring, ses variables de repli et sa règle de validation.
-struct SecretSlot {
-    entry: &'static str,
-    env: &'static [&'static str],
-    validate: fn(&str) -> Result<String, String>,
+/// Un secret : son entrée Keyring, ses variables de repli et sa règle de validation.
+pub(crate) struct SecretSlot {
+    pub(crate) entry: &'static str,
+    pub(crate) env: &'static [&'static str],
+    pub(crate) validate: fn(&str) -> Result<String, String>,
+}
+
+impl SecretSlot {
+    pub(crate) fn resolve(&self) -> Option<(String, &'static str)> {
+        resolve_slot(self, &HashMap::new()).or_else(|| resolve_slot(self, &read_windows_user_env()))
+    }
+
+    pub(crate) fn save(&self, raw: &str) -> Result<(), String> {
+        write_entry(self.entry, &(self.validate)(raw)?)
+    }
+
+    pub(crate) fn delete(&self) -> Result<(), String> {
+        delete_entry(self.entry)
+    }
 }
 
 const HF_TOKEN: SecretSlot = SecretSlot {
@@ -28,6 +42,11 @@ const GH_TOKEN: SecretSlot = SecretSlot {
     entry: "gh-token:default",
     env: &["GITHUB_TOKEN", "GH_TOKEN"],
     validate: validate_github_token,
+};
+const EDGE_TOKEN: SecretSlot = SecretSlot {
+    entry: "edge-token:default",
+    env: &["TC_EDGE_INDEX_TOKEN"],
+    validate: validate_edge_token,
 };
 const B2_KEY_ID: SecretSlot = SecretSlot {
     entry: "b2-key-id:default",
@@ -57,6 +76,7 @@ pub struct VaultCredentials {
     pub hf_token: Option<(String, &'static str)>,
     pub github_token: Option<(String, &'static str)>,
     pub b2: Option<(B2Credentials, &'static str)>,
+    pub edge_token: Option<(String, &'static str)>,
 }
 
 impl VaultCredentials {
@@ -65,6 +85,7 @@ impl VaultCredentials {
         let mut secrets: Vec<&str> = Vec::new();
         secrets.extend(self.hf_token.iter().map(|(value, _)| value.as_str()));
         secrets.extend(self.github_token.iter().map(|(value, _)| value.as_str()));
+        secrets.extend(self.edge_token.iter().map(|(value, _)| value.as_str()));
         if let Some((b2, _)) = &self.b2 {
             secrets.extend([b2.app_key.as_str(), b2.key_id.as_str()]);
         }
@@ -85,7 +106,7 @@ pub struct VaultProviderProbe {
     pub masked_hint: Option<String>,
 }
 
-fn validate_ascii_secret(
+pub(crate) fn validate_ascii_secret(
     raw: &str,
     label: &str,
     range: std::ops::RangeInclusive<usize>,
@@ -121,6 +142,10 @@ pub fn validate_hf_token(raw: &str) -> Result<String, String> {
 
 pub fn validate_github_token(raw: &str) -> Result<String, String> {
     validate_ascii_secret(raw, "Le jeton GitHub", 16..=400)
+}
+
+pub fn validate_edge_token(raw: &str) -> Result<String, String> {
+    validate_ascii_secret(raw, "Le jeton de l'Index Edge", 16..=200)
 }
 
 pub fn validate_b2_key_id(raw: &str) -> Result<String, String> {
@@ -249,6 +274,7 @@ pub fn resolve_credentials() -> VaultCredentials {
         hf_token: resolve(&HF_TOKEN),
         github_token: resolve(&GH_TOKEN),
         b2,
+        edge_token: resolve(&EDGE_TOKEN),
     }
 }
 
@@ -269,6 +295,7 @@ fn plan_secret_writes(
     let candidates: Vec<(&'static SecretSlot, Option<&str>)> = match provider {
         VaultProvider::HuggingFace => vec![(&HF_TOKEN, input.token)],
         VaultProvider::Github => vec![(&GH_TOKEN, input.token)],
+        VaultProvider::EdgeIndex => vec![(&EDGE_TOKEN, input.token)],
         VaultProvider::BackblazeB2 => vec![
             (&B2_KEY_ID, input.key_id),
             (&B2_APP_KEY, input.app_key),
@@ -307,12 +334,13 @@ pub fn delete_provider(provider: VaultProvider) -> Result<(), String> {
     let slots: &[&SecretSlot] = match provider {
         VaultProvider::HuggingFace => &[&HF_TOKEN],
         VaultProvider::Github => &[&GH_TOKEN],
+        VaultProvider::EdgeIndex => &[&EDGE_TOKEN],
         VaultProvider::BackblazeB2 => &[&B2_KEY_ID, &B2_APP_KEY, &B2_BUCKET_ID],
     };
     slots.iter().try_for_each(|slot| delete_entry(slot.entry))
 }
 
-/// Statuts masqués des trois fournisseurs (fonction pure).
+/// Statuts masqués des fournisseurs (fonction pure).
 pub fn build_provider_probes(credentials: &VaultCredentials) -> Vec<VaultProviderProbe> {
     VaultProvider::ALL
         .into_iter()
@@ -324,6 +352,10 @@ pub fn build_provider_probes(credentials: &VaultCredentials) -> Vec<VaultProvide
                     .map(|(value, source)| (value.as_str(), *source)),
                 VaultProvider::Github => credentials
                     .github_token
+                    .as_ref()
+                    .map(|(value, source)| (value.as_str(), *source)),
+                VaultProvider::EdgeIndex => credentials
+                    .edge_token
                     .as_ref()
                     .map(|(value, source)| (value.as_str(), *source)),
                 VaultProvider::BackblazeB2 => credentials

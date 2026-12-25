@@ -1,4 +1,4 @@
-//! Entrées SSOT `agent_registry` pour les 10 commandes `editing-studio frame-studio *`.
+//! Entrées SSOT `agent_registry` pour les 12 commandes `editing-studio frame-studio *`.
 
 use super::{
     Category, CommandDescriptor, Domain, HumanGate, RiskLevel, catalog_cli::cli,
@@ -186,6 +186,34 @@ pub fn cli_frame_studio_commands() -> Vec<CommandDescriptor> {
             "studio.frame_studio.materialize",
             &[],
             "track-content-desktop --compact editing-studio frame-studio materialize req.json",
+        ),
+        fs_cli(
+            "cli.editing_studio.frame_studio.generate_bg",
+            Edit,
+            "Générer un Fond ou une Texture Flux (0 €)",
+            "Génère une image avec Cloudflare Flux-1-schnell gratuit et l'ajoute au document. 3 000 Neurons restent réservés au STT ; --dry-run donne le coût sans réseau.",
+            "editing-studio frame-studio generate-bg <request.json> [--dry-run]",
+            &["frame-studio", "generate-bg", "flux", "cloudflare", "texture", "fond", "neurons", "0 euro"],
+            Some("frame-studio-generate-bg.v1"),
+            R::Write,
+            true,
+            "studio.frame_studio.generate_bg",
+            &["cli.editing_studio.frame_studio.inspect"],
+            "track-content-desktop --compact editing-studio frame-studio generate-bg req.json --dry-run",
+        ),
+        fs_cli(
+            "cli.editing_studio.frame_studio.cloud_config",
+            Manage,
+            "Configurer les Clés Créatives (0 €)",
+            "Enregistre ou supprime la clé Poof dans Windows Keyring. Sans option : statut masqué de Poof, Cloudflare et Gemini, et quotas du jour et du mois.",
+            "editing-studio frame-studio cloud-config [--provider <poof>] [--api-key <key>] [--delete]",
+            &["frame-studio", "cloud-config", "poof", "cloudflare", "keyring", "quota", "neurons"],
+            Some("frame-studio-cloud-config.v1"),
+            R::Write,
+            false,
+            "studio.frame_studio.cloud_config",
+            &["cli.editing_studio.frame_studio.generate_bg", "cli.editing_studio.frame_studio.decompose"],
+            "track-content-desktop --compact editing-studio frame-studio cloud-config",
         ),
     ]
 }

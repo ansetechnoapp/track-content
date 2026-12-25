@@ -10,6 +10,7 @@
     hf: '100 Go privés',
     github: 'optionnel',
     b2: '10 Go de sauvegardes',
+    edge: 'optionnel',
   };
 
   let open = $state(false);
@@ -18,6 +19,8 @@
   let b2KeyId = $state('');
   let b2AppKey = $state('');
   let b2BucketId = $state('');
+  let edgeToken = $state('');
+  let edgeUrl = $state('');
   let manifestUrl = $state('');
   let maxCacheMb = $state<number | null>(null);
 
@@ -52,6 +55,19 @@
       b2KeyId = '';
       b2AppKey = '';
       b2BucketId = '';
+    }
+  }
+
+  async function saveEdge(): Promise<void> {
+    const token = edgeToken.trim() || undefined;
+    const saved = await studioVault.saveConfig({
+      provider: token ? 'edge' : undefined,
+      token,
+      edgeUrl: edgeUrl.trim() || undefined,
+    });
+    if (saved) {
+      edgeToken = '';
+      edgeUrl = '';
     }
   }
 
@@ -103,8 +119,8 @@
       <button
         type="button"
         class="vp-btn"
-        disabled={busy || !status?.manifest.url}
-        title={status?.manifest.url
+        disabled={busy || !(status?.manifest.url || status?.edge.url)}
+        title={status?.manifest.url || status?.edge.url
           ? 'Relire le manifeste distant'
           : 'Enregistrez d’abord l’URL du manifeste'}
         onclick={() => void studioVault.sync()}
@@ -130,6 +146,17 @@
         onclick={() => void studioVault.backup()}
       >
         {studioVault.busy === 'backup' ? 'Copie…' : 'Backup B2'}
+      </button>
+      <button
+        type="button"
+        class="vp-btn"
+        disabled={busy || !status?.edge.url}
+        title={status?.edge.url
+          ? 'Publier le manifeste local sur l’Index Edge'
+          : 'Enregistrez d’abord l’URL de l’Index Edge'}
+        onclick={() => void studioVault.pushManifest()}
+      >
+        {studioVault.busy === 'push' ? 'Envoi…' : 'Pousser'}
       </button>
     </div>
 
@@ -240,6 +267,33 @@
         </p>
 
         <input
+          type="password"
+          class="vp-input"
+          autocomplete="off"
+          aria-label="Jeton de l'Index Edge"
+          placeholder="Jeton Edge (EDGE_ADMIN_TOKEN)"
+          bind:value={edgeToken}
+        />
+        <div class="vp-field">
+          <input
+            type="url"
+            class="vp-input"
+            autocomplete="off"
+            aria-label="URL de l'Index Edge"
+            placeholder={status?.edge.url ?? 'URL Index Edge (*.workers.dev)'}
+            bind:value={edgeUrl}
+          />
+          <button
+            type="button"
+            class="vp-btn"
+            disabled={busy || !(edgeToken.trim() || edgeUrl.trim())}
+            onclick={() => void saveEdge()}
+          >
+            Enregistrer
+          </button>
+        </div>
+
+        <input
           type="url"
           class="vp-input"
           autocomplete="off"
@@ -348,7 +402,7 @@
   }
   .vp-actions {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 6px;
   }
   .vp-field {
