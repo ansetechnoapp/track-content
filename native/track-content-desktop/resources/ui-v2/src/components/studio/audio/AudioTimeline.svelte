@@ -21,7 +21,8 @@
   } from './audioTimelineAdapter';
 
   let rootEl = $state<HTMLElement | null>(null);
-  let headWidth = $state(172);
+  let rawHeadWidth = $state(172);
+  const headWidth = $derived(timelineViewport.compactTrackHeaders ? 104 : rawHeadWidth);
   let rulerViewportEl = $state<HTMLElement | null>(null);
   let scrollEl = $state<HTMLElement | null>(null);
   let scrollLeft = $state(0);
@@ -48,15 +49,16 @@
   let restored = false;
   $effect(() => { if (scrollEl && !restored) { restored = true; if (timelineViewport.scrollLeft > 0) { scrollEl.scrollLeft = timelineViewport.scrollLeft; syncScroll(); } } });
   $effect(() => timelineViewport.registerCanvasTracks(scrollEl, () => headWidth, syncScroll, () => canvasTracks));
-  $effect(() => observeTimelineHeadWidth(rootEl, (w) => (headWidth = w)));
+  $effect(() => observeTimelineHeadWidth(rootEl, (w) => (rawHeadWidth = w)));
   $effect(() => observeTimelineViewportSize(scrollEl, () => headWidth, (w, h) => { lanesViewportWidth = w; viewportHeight = h; }));
   $effect(() => attachNonPassiveWheel(scrollEl, (e) => handleCanvasTimelineWheel(e, scrollEl, headWidth, syncScroll)));
   $effect(() => {
     for (const clip of clips) {
-      const p = audio.assets.find((i) => i.asset_id === clip.asset_id)?.path;
+      const asset = audio.assets.find((i) => i.asset_id === clip.asset_id);
+      const p = asset?.path;
       if (!p || waveformPeaks[p] || inflightWaveforms.has(p)) continue;
       inflightWaveforms.add(p);
-      void decodeAudioWaveformPeaks(p).then((peaks) => { inflightWaveforms.delete(p); if (peaks) waveformPeaks = { ...waveformPeaks, [p]: peaks }; });
+      void decodeAudioWaveformPeaks(p, asset?.duration_us ?? clip.duration_us).then((peaks) => { inflightWaveforms.delete(p); if (peaks) waveformPeaks = { ...waveformPeaks, [p]: peaks }; });
     }
   });
 
@@ -111,7 +113,7 @@
   }
 </script>
 
-<section class="studio-timeline is-fill tl-shell" bind:this={rootEl} style="--tl-head-w:{headWidth}px;">
+<section class="studio-timeline is-fill tl-shell" class:compact-headers={timelineViewport.compactTrackHeaders} bind:this={rootEl} style="--tl-head-w:{headWidth}px;">
   <StudioChronologiesStrip summary={studio.activeComp ? `${studio.activeComp.name} · ${clips.length} clip(s) audio` : undefined} />
   <UnifiedTimelineToolbar
     comp={studio.activeComp} {fps} durationUs={audio.durationUs}

@@ -191,6 +191,10 @@ pub(super) fn dispatch(
         "studio.silence.status" => context.silence_jobs.status(pid, params),
         "studio.silence.cancel" => context.silence_jobs.cancel(pid, params),
         "studio.silence.apply" => context.silence_jobs.apply(pid, params),
+        "studio.media.hub.list" => studio_data::handle_media_hub_list(pid),
+        "studio.media.pick_replace_asset" => {
+            studio_timeline_ops::handle_media_pick_replace_asset(pid, params)
+        }
         "studio.media.pick_import" => {
             let res = studio_data::handle_media_pick_import(pid, params);
             if let Ok(ref value) = res
@@ -311,6 +315,9 @@ pub(super) fn dispatch(
         "studio.composition.insert_media" => {
             studio_data::handle_composition_insert_media(pid, params)
         }
+        "studio.composition.insert_media_batch" => {
+            studio_timeline_ops::handle_composition_insert_media_batch(pid, params)
+        }
         "studio.composition.update_clip" => {
             studio_data::handle_composition_update_clip(pid, params)
         }
@@ -319,6 +326,9 @@ pub(super) fn dispatch(
         }
         "studio.composition.delete_clip" => {
             studio_data::handle_composition_delete_clip(pid, params)
+        }
+        "studio.composition.delete_clips" => {
+            studio_timeline_ops::handle_composition_delete_clips(pid, params)
         }
         "studio.composition.add_marker" => studio_data::handle_composition_add_marker(pid, params),
         "studio.composition.delete_marker" => {

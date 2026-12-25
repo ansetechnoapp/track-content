@@ -136,12 +136,28 @@ export function buildRulerTicks(
   totalSecs: number,
   majorStepSec: number,
   minorStepSec: number,
+  visibleStartPx = 0,
+  visibleWidthPx = 0,
+  pxPerSec = 48,
 ): Array<{ sec: number; label: string; major: boolean }> {
   const ticks: Array<{ sec: number; label: string; major: boolean }> = [];
-  const dense = totalSecs / minorStepSec > 1500;
-  const step = dense ? majorStepSec : minorStepSec;
-  const count = Math.floor(totalSecs / step) + 1;
-  for (let i = 0; i < count; i += 1) {
+  const safeMinor = Math.max(0.01, minorStepSec);
+  const safeMajor = Math.max(safeMinor, majorStepSec);
+  const dense = visibleWidthPx <= 0 && totalSecs / safeMinor > 1500;
+  const step = dense ? safeMajor : safeMinor;
+  const maxIndex = Math.floor(totalSecs / step);
+
+  let firstIdx = 0;
+  let lastIdx = maxIndex;
+  if (visibleWidthPx > 0 && pxPerSec > 0) {
+    const overscanPx = 240;
+    const startSec = Math.max(0, (visibleStartPx - overscanPx) / pxPerSec);
+    const endSec = Math.min(totalSecs, (visibleStartPx + visibleWidthPx + overscanPx) / pxPerSec);
+    firstIdx = Math.max(0, Math.floor(startSec / step));
+    lastIdx = Math.min(maxIndex, Math.ceil(endSec / step));
+  }
+
+  for (let i = firstIdx; i <= lastIdx; i += 1) {
     const major = dense || i % 5 === 0;
     const sec = i * step;
     ticks.push({ sec, label: major ? formatRulerLabel(sec) : '', major });

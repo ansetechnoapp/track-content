@@ -1,5 +1,58 @@
 /* Shared styles for unified <canvas> 2D/HiDPI timeline profiles (PERF-3, 100% tokens.css) */
 .tl-canvas-host { position: sticky; top: 0; overflow: hidden; }
+.tl-overview-bar {
+  position: relative;
+  height: 20px;
+  min-height: 20px;
+  width: 100%;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--separator);
+  cursor: pointer;
+  user-select: none;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.tl-overview-canvas { display: block; width: 100%; height: 20px; pointer-events: none; }
+.tl-overview-lens {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1.5px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-sizing: border-box;
+  cursor: grab;
+}
+.tl-overview-lens.dragging { cursor: grabbing; background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.tl-overview-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+.tl-overview-handle.left { left: -2px; }
+.tl-overview-handle.right { right: -2px; }
+.tl-empty-tracks-chip {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tl-empty-tracks-chip:hover { color: var(--accent); border-color: var(--accent); }
+.studio-timeline.compact-headers .tl-track-actions,
+.studio-timeline.compact-headers .tl-track-family-icon,
+.studio-timeline.compact-headers .duck-mini,
+.studio-timeline.compact-headers .vt-count,
+.studio-timeline.compact-headers .vt-target-tag { display: none; }
+.studio-timeline.compact-headers .tl-header.track { padding: 0 8px 0 6px; }
+.studio-timeline.compact-headers .tl-track-head,
+.studio-timeline.compact-headers .tl-ruler-corner { padding-left: 6px; padding-right: 4px; }
 .tt-root { min-height: 0; position: relative; font-size: 11.5px; }
 .tt-passages-head { height: 30px; min-height: 30px; font-weight: 600; }
 .tt-row-head { height: 36px; }

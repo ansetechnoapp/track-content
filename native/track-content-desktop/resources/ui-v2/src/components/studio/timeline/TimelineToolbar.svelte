@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../../Icon.svelte';
   import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
+  import { TIMELINE_MAX_PX_PER_SEC, TIMELINE_MIN_PX_PER_SEC } from '../../../lib/studio/timelineViewport.svelte';
   import { tooltip } from '../../../lib/tooltip';
   import UnifiedTimelineToolbar from './UnifiedTimelineToolbar.svelte';
 
@@ -47,8 +48,8 @@
   {comp}
   {fps}
   zoomValue={pxPerSec}
-  zoomMin={1}
-  zoomMax={1200}
+  zoomMin={TIMELINE_MIN_PX_PER_SEC}
+  zoomMax={TIMELINE_MAX_PX_PER_SEC}
   zoomLabel={`${Math.round(pxPerSec)} px/s`}
   onZoomChange={(next) => (pxPerSec = next)}
   onZoomCommit={recenterOnPlayhead}
@@ -58,5 +59,6 @@
   onSplit={() => void studio.splitAtPlayhead()}
   onDelete={() => void studio.deleteSelectedClip(false)}
   onLink={() => void onLinkButton()}
+  showViewControls={true}
   contextualIsland={rhythmView ? rhythmIsland : undefined}
 />

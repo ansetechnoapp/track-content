@@ -1,4 +1,5 @@
 import { audioEngine } from '../audioEngine';
+import { timelineViewport } from './timelineViewport.svelte';
 
 export const PREVIEW_VOLUME_STORAGE_KEY = 'tc_ui_v2_preview_volume';
 
@@ -17,6 +18,7 @@ export interface StudioPlaybackHost {
   monitorMono: boolean;
   monitorDim: boolean;
   timecodeDisplayMode: TimecodeDisplayMode;
+  readonly timelineDragActive?: boolean;
   readonly durationUs: number;
   readonly workArea: { inUs: number | null; outUs: number | null; trackIds: string[] | null };
   readonly activeComp: { fps_num: number; fps_den: number } | null;
@@ -199,6 +201,10 @@ export class StudioPlaybackController {
       } else {
         host.playheadUs = next;
       }
+      timelineViewport.ensurePlayheadVisibleOnPlayback(
+        host.playheadUs,
+        Boolean(host.timelineDragActive),
+      );
       this.playbackRaf = window.requestAnimationFrame(tick);
     };
     this.playbackRaf = window.requestAnimationFrame(tick);

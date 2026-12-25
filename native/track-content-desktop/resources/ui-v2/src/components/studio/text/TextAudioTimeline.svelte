@@ -17,10 +17,11 @@
   import type { CanvasHitTarget } from '../timeline/timelineCanvasTypes';
   import { handleCanvasTimelineWheel, observeTimelineHeadWidth, observeTimelineViewportSize } from '../timeline/timelineCanvasWheel';
   import { computeMajorStepSec, trackControlsVisibility } from '../timeline/timelineHelpers';
-  import { buildTextAudioCanvasTracks, createTextAudioDrag, formatTextAudioPill, updateTextAudioDrag, type TextAudioDragPreview } from './textAudioTimelineAdapter';
+  import { buildTextAudioCanvasTracks, createTextAudioDrag, formatTextAudioPill, handleTextAudioSelect, prefetchTextAudioWaveforms, updateTextAudioDrag, type TextAudioDragPreview } from './textAudioTimelineAdapter';
 
   let rootEl = $state<HTMLElement | null>(null);
-  let headWidth = $state(172);
+  let rawHeadWidth = $state(172);
+  const headWidth = $derived(timelineViewport.compactTrackHeaders ? 104 : rawHeadWidth);
   let rulerViewportEl = $state<HTMLElement | null>(null);
   let laneEl = $state<HTMLDivElement | null>(null);
   let scrollLeft = $state(0);
@@ -30,6 +31,7 @@
   let contextMenu = $state<{ x: number; y: number; passage: ScriptPassage } | null>(null);
   let dropActive = $state(false);
   let dragPreview = $state<TextAudioDragPreview | null>(null);
+  let waveformMap = $state<Record<string, number[]>>({});
 
   const px = $derived(timelineViewport.pxPerSec);
   const rows = $derived(textAudio.rows);
@@ -42,12 +44,14 @@
   const majorStepSec = $derived(computeMajorStepSec(1 / Math.max(1, fps), Math.max(1, px)));
   const totalH = $derived(30 + rows.length * 36 + 28);
   const pill = $derived(formatTextAudioPill(textAudio.selectedPassage, studio.selectedClip));
-  const canvasTracks = $derived(buildTextAudioCanvasTracks({ comp, rows, passages, selectedPassageId: textAudio.selectedPassageId, selectedClipId: studio.selectedClipId, playheadUs: studio.playheadUs, dragPreview }));
+  const canvasTracks = $derived(buildTextAudioCanvasTracks({ comp, rows, passages, selectedPassageId: textAudio.selectedPassageId, selectedClipId: studio.selectedClipId, playheadUs: studio.playheadUs, dragPreview, waveformMap }));
+
+  $effect(() => prefetchTextAudioWaveforms(comp, waveformMap, (p, peaks) => { waveformMap = { ...waveformMap, [p]: peaks }; }));
 
   let restored = false;
   $effect(() => { if (laneEl && !restored) { restored = true; if (timelineViewport.scrollLeft > 0) { laneEl.scrollLeft = timelineViewport.scrollLeft; syncScroll(); } } });
   $effect(() => timelineViewport.registerCanvasTracks(laneEl, () => headWidth, syncScroll, () => canvasTracks));
-  $effect(() => observeTimelineHeadWidth(rootEl, (w) => (headWidth = w)));
+  $effect(() => observeTimelineHeadWidth(rootEl, (w) => (rawHeadWidth = w)));
   $effect(() => observeTimelineViewportSize(laneEl, () => headWidth, (w, h) => { viewportW = w; viewportH = h; }));
   $effect(() => attachNonPassiveWheel(laneEl, (e) => handleCanvasTimelineWheel(e, laneEl, headWidth, syncScroll)));
 
@@ -58,18 +62,15 @@
     timelineViewport.setScrollLeft(scrollLeft);
   }
 
-  function onSelect(t: CanvasHitTarget | null): void {
+  const onSelect = (t: CanvasHitTarget | null) => {
     contextMenu = null;
-    if (!t || t.kind === 'empty_track') { if (t) studio.seek(t.timeUs); studio.selectClip(null); textAudio.selectedPassageId = null; return; }
-    if (t.trackId === '__passages__' && t.clipId) {
-      const p = passages.find((x) => x.passage_id === t.clipId);
-      if (!p) return;
-      studio.selectClip(null); textAudio.selectPassage(p.passage_id);
-      if (studio.toolMode === 'split') { studio.seek(t.timeUs); void textAudio.splitSelectedPassage(); } else textAudio.seek(p.start_us);
-      return;
-    }
-    if (t.clipId) { textAudio.selectedPassageId = null; if (studio.toolMode === 'split') void studio.splitClipAtTime(t.clipId, t.timeUs); else studio.selectClip(t.clipId, false); }
-  }
+    handleTextAudioSelect(t, passages, {
+      seek: (us) => studio.seek(us), selectClip: (id, a) => studio.selectClip(id, a),
+      clearPassage: () => (textAudio.selectedPassageId = null), selectPassage: (id) => textAudio.selectPassage(id),
+      passageSeek: (us) => textAudio.seek(us), splitPassage: () => textAudio.splitSelectedPassage(),
+      splitClipAtTime: (id, us) => studio.splitClipAtTime(id, us), isSplitMode: () => studio.toolMode === 'split',
+    });
+  };
 
   function onDragStart(t: CanvasHitTarget, ev: PointerEvent): void {
     if (studio.toolMode === 'split') return;
@@ -94,22 +95,18 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-<section class="studio-timeline is-fill tt-root" bind:this={rootEl} style="--tl-head-w:{headWidth}px;" aria-label="Timeline Texte & Audio" onclick={() => (contextMenu = null)} ondragover={(e) => { if (e.dataTransfer?.types.includes('application/x-tc-text-preset')) { e.preventDefault(); dropActive = true; } }} ondragleave={() => (dropActive = false)}>
+<section class="studio-timeline is-fill tt-root" class:compact-headers={timelineViewport.compactTrackHeaders} bind:this={rootEl} style="--tl-head-w:{headWidth}px;" aria-label="Timeline Texte & Audio" onclick={() => (contextMenu = null)} ondragover={(e) => { if (e.dataTransfer?.types.includes('application/x-tc-text-preset')) { e.preventDefault(); dropActive = true; } }} ondragleave={() => (dropActive = false)}>
   <StudioChronologiesStrip summary={comp ? `${comp.name} · ${passages.length} passage(s)` : undefined} />
   <UnifiedTimelineToolbar
-    {comp} {fps} {durationUs}
-    canSplit={Boolean(textAudio.selectedPassage || studio.selectedClipId || comp)}
+    {comp} {fps} {durationUs} canSplit={Boolean(textAudio.selectedPassage || studio.selectedClipId || comp)}
     splitLabel={textAudio.selectedPassage ? 'Scinder le passage' : 'Couper au curseur'}
-    canDelete={Boolean(textAudio.selectedPassage || studio.selectedClipId)}
-    canRippleDelete={Boolean(studio.selectedClipId)}
+    canDelete={Boolean(textAudio.selectedPassage || studio.selectedClipId)} canRippleDelete={Boolean(studio.selectedClipId)}
     onSplit={() => (textAudio.selectedPassage ? void textAudio.splitSelectedPassage() : void studio.splitAtPlayhead())}
     onDelete={() => (textAudio.selectedPassage ? void textAudio.deleteSelectedPassage() : void studio.deleteSelectedClip(false))}
-    onRippleDelete={() => void studio.deleteSelectedClip(true)}
-    micActive={false} onMic={() => { app.openStudioView('audio_workshop'); app.notify('info', 'Atelier Audio ouvert.'); }}
-    showPreviewAxis={false} zoomValue={px} zoomMin={TIMELINE_MIN_PX_PER_SEC} zoomMax={TIMELINE_MAX_PX_PER_SEC}
-    zoomLabel={`${Math.round((px / 48) * 100)} %`}
-    onZoomOut={() => timelineViewport.setPxPerSec(px / 1.4)} onZoomIn={() => timelineViewport.setPxPerSec(px * 1.4)}
-    onZoomChange={(n) => timelineViewport.setPxPerSec(n)}
+    onRippleDelete={() => void studio.deleteSelectedClip(true)} micActive={false}
+    onMic={() => { app.openStudioView('audio_workshop'); app.notify('info', 'Atelier Audio ouvert.'); }}
+    showPreviewAxis={false} zoomValue={px} zoomMin={TIMELINE_MIN_PX_PER_SEC} zoomMax={TIMELINE_MAX_PX_PER_SEC} zoomLabel={`${Math.round((px / 48) * 100)} %`}
+    onZoomOut={() => timelineViewport.setPxPerSec(px / 1.4)} onZoomIn={() => timelineViewport.setPxPerSec(px * 1.4)} onZoomChange={(n) => timelineViewport.setPxPerSec(n)}
     onFit={() => { timelineViewport.fitDuration(durationUs, Math.max(240, viewportW)); if (laneEl) { laneEl.scrollLeft = 0; syncScroll(); } }}
     contextualIsland={textAudio.selectedPassage || studio.selectedClip ? selectionIsland : undefined}
   />
@@ -120,20 +117,7 @@
     <div class="tl-tracks-canvas" style="width:calc(var(--tl-head-w, 172px) + {laneWidthPx}px); min-height:{totalH}px;">
       <div class="tl-headers">
         <div class="tl-track-head tt-passages-head"><span class="tl-track-name">Passages ({passages.length})</span></div>
-        {#each rows as row (row.id)}
-          {@const tr = comp?.tracks.find((t) => t.track_id === row.trackId)}
-          {@const ctrl = tr && comp ? trackControlsVisibility(comp, tr) : null}
-          <div class="tl-track-head tt-row-head" class:locked={Boolean(tr?.locked)}>
-            <span class="tl-track-name" use:tooltip={{ label: row.label }}>{row.label}</span>
-            {#if tr && ctrl}
-              <div class="tl-track-actions">
-                <button type="button" class="icon-btn" class:active={tr.locked} onclick={() => void studio.toggleTrackField(tr.track_id, 'locked')}><Icon name={tr.locked ? 'lock' : 'unlock'} size={11} /></button>
-                {#if ctrl.showEye}<button type="button" class="icon-btn" class:active={!tr.visible} onclick={() => void studio.toggleTrackField(tr.track_id, 'visible')}><Icon name={tr.visible ? 'eye' : 'eyeOff'} size={11} /></button>{/if}
-                {#if ctrl.showSpeaker}<button type="button" class="icon-btn" class:active={tr.muted} onclick={() => void studio.toggleTrackField(tr.track_id, 'muted')}><Icon name={tr.muted ? 'volumeOff' : 'volume'} size={11} /></button>{/if}
-              </div>
-            {/if}
-          </div>
-        {/each}
+        {#each rows as row (row.id)}{@const tr = comp?.tracks.find((t) => t.track_id === row.trackId)}{@const ctrl = tr && comp ? trackControlsVisibility(comp, tr) : null}<div class="tl-track-head tt-row-head" class:locked={Boolean(tr?.locked)}><span class="tl-track-name" use:tooltip={{ label: row.label }}>{row.label}</span>{#if tr && ctrl}<div class="tl-track-actions"><button type="button" class="icon-btn" class:active={tr.locked} onclick={() => void studio.toggleTrackField(tr.track_id, 'locked')}><Icon name={tr.locked ? 'lock' : 'unlock'} size={11} /></button>{#if ctrl.showEye}<button type="button" class="icon-btn" class:active={!tr.visible} onclick={() => void studio.toggleTrackField(tr.track_id, 'visible')}><Icon name={tr.visible ? 'eye' : 'eyeOff'} size={11} /></button>{/if}{#if ctrl.showSpeaker}<button type="button" class="icon-btn" class:active={tr.muted} onclick={() => void studio.toggleTrackField(tr.track_id, 'muted')}><Icon name={tr.muted ? 'volumeOff' : 'volume'} size={11} /></button>{/if}</div>{/if}</div>{/each}
         <div class="tl-track-head tt-new-track-head" class:active={dropActive}><span class="tl-track-name muted">+ Nouvelle piste texte</span></div>
       </div>
 
@@ -155,11 +139,9 @@
   {#if contextMenu}
     {@const p = contextMenu.passage}
     <div class="tt-menu" style="left:{contextMenu.x}px; top:{contextMenu.y}px;" role="menu">
-      <div class="tt-menu-title">{p.text.slice(0, 40) || 'Passage'}</div>
-      <div class="tt-menu-sep"></div>
+      <div class="tt-menu-title">{p.text.slice(0, 40) || 'Passage'}</div><div class="tt-menu-sep"></div>
       <button type="button" class="tt-menu-item" disabled={!(studio.playheadUs > p.start_us && studio.playheadUs < p.end_us)} onclick={() => { contextMenu = null; void textAudio.splitSelectedPassage(); }}>✂ Scinder (S)</button>
-      <button type="button" class="tt-menu-item" onclick={() => { contextMenu = null; void textAudio.deleteSelectedPassage(); }}>Supprimer</button>
-      <div class="tt-menu-sep"></div>
+      <button type="button" class="tt-menu-item" onclick={() => { contextMenu = null; void textAudio.deleteSelectedPassage(); }}>Supprimer</button><div class="tt-menu-sep"></div>
       <button type="button" class="tt-menu-item" onclick={() => { contextMenu = null; void textAudio.markPassage(p.passage_id, 'reviewed'); }}>✓ Revu</button>
       <button type="button" class="tt-menu-item" onclick={() => { contextMenu = null; void textAudio.markPassage(p.passage_id, 'in_progress'); }}>En travail</button>
       <button type="button" class="tt-menu-item" onclick={() => { contextMenu = null; void textAudio.markPassage(p.passage_id, 'needs_review'); }}>À revoir</button>

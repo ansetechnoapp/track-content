@@ -814,6 +814,74 @@ pub fn handle_composition_update_clip(
     })
 }
 
+pub(super) fn remove_single_clip_in_place(
+    composition: &mut Composition,
+    clip_id: &str,
+) -> Result<bool, String> {
+    if !composition.clip_exists(clip_id) {
+        return Ok(false);
+    }
+    if let Some(track_id) = composition.track_id_for_clip(clip_id)
+        && composition.track_is_locked(track_id)
+    {
+        return Err("Déverrouille la piste avant de supprimer ce clip.".to_owned());
+    }
+    composition.video_clips.retain(|c| c.clip_id != clip_id);
+    composition.image_clips.retain(|c| c.clip_id != clip_id);
+    composition.text_clips.retain(|c| c.clip_id != clip_id);
+    composition.graphic_clips.retain(|c| c.clip_id != clip_id);
+    composition.quiz_clips.retain(|c| c.clip_id != clip_id);
+    composition.audio_clips.retain(|c| c.clip_id != clip_id);
+    composition
+        .image_sequencers
+        .retain(|s| s.instance_id != clip_id);
+
+    composition.video_playback_rates.remove(clip_id);
+    composition.video_fit_modes.remove(clip_id);
+    composition.visual_fit_modes.remove(clip_id);
+    composition.canvas_background_modes.remove(clip_id);
+    composition.canvas_background_colors.remove(clip_id);
+    composition.source_audio_muted_clip_ids.remove(clip_id);
+    composition.disabled_clip_ids.remove(clip_id);
+    composition.clip_visual_variations.remove(clip_id);
+    composition.clip_effects.remove(clip_id);
+    composition.clip_blend_modes.remove(clip_id);
+    composition.clip_masks.remove(clip_id);
+    composition
+        .clip_transitions
+        .retain(|t| t.from_clip_id != clip_id && t.to_clip_id != clip_id);
+    composition.clip_color_grades.remove(clip_id);
+    composition.clip_stage_meta.remove(clip_id);
+    composition
+        .stage_actions
+        .retain(|a| a.target_clip_id != clip_id);
+    composition.motion_craft_recipes.remove(clip_id);
+    composition.teaser_recipes.remove(clip_id);
+    for group in &mut composition.transform_groups {
+        group.member_clip_ids.retain(|id| id != clip_id);
+    }
+    composition
+        .transform_groups
+        .retain(|group| !group.member_clip_ids.is_empty());
+    for sequence in &mut composition.sequences {
+        sequence.clip_ids.retain(|id| id != clip_id);
+    }
+    composition.sequences.retain(|seq| !seq.clip_ids.is_empty());
+
+    if let Ok(mut kf_values) = serde_json::to_value(&composition.keyframes)
+        && let Some(arr) = kf_values.as_array_mut()
+    {
+        arr.retain(|item| {
+            item.get("clip_id").and_then(Value::as_str) != Some(clip_id)
+                && item.get("target_id").and_then(Value::as_str) != Some(clip_id)
+        });
+        if let Ok(filtered) = serde_json::from_value(kf_values) {
+            composition.keyframes = filtered;
+        }
+    }
+    Ok(true)
+}
+
 pub fn handle_composition_delete_clip(
     project_id: &str,
     params: &Value,
@@ -821,49 +889,9 @@ pub fn handle_composition_delete_clip(
     let composition_id = required_str(params, "compositionId")?;
     let clip_id = required_str(params, "clipId")?;
     mutate_composition(project_id, composition_id, |composition| {
-        composition.video_clips.retain(|c| c.clip_id != clip_id);
-        composition.image_clips.retain(|c| c.clip_id != clip_id);
-        composition.text_clips.retain(|c| c.clip_id != clip_id);
-        composition.graphic_clips.retain(|c| c.clip_id != clip_id);
-        composition.quiz_clips.retain(|c| c.clip_id != clip_id);
-        composition.audio_clips.retain(|c| c.clip_id != clip_id);
-        composition.image_sequencers.retain(|s| s.instance_id != clip_id);
-
-        composition.video_playback_rates.remove(clip_id);
-        composition.video_fit_modes.remove(clip_id);
-        composition.visual_fit_modes.remove(clip_id);
-        composition.canvas_background_modes.remove(clip_id);
-        composition.canvas_background_colors.remove(clip_id);
-        composition.source_audio_muted_clip_ids.remove(clip_id);
-        composition.disabled_clip_ids.remove(clip_id);
-        composition.clip_visual_variations.remove(clip_id);
-        composition.clip_effects.remove(clip_id);
-        composition.clip_blend_modes.remove(clip_id);
-        composition.clip_masks.remove(clip_id);
-        for group in &mut composition.transform_groups {
-            group.member_clip_ids.retain(|id| id != clip_id);
-        }
-        composition
-            .transform_groups
-            .retain(|group| !group.member_clip_ids.is_empty());
-        for sequence in &mut composition.sequences {
-            sequence.clip_ids.retain(|id| id != clip_id);
-        }
-        composition.sequences.retain(|seq| !seq.clip_ids.is_empty());
+        remove_single_clip_in_place(composition, clip_id)?;
         composition.normalize_linked_clip_groups();
         composition.prune_empty_template_tracks();
-
-        if let Ok(mut kf_values) = serde_json::to_value(&composition.keyframes)
-            && let Some(arr) = kf_values.as_array_mut()
-        {
-            arr.retain(|item| {
-                item.get("clip_id").and_then(Value::as_str) != Some(clip_id)
-                    && item.get("target_id").and_then(Value::as_str) != Some(clip_id)
-            });
-            if let Ok(filtered) = serde_json::from_value(kf_values) {
-                composition.keyframes = filtered;
-            }
-        }
         composition.validate()
     })
 }
@@ -1306,7 +1334,14 @@ fn load_merged_skills() -> Value {
     json!(result)
 }
 
-fn scan_project_hub_media(project_id: &str) -> Vec<Value> {
+pub fn handle_media_hub_list(project_id: &str) -> Result<Value, (&'static str, String)> {
+    Ok(json!({
+        "projectId": project_id,
+        "hubMedia": scan_project_hub_media(project_id),
+    }))
+}
+
+pub(super) fn scan_project_hub_media(project_id: &str) -> Vec<Value> {
     if project_id.trim().is_empty() {
         return Vec::new();
     }
@@ -1370,7 +1405,7 @@ fn scan_project_hub_media(project_id: &str) -> Vec<Value> {
     out
 }
 
-fn detect_asset_kind(path: &Path) -> Option<CompositionAssetKind> {
+pub(super) fn detect_asset_kind(path: &Path) -> Option<CompositionAssetKind> {
     let ext = path
         .extension()
         .and_then(|value| value.to_str())

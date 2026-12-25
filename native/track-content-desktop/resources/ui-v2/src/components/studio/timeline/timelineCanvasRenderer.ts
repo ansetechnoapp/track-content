@@ -1,5 +1,6 @@
 import { resolveTokenColor, type ResolvedTimelinePalette } from './timelineCanvasTheme';
 import { usToX } from './timelineHitTest';
+import { truncateCanvasText } from './timelineTextLayout';
 import type {
   CanvasSelectionRect,
   CanvasTimelineClip,
@@ -78,24 +79,49 @@ function drawWaveform(
   w: number,
   h: number,
   color: string,
+  widthPx: number,
+  sourceInUs = 0,
+  clipDurationUs = 0,
+  assetDurationUs = 0,
+  waveformGain = 1,
+  hasHeaderLabel = false,
 ): void {
   if (peaks.length === 0 || w < 2) return;
-  const midY = y + h / 2;
-  const maxAmp = (h - 6) / 2;
-  const step = w / peaks.length;
+  const pxStart = Math.max(0, Math.floor(x));
+  const pxEnd = Math.min(widthPx, Math.ceil(x + w));
+  if (pxEnd <= pxStart) return;
 
-  const path = new Path2D();
-  for (let i = 0; i < peaks.length; i += 1) {
-    const amp = Math.max(0.05, Math.min(1, peaks[i])) * maxAmp;
-    const px = x + i * step;
-    path.moveTo(px, midY - amp);
-    path.lineTo(px, midY + amp);
+  const totalLen = peaks.length;
+  let normStart = 0;
+  let normSpan = 1;
+  if (assetDurationUs > 0 && clipDurationUs > 0) {
+    normStart = Math.max(0, Math.min(1, sourceInUs / assetDurationUs));
+    normSpan = Math.max(0.0001, Math.min(1 - normStart, clipDurationUs / assetDurationUs));
   }
+  const gainScale = Math.max(0.15, Math.min(1.6, Number.isFinite(waveformGain) ? waveformGain : 1));
+
+  const topPad = hasHeaderLabel && h >= 34 ? 14 : 3;
+  const availH = Math.max(6, h - topPad - 3);
+  const midY = y + topPad + availH / 2;
+  const maxAmp = availH / 2;
+  const barStep = 2;
+
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(1, Math.min(2, step * 0.7));
-  ctx.globalAlpha = 0.65;
-  ctx.stroke(path);
+  ctx.fillStyle = color;
+  ctx.globalAlpha = 0.72;
+  for (let px = pxStart; px < pxEnd; px += barStep) {
+    const t0 = Math.max(0, Math.min(1, (px - x) / w));
+    const t1 = Math.max(t0, Math.min(1, (px + barStep - x) / w));
+    const i0 = Math.max(0, Math.min(totalLen - 1, Math.floor((normStart + t0 * normSpan) * totalLen)));
+    const i1 = Math.max(i0 + 1, Math.min(totalLen, Math.ceil((normStart + t1 * normSpan) * totalLen)));
+    let peak = 0;
+    for (let i = i0; i < i1; i += 1) {
+      const v = peaks[i];
+      if (v > peak) peak = v;
+    }
+    const amp = Math.max(1, Math.min(1, peak * gainScale) * maxAmp);
+    ctx.fillRect(px, midY - amp, 1.35, amp * 2);
+  }
   ctx.restore();
 }
 
@@ -107,14 +133,38 @@ function drawClip(
   y: number,
   w: number,
   h: number,
+  widthPx: number,
   palette: ResolvedTimelinePalette,
   pixelsPerSecond: number,
   scrollLeftPx: number,
+  hovered: boolean,
   onImageReady?: () => void,
 ): void {
   const baseColor = resolveTokenColor(palette, clip.colorToken ?? track.colorToken, track.kind);
 
   ctx.save();
+  if (clip.ghost) {
+    drawRoundedRect(ctx, x, y, w, h, 4);
+    ctx.fillStyle = palette.accent;
+    ctx.globalAlpha = 0.18;
+    ctx.fill();
+    ctx.globalAlpha = 0.92;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (w >= 30 && clip.label) {
+      ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = palette.textPrimary;
+      ctx.textBaseline = 'middle';
+      const label = truncateCanvasText(ctx, clip.label, w - 14);
+      if (label) ctx.fillText(label, x + 7, y + h / 2);
+    }
+    ctx.restore();
+    return;
+  }
+
   if (clip.disabled || track.hidden) {
     ctx.globalAlpha = 0.36;
   } else if (clip.muted || track.muted) {
@@ -130,24 +180,49 @@ function drawClip(
   ctx.save();
   ctx.clip();
   ctx.fillStyle = baseColor;
-  ctx.globalAlpha = clip.selected ? 0.34 : 0.2;
+  ctx.globalAlpha = clip.selected ? 0.32 : 0.18;
   ctx.fillRect(x, y, w, h);
 
+  let drewThumb = false;
   if (clip.thumbUrl && w >= 20) {
     const img = getCachedThumb(clip.thumbUrl, onImageReady);
-    if (img) {
-      const tileW = Math.min(w, Math.max(20, Math.round((h * img.naturalWidth) / img.naturalHeight)));
-      ctx.globalAlpha = 0.55;
-      ctx.drawImage(img, x, y, tileW, h);
+    if (img && img.naturalHeight > 0) {
+      drewThumb = true;
+      const tileW = Math.max(24, Math.round((h * img.naturalWidth) / img.naturalHeight));
+      const visStart = Math.max(x, 0);
+      const visEnd = Math.min(x + w, widthPx);
+      const firstTile = x + Math.floor((visStart - x) / tileW) * tileW;
+      ctx.globalAlpha = 0.62;
+      for (let tx = firstTile; tx < visEnd; tx += tileW) {
+        ctx.drawImage(img, tx, y, tileW, h);
+        if (tx > x) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+          ctx.fillRect(tx, y, 1, h);
+        }
+      }
     }
   }
 
   if (clip.waveformPeaks && clip.waveformPeaks.length > 0) {
-    drawWaveform(ctx, clip.waveformPeaks, x + 2, y + 2, w - 4, h - 4, baseColor);
+    drawWaveform(
+      ctx,
+      clip.waveformPeaks,
+      x + 2,
+      y,
+      Math.max(0, w - 4),
+      h,
+      baseColor,
+      widthPx,
+      clip.sourceInUs ?? 0,
+      clip.durationUs,
+      clip.assetDurationUs ?? 0,
+      clip.waveformGain ?? 1,
+      w >= 28 && Boolean(clip.label),
+    );
   }
 
   if (clip.fades) {
-    ctx.globalAlpha = 0.35;
+    ctx.globalAlpha = 0.36;
     ctx.fillStyle = palette.bgCanvas;
     if (clip.fades.inUs > 0) {
       const fw = Math.min(w, usToX(clip.fades.inUs, pixelsPerSecond));
@@ -157,15 +232,31 @@ function drawClip(
       ctx.lineTo(x, y + h);
       ctx.closePath();
       ctx.fill();
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = palette.textPrimary;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, y + h);
+      ctx.lineTo(x + fw, y);
+      ctx.stroke();
     }
     if (clip.fades.outUs > 0) {
       const fw = Math.min(w, usToX(clip.fades.outUs, pixelsPerSecond));
+      ctx.globalAlpha = 0.36;
+      ctx.fillStyle = palette.bgCanvas;
       ctx.beginPath();
       ctx.moveTo(x + w, y);
       ctx.lineTo(x + w - fw, y);
       ctx.lineTo(x + w, y + h);
       ctx.closePath();
       ctx.fill();
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = palette.textPrimary;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + w - fw, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.stroke();
     }
   }
 
@@ -194,27 +285,67 @@ function drawClip(
   }
 
   if (w >= 26) {
+    if (drewThumb) {
+      const scrimH = Math.min(h, 19);
+      const grad = ctx.createLinearGradient(0, y, 0, y + scrimH);
+      grad.addColorStop(0, 'rgba(9, 13, 22, 0.78)');
+      grad.addColorStop(1, 'rgba(9, 13, 22, 0.12)');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, w, scrimH);
+    }
+
+    const leftPad = clip.transitionInLabel ? 12 : 6;
+    const rightPad = clip.transitionOutLabel ? 12 : 6;
+    const labelBudget = Math.max(0, w - leftPad - rightPad);
+
     ctx.globalAlpha = 1;
     ctx.font = clip.selected
       ? '700 11px system-ui, -apple-system, sans-serif'
       : '600 11px system-ui, -apple-system, sans-serif';
-    ctx.fillStyle = palette.textPrimary;
+    ctx.fillStyle = drewThumb ? '#f8fafc' : palette.textPrimary;
     ctx.textBaseline = 'middle';
-    const labelText = clip.badge ? `${clip.label} [${clip.badge}]` : clip.label;
-    ctx.fillText(labelText, x + 6, y + Math.min(h / 2, 13), w - 12);
-    if (clip.sublabel && h >= 32) {
+    const rawLabel = clip.badge ? `${clip.label} [${clip.badge}]` : clip.label;
+    const labelText = truncateCanvasText(ctx, rawLabel, labelBudget);
+    if (labelText) {
+      ctx.fillText(labelText, x + leftPad, y + Math.min(h / 2, drewThumb ? 10 : 12));
+    }
+    if (clip.sublabel && h >= 36 && !drewThumb && !(clip.waveformPeaks && clip.waveformPeaks.length > 0)) {
       ctx.font = '400 10px system-ui, -apple-system, sans-serif';
       ctx.fillStyle = palette.textMuted;
-      ctx.fillText(clip.sublabel, x + 6, y + 25, w - 12);
+      const subText = truncateCanvasText(ctx, clip.sublabel, labelBudget);
+      if (subText) ctx.fillText(subText, x + leftPad, y + 25);
     }
+  }
+
+  if (clip.transitionInLabel && w >= 16) {
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = palette.warning;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 9, y);
+    ctx.lineTo(x, y + h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (clip.transitionOutLabel && w >= 16) {
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = palette.warning;
+    ctx.beginPath();
+    ctx.moveTo(x + w, y);
+    ctx.lineTo(x + w - 9, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.closePath();
+    ctx.fill();
   }
 
   if (clip.keyframes) {
     ctx.globalAlpha = 1;
     ctx.fillStyle = palette.warning;
-    const ky = y + 10;
+    const ky = y + h - 7;
     for (const kf of clip.keyframes) {
       const kx = usToX(kf.timeUs, pixelsPerSecond) - scrollLeftPx;
+      if (kx < -6 || kx > widthPx + 6) continue;
       ctx.beginPath();
       ctx.moveTo(kx, ky - 4);
       ctx.lineTo(kx + 4, ky);
@@ -223,6 +354,28 @@ function drawClip(
       ctx.closePath();
       ctx.fill();
     }
+  }
+
+  if ((clip.selected || hovered) && !clip.locked && w >= 28) {
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = clip.selected ? palette.accent : palette.textPrimary;
+    const gripH = Math.min(14, Math.max(6, h - 10));
+    const gripY = y + (h - gripH) / 2;
+    ctx.fillRect(x + 2, gripY, 2, gripH);
+    ctx.fillRect(x + w - 4, gripY, 2, gripH);
+  }
+
+  if (clip.fades && (clip.selected || hovered || clip.fades.inUs > 0 || clip.fades.outUs > 0) && w >= 36) {
+    const inW = Math.min(w - 6, Math.max(0, usToX(clip.fades.inUs, pixelsPerSecond)));
+    const outW = Math.min(w - 6, Math.max(0, usToX(clip.fades.outUs, pixelsPerSecond)));
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = palette.textPrimary;
+    ctx.beginPath();
+    ctx.arc(x + Math.max(4, inW), y + 4, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x + w - Math.max(4, outW), y + 4, 2.8, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();
@@ -358,7 +511,8 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
           if (marker.label && mw >= 18) {
             ctx.globalAlpha = 0.9;
             ctx.font = '700 10px system-ui, -apple-system, sans-serif';
-            ctx.fillText(marker.label, mx + 4, trackY + 12, mw - 8);
+            const mkLabel = truncateCanvasText(ctx, marker.label, mw - 8);
+            if (mkLabel) ctx.fillText(mkLabel, mx + 4, trackY + 12);
           }
           ctx.restore();
         }
@@ -377,21 +531,25 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
           trackY + 3,
           cw,
           Math.max(8, h - 6),
+          widthPx,
           palette,
           pixelsPerSecond,
           scrollLeftPx,
+          clip.id === hoveredClipId,
           onImageReady,
         );
-        drawClipEmphasis(
-          ctx,
-          cx,
-          trackY + 3,
-          cw,
-          Math.max(8, h - 6),
-          palette,
-          clip.id === hoveredClipId,
-          clip.id === revealHalo?.clipId ? haloStrength : 0,
-        );
+        if (!clip.ghost) {
+          drawClipEmphasis(
+            ctx,
+            cx,
+            trackY + 3,
+            cw,
+            Math.max(8, h - 6),
+            palette,
+            clip.id === hoveredClipId,
+            clip.id === revealHalo?.clipId ? haloStrength : 0,
+          );
+        }
       }
     }
     trackY += h;

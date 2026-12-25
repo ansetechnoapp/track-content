@@ -38,9 +38,12 @@ export function observeTimelineHeadWidth(
   setHeadWidth: (w: number) => void,
 ): (() => void) | undefined {
   if (!rootEl) return undefined;
-  setHeadWidth(computeTimelineHeadWidth(rootEl.clientWidth));
+  const apply = (width: number) => {
+    setHeadWidth(timelineViewport.compactTrackHeaders ? 104 : computeTimelineHeadWidth(width));
+  };
+  apply(rootEl.clientWidth);
   const ro = new ResizeObserver((entries) => {
-    for (const e of entries) setHeadWidth(computeTimelineHeadWidth(e.contentRect.width));
+    for (const e of entries) apply(e.contentRect.width);
   });
   ro.observe(rootEl);
   return () => ro.disconnect();

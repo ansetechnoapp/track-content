@@ -163,6 +163,7 @@ pub fn map_ui_rpc_to_write_scope(
             method,
             "studio.silence.apply"
                 | "studio.media.pick_import"
+                | "studio.media.pick_replace_asset"
                 | "studio.audio.candidate_action"
                 | "studio.audio.voice.insert_candidate"
                 | "studio.audio.voice.insert_candidates_batch"

@@ -27,6 +27,7 @@ class StudioLiveSyncStore {
 
   #hideTimer: ReturnType<typeof setTimeout> | null = null;
   #seekTimer: ReturnType<typeof setTimeout> | null = null;
+  #hubRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   #initialized = false;
   #lastResyncMs = 0;
   #activitySeq = 0;
@@ -61,9 +62,14 @@ class StudioLiveSyncStore {
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     bridge.onEvent((event, payload) => {
+      if (event === 'studio.code_artefacts.purged') {
+        this.#scheduleHubRefresh();
+        return;
+      }
       if (event !== 'studio.composition.updated') return;
       const data = payload as Record<string, unknown> | null | undefined;
       if (!data || data.source !== 'cli') return;
+      this.#scheduleHubRefresh();
 
       const projectId = typeof data.projectId === 'string' ? data.projectId : '';
       const comp = data.composition as Record<string, unknown> | undefined;
@@ -137,6 +143,14 @@ class StudioLiveSyncStore {
         }, 80);
       }
     });
+  }
+
+  #scheduleHubRefresh(): void {
+    if (this.#hubRefreshTimer) clearTimeout(this.#hubRefreshTimer);
+    this.#hubRefreshTimer = setTimeout(() => {
+      this.#hubRefreshTimer = null;
+      void studio.refreshHubMedia();
+    }, 300);
   }
 
   /** Relit l'état après une coupure ou un retour sur la fenêtre, sans écraser un geste en cours. */

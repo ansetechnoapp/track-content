@@ -5,6 +5,7 @@
   import TimelineChronologiesBar from './timeline/TimelineChronologiesBar.svelte';
   import TimelineContextMenu from './timeline/TimelineContextMenu.svelte';
   import TimelineModals from './timeline/TimelineModals.svelte';
+  import TimelineOverviewBar from './timeline/TimelineOverviewBar.svelte';
   import TimelineRuler from './timeline/TimelineRuler.svelte';
   import TimelineShareBar from './timeline/TimelineShareBar.svelte';
   import TimelineToolbar from './timeline/TimelineToolbar.svelte';
@@ -17,16 +18,16 @@
     snapTimelineUs, sourceLimitForClip, type CtxMenuState, type RenameModalState,
   } from './timeline/timelineHelpers';
   import {
-    canExternalDragCreateTrack, commitClipDragAction, computeAutoScrollDelta, computeSnapWithGuide,
+    commitClipDragAction, computeAutoScrollDelta, computeSnapWithGuide,
     detectExternalDragKind, handleNewTrackDropAction, updateClipDragOnMove,
     type ClipDragState, type ExternalDragKind, type ExternalDropPreview,
   } from './timeline/timelineDrag';
   import { handleTimelineKeyDown } from './timeline/timelineShortcuts';
   import {
-    alignUsToCompFrame, applyUnmovedClipClick, centeredScrollLeft, workAreaForCurrentClip, buildExternalDropState, buildNewTrackMovingGhosts,
-    computeClipDragPill, computeFitZoomPx, computeHiddenTrackIds, computeWorkAreaSummary,
-    computeWorkHandlePatch, createInitialClipDrag, handleStripWheelEvent, prefetchClipMediaVisuals,
-    resolveEffectiveBoundsForClip, resolveEffectiveTrackForClip, stepAutoScrollContainer, zoomStripAtPlayhead,
+    alignUsToCompFrame, applyUnmovedClipClick, autoScrollTracksOnDragOver, bindOverviewBarHandlers, centeredScrollLeft, workAreaForCurrentClip, buildExternalDropState, buildNewTrackMovingGhosts,
+    computeClipDragPill, computeEmptyHiddenTrackIds, computeFitZoomPx, computeHiddenTrackIds, computeRulerHoverInfo, computeTimelineDropFlags, computeWorkAreaEdgePatch, computeWorkAreaSummary,
+    computeWorkHandlePatch, createInitialClipDrag, executeStripLaneDrop, handleStripWheelEvent, mergeTrackIdSets, observeStripLayout, prefetchClipMediaVisuals,
+    resolveEffectiveBoundsForClip, resolveEffectiveTrackForClip, resolveStripHoverAxisUs, stepAutoScrollContainer, stepWorkTranslateDrag, toggleStripLinkButton, zoomStripAtPlayhead,
   } from './timeline/studioTimelineStripLogic';
   import { app } from '../../lib/state.svelte';
   import { studio, type UnifiedClipRef } from '../../lib/studio.svelte';
@@ -43,7 +44,7 @@
   let lastSyncedPx = timelineViewport.pxPerSec;
   let scrollRestored = false;
   $effect(() => { const s = timelineViewport.pxPerSec; if (s !== lastSyncedPx) { lastSyncedPx = s; pxPerSec = s; } });
-  $effect(() => { if (pxPerSec !== lastSyncedPx) { const c = timelineViewport.setPxPerSec(pxPerSec); lastSyncedPx = c; if (pxPerSec !== c) pxPerSec = c; } });
+  $effect(() => { if (pxPerSec !== lastSyncedPx) { lastSyncedPx = pxPerSec = timelineViewport.setPxPerSec(pxPerSec); } });
   $effect(() => { if (tracksScrollEl && !scrollRestored) { scrollRestored = true; if (timelineViewport.scrollLeft > 0) { tracksScrollEl.scrollLeft = timelineViewport.scrollLeft; syncHScroll(); } } });
 
   let rulerViewportEl = $state<HTMLElement | null>(null);
@@ -64,6 +65,8 @@
   let heightDrag = $state<{ startY: number; startHeight: number } | null>(null);
   let sectionEl = $state<HTMLElement | null>(null);
   let laneHeadersWidth = $state(172);
+  let hScrollLeft = $state(0);
+  let lanesViewportW = $state(1000);
   const headW = $derived(timelineViewport.compactTrackHeaders ? 104 : laneHeadersWidth);
   let lanesInnerEl = $state<HTMLElement | null>(null);
   let rulerHover = $state<{ us: number; x: number; top: number; height: number } | null>(null);
@@ -88,15 +91,21 @@
   const mutedSourceSet = $derived(new Set(comp?.source_audio_muted_clip_ids ?? []));
   const lockedTrackIds = $derived(new Set((comp?.tracks ?? []).filter((t) => t.locked).map((t) => t.track_id)));
   const linkedClipIds = $derived(new Set((comp?.linked_clip_groups ?? []).flat()));
-  const hiddenTrackIds = $derived(computeHiddenTrackIds({ foldedIds: studio.foldedTemplateHiddenTrackIds(), motionMode, hideShyTracks: motionWorkspace.hideShyTracks, shyTrackIds: motionWorkspace.shyTrackIds, isolationTrackIds: motionWorkspace.isolationContext?.trackIds ?? null, tracks: comp?.tracks ?? [] }));
+  const baseHiddenTrackIds = $derived(computeHiddenTrackIds({ foldedIds: studio.foldedTemplateHiddenTrackIds(), motionMode, hideShyTracks: motionWorkspace.hideShyTracks, shyTrackIds: motionWorkspace.shyTrackIds, isolationTrackIds: motionWorkspace.isolationContext?.trackIds ?? null, tracks: comp?.tracks ?? [] }));
+  const emptyHiddenTrackIds = $derived(computeEmptyHiddenTrackIds(timelineViewport.hideEmptyTracks, comp, studio.allClips, baseHiddenTrackIds));
+  const hiddenTrackIds = $derived(mergeTrackIdSets(baseHiddenTrackIds, emptyHiddenTrackIds));
+  const rowHeightPx = $derived(timelineViewport.rowHeightPx);
+  const totalTrackCount = $derived(comp?.tracks.length ?? 0);
   const visibleTrackCount = $derived((comp?.tracks ?? []).filter((t) => !hiddenTrackIds.has(t.track_id)).length);
-  const canCreateTrack = $derived(Boolean(comp) && (comp?.tracks.length ?? 0) < MAX_COMPOSITION_TRACKS && !studio.shareSelectionEnabled);
-  const createTrackDropActive = $derived(canCreateTrack && ((clipDrag?.mode === 'move' && clipDrag.moved) || canExternalDragCreateTrack(activeExtKind)));
-  const createTrackDropArmed = $derived(createTrackDropActive && ((clipDrag?.mode === 'move' && clipDrag.moved && clipDrag.insertTrackAtIndex !== null && clipDrag.insertTrackAtIndex >= (comp?.tracks.length ?? 0)) || (externalDrop?.belowLast ?? false)));
+  const dropFlags = $derived(computeTimelineDropFlags({ comp, shareSelectionEnabled: studio.shareSelectionEnabled, clipDrag, activeExtKind, externalDrop, maxTracks: MAX_COMPOSITION_TRACKS }));
+  const canCreateTrack = $derived(dropFlags.canCreateTrack);
+  const createTrackDropActive = $derived(dropFlags.createTrackDropActive);
+  const createTrackDropArmed = $derived(dropFlags.createTrackDropArmed);
+  const overviewBarHandlers = bindOverviewBarHandlers(() => tracksScrollEl, (px) => (pxPerSec = px), () => syncHScroll());
   const nextTrackLabel = $derived(comp ? nextDefaultTrackName(comp.tracks) : 'Piste 1');
   const newTrackMovingGhosts = $derived(buildNewTrackMovingGhosts(createTrackDropActive, clipDrag, studio.allClips));
   const majorStepSec = $derived(computeMajorStepSec(fps > 0 ? 1 / fps : 1 / 30, pxPerSec));
-  const rulerTicks = $derived(buildRulerTicks(totalSecs, majorStepSec, majorStepSec / 5));
+  const rulerTicks = $derived(buildRulerTicks(totalSecs, majorStepSec, majorStepSec / 5, hScrollLeft, lanesViewportW, pxPerSec));
   const displayedWorkArea = $derived(workTranslateDrag ? { inUs: workTranslateDrag.previewInUs, outUs: workTranslateDrag.previewOutUs, trackIds: studio.workArea.trackIds } : studio.workArea);
   const wa = $derived(computeWorkAreaSummary(displayedWorkArea, studio.allClips, comp, fps));
   const activeSnapGuideUs = $derived(clipDrag?.snapGuideUs ?? externalDrop?.snapGuideUs ?? null);
@@ -104,14 +113,15 @@
 
   $effect(() => registerMontageScrollHost(tracksScrollEl, () => headW, () => hiddenTrackIds, syncHScroll));
 
-  function clipAssetPath(c: UnifiedClipRef): string | null { return c.assetId ? (comp?.assets.find((a) => a.asset_id === c.assetId)?.path ?? null) : null; }
+  const clipAssetPath = (c: UnifiedClipRef) => (c.assetId ? (comp?.assets.find((a) => a.asset_id === c.assetId)?.path ?? null) : null);
+  const clipAssetDurationUs = (c: UnifiedClipRef) => (c.assetId ? (comp?.assets.find((a) => a.asset_id === c.assetId)?.duration_us ?? 0) : 0);
 
-  $effect(() => prefetchClipMediaVisuals({ allClips: studio.allClips, clipAssetPath, audioWaveforms, videoThumbs, onWaveform: (p, peaks) => (audioWaveforms = { ...audioWaveforms, [p]: peaks }), onThumb: (p, url) => (videoThumbs = { ...videoThumbs, [p]: url }) }));
-  $effect(() => { if (!sectionEl) return; const ro = new ResizeObserver((es) => { laneHeadersWidth = (es[0]?.contentRect.width ?? 0) >= 1180 ? 220 : 172; }); ro.observe(sectionEl); return () => ro.disconnect(); });
+  $effect(() => prefetchClipMediaVisuals({ allClips: studio.allClips, clipAssetPath, clipAssetDurationUs, audioWaveforms, videoThumbs, onWaveform: (p, peaks) => (audioWaveforms = { ...audioWaveforms, [p]: peaks }), onThumb: (p, url) => (videoThumbs = { ...videoThumbs, [p]: url }) }));
+  $effect(() => observeStripLayout(sectionEl, () => headW, (lw, vw) => { laneHeadersWidth = lw; lanesViewportW = vw; }));
   $effect(() => attachNonPassiveWheel(sectionEl, (event) => handleStripWheelEvent({ event, wrap: tracksScrollEl, pxPerSec, headW, setPx: (n) => (pxPerSec = n), onSync: syncHScroll })));
 
   const workAreaIncludesTrack = (id: string) => !displayedWorkArea.trackIds || displayedWorkArea.trackIds.includes(id);
-  const syncHScroll = () => { if (rulerViewportEl && tracksScrollEl) rulerViewportEl.scrollLeft = tracksScrollEl.scrollLeft; if (tracksScrollEl) timelineViewport.setScrollLeft(tracksScrollEl.scrollLeft); };
+  const syncHScroll = () => { if (tracksScrollEl) { hScrollLeft = tracksScrollEl.scrollLeft; lanesViewportW = Math.max(240, tracksScrollEl.clientWidth - headW); if (rulerViewportEl) rulerViewportEl.scrollLeft = tracksScrollEl.scrollLeft; timelineViewport.setScrollLeft(tracksScrollEl.scrollLeft); } };
   const clientXToUs = (x: number, el: HTMLElement) => Math.max(0, Math.round((Math.max(0, x - el.getBoundingClientRect().left) / pxPerSec) * 1_000_000));
   const seekFromPointer = (ev: MouseEvent) => { if (!clipDrag?.moved && !shareRangeDrag) studio.seek(clientXToUs(ev.clientX, ev.currentTarget as HTMLElement)); };
   const fitZoom = () => { pxPerSec = computeFitZoomPx(tracksScrollEl, headW, studio.durationUs); if (tracksScrollEl) tracksScrollEl.scrollLeft = 0; syncHScroll(); };
@@ -119,18 +129,18 @@
   const zoomAtPlayhead = (factor: number) => zoomStripAtPlayhead({ factor, pxPerSec, playheadUs: studio.playheadUs, tracksScrollEl, setPx: (n) => (pxPerSec = n), onSync: syncHScroll });
 
   const alignUs = (us: number) => alignUsToCompFrame(us, comp, studio.durationUs);
-  const setWorkAreaIn = () => { const i = alignUs(studio.playheadUs); const o = studio.workArea.outUs; studio.workArea = { inUs: i, outUs: o !== null && o > i ? o : null, trackIds: studio.workArea.trackIds }; };
-  const setWorkAreaOut = () => { const o = alignUs(studio.playheadUs); const i = studio.workArea.inUs; studio.workArea = { inUs: i !== null && i < o ? i : null, outUs: o, trackIds: studio.workArea.trackIds }; };
+  const setWorkAreaIn = () => (studio.workArea = computeWorkAreaEdgePatch('in', studio.playheadUs, studio.workArea, alignUs));
+  const setWorkAreaOut = () => (studio.workArea = computeWorkAreaEdgePatch('out', studio.playheadUs, studio.workArea, alignUs));
   const clearWorkArea = () => { studio.workArea = { inUs: null, outUs: null, trackIds: null }; quickActionsOpen = false; };
-  const markWorkAreaOnSelectedClip = () => { const area = workAreaForCurrentClip(studio, alignUs); if (area) studio.workArea = { ...studio.workArea, ...area }; };
+  const markWorkAreaOnSelectedClip = () => { const a = workAreaForCurrentClip(studio, alignUs); if (a) studio.workArea = { ...studio.workArea, ...a }; };
   const snapUs = (us: number, id?: string) => snapTimelineUs(us, fps, studio.autoSnap, pxPerSec, studio.playheadUs, comp?.timeline_markers ?? [], studio.allClips, id);
-  const snapWithGuide = (us: number, bypass: boolean, ids?: Set<string>) => computeSnapWithGuide(us, fps, studio.autoSnap, bypass, pxPerSec, studio.playheadUs, comp?.timeline_markers ?? [], studio.allClips, ids);
+  const snapWithGuide = (us: number, b: boolean, ids?: Set<string>) => computeSnapWithGuide(us, fps, studio.autoSnap, b, pxPerSec, studio.playheadUs, comp?.timeline_markers ?? [], studio.allClips, ids);
   const sourceLimitUs = (id: string) => sourceLimitForClip(id, studio.allClips, comp?.assets ?? []);
   const dragCtx = () => ({ pxPerSec, lanesWrapEl: tracksScrollEl, lanesInnerEl, tracksScrollEl, canCreateTrack, totalTracksCount: comp?.tracks.length ?? 0, lockedTrackIds, allClips: studio.allClips, snapWithGuide, sourceLimitUs });
   const applyCap = (n: ClipDragState): ClipDragState => (canCreateTrack ? n : { ...n, createTrackOnDrop: false, insertTrackAtIndex: null });
 
-  function stopAutoScroll(): void { if (autoScrollRaf !== null) { window.cancelAnimationFrame(autoScrollRaf); autoScrollRaf = null; } }
-  function releaseDragPtr(): void { if (activeDragPtrId !== null) { try { tracksScrollEl?.releasePointerCapture(activeDragPtrId); } catch {} activeDragPtrId = null; } }
+  const stopAutoScroll = () => { if (autoScrollRaf !== null) { window.cancelAnimationFrame(autoScrollRaf); autoScrollRaf = null; } };
+  const releaseDragPtr = () => { if (activeDragPtrId !== null) { try { tracksScrollEl?.releasePointerCapture(activeDragPtrId); } catch {} activeDragPtrId = null; } };
   function ensureAutoScroll(): void {
     if (autoScrollRaf !== null) return;
     const step = () => {
@@ -141,23 +151,15 @@
     };
     autoScrollRaf = window.requestAnimationFrame(step);
   }
-  function cancelDrags(): void { stopAutoScroll(); releaseDragPtr(); clipDrag = null; workTranslateDrag = null; workHandleDrag = null; shareRangeDrag = null; scrubbingPlayhead = false; externalDrop = null; activeExtKind = null; winDragDepth = 0; studio.setTimelineDragActive(false); }
-  function resetExtDrag(): void { winDragDepth = 0; activeExtKind = null; externalDrop = null; }
+  const cancelDrags = () => { stopAutoScroll(); releaseDragPtr(); clipDrag = workTranslateDrag = workHandleDrag = shareRangeDrag = externalDrop = activeExtKind = null; scrubbingPlayhead = false; winDragDepth = 0; studio.setTimelineDragActive(false); };
+  const resetExtDrag = () => { winDragDepth = 0; activeExtKind = externalDrop = null; };
 
   function updateExternalDrop(ev: DragEvent, trackId: string | null, belowLast: boolean, hoverClipId: string | null = null): void {
     const res = buildExternalDropState({ ev, activeKind: activeExtKind, trackId, belowLast, hoverClipId, canCreateTrack, lockedTrackIds, rawUs: lanesInnerEl ? clientXToUs(ev.clientX, lanesInnerEl) : studio.playheadUs, snapWithGuide });
     if (res) { activeExtKind = res.kind; externalDrop = res.preview; }
   }
-  function onLaneDrop(ev: DragEvent, trackId: string): void {
-    ev.preventDefault(); resetExtDrag();
-    const dropUs = snapWithGuide(clientXToUs(ev.clientX, lanesInnerEl ?? (ev.currentTarget as HTMLElement)), ev.ctrlKey).us;
-    if (ev.dataTransfer?.files?.length) { void studio.importDroppedFiles(ev.dataTransfer.files, { startUs: dropUs, trackId, insertOnTimeline: true }); return; }
-    handleTimelineLaneDrop(ev, dropUs, trackId, studio);
-  }
-  async function onNewTrackDrop(ev: DragEvent): Promise<void> {
-    ev.preventDefault(); resetExtDrag();
-    if (canCreateTrack) await handleNewTrackDropAction(ev, snapWithGuide(lanesInnerEl ? clientXToUs(ev.clientX, lanesInnerEl) : studio.playheadUs, ev.ctrlKey).us, studio);
-  }
+  const onLaneDrop = (ev: DragEvent, trackId: string) => { resetExtDrag(); executeStripLaneDrop(ev, trackId, snapWithGuide(clientXToUs(ev.clientX, lanesInnerEl ?? (ev.currentTarget as HTMLElement)), ev.ctrlKey).us, studio, handleTimelineLaneDrop); };
+  async function onNewTrackDrop(ev: DragEvent): Promise<void> { ev.preventDefault(); resetExtDrag(); if (canCreateTrack) await handleNewTrackDropAction(ev, snapWithGuide(lanesInnerEl ? clientXToUs(ev.clientX, lanesInnerEl) : studio.playheadUs, ev.ctrlKey).us, studio); }
   function startClipPointer(ev: PointerEvent, clip: UnifiedClipRef, mode: 'move' | 'trim-left' | 'trim-right'): void {
     if (ev.button !== 0 || studio.shareSelectionEnabled || lockedTrackIds.has(clip.trackId) || (studio.toolMode === 'split' && mode === 'move')) return;
     ev.preventDefault(); ev.stopPropagation();
@@ -173,18 +175,16 @@
     shareRangeDrag = { startUs: s, currentUs: s }; studio.setTimelineDragActive(true);
   }
   function handleLanesPointerMove(ev: PointerEvent): void {
-    if (!lanesInnerEl || (!studio.previewAxisEnabled && studio.toolMode !== 'split')) { if (previewAxisUs !== null) previewAxisUs = null; return; }
-    const axisUs = snapWithGuide(clientXToUs(ev.clientX, lanesInnerEl), ev.ctrlKey).us;
+    const axisUs = resolveStripHoverAxisUs(ev, lanesInnerEl, studio.previewAxisEnabled || studio.toolMode === 'split', clientXToUs, (r, b) => snapWithGuide(r, b).us);
     previewAxisUs = axisUs;
-    if (studio.previewAxisEnabled && !studio.playing && !clipDrag && !shareRangeDrag && !scrubbingPlayhead) studio.seek(axisUs);
+    if (axisUs !== null && studio.previewAxisEnabled && !studio.playing && !clipDrag && !shareRangeDrag && !scrubbingPlayhead) studio.seek(axisUs);
   }
   function onWinMove(ev: PointerEvent): void {
     lastPtr = { x: ev.clientX, y: ev.clientY, ctrlKey: ev.ctrlKey };
     if (heightDrag) { localHeightPx = Math.max(180, Math.min(620, heightDrag.startHeight - (ev.clientY - heightDrag.startY))); return; }
     if (workTranslateDrag) {
-      const span = workTranslateDrag.origOutUs - workTranslateDrag.origInUs;
-      const inUs = Math.max(0, Math.min(snapWithGuide(workTranslateDrag.origInUs + ((ev.clientX - workTranslateDrag.startClientX) / pxPerSec) * 1_000_000, ev.ctrlKey).us, Math.max(0, studio.durationUs - span)));
-      workTranslateDrag = { ...workTranslateDrag, previewInUs: inUs, previewOutUs: inUs + span }; return;
+      const snappedIn = snapWithGuide(workTranslateDrag.origInUs + ((ev.clientX - workTranslateDrag.startClientX) / pxPerSec) * 1_000_000, ev.ctrlKey).us;
+      workTranslateDrag = stepWorkTranslateDrag(workTranslateDrag, ev.clientX, pxPerSec, studio.durationUs, snappedIn); return;
     }
     if (workHandleDrag && rulerViewportEl?.firstElementChild) {
       studio.workArea = computeWorkHandlePatch({ handle: workHandleDrag, rawUs: snapWithGuide(clientXToUs(ev.clientX, rulerViewportEl.firstElementChild as HTMLElement), ev.ctrlKey).us, fps, workArea: studio.workArea, alignUs });
@@ -211,17 +211,8 @@
     if (d.targetTrackLocked) { app.notify('info', 'Piste verrouillée : déplacement ignoré.'); return; }
     void commitClipDragAction(d, studio).finally(() => studio.setTimelineDragActive(false));
   }
-  async function onLinkButton(): Promise<void> {
-    if (studio.linkPendingClipId) { studio.linkPendingClipId = null; app.notify('info', 'Liaison annulée.'); return; }
-    if (!studio.selectedClipId) return;
-    if (studio.linkedSelected) { await studio.toggleLinkSelection(); return; }
-    studio.linkPendingClipId = studio.selectedClipId; app.notify('info', 'Choisis le second clip à lier.');
-  }
-  function updateRulerHover(ev: PointerEvent): void {
-    if (clipDrag) { rulerHover = null; return; }
-    const el = ev.currentTarget as HTMLElement; const r = el.getBoundingClientRect();
-    rulerHover = { us: clientXToUs(ev.clientX, el), x: ev.clientX, top: r.top, height: Math.max(0, (sectionEl?.getBoundingClientRect().bottom ?? r.bottom) - r.top - 4) };
-  }
+  const onLinkButton = () => toggleStripLinkButton(studio, (k, m) => app.notify(k, m));
+  const updateRulerHover = (ev: PointerEvent) => (rulerHover = computeRulerHoverInfo(ev, sectionEl, clipDrag, clientXToUs));
 </script>
 
 <svelte:window
@@ -231,7 +222,7 @@
   ondragover={(e) => { if (!activeExtKind) { const k = detectExternalDragKind(e.dataTransfer); if (k) activeExtKind = k; } }}
   ondragleave={() => { winDragDepth = Math.max(0, winDragDepth - 1); if (winDragDepth === 0) resetExtDrag(); }}
   ondrop={resetExtDrag} ondragend={resetExtDrag}
-  onkeydown={(ev) => handleTimelineKeyDown(ev, studio, { setWorkAreaIn, setWorkAreaOut, markWorkAreaOnSelectedClip, clearWorkArea, fitZoom, onEscape: () => { ctxMenu = null; renameModal = null; quickActionsOpen = false; markerModalOpen = false; workScopeOpen = false; shareScopeOpen = null; studio.toolMode = 'pointer'; cancelDrags(); studio.linkPendingClipId = null; } })}
+  onkeydown={(ev) => handleTimelineKeyDown(ev, studio, { setWorkAreaIn, setWorkAreaOut, markWorkAreaOnSelectedClip, clearWorkArea, fitZoom, zoomAtPlayhead, onEscape: () => { ctxMenu = null; renameModal = null; quickActionsOpen = false; markerModalOpen = false; workScopeOpen = false; shareScopeOpen = null; studio.toolMode = 'pointer'; cancelDrags(); studio.linkPendingClipId = null; } })}
   onclick={() => { ctxMenu = null; quickActionsOpen = false; workScopeOpen = false; shareScopeOpen = null; }}
 />
 
@@ -241,20 +232,21 @@
   {/if}
   <TimelineChronologiesBar {comp} bind:ctxMenu />
   <TimelineToolbar {comp} {fps} bind:pxPerSec {rhythmView} {onLinkButton} {zoomAtPlayhead} {recenterOnPlayhead} {fitZoom} />
+  {#if comp && timelineViewport.showOverviewBar}
+    <TimelineOverviewBar {comp} allClips={studio.allClips} durationUs={studio.durationUs} playheadUs={studio.playheadUs} {pxPerSec} scrollLeftPx={hScrollLeft} viewportWidthPx={lanesViewportW} {displayedWorkArea} {...overviewBarHandlers} />
+  {/if}
   {#if rhythmView && studio.shareSelectionEnabled}<TimelineShareBar {fps} bind:shareScopeOpen />{/if}
   <TimelineWorkAreaBar {comp} bind:workScopeOpen bind:quickActionsOpen bind:markerModalOpen {displayedWorkArea} workAreaDurationUs={wa.durationUs} workAreaFrameCount={wa.frameCount} workAreaScopeLabel={wa.scopeLabel} {hiddenTrackIds} canAnimateStill={wa.canAnimateStill} canFindBroll={wa.canFindBroll} canCutAudio={wa.canCutAudio} canSubrender={wa.canSubrender} {workAreaIncludesTrack} {clearWorkArea} />
 
-  {#if !comp}
-    <div class="empty-box" style="margin:12px;">Timeline prête — créez un montage ou déposez un média pour commencer.</div>
-  {:else}
-    <TimelineRuler {comp} {visibleTrackCount} {laneWidthPx} {pxPerSec} bind:rulerViewportEl bind:scrubbingPlayhead bind:suppressRulerClick bind:workHandleDrag bind:workTranslateDrag bind:ctxMenu bind:rulerHover {displayedWorkArea} {rulerTicks} {seekFromPointer} {updateRulerHover} {clientXToUs} dragActive={Boolean(clipDrag)} />
+  {#if !comp}<div class="empty-box" style="margin:12px;">Timeline prête — créez un montage ou déposez un média.</div>{:else}
+    <TimelineRuler {comp} {visibleTrackCount} {totalTrackCount} hiddenEmptyTrackCount={emptyHiddenTrackIds.size} onRevealEmptyTracks={() => timelineViewport.setHideEmptyTracks(false)} {laneWidthPx} {pxPerSec} bind:rulerViewportEl bind:scrubbingPlayhead bind:suppressRulerClick bind:workHandleDrag bind:workTranslateDrag bind:ctxMenu bind:rulerHover {displayedWorkArea} {rulerTicks} {seekFromPointer} {updateRulerHover} {clientXToUs} dragActive={Boolean(clipDrag)} />
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="tl-tracks-scroll" bind:this={tracksScrollEl} onscroll={syncHScroll} ondragover={(e) => { if (!createTrackDropActive || !tracksScrollEl) return; const r = tracksScrollEl.getBoundingClientRect(); if (e.clientY >= r.bottom - 30) tracksScrollEl.scrollTop += 14; else if (e.clientY <= r.top + 30) tracksScrollEl.scrollTop = Math.max(0, tracksScrollEl.scrollTop - 14); }} ondragleave={(e) => { if (e.currentTarget === e.target) externalDrop = null; }}>
+    <div class="tl-tracks-scroll" bind:this={tracksScrollEl} onscroll={syncHScroll} ondragover={(e) => autoScrollTracksOnDragOver(e, createTrackDropActive, tracksScrollEl)} ondragleave={(e) => { if (e.currentTarget === e.target) externalDrop = null; }}>
       <div class="tl-tracks-canvas" style="width:calc(var(--tl-head-w, 172px) + {laneWidthPx}px);">
-        <TimelineTrackHeaders {comp} {hiddenTrackIds} showSoloControls={motionMode} bind:selectedTrackId bind:ctxMenu bind:renameModal {createTrackDropActive} {createTrackDropArmed} {nextTrackLabel} />
+        <TimelineTrackHeaders {comp} {hiddenTrackIds} showSoloControls={motionMode} {rowHeightPx} bind:selectedTrackId bind:ctxMenu bind:renameModal {createTrackDropActive} {createTrackDropArmed} {nextTrackLabel} />
         <TimelineTracksArea
-          {comp} {hiddenTrackIds} {laneWidthPx} {pxPerSec} {fps} {disabledSet} {mutedSourceSet} {linkedClipIds}
+          {comp} {hiddenTrackIds} {rowHeightPx} {laneWidthPx} {pxPerSec} {fps} {disabledSet} {mutedSourceSet} {linkedClipIds}
           {displayedWorkArea} {shareRangeDrag} bind:externalDrop {clipDrag} bind:previewAxisUs {activeSnapGuideUs}
           {createTrackDropActive} {createTrackDropArmed} {newTrackMovingGhosts} {nextTrackLabel}
           {audioWaveforms} {videoThumbs} bind:lanesInnerEl bind:suppressNextClipClick bind:ctxMenu
@@ -273,5 +265,4 @@
   {/if}
 </section>
 
-<TimelineContextMenu bind:ctxMenu {disabledSet} {mutedSourceSet} {linkedClipIds} onRename={(next) => (renameModal = next)} onMarkWorkAreaOnSelectedClip={markWorkAreaOnSelectedClip} />
-<TimelineModals bind:markerModalOpen bind:renameModal />
+<TimelineContextMenu bind:ctxMenu {disabledSet} {mutedSourceSet} {linkedClipIds} onRename={(n) => (renameModal = n)} onMarkWorkAreaOnSelectedClip={markWorkAreaOnSelectedClip} /><TimelineModals bind:markerModalOpen bind:renameModal />

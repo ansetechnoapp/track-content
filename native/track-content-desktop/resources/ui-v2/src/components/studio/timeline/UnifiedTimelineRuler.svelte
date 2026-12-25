@@ -43,11 +43,39 @@
 
   let scrubbing = $state(false);
   let hoverUs = $state<number | null>(null);
+  let rulerScrollLeft = $state(0);
+  let rulerViewportW = $state(1200);
+
+  $effect(() => {
+    const el = rulerViewportEl;
+    if (!el) return;
+    const sync = () => {
+      rulerScrollLeft = el.scrollLeft;
+      rulerViewportW = Math.max(240, el.clientWidth);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    el.addEventListener('scroll', sync, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', sync);
+    };
+  });
 
   const frameStepSec = $derived(fps > 0 ? 1 / fps : 1 / 30);
   const majorStepSec = $derived(computeMajorStepSec(frameStepSec, Math.max(1, pxPerSec)));
   const minorStepSec = $derived(majorStepSec / 5);
-  const rulerTicks = $derived(buildRulerTicks(Math.max(1, totalSecs), majorStepSec, minorStepSec));
+  const rulerTicks = $derived(
+    buildRulerTicks(
+      Math.max(1, totalSecs),
+      majorStepSec,
+      minorStepSec,
+      rulerScrollLeft,
+      rulerViewportW,
+      pxPerSec,
+    ),
+  );
 
   function clientXToUs(clientX: number, el: HTMLElement): number {
     const x = Math.max(0, clientX - el.getBoundingClientRect().left);

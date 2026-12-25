@@ -183,10 +183,16 @@ export function buildVisualsCanvasTracks(params: {
     const trackClips: CanvasTimelineClip[] = allClips.filter((c) => c.trackId === track.track_id).map((c) => {
       const a = dragging?.kind === 'clip' && dragging.id === c.clipId ? dragging : null;
       const asset = c.assetId ? comp?.assets?.find((x) => x.asset_id === c.assetId) : null;
+      const audioClip = c.kind === 'audio' ? comp?.audio_clips?.find((ac) => ac.clip_id === c.clipId) : undefined;
       return {
         id: c.clipId, trackId: track.track_id, kind: c.kind === 'audio' ? 'audio' : c.kind === 'text' ? 'text' : c.kind === 'image' ? 'image' : 'video',
         startUs: Math.max(0, a ? a.previewStart : c.startUs), durationUs: Math.max(1, a ? a.previewDuration : c.durationUs), label: c.label,
         thumbUrl: c.kind === 'image' && asset?.path ? bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision) : undefined,
+        waveformPeaks: c.kind === 'audio' && asset?.path ? waveformMap[asset.path] : undefined,
+        sourceInUs: audioClip?.source_in_us ?? 0,
+        assetDurationUs: asset?.duration_us ?? 0,
+        waveformGain: audioClip?.gain ?? 1,
+        fades: audioClip ? { inUs: audioClip.fade_in_us, outUs: audioClip.fade_out_us } : undefined,
         colorToken: c.kind === 'audio' ? '--track-audio' : c.kind === 'text' ? '--track-text' : '--track-video',
         selected: selectedClipIds.includes(c.clipId), locked: track.locked, muted: track.muted,
       };

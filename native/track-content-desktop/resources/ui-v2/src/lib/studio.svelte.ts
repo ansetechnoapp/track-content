@@ -5,6 +5,7 @@ import { studioLiveSync } from './studioLiveSync.svelte';
 import type {
   Composition,
   CompositionSaveStatus,
+  HubMediaItem,
   SkillItem,
   SourcingItem,
   StudioBootstrapData,
@@ -805,6 +806,81 @@ export class StudioState {
     await insertMediaAssetAction(this, opts);
   }
 
+  async insertMediaBatch(
+    items: Array<{ assetId?: string; sourcePath?: string; kind?: string }>,
+    opts?: { startUs?: number; trackId?: string },
+  ): Promise<string[]> {
+    if (items.length === 0) return [];
+    const res = await this.mutate('studio.composition.insert_media_batch', {
+      items,
+      startUs: Math.round(opts?.startUs ?? this.playheadUs),
+      trackId: opts?.trackId,
+    });
+    if (res && Array.isArray(res.hubMedia) && this.data) {
+      this.data = { ...this.data, hubMedia: res.hubMedia as HubMediaItem[] };
+    }
+    return Array.isArray(res?.createdClipIds) ? (res.createdClipIds as string[]) : [];
+  }
+
+  async refreshHubMedia(): Promise<void> {
+    const projectId = app.activeProject.projectId;
+    if (!projectId) return;
+    try {
+      const res = await bridge.call<{ hubMedia?: unknown[] }>('studio.media.hub.list', {
+        projectId,
+      });
+      if (Array.isArray(res?.hubMedia) && this.data) {
+        this.data = { ...this.data, hubMedia: res.hubMedia as HubMediaItem[] };
+      }
+    } catch {
+      // ignore transient refresh failure
+    }
+  }
+
+  async pickReplaceAsset(assetId: string): Promise<void> {
+    const comp = this.activeComp;
+    if (!comp || !assetId) return;
+    try {
+      const res = await bridge.call<{
+        cancelled?: boolean;
+        composition?: Composition;
+        hubMedia?: unknown[];
+      }>('studio.media.pick_replace_asset', {
+        projectId: app.activeProject.projectId,
+        compositionId: comp.composition_id,
+        assetId,
+      });
+      if (res?.cancelled) return;
+      if (res?.composition) {
+        this.pushUndoSnapshot();
+        this.replaceComposition(res.composition);
+      }
+      if (Array.isArray(res?.hubMedia) && this.data) {
+        this.data = { ...this.data, hubMedia: res.hubMedia as HubMediaItem[] };
+      }
+      app.notify('success', 'Média relocalisé dans le montage.');
+    } catch (err) {
+      app.notify('error', err instanceof Error ? err.message : 'Relocalisation impossible.');
+    }
+  }
+
+  async syncMissingAssetsByName(): Promise<void> {
+    const comp = this.activeComp;
+    if (!comp) return;
+    const res = await this.mutate('studio.composition.sync_assets', {
+      matchByName: true,
+      dryRun: false,
+    });
+    const report = res?.report as { updated_count?: number } | undefined;
+    const count = report?.updated_count ?? 0;
+    app.notify(
+      count > 0 ? 'success' : 'info',
+      count > 0
+        ? `${count} média(s) manquant(s) resynchronisé(s).`
+        : 'Aucun média manquant trouvé automatiquement par nom.',
+    );
+  }
+
   async addTextPreset(
     presetKind: string,
     startUs?: number,
@@ -909,6 +985,21 @@ export class StudioState {
     insertTrackAtIndex?: number;
   }): Promise<void> {
     await moveClipsAction(this, opts);
+  }
+
+  async moveSelectedClips(deltaUs: number): Promise<void> {
+    const clipIds =
+      this.selectedClipIds.length > 0
+        ? [...this.selectedClipIds]
+        : this.selectedClipId
+          ? [this.selectedClipId]
+          : [];
+    if (clipIds.length === 0 || deltaUs === 0) return;
+    await this.moveClips({
+      clipIds,
+      deltaUs: Math.round(deltaUs),
+      anchorClipId: clipIds[0],
+    });
   }
 
   async addTrackAtEnd(): Promise<string | null> {

@@ -43,6 +43,13 @@ export interface TimelineShortcutHost {
   addMarkerAtPlayhead(): Promise<void>;
   seekWorkAreaIn(): void;
   seekWorkAreaOut(): void;
+  setSelection(clipIds: string[]): void;
+  selectClip(clipId: string | null, additive?: boolean): void;
+  moveSelectedClips(deltaUs: number): Promise<void>;
+  moveOrTrimClip(
+    clipId: string,
+    patch: { startUs?: number; durationUs?: number; sourceInUs?: number },
+  ): Promise<void>;
 }
 
 export interface TimelineShortcutCallbacks {
@@ -51,6 +58,7 @@ export interface TimelineShortcutCallbacks {
   markWorkAreaOnSelectedClip: () => void;
   clearWorkArea: () => void;
   fitZoom: () => void;
+  zoomAtPlayhead?: (factor: number) => void;
   onEscape: () => void;
 }
 
@@ -105,6 +113,49 @@ export function handleTimelineKeyDown(
   if (event.code === 'Space' && comp) {
     event.preventDefault();
     studio.togglePlay();
+  } else if (ctrl && key === 'a' && event.shiftKey && comp) {
+    event.preventDefault();
+    studio.selectClip(null);
+  } else if (ctrl && key === 'a' && !event.shiftKey && comp) {
+    event.preventDefault();
+    const locked = new Set(comp.tracks.filter((t) => t.locked || !t.visible).map((t) => t.track_id));
+    const ids = studio.allClips.filter((c) => !locked.has(c.trackId)).map((c) => c.clipId);
+    studio.setSelection(ids);
+  } else if (event.altKey && !ctrl && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && comp && studio.selectedClipIds.length > 0) {
+    event.preventDefault();
+    const fps = comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30;
+    const stepFrames = event.shiftKey ? 10 : 1;
+    const frameUs = Math.round(1_000_000 / Math.max(1, fps));
+    const deltaUs = (event.key === 'ArrowLeft' ? -1 : 1) * frameUs * stepFrames;
+    void studio.moveSelectedClips(deltaUs);
+  } else if (!ctrl && !event.altKey && (event.key === '+' || event.key === '=') && comp && cb.zoomAtPlayhead) {
+    event.preventDefault();
+    cb.zoomAtPlayhead(1.25);
+  } else if (!ctrl && !event.altKey && event.key === '-' && comp && cb.zoomAtPlayhead) {
+    event.preventDefault();
+    cb.zoomAtPlayhead(1 / 1.25);
+  } else if (!ctrl && !event.altKey && (event.key === '[' || event.key === ']') && comp && studio.selectedClipId) {
+    const clip = studio.allClips.find((c) => c.clipId === studio.selectedClipId);
+    const track = clip ? comp.tracks.find((t) => t.track_id === clip.trackId) : null;
+    if (clip && !track?.locked) {
+      const ph = studio.playheadUs;
+      const clipEnd = clip.startUs + clip.durationUs;
+      if (event.key === '[' && ph < clipEnd - 100_000) {
+        event.preventDefault();
+        const nextStart = Math.max(0, ph);
+        const nextDur = Math.max(100_000, clipEnd - nextStart);
+        const delta = nextStart - clip.startUs;
+        const nextSourceIn = Math.max(0, (clip.sourceInUs ?? 0) + delta);
+        void studio.moveOrTrimClip(clip.clipId, {
+          startUs: nextStart,
+          durationUs: nextDur,
+          ...(clip.kind === 'video' || clip.kind === 'audio' ? { sourceInUs: nextSourceIn } : {}),
+        });
+      } else if (event.key === ']' && ph > clip.startUs + 100_000) {
+        event.preventDefault();
+        void studio.moveOrTrimClip(clip.clipId, { durationUs: Math.max(100_000, ph - clip.startUs) });
+      }
+    }
   } else if (event.key === 'ArrowLeft' && comp && !ctrl && event.shiftKey) {
     event.preventDefault();
     studio.seek(Math.max(0, studio.playheadUs - 1_000_000));

@@ -17,13 +17,13 @@
   async function runBulkInsert() {
     const ids = [...selectedMediaIds];
     if (ids.length === 0) return;
-    let cursorUs = studio.playheadUs;
-    for (const aid of ids) {
-      await studio.insertMediaAsset({ assetId: aid, startUs: cursorUs });
-      cursorUs += 3_000_000;
-    }
+    const created = await studio.insertMediaBatch(
+      ids.map((aid) => ({ assetId: aid })),
+      { startUs: studio.playheadUs },
+    );
+    if (created.length === 0) return;
     selectedMediaIds = [];
-    undoMediaMsg = `${ids.length} média(s) inséré(s)`;
+    undoMediaMsg = `${created.length} média(s) inséré(s)`;
     undoMediaSec = 8;
     const iv = setInterval(() => {
       undoMediaSec = Math.max(0, undoMediaSec - 1);
@@ -275,6 +275,14 @@
         <button
           type="button"
           class="icon-btn"
+          title="Actualiser le hub média du projet"
+          onclick={() => void studio.refreshHubMedia()}
+        >
+          <Icon name="refresh" size={13} />
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
           class:active={studio.effectiveMediaView === 'grid'}
           title="Vue Grille"
           onclick={() => (studio.mediaViewMode = 'grid')}
@@ -434,7 +442,7 @@
                       class="btn xs"
                       onclick={(e) => {
                         e.stopPropagation();
-                        void studio.pickImportMedia();
+                        void studio.pickReplaceAsset(asset.asset_id);
                       }}
                     >
                       Relocaliser
@@ -479,7 +487,7 @@
                   class="btn xs"
                   onclick={(e) => {
                     e.stopPropagation();
-                    void studio.pickImportMedia();
+                    void studio.pickReplaceAsset(asset.asset_id);
                   }}
                 >
                   Relocaliser
@@ -502,7 +510,19 @@
       {/if}
     {/if}
 
-    <div class="flat-section-title">Hub média du projet ({filteredHubMedia.length})</div>
+    <div class="flat-section-title" style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+      <span>Hub média du projet ({filteredHubMedia.length})</span>
+      {#if compAssets.some((a) => a.missing)}
+        <button
+          type="button"
+          class="btn xs"
+          title="Tenter de retrouver automatiquement les médias manquants par nom"
+          onclick={() => void studio.syncMissingAssetsByName()}
+        >
+          Auto-resynchroniser
+        </button>
+      {/if}
+    </div>
     {#if filteredHubMedia.length === 0}
       <div class="empty-box">
         Aucun média trouvé dans le hub du projet. Utilisez <strong>+ Importer</strong>, glissez un fichier Windows ici, ou utilisez <strong>Banques libres</strong>.

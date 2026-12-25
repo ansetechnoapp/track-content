@@ -11,20 +11,22 @@ const nativePeaksInflight = new Map<string, Promise<number[] | null>>();
  */
 export function fetchNativeAudioPeaks(
   localPath: string,
-  buckets = 180,
+  buckets = 512,
   durationUs = 0,
 ): Promise<number[] | null> {
-  const key = localPath.trim();
-  if (!key) return Promise.resolve(null);
-  const cached = nativePeaksCache.get(key);
+  const pathKey = localPath.trim();
+  if (!pathKey) return Promise.resolve(null);
+  const clampedBuckets = Math.max(32, Math.min(8192, Math.round(buckets)));
+  const cacheKey = `${pathKey}#${clampedBuckets}`;
+  const cached = nativePeaksCache.get(cacheKey);
   if (cached) return Promise.resolve(cached);
-  const pending = nativePeaksInflight.get(key);
+  const pending = nativePeaksInflight.get(cacheKey);
   if (pending) return pending;
 
   const task = bridge
     .call<{ peaks?: number[] }>('studio.audio.peaks', {
-      path: key,
-      buckets: Math.max(32, Math.min(512, Math.round(buckets))),
+      path: pathKey,
+      buckets: clampedBuckets,
       ...(Number.isFinite(durationUs) && durationUs > 0 ? { durationUs: Math.round(durationUs) } : {}),
     })
     .then((res) => {
@@ -32,17 +34,17 @@ export function fetchNativeAudioPeaks(
         const normalized = res.peaks.map((v) =>
           Number.isFinite(v) ? Math.max(0.04, Math.min(1, Math.abs(v))) : 0.04,
         );
-        nativePeaksCache.set(key, normalized);
+        nativePeaksCache.set(cacheKey, normalized);
         return normalized;
       }
       return null;
     })
     .catch(() => null)
     .finally(() => {
-      nativePeaksInflight.delete(key);
+      nativePeaksInflight.delete(cacheKey);
     });
 
-  nativePeaksInflight.set(key, task);
+  nativePeaksInflight.set(cacheKey, task);
   return task;
 }
 

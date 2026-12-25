@@ -33,7 +33,11 @@ export function requestAudioWaveform(
   waveformInflight.add(localPath);
   void (async () => {
     try {
-      const nativePeaks = await fetchNativeAudioPeaks(localPath, 180, durationUs);
+      const targetBuckets =
+        durationUs > 0
+          ? Math.max(360, Math.min(8192, Math.ceil((durationUs / 1_000_000) * 20)))
+          : 1024;
+      const nativePeaks = await fetchNativeAudioPeaks(localPath, targetBuckets, durationUs);
       if (nativePeaks && nativePeaks.length > 0) {
         waveformCache.set(localPath, nativePeaks);
         onReady(localPath, nativePeaks);

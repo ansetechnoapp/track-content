@@ -262,7 +262,43 @@ fn downsample_peaks(peaks: &[f32], buckets: usize) -> Vec<f32> {
         .collect()
 }
 
-fn read_wav_peaks_streaming(path: &std::path::Path, buckets: usize) -> Option<(Vec<f32>, i64)> {
+fn slice_and_downsample_profile(
+    profile: &peak_profile::PeakProfile,
+    source_in_us: i64,
+    clip_duration_us: Option<i64>,
+    buckets: usize,
+) -> (Vec<f32>, i64, bool, i64, i64) {
+    let total_duration_us = (profile.peaks.len() as i64).saturating_mul(profile.bucket_us);
+    let wants_slice = source_in_us > 0 || clip_duration_us.is_some();
+    if !wants_slice || total_duration_us <= 0 {
+        return (
+            downsample_peaks(&profile.peaks, buckets),
+            total_duration_us,
+            false,
+            0,
+            total_duration_us,
+        );
+    }
+    let slice_start_us = source_in_us.clamp(0, total_duration_us);
+    let max_span = total_duration_us.saturating_sub(slice_start_us);
+    let slice_dur_us = clip_duration_us
+        .unwrap_or(max_span)
+        .max(0)
+        .min(max_span);
+    let slice_end_us = slice_start_us.saturating_add(slice_dur_us);
+    let peaks = match profile.bucket_range(slice_start_us, slice_end_us) {
+        Some((start, end)) => downsample_peaks(&profile.peaks[start..end], buckets),
+        None => Vec::new(),
+    };
+    (peaks, total_duration_us, true, slice_start_us, slice_dur_us)
+}
+
+fn read_wav_peaks_streaming(
+    path: &std::path::Path,
+    buckets: usize,
+    source_in_us: i64,
+    clip_duration_us: Option<i64>,
+) -> Option<(Vec<f32>, i64, bool, i64, i64)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let file_len = file.metadata().ok()?.len();
@@ -315,17 +351,38 @@ fn read_wav_peaks_streaming(path: &std::path::Path, buckets: usize) -> Option<(V
     if total_frames == 0 {
         return None;
     }
+    let duration_us = ((total_frames as f64 / sample_rate as f64) * 1_000_000.0).round() as i64;
+    let wants_slice = source_in_us > 0 || clip_duration_us.is_some();
+    let (range_start_frame, range_end_frame, slice_start_us, slice_dur_us) = if wants_slice {
+        let s_us = source_in_us.clamp(0, duration_us);
+        let max_span = duration_us.saturating_sub(s_us);
+        let d_us = clip_duration_us.unwrap_or(max_span).max(0).min(max_span);
+        let start_f = ((s_us as f64 / 1_000_000.0) * sample_rate as f64)
+            .floor()
+            .clamp(0.0, total_frames as f64) as u64;
+        let end_f = (((s_us + d_us) as f64 / 1_000_000.0) * sample_rate as f64)
+            .ceil()
+            .clamp(start_f as f64, total_frames as f64) as u64;
+        (start_f, end_f, s_us, d_us)
+    } else {
+        (0, total_frames, 0, duration_us)
+    };
+    let range_frames = range_end_frame.saturating_sub(range_start_frame);
+    if range_frames == 0 {
+        return Some((Vec::new(), duration_us, wants_slice, slice_start_us, slice_dur_us));
+    }
     let bytes_per_sample = (bits_per_sample / 8) as usize;
+    let per_bin_budget = (65_536_u64 / buckets.max(1) as u64).clamp(4, 96);
     let mut raw_peaks = Vec::with_capacity(buckets);
     let mut max_peak = 0.001_f32;
     let mut frame_buf = vec![0u8; block_align as usize];
     for bin in 0..buckets {
-        let first = (bin as u64 * total_frames) / buckets as u64;
-        let last = (((bin + 1) as u64 * total_frames) / buckets as u64)
+        let first = range_start_frame + (bin as u64 * range_frames) / buckets as u64;
+        let last = (range_start_frame + ((bin + 1) as u64 * range_frames) / buckets as u64)
             .max(first + 1)
-            .min(total_frames);
+            .min(range_end_frame);
         let span = last - first;
-        let samples_to_read = span.min(96);
+        let samples_to_read = span.min(per_bin_budget);
         let step = (span / samples_to_read).max(1);
         let mut peak = 0.0_f32;
         let mut frame = first;
@@ -362,8 +419,30 @@ fn read_wav_peaks_streaming(path: &std::path::Path, buckets: usize) -> Option<(V
         .into_iter()
         .map(|p| (p / max_peak).clamp(0.04, 1.0))
         .collect();
-    let duration_us = ((total_frames as f64 / sample_rate as f64) * 1_000_000.0).round() as i64;
-    Some((normalized, duration_us))
+    Some((normalized, duration_us, wants_slice, slice_start_us, slice_dur_us))
+}
+
+fn peaks_response_json(
+    peaks: Vec<f32>,
+    duration_us: i64,
+    sliced: bool,
+    slice_start_us: i64,
+    slice_duration_us: i64,
+) -> Value {
+    if sliced {
+        json!({
+            "peaks": peaks,
+            "durationUs": duration_us,
+            "sliced": true,
+            "sliceStartUs": slice_start_us,
+            "sliceDurationUs": slice_duration_us,
+        })
+    } else {
+        json!({
+            "peaks": peaks,
+            "durationUs": duration_us,
+        })
+    }
 }
 
 /// Retourne une enveloppe de crêtes audio normalisée (`0.0..=1.0`) calculée
@@ -374,12 +453,21 @@ pub fn handle_audio_peaks(params: &Value) -> RpcResult {
         .get("buckets")
         .and_then(Value::as_u64)
         .map(|v| v as usize)
-        .unwrap_or(180)
-        .clamp(32, 512);
+        .unwrap_or(512)
+        .clamp(32, 8192);
     let duration_hint_us = params
         .get("durationUs")
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    let source_in_us = params
+        .get("sourceInUs")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let clip_duration_us = params
+        .get("clipDurationUs")
+        .and_then(Value::as_i64)
+        .map(|v| v.max(0));
     let media_path = std::path::PathBuf::from(raw_path);
     if !media_path.is_file() {
         return Err(("media_not_found", "Fichier audio introuvable.".to_owned()));
@@ -387,28 +475,41 @@ pub fn handle_audio_peaks(params: &Value) -> RpcResult {
 
     let cache = peak_profile::cache_path(&media_path);
     if let Ok(profile) = peak_profile::PeakProfile::read(&cache) {
-        let duration_us = (profile.peaks.len() as i64).saturating_mul(profile.bucket_us);
-        return Ok(json!({
-            "peaks": downsample_peaks(&profile.peaks, buckets),
-            "durationUs": duration_us,
-        }));
+        let (peaks, duration_us, sliced, slice_start_us, slice_duration_us) =
+            slice_and_downsample_profile(&profile, source_in_us, clip_duration_us, buckets);
+        return Ok(peaks_response_json(
+            peaks,
+            duration_us,
+            sliced,
+            slice_start_us,
+            slice_duration_us,
+        ));
     }
 
     if duration_hint_us > 0
         && let Ok(profile) = peak_profile::load_or_build(&media_path, duration_hint_us)
     {
-        let duration_us = (profile.peaks.len() as i64).saturating_mul(profile.bucket_us);
-        return Ok(json!({
-            "peaks": downsample_peaks(&profile.peaks, buckets),
-            "durationUs": duration_us,
-        }));
+        let (peaks, duration_us, sliced, slice_start_us, slice_duration_us) =
+            slice_and_downsample_profile(&profile, source_in_us, clip_duration_us, buckets);
+        return Ok(peaks_response_json(
+            peaks,
+            duration_us,
+            sliced,
+            slice_start_us,
+            slice_duration_us,
+        ));
     }
 
-    if let Some((peaks, duration_us)) = read_wav_peaks_streaming(&media_path, buckets) {
-        return Ok(json!({
-            "peaks": peaks,
-            "durationUs": duration_us,
-        }));
+    if let Some((peaks, duration_us, sliced, slice_start_us, slice_duration_us)) =
+        read_wav_peaks_streaming(&media_path, buckets, source_in_us, clip_duration_us)
+    {
+        return Ok(peaks_response_json(
+            peaks,
+            duration_us,
+            sliced,
+            slice_start_us,
+            slice_duration_us,
+        ));
     }
 
     Err((
@@ -1214,5 +1315,27 @@ mod tests {
         assert_eq!(reduced.len(), 3);
         assert!(reduced.iter().all(|v| (0.04..=1.0).contains(v)));
         assert!((reduced[2] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slice_and_downsample_profile_extracts_exact_window_and_allows_high_density() {
+        let profile = peak_profile::PeakProfile {
+            bucket_us: 10_000,
+            peaks: (0..1000).map(|i| if (200..300).contains(&i) { 0.8 } else { 0.1 }).collect(),
+        };
+        let (full, total_dur, sliced_full, _, _) =
+            super::slice_and_downsample_profile(&profile, 0, None, 800);
+        assert_eq!(total_dur, 10_000_000);
+        assert!(!sliced_full);
+        assert_eq!(full.len(), 800);
+
+        let (slice, total_dur2, sliced, start_us, dur_us) =
+            super::slice_and_downsample_profile(&profile, 2_000_000, Some(1_000_000), 100);
+        assert_eq!(total_dur2, 10_000_000);
+        assert!(sliced);
+        assert_eq!(start_us, 2_000_000);
+        assert_eq!(dur_us, 1_000_000);
+        assert_eq!(slice.len(), 100);
+        assert!(slice.iter().all(|v| (*v - 1.0).abs() < 1e-4));
     }
 }

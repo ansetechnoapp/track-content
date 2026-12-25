@@ -14,6 +14,7 @@
     comp,
     hiddenTrackIds,
     showSoloControls = false,
+    rowHeightPx = 36,
     selectedTrackId = $bindable<string | null>(null),
     ctxMenu = $bindable<CtxMenuState>(null),
     renameModal = $bindable<RenameModalState>(null),
@@ -24,6 +25,7 @@
     comp: ExtendedComposition;
     hiddenTrackIds: Set<string>;
     showSoloControls?: boolean;
+    rowHeightPx?: number;
     selectedTrackId: string | null;
     ctxMenu: CtxMenuState;
     renameModal: RenameModalState;
@@ -108,6 +110,7 @@
     {#if !hiddenTrackIds.has(track.track_id)}
       <div
         class="tl-track-head"
+        style="height:{rowHeightPx}px; min-height:{rowHeightPx}px;"
         class:family-visual={trackFamily === 'visual'}
         class:family-text={trackFamily === 'text'}
         class:family-audio={trackFamily === 'audio'}

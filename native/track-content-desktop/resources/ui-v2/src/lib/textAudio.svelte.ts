@@ -392,7 +392,7 @@ export class TextAudioStore {
   }
 
   seek(us: number): void {
-    studio.playheadUs = Math.max(0, Math.round(us));
+    studio.seek(Math.max(0, Math.round(us)));
   }
 
   focusScriptOffset(offset: number): void {

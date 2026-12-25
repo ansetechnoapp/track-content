@@ -531,16 +531,18 @@ export async function deleteSelectedClipAction(
   const comp = host.activeComp;
   const mainTrackId = comp?.tracks[0]?.track_id;
   const mainTrackMagnet = !ripple && host.mainTrackMagnet && (comp?.image_sequencers?.length ?? 0) === 0;
-  for (const clipId of targets) {
-    const clip = host.allClips.find((c) => c.clipId === clipId);
-    const onMainTrack = mainTrackMagnet && clip?.trackId === mainTrackId;
-    await host.mutate(
-      onMainTrack || ripple ? 'studio.composition.ripple_delete' : 'studio.composition.delete_clip',
-      { clipId },
-    );
-  }
+  const allOnMainTrack =
+    mainTrackMagnet &&
+    Boolean(mainTrackId) &&
+    targets.every((clipId) => host.allClips.find((c) => c.clipId === clipId)?.trackId === mainTrackId);
+  const useRipple = ripple || allOnMainTrack;
+  const res = await host.mutate('studio.composition.delete_clips', {
+    clipIds: targets,
+    ripple: useRipple,
+  });
+  if (!res) return;
   host.selectClip(null);
-  app.notify('info', ripple ? 'Clip(s) supprimé(s) avec raccord.' : 'Clip(s) supprimé(s).');
+  app.notify('info', useRipple ? 'Clip(s) supprimé(s) avec raccord.' : 'Clip(s) supprimé(s).');
 }
 
 export async function duplicateClipAction(

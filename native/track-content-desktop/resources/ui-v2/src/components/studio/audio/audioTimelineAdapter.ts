@@ -8,7 +8,7 @@ import { extractFastWaveformPeaks, fetchNativeAudioPeaks } from './audioWaveform
 export const AUDIO_REF_HEIGHT = 28;
 export const AUDIO_CUES_HEIGHT = 32;
 export const AUDIO_SNAP_PX = 6;
-const WAVEFORM_BINS = 320;
+const WAVEFORM_BINS = 1024;
 const MAX_DECODE_BYTES = 30 * 1024 * 1024;
 
 export type AudioDragMode = 'move' | 'trim-left' | 'trim-right' | 'fade-in' | 'fade-out';
@@ -104,7 +104,11 @@ export function computeSnappedAudioDeltaUs(drag: AudioDragState, clientX: number
 }
 
 export async function decodeAudioWaveformPeaks(localPath: string, durationUs = 0): Promise<number[] | null> {
-  const nativePeaks = await fetchNativeAudioPeaks(localPath, WAVEFORM_BINS, durationUs);
+  const adaptiveBins =
+    durationUs > 0
+      ? Math.max(360, Math.min(8192, Math.ceil((durationUs / 1_000_000) * 20)))
+      : WAVEFORM_BINS;
+  const nativePeaks = await fetchNativeAudioPeaks(localPath, adaptiveBins, durationUs);
   if (nativePeaks && nativePeaks.length > 0) return nativePeaks;
   try {
     const res = await fetch(bridge.mediaUrl(localPath));
@@ -191,7 +195,11 @@ export function buildAudioCanvasTracks(params: {
             sublabel: `${shade.ducking ? 'DUCK · ' : ''}${formatAudioClock(draft.durationUs)}`,
             badge: clip.voiceover_generation?.status === 'candidate' ? 'CANDIDAT' : undefined,
             colorToken: bus.token, selected: selectedClipId === clip.clip_id, locked: Boolean(flags?.locked), muted: Boolean(shade.muted || flags?.muted),
-            candidate: clip.voiceover_generation?.status === 'candidate', waveformPeaks: asset?.path ? waveformPeaks[asset.path] : undefined,
+            candidate: clip.voiceover_generation?.status === 'candidate',
+            waveformPeaks: asset?.path ? waveformPeaks[asset.path] : undefined,
+            sourceInUs: draft.sourceInUs,
+            assetDurationUs: asset?.duration_us ?? 0,
+            waveformGain: clip.gain,
             fades: { inUs: draft.fadeInUs, outUs: draft.fadeOutUs },
             envelopePoints: pts.map((pt, idx) => ({ id: String(idx), timeUs: draft.startUs + pt.time_us, value: pt.gain })),
           };

@@ -25,7 +25,8 @@
   } from './visualsTimelineAdapter';
 
   let rootEl = $state<HTMLElement | null>(null);
-  let headWidth = $state(172);
+  let rawHeadWidth = $state(172);
+  const headWidth = $derived(timelineViewport.compactTrackHeaders ? 104 : rawHeadWidth);
   let scrollEl = $state<HTMLDivElement | null>(null);
   let rulerViewportEl = $state<HTMLElement | null>(null);
   let scrollLeft = $state(0);
@@ -58,15 +59,22 @@
   let restored = false;
   $effect(() => { if (scrollEl && !restored) { restored = true; if (timelineViewport.scrollLeft > 0) { scrollEl.scrollLeft = timelineViewport.scrollLeft; syncScroll(); } } });
   $effect(() => timelineViewport.registerCanvasTracks(scrollEl, () => headWidth, syncScroll, () => canvasTracks));
-  $effect(() => observeTimelineHeadWidth(rootEl, (w) => (headWidth = w)));
+  $effect(() => observeTimelineHeadWidth(rootEl, (w) => (rawHeadWidth = w)));
   $effect(() => observeTimelineViewportSize(scrollEl, () => headWidth, (w, h) => { viewportW = w; viewportH = h; }));
   $effect(() => attachNonPassiveWheel(scrollEl, (e) => handleCanvasTimelineWheel(e, scrollEl, headWidth, syncScroll)));
   $effect(() => {
+    const queue: Array<{ path: string; durationUs: number }> = [];
     for (const vc of voiceInfo.clips) {
-      if (!vc.path) continue;
-      const c = getCachedWaveform(vc.path);
-      if (c && !waveformMap[vc.path]) waveformMap = { ...waveformMap, [vc.path]: c };
-      else if (!c) requestAudioWaveform(vc.path, bridge.mediaUrl(vc.path), (p, peaks) => { waveformMap = { ...waveformMap, [p]: peaks }; }, vc.durationUs);
+      if (vc.path) queue.push({ path: vc.path, durationUs: vc.durationUs });
+    }
+    for (const ac of comp?.audio_clips ?? []) {
+      const asset = comp?.assets.find((a) => a.asset_id === ac.asset_id);
+      if (asset?.path) queue.push({ path: asset.path, durationUs: asset.duration_us || ac.duration_us });
+    }
+    for (const item of queue) {
+      const c = getCachedWaveform(item.path);
+      if (c && !waveformMap[item.path]) waveformMap = { ...waveformMap, [item.path]: c };
+      else if (!c) requestAudioWaveform(item.path, bridge.mediaUrl(item.path), (p, peaks) => { waveformMap = { ...waveformMap, [p]: peaks }; }, item.durationUs);
     }
   });
 
@@ -86,7 +94,7 @@
 
 <svelte:window onclick={() => (ctxMenu = null)} onkeydown={(e) => { if (e.key === 'Escape') ctxMenu = null; }} />
 
-<section class="studio-timeline is-fill vt-root" bind:this={rootEl} style="--tl-head-w:{headWidth}px;">
+<section class="studio-timeline is-fill vt-root" class:compact-headers={timelineViewport.compactTrackHeaders} bind:this={rootEl} style="--tl-head-w:{headWidth}px;">
   <StudioChronologiesStrip summary={comp ? `Montage · ${comp.name} · ${tracks.length} piste(s)` : undefined} />
   <UnifiedTimelineToolbar
     {comp} {fps} durationUs={timelineEndUs}

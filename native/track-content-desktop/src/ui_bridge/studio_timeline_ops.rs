@@ -12,14 +12,16 @@
 //! - Gestion complète des chronologies (`duplicate`, `pin`, `reorder`)
 
 use super::studio_data::{
-    choose_or_insert_stack_track_id, clip_is_audio, create_track_at_index,
-    is_track_compatible_with_clip, mutate_composition, required_str,
+    choose_or_insert_stack_track_id, clip_is_audio, create_track_at_index, detect_asset_kind,
+    is_track_compatible_with_clip, mutate_composition, remove_single_clip_in_place, required_str,
+    resolve_insert_track_id, scan_project_hub_media,
 };
 use crate::editing_studio::{
-    AnimationProperty, BackgroundStyle, CanvasBackgroundMode, ClipVisualVariation, Composition,
-    CompositionClipEffect, CompositionTrack, FrameStyle, KeyframeInterpolation, MediaFitMode,
-    OutlineStyle, ShadowStyle, StudioStore, TextAlignment, TextRole, TextTreatment, TimelineEdit,
-    TrackPasteTimingInput,
+    AnimationProperty, AudioClip, AudioClipKind, BackgroundStyle, CanvasBackgroundMode,
+    ClipVisualVariation, Composition, CompositionAsset, CompositionAssetKind,
+    CompositionClipEffect, CompositionTrack, FrameStyle, ImageClip, KeyframeInterpolation,
+    MediaFitMode, OutlineStyle, ShadowStyle, StudioStore, TextAlignment, TextRole, TextTreatment,
+    TimelineEdit, TrackPasteTimingInput, VideoClip, import_composition_asset,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -433,6 +435,304 @@ pub fn handle_composition_ripple_delete(
         })?;
         composition.validate()
     })
+}
+
+pub(crate) fn apply_delete_clips(
+    composition: &mut Composition,
+    clip_ids: &[String],
+    ripple: bool,
+) -> Result<usize, String> {
+    let mut seen = HashSet::new();
+    let unique_ids: Vec<String> = clip_ids
+        .iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && seen.insert(s.clone()))
+        .collect();
+    if unique_ids.is_empty() {
+        return Err("Aucun clip valide à supprimer.".to_owned());
+    }
+
+    if ripple {
+        let mut targets: Vec<(String, i64)> = Vec::new();
+        for id in unique_ids {
+            if let Some((start_us, _, track_id)) = composition.clip_timing_on_track(&id) {
+                if composition.track_is_locked(track_id) {
+                    return Err("Déverrouille la piste avant de supprimer ce clip.".to_owned());
+                }
+                targets.push((id, start_us));
+            }
+        }
+        // Supprimer de droite à gauche pour ne pas décaler les timecodes des clips précédents.
+        targets.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        let count = targets.len();
+        for (clip_id, _) in targets {
+            composition.apply_timeline_edit(&TimelineEdit::Delete {
+                clip_id,
+                ripple: true,
+            })?;
+        }
+        composition.validate()?;
+        return Ok(count);
+    }
+
+    let mut deleted = 0usize;
+    for id in unique_ids {
+        if remove_single_clip_in_place(composition, &id)? {
+            deleted += 1;
+        }
+    }
+    composition.normalize_linked_clip_groups();
+    composition.prune_empty_template_tracks();
+    composition.sync_text_audio_from_source_track()?;
+    composition.reconcile_text_audio_timeline_bounds();
+    composition.validate()?;
+    Ok(deleted)
+}
+
+pub fn handle_composition_delete_clips(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let composition_id = required_str(params, "compositionId")?;
+    let clip_ids: Vec<String> = params
+        .get("clipIds")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if clip_ids.is_empty() {
+        return Err(("invalid_params", "Paramètre clipIds requis.".to_owned()));
+    }
+    let ripple = params
+        .get("ripple")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut deleted_count = 0usize;
+    let mut response = mutate_composition(project_id, composition_id, |composition| {
+        deleted_count = apply_delete_clips(composition, &clip_ids, ripple)?;
+        Ok(())
+    })?;
+    response["deletedCount"] = json!(deleted_count);
+    Ok(response)
+}
+
+enum BatchMediaItem {
+    AssetId(String),
+    Imported(CompositionAsset),
+}
+
+pub fn handle_composition_insert_media_batch(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let composition_id = required_str(params, "compositionId")?;
+    let start_us = params
+        .get("startUs")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let requested_track = params
+        .get("trackId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let raw_items = params
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or(("invalid_params", "Paramètre items requis.".to_owned()))?;
+    if raw_items.is_empty() {
+        return Err(("invalid_params", "Aucun média à insérer.".to_owned()));
+    }
+
+    let mut prepared: Vec<BatchMediaItem> = Vec::with_capacity(raw_items.len());
+    for item in raw_items {
+        let asset_id_param = item
+            .get("assetId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        if let Some(asset_id) = asset_id_param {
+            prepared.push(BatchMediaItem::AssetId(asset_id.to_owned()));
+            continue;
+        }
+        let raw_path = item
+            .get("sourcePath")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or((
+                "invalid_params",
+                "Chaque média doit fournir assetId ou sourcePath.".to_owned(),
+            ))?;
+        let resolved = crate::project_media_paths::resolve_existing_media_path(raw_path);
+        if !crate::project_media_paths::is_allowed_media_path(&resolved) {
+            return Err((
+                "forbidden_media_path",
+                "Le fichier média doit résider dans le hub projet autorisé.".to_owned(),
+            ));
+        }
+        let kind = match item.get("kind").and_then(Value::as_str) {
+            Some("video") => CompositionAssetKind::Video,
+            Some("audio") => CompositionAssetKind::Audio,
+            Some("image") => CompositionAssetKind::Image,
+            _ => detect_asset_kind(&resolved).ok_or((
+                "unsupported_media",
+                "Type de fichier média non pris en charge.".to_owned(),
+            ))?,
+        };
+        let imported = import_composition_asset(project_id, composition_id, &resolved, kind)
+            .map_err(|error| ("media_import_failed", error))?;
+        prepared.push(BatchMediaItem::Imported(imported));
+    }
+
+    let mut created_ids: Vec<String> = Vec::with_capacity(prepared.len());
+    let mut response = mutate_composition(project_id, composition_id, |composition| {
+        let mut cursor_us = start_us;
+        for entry in prepared {
+            let asset = match entry {
+                BatchMediaItem::Imported(imported) => {
+                    if let Some(existing) = composition
+                        .assets
+                        .iter()
+                        .find(|candidate| {
+                            candidate.sha256 == imported.sha256 && candidate.kind == imported.kind
+                        })
+                        .cloned()
+                    {
+                        existing
+                    } else {
+                        composition.assets.push(imported.clone());
+                        imported
+                    }
+                }
+                BatchMediaItem::AssetId(asset_id) => composition
+                    .asset(&asset_id)
+                    .cloned()
+                    .ok_or_else(|| format!("Média introuvable dans la composition : {asset_id}"))?,
+            };
+            let clip_duration_us = match asset.kind {
+                CompositionAssetKind::Image => 3_000_000,
+                CompositionAssetKind::Video | CompositionAssetKind::Audio => {
+                    asset.duration_us.max(500_000)
+                }
+            };
+            let track_id = resolve_insert_track_id(
+                composition,
+                requested_track.as_deref(),
+                false,
+                cursor_us,
+                clip_duration_us,
+                &HashSet::new(),
+            )?;
+            let clip_id = format!("clip-{}", uuid::Uuid::new_v4().simple());
+            match asset.kind {
+                CompositionAssetKind::Video => {
+                    composition.video_clips.push(VideoClip {
+                        clip_id: clip_id.clone(),
+                        asset_id: asset.asset_id,
+                        track_id,
+                        start_us: cursor_us,
+                        source_in_us: 0,
+                        duration_us: clip_duration_us,
+                    });
+                }
+                CompositionAssetKind::Image => {
+                    composition.image_clips.push(ImageClip {
+                        clip_id: clip_id.clone(),
+                        asset_id: asset.asset_id,
+                        track_id,
+                        start_us: cursor_us,
+                        duration_us: clip_duration_us,
+                        design_frame_id: None,
+                        scene_id: None,
+                        auto_timing: false,
+                    });
+                }
+                CompositionAssetKind::Audio => {
+                    composition.audio_clips.push(AudioClip {
+                        clip_id: clip_id.clone(),
+                        asset_id: asset.asset_id,
+                        track_id,
+                        kind: AudioClipKind::Voiceover,
+                        start_us: cursor_us,
+                        source_in_us: 0,
+                        duration_us: clip_duration_us,
+                        gain: 1.0,
+                        fade_in_us: 0,
+                        fade_out_us: 0,
+                        narration_text: String::new(),
+                        voiceover_generation: None,
+                    });
+                }
+            }
+            created_ids.push(clip_id);
+            cursor_us = cursor_us.saturating_add(clip_duration_us);
+        }
+        composition.validate()
+    })?;
+    response["createdClipIds"] = json!(created_ids);
+    response["hubMedia"] = json!(scan_project_hub_media(project_id));
+    Ok(response)
+}
+
+pub fn handle_media_pick_replace_asset(
+    project_id: &str,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    if project_id.trim().is_empty() {
+        return Err((
+            "no_active_project",
+            "Sélectionne d’abord un projet actif.".to_owned(),
+        ));
+    }
+    let composition_id = required_str(params, "compositionId")?;
+    let asset_id = required_str(params, "assetId")?;
+    let picked = rfd::FileDialog::new()
+        .set_title("Relocaliser le média dans le montage")
+        .add_filter(
+            "Médias pris en charge",
+            &[
+                "mp4", "webm", "png", "jpg", "jpeg", "webp", "svg", "mp3", "wav", "m4a", "aac",
+                "ogg", "opus", "flac",
+            ],
+        )
+        .add_filter("Vidéos", &["mp4", "webm"])
+        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "svg"])
+        .add_filter("Audio", &["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac"])
+        .pick_file();
+
+    let Some(picked_path) = picked else {
+        return Ok(json!({ "cancelled": true }));
+    };
+    let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;
+    let report = crate::editing_studio::replace_composition_asset_from_store(
+        &mut store,
+        project_id,
+        composition_id,
+        None,
+        asset_id,
+        &picked_path,
+        None,
+    )
+    .map_err(|error| ("replace_asset_failed", error))?;
+    let composition = store
+        .list_compositions(project_id)
+        .map_err(|error| ("store_list_failed", error))?
+        .into_iter()
+        .find(|c| c.composition_id == composition_id);
+    Ok(json!({
+        "cancelled": false,
+        "report": report,
+        "composition": composition,
+        "hubMedia": scan_project_hub_media(project_id),
+    }))
 }
 
 pub fn handle_composition_duplicate_clip(
@@ -2345,5 +2645,86 @@ mod tests {
         assert_eq!(comp.keyframes.len(), 10);
         super::apply_reset_transformations(&mut comp, "img-1").expect("reset transformations");
         assert!(comp.keyframes.is_empty());
+    }
+
+    #[test]
+    fn apply_delete_clips_removes_metadata_and_transitions_atomically() {
+        let mut comp = sample_comp_with_text();
+        comp.text_clips.push(crate::editing_studio::TextClip {
+            clip_id: "text-2".to_owned(),
+            track_id: "track-1".to_owned(),
+            start_us: 2_500_000,
+            duration_us: 2_000_000,
+            text: "Deux".to_owned(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".to_owned(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: crate::editing_studio::TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        comp.clip_transitions
+            .push(crate::editing_studio::visual_fx_ir::ClipTransition {
+                transition_id: "tr-1".to_owned(),
+                from_clip_id: "text-1".to_owned(),
+                to_clip_id: "text-2".to_owned(),
+                track_id: "track-1".to_owned(),
+                kind: crate::editing_studio::visual_fx_ir::TransitionKind::CrossDissolve,
+                duration_us: 500_000,
+            });
+        let deleted = super::apply_delete_clips(
+            &mut comp,
+            &["text-1".to_owned(), "text-2".to_owned(), "text-1".to_owned()],
+            false,
+        )
+        .expect("batch delete");
+        assert_eq!(deleted, 2);
+        assert!(comp.text_clips.is_empty());
+        assert!(comp.clip_transitions.is_empty());
+    }
+
+    #[test]
+    fn apply_delete_clips_ripple_processes_right_to_left() {
+        let mut comp = sample_comp_with_text();
+        comp.text_clips[0].duration_us = 2_000_000;
+        comp.text_clips.push(crate::editing_studio::TextClip {
+            clip_id: "text-2".to_owned(),
+            track_id: "track-1".to_owned(),
+            start_us: 2_000_000,
+            duration_us: 1_000_000,
+            text: "Deux".to_owned(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".to_owned(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: crate::editing_studio::TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        comp.text_clips.push(crate::editing_studio::TextClip {
+            clip_id: "text-3".to_owned(),
+            track_id: "track-1".to_owned(),
+            start_us: 3_000_000,
+            duration_us: 1_000_000,
+            text: "Trois".to_owned(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".to_owned(),
+            x_percent: 50.0,
+            y_percent: 50.0,
+            alignment: crate::editing_studio::TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        let deleted = super::apply_delete_clips(
+            &mut comp,
+            &["text-1".to_owned(), "text-2".to_owned()],
+            true,
+        )
+        .expect("ripple batch delete");
+        assert_eq!(deleted, 2);
+        assert_eq!(comp.text_clips.len(), 1);
+        assert_eq!(comp.text_clips[0].clip_id, "text-3");
+        assert_eq!(comp.text_clips[0].start_us, 0);
     }
 }

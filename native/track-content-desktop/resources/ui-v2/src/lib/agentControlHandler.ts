@@ -153,6 +153,22 @@ async function handleStudioTimeline(cmd: Record<string, unknown>) {
   if (typeof cmd.main_track_magnet_enabled === 'boolean') {
     studio.mainTrackMagnet = cmd.main_track_magnet_enabled;
   }
+  if (typeof cmd.follow_playhead === 'boolean') {
+    timelineViewport.setFollowPlayhead(cmd.follow_playhead);
+  }
+  if (
+    cmd.track_density === 'compact' ||
+    cmd.track_density === 'standard' ||
+    cmd.track_density === 'comfort'
+  ) {
+    timelineViewport.setTrackDensity(cmd.track_density);
+  }
+  if (typeof cmd.hide_empty_tracks === 'boolean') {
+    timelineViewport.setHideEmptyTracks(cmd.hide_empty_tracks);
+  }
+  if (typeof cmd.show_overview_bar === 'boolean') {
+    timelineViewport.setShowOverviewBar(cmd.show_overview_bar);
+  }
   if (cmd.work_area && typeof cmd.work_area === 'object') {
     const wa = cmd.work_area as Record<string, unknown>;
     const waAction = String(wa.action ?? '');
@@ -230,6 +246,59 @@ async function handleStudioTimelineAction(cmd: Record<string, unknown>) {
   } else if (op === 'delete_selected') {
     if (!studio.selectedClipId) throw new Error('Aucun clip sélectionné.');
     await studio.deleteSelectedClip(Boolean(params.ripple));
+  } else if (op === 'fit_zoom') {
+    const vpW = Math.max(320, timelineViewport.viewportWidthPx || 960);
+    timelineViewport.fitDuration(studio.durationUs, vpW);
+    const host = timelineViewport.scrollHost;
+    if (host) {
+      host.el.scrollLeft = 0;
+      host.syncHScroll();
+    }
+  } else if (op === 'select_all') {
+    const comp = studio.activeComp;
+    if (comp) {
+      const locked = new Set(comp.tracks.filter((t) => t.locked || !t.visible).map((t) => t.track_id));
+      studio.setSelection(studio.allClips.filter((c) => !locked.has(c.trackId)).map((c) => c.clipId));
+    }
+  } else if (op === 'deselect_all') {
+    studio.selectClip(null);
+  } else if (op === 'nudge_frames') {
+    const comp = studio.activeComp;
+    const frames = typeof params.frames === 'number' ? params.frames : 1;
+    const fps = comp && comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30;
+    const deltaUs = Math.round((frames * 1_000_000) / Math.max(1, fps));
+    await studio.moveSelectedClips(deltaUs);
+  } else if (op === 'trim_to_playhead') {
+    const clip = studio.selectedClip;
+    if (!clip) throw new Error('Aucun clip sélectionné.');
+    const side = params.side === 'in' ? 'in' : 'out';
+    const ph = studio.playheadUs;
+    const clipEnd = clip.startUs + clip.durationUs;
+    if (side === 'in' && ph < clipEnd - 100_000) {
+      const nextStart = Math.max(0, ph);
+      const nextDur = Math.max(100_000, clipEnd - nextStart);
+      const nextSourceIn = Math.max(0, (clip.sourceInUs ?? 0) + (nextStart - clip.startUs));
+      await studio.moveOrTrimClip(clip.clipId, {
+        startUs: nextStart,
+        durationUs: nextDur,
+        ...(clip.kind === 'video' || clip.kind === 'audio' ? { sourceInUs: nextSourceIn } : {}),
+      });
+    } else if (side === 'out' && ph > clip.startUs + 100_000) {
+      await studio.moveOrTrimClip(clip.clipId, { durationUs: Math.max(100_000, ph - clip.startUs) });
+    }
+  } else if (op === 'set_follow_playhead') {
+    timelineViewport.setFollowPlayhead(Boolean(params.enabled));
+  } else if (op === 'set_track_density') {
+    const d = String(params.density ?? '');
+    if (d === 'compact' || d === 'standard' || d === 'comfort') {
+      timelineViewport.setTrackDensity(d);
+    } else {
+      throw new Error(`Densité invalide: ${d}`);
+    }
+  } else if (op === 'set_hide_empty_tracks') {
+    timelineViewport.setHideEmptyTracks(Boolean(params.enabled));
+  } else if (op === 'refresh_hub_media') {
+    await studio.refreshHubMedia();
   } else {
     throw new Error(`Action timeline inconnue: ${op}`);
   }

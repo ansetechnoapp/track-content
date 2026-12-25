@@ -693,7 +693,7 @@
     onpointerup={() => (horizontalDrag = null)}
   ></div>
   <div class="frame-review-timeline" style={`height:${frameReview.timelineHeight}px`}>
-    <StudioTimelineStrip />
+    <StudioTimelineStrip timelineHeightPx={frameReview.timelineHeight} />
   </div>
 </div>
 

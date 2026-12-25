@@ -927,6 +927,15 @@ export interface ImageSequencerInstance {
   slots?: ImageSequencerSlot[];
 }
 
+export interface ClipTransition {
+  transition_id: string;
+  from_clip_id: string;
+  to_clip_id: string;
+  track_id: string;
+  kind: string;
+  duration_us: number;
+}
+
 export interface Composition {
   composition_id: string;
   project_id: string;
@@ -952,6 +961,8 @@ export interface Composition {
   image_sequencers?: ImageSequencerInstance[];
   clip_effects?: Record<string, CompositionClipEffect[]>;
   clip_blend_modes?: Record<string, string>;
+  clip_transitions?: ClipTransition[];
+  video_playback_rates?: Record<string, number>;
   linked_clip_groups?: string[][];
   disabled_clip_ids?: string[];
   source_audio_muted_clip_ids?: string[];

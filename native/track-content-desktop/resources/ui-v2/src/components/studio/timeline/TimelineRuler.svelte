@@ -5,6 +5,9 @@
   let {
     comp,
     visibleTrackCount,
+    totalTrackCount = visibleTrackCount,
+    hiddenEmptyTrackCount = 0,
+    onRevealEmptyTracks,
     laneWidthPx,
     pxPerSec,
     rulerViewportEl = $bindable(),
@@ -23,6 +26,9 @@
   }: {
     comp: ExtendedComposition;
     visibleTrackCount: number;
+    totalTrackCount?: number;
+    hiddenEmptyTrackCount?: number;
+    onRevealEmptyTracks?: () => void;
     laneWidthPx: number;
     pxPerSec: number;
     rulerViewportEl: HTMLElement | null;
@@ -50,7 +56,20 @@
     <!-- Règle graduée MM:SS + WorkArea avec poignées `{` / `}` + Marqueurs + Playhead -->
     <div class="tl-ruler-row">
       <div class="tl-ruler-corner">
-        <span>Pistes ({visibleTrackCount})</span>
+        <span>Pistes ({visibleTrackCount}{totalTrackCount > visibleTrackCount ? `/${totalTrackCount}` : ''})</span>
+        {#if hiddenEmptyTrackCount > 0 && onRevealEmptyTracks}
+          <button
+            type="button"
+            class="tl-empty-tracks-chip"
+            title="Cliquer pour réafficher les pistes vides masquées"
+            onclick={(e) => {
+              e.stopPropagation();
+              onRevealEmptyTracks();
+            }}
+          >
+            +{hiddenEmptyTrackCount}
+          </button>
+        {/if}
       </div>
       <div class="tl-ruler-viewport" bind:this={rulerViewportEl}>
         <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->

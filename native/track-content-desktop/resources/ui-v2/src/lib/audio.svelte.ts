@@ -283,6 +283,9 @@ export class AudioStore {
   audacityError = $state<string | null>(null);
 
   private initialized = false;
+  private lastLoadedCompId = '';
+  private lastLoadedRev = -1;
+  private syncRefreshTimer: number | null = null;
 
   init(): void {
     if (this.initialized) return;
@@ -291,10 +294,29 @@ export class AudioStore {
       this.state = null;
       this.silenceJob = null;
       this.silenceIncluded = [];
+      this.lastLoadedCompId = '';
+      this.lastLoadedRev = -1;
       void this.refresh();
     });
     bridge.onEvent((event, payload) => {
-      if (event === 'studio.audio.audacity.changed' && payload && typeof payload === 'object') {
+      if (event === 'studio.composition.updated' && payload && typeof payload === 'object') {
+        const msg = payload as { projectId?: string; composition?: Composition };
+        const matchesProject = !msg.projectId || msg.projectId === app.activeProject.projectId;
+        if (!matchesProject || this.busy || studio.timelineDragActive) return;
+        const rev = msg.composition?.revision ?? -1;
+        const cid = msg.composition?.composition_id ?? '';
+        if (cid === this.lastLoadedCompId && rev === this.lastLoadedRev && rev >= 0) return;
+        if (app.isStudio && app.studioView === 'audio_workshop') {
+          if (this.syncRefreshTimer !== null) window.clearTimeout(this.syncRefreshTimer);
+          this.syncRefreshTimer = window.setTimeout(() => {
+            this.syncRefreshTimer = null;
+            if (!this.busy && !studio.timelineDragActive) void this.refresh();
+          }, 120);
+        } else {
+          this.lastLoadedCompId = '';
+          this.lastLoadedRev = -1;
+        }
+      } else if (event === 'studio.audio.audacity.changed' && payload && typeof payload === 'object') {
         const change = payload as AudacityRunEvent;
         if (change.run) this.audacityLastRun = change.run;
         if (change.terminal) {
@@ -677,7 +699,11 @@ export class AudioStore {
         projectId: app.activeProject.projectId,
         compositionId,
       });
-      if (res.composition) studio.replaceComposition(res.composition);
+      if (res.composition) {
+        this.lastLoadedCompId = res.composition.composition_id;
+        this.lastLoadedRev = res.composition.revision;
+        studio.replaceComposition(res.composition);
+      }
       if (res.audioState) this.state = res.audioState;
     } catch (err) {
       this.error =
@@ -706,7 +732,11 @@ export class AudioStore {
         compositionId: composition.composition_id,
         ...params,
       });
-      if (res.composition) studio.replaceComposition(res.composition);
+      if (res.composition) {
+        this.lastLoadedCompId = res.composition.composition_id;
+        this.lastLoadedRev = res.composition.revision;
+        studio.replaceComposition(res.composition);
+      }
       if (res.audioState) this.state = res.audioState;
       if (label) app.notify('success', label);
       return res;

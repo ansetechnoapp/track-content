@@ -638,3 +638,46 @@ test('e2e-hover-zero-rpc : survoler les clips n’appelle jamais le moteur', { t
     assert.deepEqual([...calls], [], 'le survol a déclenché des appels au moteur');
   });
 });
+
+test('e2e-timeline-nle-overview-empty-and-atomic-undo : minimap, pistes vides et suppression multi-clips en 1 Undo', { timeout: 180_000 }, async (t) => {
+  await withSession(t, async (session) => {
+    const composition = createTimeline(session, 'NLE Complexe');
+    const t1 = composition.tracks[0].track_id;
+    editTimeline(session, composition, [
+      { action: 'add_track', track_id: 'vide-1', name: 'Vide 1' },
+      { action: 'add_track', track_id: 'vide-2', name: 'Vide 2' },
+      textClip('c1', t1, 0, 4),
+      textClip('c2', t1, 6, 4),
+      textClip('c3', t1, 56, 4),
+    ]);
+    await exposeSocket(session);
+    await session.load();
+    await session.show({ studioView: 'montage_video' });
+
+    const overview = await box(session, '.tl-overview-bar', 'barre minimap .tl-overview-bar absente');
+    const initialScroll = await session.cdp.evaluate(`document.querySelector('.tl-tracks-scroll')?.scrollLeft ?? 0`);
+    await session.click(overview.x + overview.w * 0.85, overview.cy);
+    await session.waitFor(`(document.querySelector('.tl-tracks-scroll')?.scrollLeft ?? 0) > ${initialScroll}`, 'clic sur la minimap n’a pas fait défiler la timeline', 5000);
+
+    await agentControl(session, { action: 'studio_timeline', hide_empty_tracks: true });
+    const chip = await box(session, '.tl-empty-tracks-chip', 'pastille des pistes vides masquées absente');
+    const hiddenLaneCount = await session.cdp.evaluate(`document.querySelectorAll('.tl-lane').length`);
+    assert.equal(hiddenLaneCount, 1, `1 piste occupée attendue, vues : ${hiddenLaneCount}`);
+    await session.click(chip.cx, chip.cy);
+    await session.waitFor(`document.querySelectorAll('.tl-lane').length === 3`, 'clic sur la pastille n’a pas réaffiché les pistes vides', 5000);
+
+    await agentControl(session, { action: 'studio_timeline', selected_clip_ids: ['c1', 'c2'] });
+    await waitState(session, 's.selectedClipIds.length === 2', 'les deux clips c1/c2 devaient être sélectionnés', 5000);
+    await agentControl(session, { action: 'studio_timeline_action', live_action: { delete_selected: { ripple: false } } });
+    const countTextClips = async () =>
+      (await session.rpc('studio.bootstrap', { projectId: PROJECT_ID })).compositions.find(
+        (c) => c.composition_id === composition.composition_id,
+      ).text_clips.length;
+    await sleep(500);
+    assert.equal(await countTextClips(), 1, 'les deux clips c1/c2 n’ont pas été supprimés atomiquement');
+
+    await agentControl(session, { action: 'studio_timeline_action', live_action: 'undo' });
+    await sleep(500);
+    assert.equal(await countTextClips(), 3, 'un seul Undo devait restaurer les 2 clips supprimés');
+  });
+});

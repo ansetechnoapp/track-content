@@ -45,10 +45,17 @@ export interface CanvasTimelineClip {
   dashed?: boolean;
   candidate?: boolean;
   waveformPeaks?: number[];
+  sourceInUs?: number;
+  assetDurationUs?: number;
+  waveformGain?: number;
   thumbUrl?: string;
   keyframes?: CanvasTimelineKeyframe[];
   fades?: CanvasTimelineFade;
   envelopePoints?: CanvasTimelineEnvelopePoint[];
+  transitionInLabel?: string | null;
+  transitionOutLabel?: string | null;
+  ghost?: boolean;
+  playbackRate?: number | null;
 }
 
 export interface CanvasTimelineMarker {

@@ -45,6 +45,7 @@ function resetCompSelection(s: StudioClipboardHistoryHost): void {
   s.undoStack = [];
   s.redoStack = [];
   s.shareTargets = [];
+  s.workArea = { inUs: null, outUs: null, trackIds: null };
 }
 
 export async function bootstrapStudioAction(
@@ -82,6 +83,9 @@ export async function bootstrapStudioAction(
 
 export function selectCompositionAction(s: StudioClipboardHistoryHost, compositionId: string): void {
   if (s.activeCompId === compositionId) return;
+  void import('../textAudio.svelte')
+    .then(({ textAudio }) => textAudio.flushScriptDraft())
+    .catch(() => undefined);
   s.stop();
   s.linkPendingClipId = null;
   s.activeCompId = compositionId;

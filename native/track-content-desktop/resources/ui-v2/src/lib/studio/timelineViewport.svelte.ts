@@ -1,8 +1,21 @@
 const STORAGE_PX_KEY = 'tc_ui_v2_timeline_px_per_sec';
 const STORAGE_COMPACT_HEADERS_KEY = 'tc_ui_v2_timeline_compact_headers';
-export const TIMELINE_MIN_PX_PER_SEC = 2;
-export const TIMELINE_MAX_PX_PER_SEC = 600;
+const STORAGE_TRACK_DENSITY_KEY = 'tc_ui_v2_timeline_track_density';
+const STORAGE_HIDE_EMPTY_KEY = 'tc_ui_v2_timeline_hide_empty';
+const STORAGE_FOLLOW_PLAYHEAD_KEY = 'tc_ui_v2_timeline_follow_playhead';
+const STORAGE_OVERVIEW_BAR_KEY = 'tc_ui_v2_timeline_overview_bar';
+
+export type TrackDensityMode = 'compact' | 'standard' | 'comfort';
+
+export const TIMELINE_MIN_PX_PER_SEC = 1;
+export const TIMELINE_MAX_PX_PER_SEC = 800;
 export const TIMELINE_DEFAULT_PX_PER_SEC = 48;
+
+export const TRACK_DENSITY_HEIGHT_PX: Record<TrackDensityMode, number> = {
+  compact: 28,
+  standard: 36,
+  comfort: 52,
+};
 
 function readStoredPxPerSec(): number {
   try {
@@ -16,12 +29,32 @@ function readStoredPxPerSec(): number {
   return TIMELINE_DEFAULT_PX_PER_SEC;
 }
 
-function readStoredCompactHeaders(): boolean {
+function readStoredBool(key: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(STORAGE_COMPACT_HEADERS_KEY) === '1';
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return raw === '1';
   } catch {
-    return false;
+    return fallback;
   }
+}
+
+function writeStoredBool(key: string, value: boolean): void {
+  try {
+    localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readStoredTrackDensity(): TrackDensityMode {
+  try {
+    const raw = localStorage.getItem(STORAGE_TRACK_DENSITY_KEY);
+    if (raw === 'compact' || raw === 'standard' || raw === 'comfort') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'standard';
 }
 
 /** Conteneur défilant de la timeline affichée, avec de quoi y situer un clip. */
@@ -54,7 +87,15 @@ class TimelineViewportStore {
   pxPerSec = $state<number>(readStoredPxPerSec());
   scrollLeft = $state<number>(0);
   viewportWidthPx = $state<number>(0);
-  compactTrackHeaders = $state<boolean>(readStoredCompactHeaders());
+  compactTrackHeaders = $state<boolean>(readStoredBool(STORAGE_COMPACT_HEADERS_KEY, false));
+  trackDensity = $state<TrackDensityMode>(readStoredTrackDensity());
+  hideEmptyTracks = $state<boolean>(readStoredBool(STORAGE_HIDE_EMPTY_KEY, false));
+  followPlayhead = $state<boolean>(readStoredBool(STORAGE_FOLLOW_PLAYHEAD_KEY, true));
+  showOverviewBar = $state<boolean>(readStoredBool(STORAGE_OVERVIEW_BAR_KEY, true));
+
+  get rowHeightPx(): number {
+    return TRACK_DENSITY_HEIGHT_PX[this.trackDensity];
+  }
 
   /** La dernière timeline montée répond ; la précédente reprend la main quand elle se ferme. */
   registerScrollContainer(host: TimelineScrollHost): () => void {
@@ -109,10 +150,61 @@ class TimelineViewportStore {
   toggleCompactTrackHeaders(): void {
     const next = !this.compactTrackHeaders;
     this.compactTrackHeaders = next;
+    writeStoredBool(STORAGE_COMPACT_HEADERS_KEY, next);
+  }
+
+  setTrackDensity(next: TrackDensityMode): void {
+    this.trackDensity = next;
     try {
-      localStorage.setItem(STORAGE_COMPACT_HEADERS_KEY, next ? '1' : '0');
+      localStorage.setItem(STORAGE_TRACK_DENSITY_KEY, next);
     } catch {
       // ignore storage errors
+    }
+  }
+
+  cycleTrackDensity(): void {
+    const order: TrackDensityMode[] = ['compact', 'standard', 'comfort'];
+    const idx = order.indexOf(this.trackDensity);
+    this.setTrackDensity(order[(idx + 1) % order.length]);
+  }
+
+  setHideEmptyTracks(next: boolean): void {
+    this.hideEmptyTracks = next;
+    writeStoredBool(STORAGE_HIDE_EMPTY_KEY, next);
+  }
+
+  toggleHideEmptyTracks(): void {
+    this.setHideEmptyTracks(!this.hideEmptyTracks);
+  }
+
+  setFollowPlayhead(next: boolean): void {
+    this.followPlayhead = next;
+    writeStoredBool(STORAGE_FOLLOW_PLAYHEAD_KEY, next);
+  }
+
+  toggleFollowPlayhead(): void {
+    this.setFollowPlayhead(!this.followPlayhead);
+  }
+
+  setShowOverviewBar(next: boolean): void {
+    this.showOverviewBar = next;
+    writeStoredBool(STORAGE_OVERVIEW_BAR_KEY, next);
+  }
+
+  toggleShowOverviewBar(): void {
+    this.setShowOverviewBar(!this.showOverviewBar);
+  }
+
+  ensurePlayheadVisibleOnPlayback(playheadUs: number, isDragging: boolean): void {
+    if (!this.followPlayhead || isDragging) return;
+    const host = this.scrollHost;
+    if (!host) return;
+    const lanesVp = Math.max(120, host.el.clientWidth - host.headWidthPx());
+    const playheadPx = (Math.max(0, playheadUs) / 1_000_000) * this.pxPerSec;
+    const curLeft = host.el.scrollLeft;
+    if (playheadPx > curLeft + lanesVp * 0.92 || playheadPx < curLeft) {
+      host.el.scrollLeft = Math.max(0, Math.round(playheadPx - lanesVp * 0.12));
+      host.syncHScroll();
     }
   }
 

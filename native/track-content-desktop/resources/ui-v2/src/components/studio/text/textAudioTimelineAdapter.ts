@@ -1,7 +1,25 @@
 import { PASSAGE_REVIEW_LABELS } from '../../../lib/catalog';
+import { bridge } from '../../../lib/ipc';
 import type { ExtendedComposition, UnifiedClipRef } from '../../../lib/studio.svelte';
 import type { ScriptPassage, TextAudioTimelineRow } from '../../../lib/textAudioTypes';
 import type { CanvasHitTarget, CanvasTimelineClip, CanvasTimelineTrack } from '../timeline/timelineCanvasTypes';
+import { getCachedWaveform, requestAudioWaveform } from '../timeline/timelineMediaVisuals';
+
+export function prefetchTextAudioWaveforms(
+  comp: ExtendedComposition | null,
+  waveformMap: Record<string, number[]>,
+  onReady: (path: string, peaks: number[]) => void,
+): void {
+  for (const ac of comp?.audio_clips ?? []) {
+    const asset = comp?.assets.find((a) => a.asset_id === ac.asset_id);
+    if (!asset?.path) continue;
+    const cached = getCachedWaveform(asset.path);
+    if (cached && !waveformMap[asset.path]) onReady(asset.path, cached);
+    else if (!cached) {
+      requestAudioWaveform(asset.path, bridge.mediaUrl(asset.path), onReady, asset.duration_us || ac.duration_us);
+    }
+  }
+}
 
 export interface TextAudioDragPreview {
   clipId: string;
@@ -21,8 +39,9 @@ export function buildTextAudioCanvasTracks(params: {
   selectedClipId: string | null;
   playheadUs: number;
   dragPreview: TextAudioDragPreview | null;
+  waveformMap?: Record<string, number[]>;
 }): CanvasTimelineTrack[] {
-  const { comp, rows, passages, selectedPassageId, selectedClipId, playheadUs, dragPreview } = params;
+  const { comp, rows, passages, selectedPassageId, selectedClipId, playheadUs, dragPreview, waveformMap = {} } = params;
   const tracks: CanvasTimelineTrack[] = [
     {
       id: '__passages__',
@@ -70,14 +89,20 @@ export function buildTextAudioCanvasTracks(params: {
         if (!matches(clip.track_id, clip.clip_id)) continue;
         const asset = comp.assets.find((c) => c.asset_id === clip.asset_id);
         const p = dragPreview?.clipId === clip.clip_id ? dragPreview : null;
+        const shortLabel = asset?.name || (clip.narration_text ? clip.narration_text.slice(0, 80) : 'Audio');
         rowClips.push({
           id: clip.clip_id,
           trackId: row.id,
           kind: 'audio',
           startUs: Math.max(0, p ? p.nextStartUs : clip.start_us),
           durationUs: Math.max(1, p ? p.nextDurationUs : clip.duration_us),
-          label: clip.narration_text || asset?.name || 'Audio',
+          label: shortLabel,
           colorToken: '--track-audio',
+          waveformPeaks: asset?.path ? waveformMap[asset.path] : undefined,
+          sourceInUs: clip.source_in_us,
+          assetDurationUs: asset?.duration_us ?? 0,
+          waveformGain: clip.gain,
+          fades: { inUs: clip.fade_in_us, outUs: clip.fade_out_us },
           selected: selectedClipId === clip.clip_id,
           locked: Boolean(track?.locked),
           muted: Boolean(track?.muted),
@@ -147,4 +172,40 @@ export function formatTextAudioPill(
   if (selectedPassage) return `Passage · « ${selectedPassage.text.slice(0, 34)} »`;
   if (selectedClip) return `Clip ${selectedClip.kind === 'text' ? 'texte' : 'audio'} · « ${selectedClip.label.slice(0, 34)} »`;
   return 'Aucune sélection';
+}
+
+export function handleTextAudioSelect(
+  t: CanvasHitTarget | null,
+  passages: ScriptPassage[],
+  deps: {
+    seek: (us: number) => void;
+    selectClip: (id: string | null, add?: boolean) => void;
+    clearPassage: () => void;
+    selectPassage: (id: string) => void;
+    passageSeek: (us: number) => void;
+    splitPassage: () => Promise<void>;
+    splitClipAtTime: (id: string, us: number) => Promise<void>;
+    isSplitMode: () => boolean;
+  },
+): void {
+  if (!t || t.kind === 'empty_track') {
+    if (t) deps.seek(t.timeUs);
+    deps.selectClip(null);
+    deps.clearPassage();
+    return;
+  }
+  if (t.trackId === '__passages__' && t.clipId) {
+    const p = passages.find((x) => x.passage_id === t.clipId);
+    if (!p) return;
+    deps.selectClip(null);
+    deps.selectPassage(p.passage_id);
+    if (deps.isSplitMode()) { deps.seek(t.timeUs); void deps.splitPassage(); }
+    else deps.passageSeek(p.start_us);
+    return;
+  }
+  if (t.clipId) {
+    deps.clearPassage();
+    if (deps.isSplitMode()) void deps.splitClipAtTime(t.clipId, t.timeUs);
+    else deps.selectClip(t.clipId, false);
+  }
 }

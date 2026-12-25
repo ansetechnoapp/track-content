@@ -55,7 +55,7 @@
   let timelineResize = $state<{ startY: number; startHeight: number } | null>(null);
   let compactPane = $state('preview');
   let leftDrawerCollapsed = $state(false);
-  let rightInspectorCollapsed = $state(false);
+  let manualInspectorCollapsed = $state<boolean | null>(null);
 
   const PANEL_ICON_MAP: Record<string, string> = {
     Médias: 'media',
@@ -78,19 +78,17 @@
   const visibleTabs = $derived<string[]>([...COMPOSITION_PANELS]);
   const compact = $derived(rootWidth < 920);
   const isMediumTier = $derived(!compact && rootWidth < 1220);
-
-  // Enforce Viewer supremacy on medium/laptop widths: auto-collapse one dock if both are open
-  $effect(() => {
-    if (isMediumTier && !timelineView && !leftDrawerCollapsed && !rightInspectorCollapsed) {
-      rightInspectorCollapsed = true;
-    }
-  });
+  const rightInspectorCollapsed = $derived(
+    manualInspectorCollapsed !== null
+      ? manualInspectorCollapsed
+      : isMediumTier && !timelineView && !leftDrawerCollapsed,
+  );
 
   // When a clip is selected on medium tier, reveal the contextual inspector automatically
   $effect(() => {
     const sel = studio.selectedClipId;
-    if (isMediumTier && sel && rightInspectorCollapsed) {
-      rightInspectorCollapsed = false;
+    if (isMediumTier && sel && manualInspectorCollapsed === true) {
+      manualInspectorCollapsed = false;
       leftDrawerCollapsed = true;
     }
   });
@@ -178,13 +176,14 @@
     studio.setLeftTab(tab);
     leftDrawerCollapsed = false;
     if (isMediumTier) {
-      rightInspectorCollapsed = true;
+      manualInspectorCollapsed = true;
     }
   }
 
   function toggleInspectorCollapsed(): void {
-    rightInspectorCollapsed = !rightInspectorCollapsed;
-    if (!rightInspectorCollapsed && isMediumTier) {
+    const next = !rightInspectorCollapsed;
+    manualInspectorCollapsed = next;
+    if (!next && isMediumTier) {
       leftDrawerCollapsed = true;
     }
   }

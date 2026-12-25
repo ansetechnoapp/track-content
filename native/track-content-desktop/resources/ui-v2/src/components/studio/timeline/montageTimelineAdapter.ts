@@ -10,6 +10,13 @@ import type {
 
 export const MONTAGE_TRACK_HEIGHT_PX = 36;
 
+export interface MontageExternalDropGhost {
+  trackId: string;
+  startUs: number;
+  durationUs: number;
+  label: string;
+}
+
 export interface MontageCanvasProjectionInput {
   comp: ExtendedComposition;
   allClips: UnifiedClipRef[];
@@ -19,6 +26,7 @@ export interface MontageCanvasProjectionInput {
   mutedSourceSet: Set<string>;
   linkedClipIds: Set<string>;
   fps: number;
+  rowHeightPx?: number;
   audioWaveforms: Record<string, number[]>;
   videoThumbs: Record<string, string>;
   displayedWorkArea: { inUs: number | null; outUs: number | null };
@@ -28,6 +36,8 @@ export interface MontageCanvasProjectionInput {
     | { kind: 'clip'; clipId: string }
     | { kind: 'range'; startUs: number; endUs: number; trackIds?: string[] | null }
   >;
+  externalDropGhost?: MontageExternalDropGhost | null;
+  fadeOverrides?: Record<string, { inUs: number; outUs: number }>;
   workAreaIncludesTrack: (trackId: string) => boolean;
   effectiveTrackForClip: (clip: UnifiedClipRef) => string;
   effectiveBoundsForClip: (clip: UnifiedClipRef) => { startUs: number; durationUs: number; dragging: boolean };
@@ -50,13 +60,22 @@ function colorTokenForClipKind(kind: string): string {
 export function projectMontageToCanvasTracks(input: MontageCanvasProjectionInput): CanvasTimelineTrack[] {
   const {
     comp, allClips, hiddenTrackIds, selectedClipIds, disabledSet, mutedSourceSet, linkedClipIds,
-    fps, audioWaveforms, videoThumbs, displayedWorkArea, shareSelectionEnabled, shareRangeDrag,
-    shareTargets, workAreaIncludesTrack, effectiveTrackForClip, effectiveBoundsForClip, clipAssetPath,
+    fps, rowHeightPx = MONTAGE_TRACK_HEIGHT_PX, audioWaveforms, videoThumbs, displayedWorkArea,
+    shareSelectionEnabled, shareRangeDrag, shareTargets, externalDropGhost = null,
+    fadeOverrides = {}, workAreaIncludesTrack, effectiveTrackForClip, effectiveBoundsForClip, clipAssetPath,
   } = input;
 
   const selectedShareClipIds = new Set(
     shareTargets.filter((t): t is { kind: 'clip'; clipId: string } => t.kind === 'clip').map((t) => t.clipId),
   );
+  const audioClipById = new Map(comp.audio_clips.map((ac) => [ac.clip_id, ac]));
+  const videoClipById = new Map(comp.video_clips.map((vc) => [vc.clip_id, vc]));
+  const transitionInByClip = new Map<string, string>();
+  const transitionOutByClip = new Map<string, string>();
+  for (const tr of comp.clip_transitions ?? []) {
+    transitionOutByClip.set(tr.from_clip_id, tr.kind);
+    transitionInByClip.set(tr.to_clip_id, tr.kind);
+  }
 
   const tracks: CanvasTimelineTrack[] = [];
   for (const track of comp.tracks) {
@@ -107,6 +126,9 @@ export function projectMontageToCanvasTracks(input: MontageCanvasProjectionInput
       const kfDots = clipKeyframeDots(comp, clip, fps);
       const assetPath = clipAssetPath(clip);
       const assetObj = clip.assetId ? comp.assets.find((a) => a.asset_id === clip.assetId) : undefined;
+      const audioClip = clip.kind === 'audio' ? audioClipById.get(clip.clipId) : undefined;
+      const videoClip = clip.kind === 'video' ? videoClipById.get(clip.clipId) : undefined;
+      const fadeOverride = fadeOverrides[clip.clipId];
       const thumbUrl =
         clip.kind === 'image' && assetPath
           ? bridge.mediaUrl(assetPath, assetObj?.sha256 ? assetObj.sha256.slice(0, 12) : comp.revision)
@@ -135,8 +157,30 @@ export function projectMontageToCanvasTracks(input: MontageCanvasProjectionInput
         disabled: disabledSet.has(clip.clipId),
         candidate: badges.isCandidate,
         waveformPeaks: clip.kind === 'audio' && assetPath ? audioWaveforms[assetPath] : undefined,
+        sourceInUs: audioClip?.source_in_us ?? videoClip?.source_in_us ?? 0,
+        assetDurationUs: assetObj?.duration_us ?? 0,
+        waveformGain: audioClip?.gain ?? 1,
+        fades: audioClip
+          ? (fadeOverride ?? { inUs: audioClip.fade_in_us, outUs: audioClip.fade_out_us })
+          : undefined,
+        transitionInLabel: transitionInByClip.get(clip.clipId) ?? null,
+        transitionOutLabel: transitionOutByClip.get(clip.clipId) ?? null,
+        playbackRate: badges.playbackRate,
         thumbUrl,
         keyframes: kfDots.length > 0 ? kfDots.map((d) => ({ id: String(d.frame), timeUs: d.absUs, label: d.properties.join(', ') })) : undefined,
+      });
+    }
+
+    if (externalDropGhost && externalDropGhost.trackId === track.track_id) {
+      clips.push({
+        id: '__external_drop_ghost__',
+        trackId: track.track_id,
+        kind: 'video',
+        startUs: Math.max(0, externalDropGhost.startUs),
+        durationUs: Math.max(200_000, externalDropGhost.durationUs),
+        label: externalDropGhost.label,
+        colorToken: '--accent',
+        ghost: true,
       });
     }
 
@@ -144,7 +188,7 @@ export function projectMontageToCanvasTracks(input: MontageCanvasProjectionInput
       id: track.track_id,
       label: track.name,
       kind: 'video',
-      heightPx: MONTAGE_TRACK_HEIGHT_PX,
+      heightPx: rowHeightPx,
       locked: track.locked,
       muted: track.muted,
       hidden: !track.visible,

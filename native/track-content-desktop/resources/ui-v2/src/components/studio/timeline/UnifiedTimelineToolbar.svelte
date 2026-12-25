@@ -27,6 +27,7 @@
     micActive = false,
     micDetail = 'Enregistrer une voix off depuis le curseur',
     showPreviewAxis = true,
+    showViewControls = false,
     zoomValue,
     zoomMin,
     zoomMax,
@@ -65,6 +66,7 @@
     micActive?: boolean;
     micDetail?: string;
     showPreviewAxis?: boolean;
+    showViewControls?: boolean;
     zoomValue: number;
     zoomMin: number;
     zoomMax: number;
@@ -338,6 +340,66 @@
     >
       <Icon name="mic" size={13} />
     </button>
+
+    <button
+      type="button"
+      class="tl-tool-btn icon-only"
+      class:active={timelineViewport.followPlayhead}
+      use:tooltip={{
+        label: timelineViewport.followPlayhead
+          ? 'Suivi automatique de la tête actif'
+          : 'Suivi automatique de la tête coupé',
+        detail: 'Fait défiler la timeline automatiquement pendant la lecture',
+      }}
+      onclick={() => timelineViewport.toggleFollowPlayhead()}
+    >
+      <Icon name="play" size={12} />
+    </button>
+
+    {#if showViewControls}
+      <button
+        type="button"
+        class="tl-tool-btn icon-only"
+        class:active={timelineViewport.showOverviewBar}
+        use:tooltip={{
+          label: timelineViewport.showOverviewBar
+            ? 'Masquer la vue d’ensemble'
+            : 'Afficher la vue d’ensemble',
+          detail: 'Minimap de navigation rapide sur toute la durée',
+        }}
+        onclick={() => timelineViewport.toggleShowOverviewBar()}
+      >
+        <Icon name="film" size={12} />
+      </button>
+
+      <button
+        type="button"
+        class="tl-tool-btn icon-only"
+        class:active={timelineViewport.trackDensity !== 'standard'}
+        use:tooltip={{
+          label: `Hauteur des pistes : ${timelineViewport.trackDensity === 'compact' ? 'Compact (28 px)' : timelineViewport.trackDensity === 'comfort' ? 'Confort (52 px)' : 'Standard (36 px)'}`,
+          detail: 'Cliquer pour alterner Compact / Standard / Confort',
+        }}
+        onclick={() => timelineViewport.cycleTrackDensity()}
+      >
+        <Icon name="rowDensity" size={13} />
+      </button>
+
+      <button
+        type="button"
+        class="tl-tool-btn icon-only"
+        class:active={timelineViewport.hideEmptyTracks}
+        use:tooltip={{
+          label: timelineViewport.hideEmptyTracks
+            ? 'Afficher toutes les pistes (y compris vides)'
+            : 'Masquer les pistes vides',
+          detail: 'Allège l’affichage sur les montages denses',
+        }}
+        onclick={() => timelineViewport.toggleHideEmptyTracks()}
+      >
+        <Icon name="layers" size={12} />
+      </button>
+    {/if}
 
     <button
       type="button"

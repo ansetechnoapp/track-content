@@ -11,11 +11,12 @@ const BROWSER_CANDIDATES = [
 ];
 
 export function findBrowserExecutable(overridePath) {
-  if (overridePath) {
-    if (!fs.existsSync(overridePath)) {
-      throw new Error(`Navigateur introuvable : ${overridePath}`);
+  const chosen = overridePath || process.env.TC_CAPTURE_BROWSER;
+  if (chosen) {
+    if (!fs.existsSync(chosen)) {
+      throw new Error(`Navigateur introuvable : ${chosen}`);
     }
-    return overridePath;
+    return chosen;
   }
   for (const candidate of BROWSER_CANDIDATES) {
     if (fs.existsSync(candidate)) return candidate;

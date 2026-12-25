@@ -16,6 +16,30 @@ import {
   type ExternalDropPreview,
 } from './timelineDrag';
 
+export function computeEmptyHiddenTrackIds(
+  hideEmptyTracks: boolean,
+  comp: ExtendedComposition | null,
+  allClips: UnifiedClipRef[],
+  baseHiddenTrackIds: Set<string>,
+): Set<string> {
+  const out = new Set<string>();
+  if (!hideEmptyTracks || !comp) return out;
+  const occupied = new Set<string>();
+  for (const c of allClips) occupied.add(c.trackId);
+  for (const seq of comp.image_sequencers ?? []) occupied.add(seq.track_id);
+  const visible = comp.tracks.filter((t) => !baseHiddenTrackIds.has(t.track_id));
+  for (const t of visible) if (!occupied.has(t.track_id)) out.add(t.track_id);
+  if (out.size >= visible.length && visible.length > 0) out.delete(visible[0].track_id);
+  return out;
+}
+
+export function mergeTrackIdSets(a: Set<string>, b: Set<string>): Set<string> {
+  if (b.size === 0) return a;
+  const merged = new Set(a);
+  for (const id of b) merged.add(id);
+  return merged;
+}
+
 export function alignUsToCompFrame(rawUs: number, comp: ExtendedComposition | null, durationUs: number): number {
   const num = comp && comp.fps_num > 0 ? comp.fps_num : 30;
   const den = comp && comp.fps_den > 0 ? comp.fps_den : 1;
@@ -27,19 +51,23 @@ export function alignUsToCompFrame(rawUs: number, comp: ExtendedComposition | nu
 export function prefetchClipMediaVisuals(params: {
   allClips: UnifiedClipRef[];
   clipAssetPath: (clip: UnifiedClipRef) => string | null;
+  clipAssetDurationUs?: (clip: UnifiedClipRef) => number;
   audioWaveforms: Record<string, number[]>;
   videoThumbs: Record<string, string>;
   onWaveform: (path: string, peaks: number[]) => void;
   onThumb: (path: string, dataUrl: string) => void;
 }): void {
-  const { allClips, clipAssetPath, audioWaveforms, videoThumbs, onWaveform, onThumb } = params;
+  const { allClips, clipAssetPath, clipAssetDurationUs, audioWaveforms, videoThumbs, onWaveform, onThumb } = params;
   for (const clip of allClips) {
     const path = clipAssetPath(clip);
     if (!path) continue;
     if (clip.kind === 'audio') {
       const cached = getCachedWaveform(path);
       if (cached && !audioWaveforms[path]) onWaveform(path, cached);
-      else if (!cached) requestAudioWaveform(path, bridge.mediaUrl(path), onWaveform, clip.durationUs);
+      else if (!cached) {
+        const assetDur = clipAssetDurationUs ? clipAssetDurationUs(clip) : 0;
+        requestAudioWaveform(path, bridge.mediaUrl(path), onWaveform, assetDur > 0 ? assetDur : clip.durationUs);
+      }
     } else if (clip.kind === 'video') {
       const cached = getCachedVideoThumb(path);
       if (cached && !videoThumbs[path]) onThumb(path, cached);
@@ -369,6 +397,149 @@ export function workAreaForCurrentClip(
   const inUs = alignUs(clip.startUs);
   const outUs = alignUs(clip.startUs + clip.durationUs);
   return outUs > inUs ? { inUs, outUs } : null;
+}
+
+export function computeTimelineDropFlags(params: {
+  comp: ExtendedComposition | null;
+  shareSelectionEnabled: boolean;
+  clipDrag: ClipDragState | null;
+  activeExtKind: ExternalDragKind | null;
+  externalDrop: ExternalDropPreview | null;
+  maxTracks: number;
+}): { canCreateTrack: boolean; createTrackDropActive: boolean; createTrackDropArmed: boolean } {
+  const { comp, shareSelectionEnabled, clipDrag, activeExtKind, externalDrop, maxTracks } = params;
+  const canCreateTrack = Boolean(comp) && (comp?.tracks.length ?? 0) < maxTracks && !shareSelectionEnabled;
+  const createTrackDropActive =
+    canCreateTrack && ((clipDrag?.mode === 'move' && clipDrag.moved) || canExternalDragCreateTrack(activeExtKind));
+  const createTrackDropArmed =
+    createTrackDropActive &&
+    ((clipDrag?.mode === 'move' &&
+      clipDrag.moved &&
+      clipDrag.insertTrackAtIndex !== null &&
+      clipDrag.insertTrackAtIndex >= (comp?.tracks.length ?? 0)) ||
+      (externalDrop?.belowLast ?? false));
+  return { canCreateTrack, createTrackDropActive, createTrackDropArmed };
+}
+
+export function observeStripLayout(
+  sectionEl: HTMLElement | null,
+  getHeadW: () => number,
+  onLayout: (laneHeadersWidth: number, lanesViewportW: number) => void,
+): (() => void) | undefined {
+  if (!sectionEl) return undefined;
+  const ro = new ResizeObserver((es) => {
+    const w = es[0]?.contentRect.width ?? 0;
+    onLayout(w >= 1180 ? 220 : 172, Math.max(240, w - getHeadW()));
+  });
+  ro.observe(sectionEl);
+  return () => ro.disconnect();
+}
+
+export function bindOverviewBarHandlers(
+  getScrollEl: () => HTMLElement | null,
+  setPx: (px: number) => void,
+  syncHScroll: () => void,
+) {
+  return {
+    onSetScrollLeft: (px: number) => {
+      const el = getScrollEl();
+      if (el) { el.scrollLeft = Math.max(0, px); syncHScroll(); }
+    },
+    onZoomWindow: (nextPx: number, nextScroll: number) => {
+      setPx(nextPx);
+      window.requestAnimationFrame(() => {
+        const el = getScrollEl();
+        if (el) { el.scrollLeft = Math.max(0, nextScroll); syncHScroll(); }
+      });
+    },
+  };
+}
+
+export function stepWorkTranslateDrag(
+  drag: { startClientX: number; origInUs: number; origOutUs: number; previewInUs: number; previewOutUs: number },
+  clientX: number,
+  pxPerSec: number,
+  durationUs: number,
+  snappedInUs: number,
+) {
+  const span = drag.origOutUs - drag.origInUs;
+  const rawDelta = ((clientX - drag.startClientX) / Math.max(0.5, pxPerSec)) * 1_000_000;
+  const inUs = Math.max(0, Math.min(snappedInUs, Math.max(0, durationUs - span)));
+  void rawDelta;
+  return { ...drag, previewInUs: inUs, previewOutUs: inUs + span };
+}
+
+export function computeWorkAreaEdgePatch(
+  edge: 'in' | 'out',
+  playheadUs: number,
+  workArea: { inUs: number | null; outUs: number | null; trackIds: string[] | null },
+  alignUs: (us: number) => number,
+) {
+  const pt = alignUs(playheadUs);
+  if (edge === 'in') {
+    return { inUs: pt, outUs: workArea.outUs !== null && workArea.outUs > pt ? workArea.outUs : null, trackIds: workArea.trackIds };
+  }
+  return { inUs: workArea.inUs !== null && workArea.inUs < pt ? workArea.inUs : null, outUs: pt, trackIds: workArea.trackIds };
+}
+
+export function computeRulerHoverInfo(
+  ev: PointerEvent,
+  sectionEl: HTMLElement | null,
+  clipDrag: ClipDragState | null,
+  clientXToUs: (x: number, el: HTMLElement) => number,
+): { us: number; x: number; top: number; height: number } | null {
+  if (clipDrag) return null;
+  const el = ev.currentTarget as HTMLElement;
+  const r = el.getBoundingClientRect();
+  return { us: clientXToUs(ev.clientX, el), x: ev.clientX, top: r.top, height: Math.max(0, (sectionEl?.getBoundingClientRect().bottom ?? r.bottom) - r.top - 4) };
+}
+
+export async function toggleStripLinkButton(
+  host: { linkPendingClipId: string | null; selectedClipId: string | null; linkedSelected: boolean; toggleLinkSelection: () => Promise<void> },
+  notify: (kind: 'info', msg: string) => void,
+): Promise<void> {
+  if (host.linkPendingClipId) { host.linkPendingClipId = null; notify('info', 'Liaison annulée.'); return; }
+  if (!host.selectedClipId) return;
+  if (host.linkedSelected) { await host.toggleLinkSelection(); return; }
+  host.linkPendingClipId = host.selectedClipId;
+  notify('info', 'Choisis le second clip à lier.');
+}
+
+export function executeStripLaneDrop(
+  ev: DragEvent,
+  trackId: string,
+  dropUs: number,
+  host: typeof studio,
+  handleLaneDrop: (ev: DragEvent, dropUs: number, trackId: string, actions: typeof studio) => void,
+): void {
+  ev.preventDefault();
+  if (ev.dataTransfer?.files?.length) {
+    void host.importDroppedFiles(ev.dataTransfer.files, { startUs: dropUs, trackId, insertOnTimeline: true });
+    return;
+  }
+  handleLaneDrop(ev, dropUs, trackId, host);
+}
+
+export function autoScrollTracksOnDragOver(
+  e: DragEvent,
+  active: boolean,
+  scrollEl: HTMLElement | null,
+): void {
+  if (!active || !scrollEl) return;
+  const r = scrollEl.getBoundingClientRect();
+  if (e.clientY >= r.bottom - 30) scrollEl.scrollTop += 14;
+  else if (e.clientY <= r.top + 30) scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop - 14);
+}
+
+export function resolveStripHoverAxisUs(
+  ev: PointerEvent,
+  lanesInnerEl: HTMLElement | null,
+  enabled: boolean,
+  clientXToUs: (x: number, el: HTMLElement) => number,
+  snap: (raw: number, bypass: boolean) => number,
+): number | null {
+  if (!lanesInnerEl || !enabled) return null;
+  return snap(clientXToUs(ev.clientX, lanesInnerEl), ev.ctrlKey);
 }
 
 /** Défilement qui place la tête de lecture au milieu de la zone visible. */
