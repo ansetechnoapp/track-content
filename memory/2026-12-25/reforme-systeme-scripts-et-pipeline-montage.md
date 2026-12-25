@@ -61,3 +61,41 @@
     - `editing-studio pipeline capabilities` : 6 commandes listées dont `radio-cut`.
     - `agent resolve --task "importer la voix off et le srt pour preparer le radio cut"` : `cli.editing_studio.pipeline.radio_cut` classé **#1**.
   - **Modularité :** tous les nouveaux fichiers Rust sont < 40 Ko (`scheduler.rs` 16,3 Ko, `radio_cut.rs` 17,7 Ko, `mod.rs` 19,1 Ko, `catalog.rs` 22,1 Ko, `runner.rs` 26,2 Ko, `pipeline.rs` 38,6 Ko).
+
+## Phase 3 — Verrouillage intelligent, CLI `scripts` natif et macros `auto-beats` / `sound-design`
+
+- **Durcissement ciblé du hook `PreToolUse` (`.agents/hooks/enforce-montage-workflows.mjs`) :**
+  - Autorisation explicite des suites de tests (`node --test`, `pnpm test`, `cargo test`, `pytest`) et de la recherche lecture seule.
+  - Blocage de l'appel direct aux 7 `EncapsulatedWorker` déclarés dans `GOVERNED_TOOLS` (`subject-mask-onnx.py`, `visual-human-detection.py`, `edge-tts-word-sync.py`, `gemini-tts-runner.mjs`, `gemini-tts-demo.mjs`, `studio-render.mjs`, `scene_media_processor.py`) avec renvoi vers la commande parente exacte.
+  - Blocage de l'accès direct shell/script aux bases `TrackContent/Desktop/*.db|sqlite|sqlite3`.
+  - Extension de `tests/enforce-montage-workflows-hook.test.mjs` couvrant les nouveaux refus et les commandes légitimes (`node -e`, `python -c`, `node --test`, `git grep`).
+- **Extension native Rust de `scripts` (`native_script_engine/mod.rs`, `agent_scripts.rs`, `agent_cli/mod.rs`, `catalog_cli*.rs`) :**
+  - Filtrage `active_only` dans `"catalog"` (`legacy: true` masqué quand activé, défaut `false` conservé pour compatibilité).
+  - Nouvelles commandes CLI natives sans démon Node : `scripts list [--active-only | --exclude-legacy]`, `scripts search <query> [--active-only | --exclude-legacy]`, `scripts scheduler-status`.
+  - Entrées ajoutées dans `agent_registry` (`cli.scripts.search`, `cli.scripts.scheduler_status`).
+- **Macros natives `editing-studio pipeline auto-beats` et `sound-design` :**
+  - `native/track-content-desktop/src/agent_cli/editing_studio/auto_beats.rs` (`25,0 Ko`) : découpe transactionnelle des passages longs (> `max_beat_sec`) sur la ponctuation et les pauses réelles détectées de la voix off (`detect_voice_pause_ends`), pré-affectation équilibrée des médiums (plafond Google Flow ≤ 25 %, anti-monotonie), contournement des passages déjà placés.
+  - `native/track-content-desktop/src/agent_cli/editing_studio/sound_design.rs` (`20,3 Ko`) : transaction unique (1 Undo) appliquant ducking musique (`build_track_ducking_edits`), fondus d'entrée/sortie et accents SFX procéduraux CC0 espacés sur les entrées LiveScenes, graphiques, titres et coupes.
+  - Raccordement dans `editing_studio.rs`, `pipeline.rs` (`39,6 Ko`, suggestions dans `status`), `agent_cli/mod.rs`, `catalog_cli_studio_ext.rs` (`cli.editing_studio.pipeline.auto_beats`, `cli.editing_studio.pipeline.sound_design`), `memory/agents/13-pipeline-script-vers-video.md` et règle permanente de frontière des 3 runtimes ajoutée dans `memory/agents/02-budget-automatisation.md`.
+- **Validation Phase 3 (100 % CPU) :**
+  - **Node (15 fichiers) :** **89/89 PASS**, 0 échec (`23,69 s`).
+  - **Cargo Clippy (`--workspace --bins --tests -- -D warnings`) :** PASS (0 avertissement, 0 erreur).
+  - **Tests Rust (`-p tc-agent-cli --lib`) :**
+    - `native_script_engine` : **4/4 PASS** (`0,97 s`, dont `catalog_active_only_filters_legacy_scripts`).
+    - `agent_registry` : **37/37 PASS** (`2,34 s`).
+    - `pipeline` : **2/2 PASS** (`0,01 s`).
+    - `radio_cut` : **3/3 PASS** (`0,00 s`).
+    - `auto_beats` : **3/3 PASS** (`0,00 s`).
+    - `sound_design` : **3/3 PASS** (`0,12 s`, après correction de `duration_us: 5_000_000` sur la fixture `a.png`).
+    - `catalog_lists_every_timeline_and_sequence_action` : **1/1 PASS** (`0,08 s`).
+  - **Modularité :** tous les modules Rust nouveaux/modifiés sont `< 40 Ko` (`scheduler.rs` 16,3 Ko, `radio_cut.rs` 17,7 Ko, `mod.rs` 20,2 Ko, `sound_design.rs` 20,3 Ko, `catalog.rs` 22,1 Ko, `auto_beats.rs` 25,0 Ko, `runner.rs` 26,2 Ko, `pipeline.rs` 39,6 Ko).
+  - **Correctifs découverts par les smoke-tests live (et corrigés) :**
+    - `native/track-content-desktop/src/agent_cli/agent_scripts.rs` : `scheduler_status()` envoie désormais `hub.cli.scripts.scheduler_status` pour respecter la garde cockpit `hub.` (vérifiée par `tests/native-script-bridge.test.mjs`).
+    - `native/track-content-desktop/src/agent_registry/catalog_cli_studio_ext.rs` : ajout des alias `ducking musique`, `sfx automatiques` et `habillage sonore` sur `cli.editing_studio.pipeline.sound_design` afin de le classer #1 devant `timeline.edit`.
+  - **Tests Rust (`agent_registry` re-exécuté après ces 2 correctifs) :** **37/37 PASS** (`1,51 s`).
+  - **Smoke-tests CLI live (`track-content-desktop.exe --compact`, après fermeture du PID `3048` et rebuild dev en `40,46 s`) — 5/5 PASS :**
+    - `scripts scheduler-status` : `{"active":[],"availableMemoryMiB":15051,"limits":{"cpuThreads":8,"minimumFreeMemoryMiB":4096,"totalMemoryMiB":32486}}` (natif Rust, zéro démon Node).
+    - `scripts search visual --active-only` : `count: 5`, `active_only: true`.
+    - `editing-studio pipeline capabilities` : 8 commandes + `workflow_order` en 8 étapes.
+    - `agent resolve --task "decouper automatiquement les passages longs en beats visuels"` : `cli.editing_studio.pipeline.auto_beats` classé **#1**.
+    - `agent resolve --task "ajouter ducking musique et sfx automatiques sur la timeline"` : `cli.editing_studio.pipeline.sound_design` classé **#1**.

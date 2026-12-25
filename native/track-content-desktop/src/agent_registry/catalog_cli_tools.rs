@@ -167,7 +167,15 @@ pub fn cli_tools_commands() -> Vec<CommandDescriptor> {
             "google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm", &["google-drive apply"], &["google-drive", "apply", "sync"],
             None, R::Write, H::ConfirmFlag, false, false, &[DriveConfigured], &["cli.google_drive.plan"], &[], "track-content-desktop --compact google-drive apply fld_1 digest --confirm"),
 
-        // --- Scripts (3) & Runs (2) ---
+        // --- Scripts (5) & Runs (2) ---
+        cli("cli.scripts.search", Scripts, Discover, "Rechercher un Script Allowlisté",
+            "Recherche nativement un script allowlisté par id, nom, famille ou description (zéro démon Node).",
+            "scripts search <query> [--active-only]", &["scripts search"], &["scripts", "chercher", "search", "find", "outils"],
+            None, R::Read, H::None, true, false, &[], &["cli.scripts.list"], &["cli.scripts.plan"], "track-content-desktop --compact scripts search visual --active-only"),
+        cli("cli.scripts.scheduler_status", Scripts, Inspect, "Statut Ordonnanceur de Ressources",
+            "Affiche les limites RAM/CPU et les baux actifs de l'ordonnanceur partagé natif.",
+            "scripts scheduler-status", &["scripts scheduler-status"], &["scripts", "scheduler", "budget", "ram", "cpu", "baux", "leases"],
+            None, R::Read, H::None, true, false, &[], &[], &[], "track-content-desktop --compact scripts scheduler-status"),
         cli("cli.scripts.history", Scripts, Inspect, "Historique Scripts",
             "Affiche l'historique des exécutions de scripts d'un projet.",
             "scripts history <project-id>", &["scripts history"], &["scripts", "history"],

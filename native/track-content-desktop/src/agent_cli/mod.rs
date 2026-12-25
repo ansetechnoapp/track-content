@@ -1092,8 +1092,24 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
             "Synchronisation Google Drive refusée sans confirmation : lance `google-drive plan <folder-id> [bidirectional|push|pull]`, puis `google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm`."
                 .to_owned(),
         ),
-        [command, action] if command == "scripts" && action == "list" => {
-            agent_scripts::list_agent_scripts()
+        [command, action, rest @ ..] if command == "scripts" && action == "list" => {
+            let active_only = rest.iter().any(|a| a == "--active-only" || a == "--exclude-legacy");
+            if rest.iter().any(|a| a != "--active-only" && a != "--exclude-legacy") {
+                Err("Usage: scripts list [--active-only | --exclude-legacy]".to_owned())
+            } else {
+                agent_scripts::list_agent_scripts(active_only)
+            }
+        }
+        [command, action, query, rest @ ..] if command == "scripts" && action == "search" => {
+            let active_only = rest.iter().any(|a| a == "--active-only" || a == "--exclude-legacy");
+            if rest.iter().any(|a| a != "--active-only" && a != "--exclude-legacy") {
+                Err("Usage: scripts search <query> [--active-only | --exclude-legacy]".to_owned())
+            } else {
+                agent_scripts::search_agent_scripts(query, active_only)
+            }
+        }
+        [command, action] if command == "scripts" && action == "scheduler-status" => {
+            agent_scripts::scheduler_status()
         }
         [command, action, project_id] if command == "scripts" && action == "history" => {
             agent_scripts::list_agent_script_runs(project_id)
@@ -1397,7 +1413,7 @@ fn print_help() {
   editing-studio stage rig-set|rig-auto-fit|compose-shot <request.json> [--dry-run]\n\
   editing-studio frame-review thumbnail-export <request.json> [--dry-run]\n\
   editing-studio code-artefacts scan|classify|purge\n\
-  editing-studio pipeline capabilities|radio-cut|status|animate-stills|pilot-review|delivery-gate\n\
+  editing-studio pipeline capabilities|radio-cut|auto-beats|status|animate-stills|sound-design|pilot-review|delivery-gate\n\
   editing-studio script-visuals check <project-id>\n\
   speech validate|export|separation-plan <request.json>\n\
   projects sync\n\
@@ -1515,7 +1531,9 @@ fn print_help() {
   google-drive auth-disconnect\n\
   google-drive plan <folder-id> [bidirectional|push|pull]\n\
   google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm\n\
-  scripts list\n\
+  scripts list [--active-only | --exclude-legacy]\n\
+  scripts search <query> [--active-only | --exclude-legacy]\n\
+  scripts scheduler-status\n\
   scripts history <project-id>\n\
   scripts plan <request.json>\n\
   scripts run <request.json>\n\

@@ -106,9 +106,16 @@ impl NativeScriptEngine {
     fn handle(&self, id: &str, command: &str, request: &Value) -> Result<Value, String> {
         match command {
             "catalog" => {
+                let active_only = request
+                    .get("active_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let mut scripts = Vec::new();
                 for script in self.catalog.iter() {
                     if script.execution_disabled_reason.is_some() {
+                        continue;
+                    }
+                    if active_only && script.legacy == Some(true) {
                         continue;
                     }
                     let req_approval = needs_human_approval(&self.catalog, &script.id).unwrap_or(true);
@@ -493,6 +500,25 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(runs.as_array().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn catalog_active_only_filters_legacy_scripts() {
+        let (dir, engine) = temp_engine();
+        let all = engine
+            .dispatch(&json!({"id": "c1", "command": "catalog"}))
+            .unwrap()
+            .unwrap();
+        let active = engine
+            .dispatch(&json!({"id": "c2", "command": "catalog", "active_only": true}))
+            .unwrap()
+            .unwrap();
+        let all_scripts = all["scripts"].as_array().unwrap();
+        let active_scripts = active["scripts"].as_array().unwrap();
+        assert!(all_scripts.len() > active_scripts.len());
+        assert!(all_scripts.iter().any(|s| s["legacy"] == true));
+        assert!(active_scripts.iter().all(|s| s["legacy"] != true));
         let _ = fs::remove_dir_all(dir);
     }
 }

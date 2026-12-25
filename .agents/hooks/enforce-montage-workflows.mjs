@@ -39,6 +39,40 @@ const RETIRED_SCRIPTS = [
   },
 ];
 
+const ENCAPSULATED_WORKERS = [
+  {
+    file: "subject-mask-onnx.py",
+    parent: "track-content-desktop --compact editing-studio subject-mask extract",
+  },
+  {
+    file: "visual-human-detection.py",
+    parent: "track-content-desktop --compact editing-studio subject-mask probe",
+  },
+  {
+    file: "edge-tts-word-sync.py",
+    parent: "track-content-desktop --compact editing-studio captions generate",
+  },
+  {
+    file: "gemini-tts-runner.mjs",
+    parent: "track-content-desktop --compact editing-studio audio voice ...",
+  },
+  {
+    file: "gemini-tts-demo.mjs",
+    parent: "track-content-desktop --compact editing-studio audio voice ...",
+  },
+  {
+    file: "studio-render.mjs",
+    parent: "track-content-desktop --compact editing-studio timeline preview",
+  },
+  {
+    file: "scene_media_processor.py",
+    parent: "pnpm run agent:scripts -- run video.scene-media-acquire",
+  },
+];
+
+const DESKTOP_SQLITE_RE = /TrackContent[\\/]Desktop[\\/][^"'\s]*\.(?:db|sqlite|sqlite3)\b/i;
+const DB_CLIENT_RE = /\b(?:sqlite3|python|python3|py|node)\b/i;
+
 function deny(reason) {
   process.stdout.write(JSON.stringify({ decision: "deny", reason }));
   process.exit(0);
@@ -49,12 +83,20 @@ function isPureSearchCommand(cmd) {
   if (!/^(?:Select-String|rg|grep|git\s+(?:log|grep|diff|show)|Get-Content|type|cat)\b/i.test(trimmed)) {
     return false;
   }
-  return !/[;&|]\s*(?:npm|npx|remotion|hyperframes|ffmpeg|node|python)\b/i.test(trimmed);
+  return !/[;&|]\s*(?:npm|npx|remotion|hyperframes|ffmpeg|node|python|sqlite3)\b/i.test(trimmed);
+}
+
+function isPureTestCommand(cmd) {
+  const trimmed = cmd.trim();
+  if (!/^(?:node\s+--test|pnpm\s+(?:run\s+)?test|cargo\s+test|pytest)\b/i.test(trimmed)) {
+    return false;
+  }
+  return !/[;&|]\s*(?:npm|npx\s+(?:remotion|hyperframes)|remotion\s+render|hyperframes\s+render|sqlite3)\b/i.test(trimmed);
 }
 
 function checkRunCommand(cmd) {
   if (typeof cmd !== "string" || !cmd.trim()) return null;
-  if (isPureSearchCommand(cmd)) return null;
+  if (isPureSearchCommand(cmd) || isPureTestCommand(cmd)) return null;
 
   if (/(?:^|[;&|]\s*)npm(?:\.cmd|\.exe)?\s+(?:install|i|ci|run|test|exec|add|remove)\b/i.test(cmd)) {
     return "Règle 02/07 Track Content : npm est interdit. Utiliser exclusivement pnpm.";
@@ -68,6 +110,18 @@ function checkRunCommand(cmd) {
     if (rule.pattern.test(cmd)) {
       return rule.reason;
     }
+  }
+
+  for (const worker of ENCAPSULATED_WORKERS) {
+    const escaped = worker.file.replaceAll(".", "\\.");
+    const re = new RegExp(`\\b(?:node|python|python3|py)\\b.*?\\btools[\\\\/]${escaped}\\b`, "i");
+    if (re.test(cmd)) {
+      return `Worker interne encapsulé (${worker.file}). Passer par la commande parente : ${worker.parent}.`;
+    }
+  }
+
+  if (DB_CLIENT_RE.test(cmd) && DESKTOP_SQLITE_RE.test(cmd)) {
+    return "Règle 02 Track Content : accès direct à la base SQLite Desktop interdit. Utiliser les commandes CLI track-content-desktop --compact.";
   }
 
   if (/\bffmpeg(?:\.exe)?\b/i.test(cmd) && PROJECT_PRODUCTION_MEDIA_RE.test(cmd)) {

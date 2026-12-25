@@ -32,8 +32,10 @@ const MAX_INTENSITY: f64 = 2.5;
 pub const COMMANDS: &[&str] = &[
     "editing-studio pipeline capabilities",
     "editing-studio pipeline radio-cut <request.json> [--dry-run]",
+    "editing-studio pipeline auto-beats <request.json> [--dry-run]",
     "editing-studio pipeline status <project-id> [--composition-id <id>] [--act <act-id>]",
     "editing-studio pipeline animate-stills <request.json> [--dry-run]",
+    "editing-studio pipeline sound-design <request.json> [--dry-run]",
     "editing-studio pipeline pilot-review <project-id> <composition-id> [--act <act-id>] [--contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]",
     "editing-studio pipeline delivery-gate <project-id> <composition-id> [--act <act-id>] [--strict] [--enforce]",
 ];
@@ -117,12 +119,13 @@ pub fn capabilities_value() -> Value {
         },
         "workflow_order": [
             "1. Verrouiller la voix off et les bornes SRT via editing-studio pipeline radio-cut <request.json>.",
-            "2. Découper en beats courts via editing-studio script-visuals edit.",
+            "2. Découper en beats courts et typer via editing-studio pipeline auto-beats <request.json>.",
             "3. Lancer tools/script-visuals-orchestrator.mjs execute-route puis ingest-acquired.",
             "4. Diagnostiquer via editing-studio pipeline status <project-id>.",
             "5. Auto-animer les images fixes via editing-studio pipeline animate-stills <request.json>.",
-            "6. Inspecter l'Acte 1 via editing-studio pipeline pilot-review <project-id> <composition-id>.",
-            "7. Valider avant export via editing-studio pipeline delivery-gate <project-id> <composition-id> --enforce."
+            "6. Habiller (ducking + SFX) via editing-studio pipeline sound-design <request.json>.",
+            "7. Inspecter l'Acte 1 via editing-studio pipeline pilot-review <project-id> <composition-id>.",
+            "8. Valider avant export via editing-studio pipeline delivery-gate <project-id> <composition-id> --enforce."
         ]
     })
 }
@@ -130,7 +133,7 @@ pub fn capabilities_value() -> Value {
 pub fn handle_pipeline_cli(args: &[String]) -> Result<(), String> {
     let Some(sub) = args.first().map(String::as_str) else {
         return Err(
-            "Usage: editing-studio pipeline <capabilities|radio-cut|status|animate-stills|pilot-review|delivery-gate> ..."
+            "Usage: editing-studio pipeline <capabilities|radio-cut|auto-beats|status|animate-stills|sound-design|pilot-review|delivery-gate> ..."
                 .to_owned(),
         );
     };
@@ -138,12 +141,14 @@ pub fn handle_pipeline_cli(args: &[String]) -> Result<(), String> {
     match sub {
         "capabilities" => print_json(&capabilities_value()),
         "radio-cut" => super::radio_cut::cmd_radio_cut(rest),
+        "auto-beats" => super::auto_beats::cmd_auto_beats(rest),
         "status" => cmd_status(rest),
         "animate-stills" => cmd_animate_stills(rest),
+        "sound-design" => super::sound_design::cmd_sound_design(rest),
         "pilot-review" => cmd_pilot_review(rest),
         "delivery-gate" => cmd_delivery_gate(rest),
         other => Err(format!(
-            "Sous-commande editing-studio pipeline inconnue : {other}. Attendu : capabilities, radio-cut, status, animate-stills, pilot-review, delivery-gate."
+            "Sous-commande editing-studio pipeline inconnue : {other}. Attendu : capabilities, radio-cut, auto-beats, status, animate-stills, sound-design, pilot-review, delivery-gate."
         )),
     }
 }
@@ -538,6 +543,16 @@ fn cmd_status(args: &[String]) -> Result<(), String> {
                 "editing-studio script-visuals check {project_id} --composition-id {}",
                 c.composition_id
             ));
+        }
+        if let Some(ref d) = doc
+            && d.passages.iter().any(|p| p.end_us.zip(p.start_us).is_some_and(|(e, s)| e - s > MAX_IMAGE_HOLD_US))
+        {
+            next_commands.push("editing-studio pipeline auto-beats <request.json> --dry-run".to_owned());
+        }
+        if !c.audio_clips.iter().any(|a| a.kind == AudioClipKind::Effect)
+            && !(c.video_clips.is_empty() && c.image_clips.is_empty())
+        {
+            next_commands.push("editing-studio pipeline sound-design <request.json> --dry-run".to_owned());
         }
         if next_commands.is_empty() {
             next_commands.push(format!(

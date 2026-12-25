@@ -32,9 +32,58 @@ fn read_agent_script_request(request_path: &str) -> Result<AgentScriptRequest, S
     Ok(request)
 }
 
-pub(super) fn list_agent_scripts() -> Result<(), String> {
+pub(super) fn list_agent_scripts(active_only: bool) -> Result<(), String> {
     let bridge = super::agent_script_bridge()?;
-    let result = bridge.request("cli.scripts.list", "catalog", json!({}))?;
+    let result = bridge.request(
+        "cli.scripts.list",
+        "catalog",
+        json!({"active_only": active_only}),
+    )?;
+    print_json(&result)
+}
+
+pub(super) fn search_agent_scripts(query: &str, active_only: bool) -> Result<(), String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Err("Le mot-clé de recherche est obligatoire.".to_owned());
+    }
+    let bridge = super::agent_script_bridge()?;
+    let result = bridge.request(
+        "cli.scripts.search",
+        "catalog",
+        json!({"active_only": active_only}),
+    )?;
+    let matches: Vec<Value> = result
+        .get("scripts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|script| {
+            ["id", "name", "family", "description"].iter().any(|key| {
+                script
+                    .get(*key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|val| val.to_lowercase().contains(&needle))
+            })
+        })
+        .cloned()
+        .collect();
+    print_json(&json!({
+        "schema_version": 1,
+        "query": query,
+        "active_only": active_only,
+        "count": matches.len(),
+        "scripts": matches,
+    }))
+}
+
+pub(super) fn scheduler_status() -> Result<(), String> {
+    let bridge = super::agent_script_bridge()?;
+    let result = bridge.request(
+        "hub.cli.scripts.scheduler_status",
+        "scheduler.status",
+        json!({}),
+    )?;
     print_json(&result)
 }
 

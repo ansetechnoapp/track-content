@@ -10,7 +10,7 @@
 
   const FIELDS: Record<string, KeyField[]> = {
     cloudflare: [
-      { key: 'accountId', placeholder: 'Cloudflare Account ID' },
+      { key: 'accountId', placeholder: 'Cloudflare Account ID (32 car. hex dans l’URL)' },
       { key: 'apiKey', placeholder: 'Cloudflare API Token (Workers AI)' },
       { key: 'edgeUrl', placeholder: 'URL Index Edge *.workers.dev (optionnel)', type: 'url' },
       { key: 'edgeToken', placeholder: 'EDGE_ADMIN_TOKEN (optionnel)' },
@@ -18,19 +18,19 @@
     b2: [
       { key: 'keyId', placeholder: 'Backblaze keyID' },
       { key: 'appKey', placeholder: 'Backblaze applicationKey (affichée 1 seule fois)' },
-      { key: 'bucketId', placeholder: 'Backblaze bucketId' },
+      { key: 'bucketId', placeholder: 'Backblaze Bucket ID (alphanumérique, pas le nom)' },
     ],
     cloudinary: [
-      { key: 'cloudName', placeholder: 'Cloud Name', type: 'text' },
+      { key: 'cloudName', placeholder: 'Cloud Name (en minuscules, en haut d’API Keys)', type: 'text' },
       { key: 'apiKey', placeholder: 'API Key' },
       { key: 'apiSecret', placeholder: 'API Secret' },
     ],
     imagekit: [
-      { key: 'urlEndpoint', placeholder: 'URL Endpoint https://ik.imagekit.io/...', type: 'url' },
+      { key: 'urlEndpoint', placeholder: 'URL-endpoint https://ik.imagekit.io/<ImageKitID>', type: 'url' },
       { key: 'privateKey', placeholder: 'Private Key (private_...)' },
     ],
-    hf: [{ key: 'token', placeholder: 'Coller la clé ou le jeton…' }],
-    github: [{ key: 'token', placeholder: 'Coller la clé ou le jeton…' }],
+    hf: [{ key: 'token', placeholder: 'Jeton Fine-grained Hugging Face (hf_…)' }],
+    github: [{ key: 'token', placeholder: 'Jeton Fine-grained GitHub (github_pat_…)' }],
   };
   const SINGLE_KEY: KeyField[] = [{ key: 'apiKey', placeholder: 'Coller la clé ou le jeton…' }];
 
