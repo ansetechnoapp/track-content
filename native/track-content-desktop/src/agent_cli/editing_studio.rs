@@ -12,6 +12,7 @@ mod code_artefacts;
 mod creative_proposals;
 pub mod motion_studio;
 pub mod pipeline;
+pub mod radio_cut;
 pub mod audio_captions;
 pub mod audio_ops;
 pub mod catalog;
@@ -231,6 +232,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio code-artefacts classify <request.json>",
     "editing-studio code-artefacts purge <request.json> --confirm",
     "editing-studio pipeline capabilities",
+    "editing-studio pipeline radio-cut <request.json> [--dry-run]",
     "editing-studio pipeline status <project-id> [--composition-id <id>] [--act <act-id>]",
     "editing-studio pipeline animate-stills <request.json> [--dry-run]",
     "editing-studio pipeline pilot-review <project-id> <composition-id> [--act <act-id>] [--contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]",

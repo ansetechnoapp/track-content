@@ -252,8 +252,8 @@ pub fn dispatch(
                 })
                 .to_owned();
 
-            if !dry_run && requires_approval {
-                router.request(
+            let approval_id = if !dry_run && requires_approval {
+                let approval = router.request(
                     "approve",
                     json!({
                         "script_id": script_id,
@@ -261,17 +261,24 @@ pub fn dispatch(
                         "inputs": inputs,
                     }),
                 )?;
-            }
+                approval
+                    .get("approval_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            } else {
+                None
+            };
 
-            let mut run = router.request(
-                "run",
-                json!({
-                    "script_id": script_id,
-                    "project_id": project_id,
-                    "inputs": inputs,
-                    "dry_run": dry_run,
-                }),
-            )?;
+            let mut run_payload = json!({
+                "script_id": script_id,
+                "project_id": project_id,
+                "inputs": inputs,
+                "dry_run": dry_run,
+            });
+            if let (Some(id), Some(obj)) = (approval_id, run_payload.as_object_mut()) {
+                obj.insert("approval_id".to_owned(), json!(id));
+            }
+            let mut run = router.request("run", run_payload)?;
             enrich_run_artifacts(&mut run);
             events.push(PushEvent {
                 schema_version: 1,

@@ -11,7 +11,7 @@ async function source(file) {
     const dir = new URL("../tools/registry/", import.meta.url);
     const parts = [
       await readFile(new URL(`../${file}`, import.meta.url), "utf8"),
-      ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, dir), "utf8")))),
+      ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs") || f.endsWith(".json")).map((f) => readFile(new URL(f, dir), "utf8")))),
     ];
     return parts.join("\n");
   }
@@ -54,7 +54,7 @@ test("le gestionnaire calcule le type comme une vue et contrôle sa dérive", as
   assert.match(manager, /## Répertoire par type/);
   assert.match(manager, /le type de contenu diffère entre Info\.md/);
   assert.match(manager, /Type de contenu \| `projectId` Studio/);
-  assert.match(registry, /id: "project\.type-reconcile"/);
+  assert.match(registry, /"?id"?:\s*"project\.type-reconcile"/);
   assert.match(packageJson, /"project:type-reconcile": "node tools\/project-content-type-reconcile\.mjs"/);
 });
 
@@ -70,7 +70,7 @@ test("la vue d'Index.md est contrôlée par l'audit et se régénère par comman
   assert.match(manager, /\|\| isViewStaleError\(error\)/);
   assert.match(manager, /async function refreshIndex\(\)/);
   assert.match(manager, /options\.command === "index"\) return withResourceLease\(PROJECT_INDEX_WRITE_RESOURCES, refreshIndex\)/);
-  assert.match(registry, /id: "project\.dossier-index"/);
+  assert.match(registry, /"?id"?:\s*"project\.dossier-index"/);
   // La prose qui vit dans une zone générée doit venir du générateur, sinon la
   // prochaine régénération la détruit et l'audit crie faux.
   const intro = "Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n’implique aucun déplacement de dossier.";

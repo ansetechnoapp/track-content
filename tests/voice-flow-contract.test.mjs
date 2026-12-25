@@ -120,7 +120,7 @@ test("la voix par défaut du projet est Vivienne et vient d’un propriétaire u
       const dir = new URL("../tools/registry/", import.meta.url);
       const parts = [
         await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
-        ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, dir), "utf8")))),
+        ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs") || f.endsWith(".json")).map((f) => readFile(new URL(f, dir), "utf8")))),
       ];
       return parts.join("\n");
     })(),

@@ -175,9 +175,9 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   const [webRoute, desktopBridge, nativeUi, cli, nativeInspectorUi] = await Promise.all([
     source("app/api/agent-scripts/route.ts"),
     source("native/track-content-desktop/script-bridge.mjs"),
-    source("native/track-content-desktop/src/app/script_ui.rs"),
+    source("native/track-content-desktop/src/ui_bridge/scripts.rs"),
     source("tools/agent-script-manager.mjs"),
-    source("native/track-content-desktop/src/app/agent_scripts/inspector_ui.rs"),
+    source("native/track-content-desktop/resources/ui-v2/src/components/screens/scripts/AgentScriptsInspector.svelte"),
   ]);
   const registrySync = await source("tools/project-registry-sync.mjs");
   const readOnly = getAgentScript("video.preflight");
@@ -204,8 +204,10 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   assert.match(cli, /agentScriptNeedsHumanApproval\(script\.id\)/);
   assert.match(desktopBridge, /approvalId/);
   assert.match(desktopBridge, /expiresAt: Date\.now\(\) \+ 10 \* 60 \* 1000/);
-  assert.match(nativeInspectorUi, /J’autorise cette écriture ou ce rendu dans Track Content Desktop/);
-  assert.match(nativeUi, /plan\.get\("resolved_inputs"\)\s*==\s*Some\(&current_inputs\)/);
+  assert.match(nativeInspectorUi, /J’autorise cette écriture ou ce rendu sur le projet actif\./);
+  assert.match(nativeInspectorUi, /scriptsStore\.plan\.resolved_inputs/);
+  assert.match(nativeUi, /"approval_id"/);
+  assert.match(nativeUi, /write_confirmed/);
   assert.match(registrySync, /new Error\(`une source requise est indisponible ou incomplète\./);
   assert.doesNotMatch(registrySync, /new Error\(`Synchronisation suspendue : une source requise/);
   await assert.rejects(

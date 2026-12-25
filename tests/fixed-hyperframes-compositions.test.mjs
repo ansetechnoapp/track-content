@@ -44,11 +44,11 @@ test("Desktop video renderers use HyperFrames and retain failed-job diagnostics"
   const registryDir = new URL("../tools/registry/", import.meta.url);
   const registryParts = [
     await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
-    ...(await Promise.all((await readdir(registryDir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, registryDir), "utf8")))),
+    ...(await Promise.all((await readdir(registryDir)).filter((f) => f.endsWith(".mjs") || f.endsWith(".json")).map((f) => readFile(new URL(f, registryDir), "utf8")))),
   ];
   const registry = registryParts.join("\n");
-  assert.match(registry, /id: "video\.codex-training-render"[\s\S]*?entrypoint: "tools\/render-codex-training\.mjs"/);
-  assert.match(registry, /id: "video\.overlay-render"[\s\S]*?entrypoint: "tools\/render-overlay-illustrations\.mjs --project/);
+  assert.match(registry, /"?id"?:\s*"video\.codex-training-render"[\s\S]*?"?entrypoint"?:\s*"tools\/render-codex-training\.mjs"/);
+  assert.match(registry, /"?id"?:\s*"video\.overlay-render"[\s\S]*?"?entrypoint"?:\s*"tools\/render-overlay-illustrations\.mjs --project/);
 });
 
 test("the converted compositions no longer ship Remotion source or package dependencies", async () => {

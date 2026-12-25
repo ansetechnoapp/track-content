@@ -1,0 +1,2529 @@
+[
+  {
+    "id": "audacity.health",
+    "name": "Contrôler Audacity et son pipe",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Contrôle en lecture seule la version installée, l’état du processus, mod-script-pipe et les capacités de la passerelle Audacity locale.",
+    "agentRole": "diagnostic Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "audacity-pipe"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action health",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "health",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Installations et versions Audacity détectées",
+      "État du processus et du pipe mod-script-pipe",
+      "Capacités prises en charge par version"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true
+  },
+  {
+    "id": "audacity.projects",
+    "name": "Lister les projets Audacity détectés",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Recherche les projets .aup3 dans les dossiers Audacity et Documents configurés, sans ouvrir ni modifier les projets.",
+    "agentRole": "inventaire Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action projects",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "projects",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Projets .aup3 détectés avec chemin, titre, date et empreinte"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true
+  },
+  {
+    "id": "audacity.link-status",
+    "name": "Lire la liaison Audacity enregistrée",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Affiche en lecture seule la liaison Audacity persistée pour le projet Desktop actif.",
+    "agentRole": "lecture de liaison Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action link-status",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "link-status",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Chemin, empreinte, version et piste Audacity liés",
+      "État de surveillance persisté"
+    ],
+    "estimatedDurationSeconds": 2,
+    "reversible": true
+  },
+  {
+    "id": "audacity.link-save",
+    "name": "Lier un projet Audacity au projet Desktop",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Refait le précontrôle Audacity, vérifie la piste choisie et enregistre atomiquement une liaison unique liée au projet et à son brouillon CapCut exact.",
+    "agentRole": "liaison Audacity confirmée",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "audacity-pipe",
+        "project-write"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action link-save",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "link-save",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--project-path",
+        {
+          "input": "projectPath"
+        },
+        "--app-version",
+        {
+          "input": "appVersion"
+        },
+        {
+          "input": "fingerprint",
+          "flag": "--fingerprint"
+        },
+        "--track-id",
+        {
+          "input": "trackId"
+        },
+        "--track-name",
+        {
+          "input": "trackName"
+        },
+        "--replace-existing",
+        {
+          "input": "replaceExisting"
+        },
+        {
+          "input": "expectedCurrentFingerprint",
+          "flag": "--expected-current-fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Desktop/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet Audacity .aup3",
+        "type": "text",
+        "required": true,
+        "placeholder": "Chemin remonté par audacity.projects"
+      },
+      {
+        "id": "appVersion",
+        "label": "Version Audacity",
+        "type": "choice",
+        "required": true,
+        "placeholder": "3.7.x",
+        "choices": [
+          "3.7.x",
+          "4.x"
+        ]
+      },
+      {
+        "id": "fingerprint",
+        "label": "Empreinte Audacity observée (facultative)",
+        "type": "text",
+        "required": false,
+        "placeholder": "SHA-256"
+      },
+      {
+        "id": "trackId",
+        "label": "Identifiant exact de la piste",
+        "type": "text",
+        "required": true,
+        "placeholder": "Identifiant de audacity.project-info"
+      },
+      {
+        "id": "trackName",
+        "label": "Nom exact de la piste",
+        "type": "text",
+        "required": true,
+        "placeholder": "Nom de audacity.project-info"
+      },
+      {
+        "id": "replaceExisting",
+        "label": "Remplacer une liaison existante",
+        "type": "choice",
+        "required": true,
+        "placeholder": "false",
+        "choices": [
+          "false",
+          "true"
+        ]
+      },
+      {
+        "id": "expectedCurrentFingerprint",
+        "label": "Empreinte actuelle requise pour remplacer",
+        "type": "text",
+        "required": false,
+        "placeholder": "SHA-256 affiché par audacity.link-status"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Liaison Audacity persistée après nouveau précontrôle",
+      "Décision enregistrée dans Opérations et résultats SQLite"
+    ],
+    "estimatedDurationSeconds": 30,
+    "timeoutSeconds": 90,
+    "reversible": true
+  },
+  {
+    "id": "audacity.watch-status",
+    "name": "Consulter la surveillance et les runs Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Lit l’état du service loopback natif, la surveillance du projet Desktop actif et ses derniers runs persistés.",
+    "agentRole": "état du pipeline Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action watch-status",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "watch-status",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "État du service natif et watcher projet",
+      "Historique récent des prises et variantes",
+      "Alerte si la surveillance est enregistrée mais inactive"
+    ],
+    "estimatedDurationSeconds": 3,
+    "reversible": true
+  },
+  {
+    "id": "audacity.watch-start",
+    "name": "Démarrer la surveillance Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Démarre le service local persistant, vérifie de nouveau le projet `.aup3` et la piste déjà liés, puis surveille leurs nouvelles prises avec le scheduler partagé.",
+    "agentRole": "activation confirmée de la surveillance Audacity",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "audacity-pipe",
+        "project-write"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action watch-start",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "watch-start",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Service loopback authentifié",
+      "Snapshot initial sans retraitement de la piste existante",
+      "Watcher et décision enregistrés dans SQLite"
+    ],
+    "estimatedDurationSeconds": 15,
+    "timeoutSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "audacity.watch-stop",
+    "name": "Arrêter la surveillance Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Désactive le watcher du projet Desktop actif; arrête aussi le service local lorsqu’aucun autre watcher ni traitement n’en dépend.",
+    "agentRole": "arrêt confirmé de la surveillance Audacity",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "audacity-pipe",
+        "project-write"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action watch-stop",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "watch-stop",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Surveillance désactivée et journalisée dans SQLite",
+      "Service conservé si d’autres watchers ou un run sont actifs"
+    ],
+    "estimatedDurationSeconds": 10,
+    "timeoutSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "audacity.run-files",
+    "name": "Consulter les fichiers d’une prise Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Liste les sorties présentes d’un run lié au projet, contrôle leur chemin sous le stockage Desktop et calcule taille et SHA-256.",
+    "agentRole": "consultation des résultats Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action run-files",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "run-files",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--run-id",
+        {
+          "input": "runId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "runId",
+        "label": "Identifiant du run Audacity",
+        "type": "text",
+        "required": true,
+        "placeholder": "Identifiant renvoyé par audacity.watch-status"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Prise source, variantes, transcription, rapport et manifeste disponibles",
+      "Chemin Desktop autorisé, taille et SHA-256 par fichier"
+    ],
+    "estimatedDurationSeconds": 15,
+    "timeoutSeconds": 600,
+    "reversible": true
+  },
+  {
+    "id": "audacity.run-approve",
+    "name": "Valider une variante audio Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Après écoute dans le lecteur audio choisi par l’utilisateur, enregistre la variante et l’approbation facultative de la transcription complète.",
+    "agentRole": "validation humaine d’un run audio",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "project-write"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action run-approve",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "run-approve",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--run-id",
+        {
+          "input": "runId"
+        },
+        "--variant-profile",
+        {
+          "input": "variantProfile"
+        },
+        "--audio-approved",
+        {
+          "input": "audioApproved"
+        },
+        "--transcription-approved",
+        {
+          "input": "transcriptionApproved"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "runId",
+        "label": "Identifiant du run Audacity",
+        "type": "text",
+        "required": true,
+        "placeholder": "Identifiant renvoyé par audacity.watch-status"
+      },
+      {
+        "id": "variantProfile",
+        "label": "Variante écoutée",
+        "type": "choice",
+        "required": true,
+        "placeholder": "naturelle",
+        "choices": [
+          "naturelle",
+          "claire",
+          "secours"
+        ]
+      },
+      {
+        "id": "audioApproved",
+        "label": "Confirmer l’écoute et valider l’audio",
+        "type": "choice",
+        "required": true,
+        "placeholder": "false",
+        "choices": [
+          "false",
+          "true"
+        ]
+      },
+      {
+        "id": "transcriptionApproved",
+        "label": "Valider aussi la transcription complète",
+        "type": "choice",
+        "required": true,
+        "placeholder": "false",
+        "choices": [
+          "false",
+          "true"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Décision Desktop horodatée et variante validée",
+      "La piste CapCut nécessite une action séparée"
+    ],
+    "estimatedDurationSeconds": 5,
+    "timeoutSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "audacity.capcut-preflight",
+    "name": "Précontrôler l’écriture audio CapCut",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Revalide l’approbation, le brouillon CapCut lié, les titres exacts, la fermeture de CapCut, les timelines, l’audio et les cues avant écriture.",
+    "agentRole": "précontrôle d’application CapCut audio",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-read"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action capcut-preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "capcut-preflight",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--run-id",
+        {
+          "input": "runId"
+        },
+        "--variant-profile",
+        {
+          "input": "variantProfile"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié au projet actif",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "runId",
+        "label": "Identifiant du run Audacity",
+        "type": "text",
+        "required": true,
+        "placeholder": "Identifiant renvoyé par audacity.watch-status"
+      },
+      {
+        "id": "variantProfile",
+        "label": "Variante approuvée",
+        "type": "choice",
+        "required": true,
+        "placeholder": "naturelle",
+        "choices": [
+          "naturelle",
+          "claire",
+          "secours"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Préflight du projet, des timelines et du média audio",
+      "Décision de piste texte selon l’approbation des cues"
+    ],
+    "estimatedDurationSeconds": 15,
+    "timeoutSeconds": 90,
+    "reversible": true
+  },
+  {
+    "id": "audacity.capcut-apply",
+    "name": "Écrire la variante approuvée dans CapCut",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Refait le préflight puis ajoute une piste audio et, si les cues sont approuvés, une piste texte; sauvegarde, vérifie les miroirs et restaure en cas d’erreur.",
+    "agentRole": "écriture additive approuvée dans CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "project-write"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action capcut-apply",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "capcut-apply",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--run-id",
+        {
+          "input": "runId"
+        },
+        "--variant-profile",
+        {
+          "input": "variantProfile"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié au projet actif",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "runId",
+        "label": "Identifiant du run Audacity",
+        "type": "text",
+        "required": true,
+        "placeholder": "Identifiant renvoyé par audacity.watch-status"
+      },
+      {
+        "id": "variantProfile",
+        "label": "Variante approuvée",
+        "type": "choice",
+        "required": true,
+        "placeholder": "naturelle",
+        "choices": [
+          "naturelle",
+          "claire",
+          "secours"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvelle piste audio; piste texte ajoutée seulement si elle est approuvée",
+      "Sauvegarde, vérification des miroirs et résultat CapCut"
+    ],
+    "estimatedDurationSeconds": 30,
+    "timeoutSeconds": 1800,
+    "reversible": false
+  },
+  {
+    "id": "audacity.project-info",
+    "name": "Lire les pistes du projet Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Lit en lecture seule les pistes, clips et labels d’un .aup3 choisi, puis renvoie une empreinte pour invalider les snapshots périmés.",
+    "agentRole": "inspection des pistes Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "audacity-pipe"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action info",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "info",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--project-path",
+        {
+          "input": "projectPath"
+        },
+        "--app-version",
+        {
+          "input": "appVersion"
+        },
+        {
+          "input": "fingerprint",
+          "flag": "--fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre exact du projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet .aup3 détecté",
+        "type": "text",
+        "required": true,
+        "placeholder": "Copie le projectPath de audacity.projects"
+      },
+      {
+        "id": "appVersion",
+        "label": "Version Audacity",
+        "type": "choice",
+        "required": true,
+        "placeholder": "3.7.x",
+        "choices": [
+          "3.7.x",
+          "4.x"
+        ]
+      },
+      {
+        "id": "fingerprint",
+        "label": "Empreinte du dernier inventaire (facultative)",
+        "type": "text",
+        "required": false,
+        "placeholder": "SHA-256"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Pistes audio, durée, clips et labels",
+      "Empreinte et date de modification du .aup3"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "audacity.link-preflight",
+    "name": "Précontrôler le lien Audacity",
+    "type": "task",
+    "family": "Audio · Audacity",
+    "description": "Vérifie le fichier .aup3, son empreinte, le pipe Audacity et l’identité exacte du titre avant d’autoriser une liaison au projet Desktop.",
+    "agentRole": "préflight de liaison Audacity",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "audacity-pipe"
+      ]
+    },
+    "entrypoint": "tools/audacity-native-runner.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/audacity-native-runner.mjs",
+        "--action",
+        "preflight",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--project-path",
+        {
+          "input": "projectPath"
+        },
+        "--app-version",
+        {
+          "input": "appVersion"
+        },
+        {
+          "input": "fingerprint",
+          "flag": "--fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet .aup3 détecté",
+        "type": "text",
+        "required": true,
+        "placeholder": "Copie le projectPath de audacity.projects"
+      },
+      {
+        "id": "appVersion",
+        "label": "Version Audacity",
+        "type": "choice",
+        "required": true,
+        "placeholder": "3.7.x",
+        "choices": [
+          "3.7.x",
+          "4.x"
+        ]
+      },
+      {
+        "id": "fingerprint",
+        "label": "Empreinte du dernier inventaire (facultative)",
+        "type": "text",
+        "required": false,
+        "placeholder": "SHA-256"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Titre Audacity/Studio exact",
+      "Fichier et empreinte validés",
+      "Pipe et capacités requis disponibles"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "speech.preview-frame",
+    "name": "Afficher le contexte visuel d’un segment",
+    "type": "task",
+    "family": "Paroles · Analyse",
+    "description": "Extrait une seule image à un repère choisi de la vidéo actuellement sélectionnée dans le brouillon CapCut exactement lié; ne copie ni ne modifie la source ou la timeline.",
+    "agentRole": "aperçu speech",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/speech-native-runner.mjs --action preview-frame",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/speech-native-runner.mjs",
+        "--action",
+        "preview-frame",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--source-media-id",
+        {
+          "input": "sourceMediaId"
+        },
+        "--timestamp-seconds",
+        {
+          "input": "timestampSeconds"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sourceMediaId",
+        "label": "Vidéo source explicitement choisie",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "timestampSeconds",
+        "label": "Repère visuel en secondes",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Image JPEG intégrée à la revue Desktop",
+      "Média CapCut et repère revérifiés",
+      "Bail léger partagé réservé avant décodage"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "speech.sources",
+    "name": "Lister les vidéos du brouillon lié",
+    "type": "task",
+    "family": "Paroles · Analyse",
+    "description": "Liste les sources vidéo du projet CapCut exactement lié au projet Desktop actif, sans importer de fichier externe ni modifier la timeline.",
+    "agentRole": "inspection CapCut",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/speech-native-runner.mjs --action inspect",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/speech-native-runner.mjs",
+        "--action",
+        "inspect",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Vidéos source avec mediaId, durée, dimensions et occurrences",
+      "État speech déjà enregistré dans Desktop"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true
+  },
+  {
+    "id": "speech.preflight",
+    "name": "Précontrôler l’analyse de parole",
+    "type": "task",
+    "family": "Paroles · Analyse",
+    "description": "Vérifie la liaison Desktop/CapCut au titre exact, le moteur local, la vidéo choisie, sa lisibilité et l’espace libre pour conserver une source contrôlable.",
+    "agentRole": "précontrôle speech",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/speech-native-runner.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/speech-native-runner.mjs",
+        "--action",
+        "preflight",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--source-media-id",
+        {
+          "input": "sourceMediaId"
+        },
+        "--sensitivity",
+        {
+          "input": "sensitivity"
+        },
+        "--keep-ambiguous",
+        {
+          "input": "keepAmbiguous"
+        },
+        "--merge-short-gaps",
+        {
+          "input": "mergeShortGaps"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sourceMediaId",
+        "label": "Vidéo source explicitement choisie",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sensitivity",
+        "label": "Sensibilité",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "normal",
+        "choices": [
+          "prudent",
+          "normal",
+          "agressif"
+        ]
+      },
+      {
+        "id": "keepAmbiguous",
+        "label": "Conserver les segments ambigus",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "true",
+        "choices": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "mergeShortGaps",
+        "label": "Fusionner les silences courts",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "true",
+        "choices": [
+          "true",
+          "false"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Moteur et FFmpeg disponibles",
+      "Source CapCut lisible, taille et espace Desktop contrôlés",
+      "Révision native et liaison exactes"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "speech.analyze",
+    "name": "Analyser les paroles de la vidéo choisie",
+    "type": "task",
+    "family": "Paroles · Analyse",
+    "description": "Lance whisper.cpp et les assistants locaux sur la vidéo du brouillon lié; copie la source vérifiée dans la bibliothèque Desktop, conserve le rapport, et ne touche pas à la timeline CapCut.",
+    "agentRole": "analyse speech",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "timeoutSeconds": 1200,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 6144,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render",
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/speech-native-runner.mjs --action analyze",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/speech-native-runner.mjs",
+        "--action",
+        "analyze",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--source-media-id",
+        {
+          "input": "sourceMediaId"
+        },
+        "--sensitivity",
+        {
+          "input": "sensitivity"
+        },
+        "--keep-ambiguous",
+        {
+          "input": "keepAmbiguous"
+        },
+        "--merge-short-gaps",
+        {
+          "input": "mergeShortGaps"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sourceMediaId",
+        "label": "Vidéo source explicitement choisie",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sensitivity",
+        "label": "Sensibilité",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "normal",
+        "choices": [
+          "prudent",
+          "normal",
+          "agressif"
+        ]
+      },
+      {
+        "id": "keepAmbiguous",
+        "label": "Conserver les segments ambigus",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "true",
+        "choices": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "mergeShortGaps",
+        "label": "Fusionner les silences courts",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "true",
+        "choices": [
+          "true",
+          "false"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Rapport d’analyse JSON consultable dans Desktop",
+      "Copie locale de la source vérifiée par SHA-256",
+      "Segments prêts pour la revue et l’édition natives"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "speech.separate-copy",
+    "name": "Séparer les paroles sur une copie CapCut",
+    "type": "task",
+    "family": "Paroles · CapCut",
+    "description": "Après confirmation Desktop, précontrôle le brouillon lié, crée une copie au titre Studio exact, sépare les plages relues sur trois pistes, vérifie la conservation de l’original puis remplace la liaison atomiquement.",
+    "agentRole": "séparation Paroles sur copie",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "timeoutSeconds": 1800,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/speech-native-runner.mjs --action separate-copy",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/speech-native-runner.mjs",
+        "--action",
+        "separate-copy",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--source-media-id",
+        {
+          "input": "sourceMediaId"
+        },
+        "--review-request-path",
+        {
+          "input": "reviewRequestPath"
+        },
+        "--review-request-sha256",
+        {
+          "input": "reviewRequestSha256"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié et source de la copie",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact de la copie",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sourceMediaId",
+        "label": "Vidéo source relue",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "reviewRequestPath",
+        "label": "Demande Paroles relue enregistrée dans Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "reviewRequestSha256",
+        "label": "Empreinte de la demande relue",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [
+      {
+        "title": "Précontrôle du moteur, du projet exact, de CapCut fermé et de l’espace pour une copie complète",
+        "tool": "capcut_split.py separate --json",
+        "deliverable": "Rapport de précontrôle avant création"
+      },
+      {
+        "title": "Créer une copie de travail portant le titre Studio exact",
+        "tool": "cloneSpeechCapcutProject",
+        "deliverable": "Nouveau draftId et sauvegarde root_meta_info"
+      },
+      {
+        "title": "Précontrôler puis appliquer trois pistes sur la copie uniquement",
+        "tool": "capcut_split.py separate --apply --require-capcut-closed",
+        "deliverable": "Rapport, sauvegarde timeline et empreintes"
+      },
+      {
+        "title": "Vérifier la source intacte puis remplacer la liaison dans une transaction SQLite",
+        "tool": "Desktop GUI confirmation",
+        "deliverable": "Liaison unique vers la copie et décision humaine journalisée"
+      }
+    ],
+    "outputs": [
+      "Copie CapCut liée au projet après les trois pistes vérifiées",
+      "Brouillon source et ses timelines contrôlés inchangés",
+      "Rapport détaillé, sauvegarde, SHA-256, opération et artefact SQLite"
+    ],
+    "estimatedDurationSeconds": 180,
+    "reversible": true
+  },
+  {
+    "id": "audio.tts-preflight",
+    "name": "Précontrôler Edge TTS",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Vérifie Edge TTS, FFmpeg et le projet Desktop pour une narration v1 ou une comparaison de quatre auditions v2; interroge le catalogue de voix sans envoyer le texte et ne crée aucun audio.",
+    "agentRole": "préparation de narration",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/native-tts-runner.mjs --preflight-only --request <agent-inputs\\voice-tts.json> --sha256 <empreinte>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/native-tts-runner.mjs",
+        "--preflight-only",
+        "--request",
+        {
+          "input": "requestPath"
+        },
+        "--sha256",
+        {
+          "input": "requestSha256"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande vocale Desktop v1 ou lot d’auditions v2",
+        "type": "path",
+        "required": true,
+        "placeholder": "%LOCALAPPDATA%\\TrackContent\\Desktop\\agent-inputs\\voice-tts.json"
+      },
+      {
+        "id": "requestSha256",
+        "label": "Empreinte exacte de la demande",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "SHA-256"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "État d’Edge TTS et FFmpeg",
+      "Projet, destination et espace vérifiés",
+      "Aucun texte transmis et aucun média généré"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true
+  },
+  {
+    "id": "audio.tts-generate",
+    "name": "Générer une narration Edge TTS",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Génère quatre auditions Edge TTS v2 comparables ou une narration v1 après validation explicite d’une audition choisie. Vérifie chaque MP3 et ses timecodes mot à mot; réserve l’exécution au Desktop approuvé.",
+    "agentRole": "génération de narration",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/native-tts-runner.mjs --request <agent-inputs\\voice-tts.json> --sha256 <empreinte>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/native-tts-runner.mjs",
+        "--request",
+        {
+          "input": "requestPath"
+        },
+        "--sha256",
+        {
+          "input": "requestSha256"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande vocale Desktop v1 ou lot d’auditions v2",
+        "type": "path",
+        "required": true,
+        "placeholder": "%LOCALAPPDATA%\\TrackContent\\Desktop\\agent-inputs\\voice-tts.json"
+      },
+      {
+        "id": "requestSha256",
+        "label": "Empreinte exacte de la demande",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "SHA-256"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP3 contrôlé par FFmpeg",
+      "SRT et repères mot à mot audités",
+      "Reçu, empreintes SHA-256 et artefacts enregistrés dans SQLite Desktop"
+    ],
+    "estimatedDurationSeconds": 1200,
+    "reversible": true
+  },
+  {
+    "id": "audio.capcut-sync-preflight",
+    "name": "Précontrôler la synchronisation voix CapCut",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Vérifie le rapport Edge TTS, le projectId/draftId lié, les titres exacts, CapCut fermé, les deux miroirs du brouillon courant, FFmpeg et l’espace. Ne modifie aucun fichier.",
+    "agentRole": "précontrôle de synchronisation voix",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/capcut-voice-sync-native-service.mjs --action preflight --request <agent-inputs\\voice-sync.json> --sha256 <empreinte>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-voice-sync-native-service.mjs",
+        "--action",
+        "preflight",
+        "--request",
+        {
+          "input": "requestPath"
+        },
+        "--sha256",
+        {
+          "input": "requestSha256"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande de synchronisation Desktop v1",
+        "type": "path",
+        "required": true,
+        "placeholder": "%LOCALAPPDATA%\\TrackContent\\Desktop\\agent-inputs\\voice-sync.json"
+      },
+      {
+        "id": "requestSha256",
+        "label": "Empreinte exacte de la demande",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "SHA-256"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Identité exacte du projet lié",
+      "Empreinte du brouillon et état des miroirs",
+      "Dépendances et espace précontrôlés sans écriture"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "audio.capcut-sync-apply",
+    "name": "Synchroniser voix et mots dans CapCut",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Après confirmation Desktop, ajoute l’audio Edge TTS et ses textes mot par mot dans de nouvelles pistes du brouillon CapCut actuellement lié. Sauvegarde vérifiée et restauration automatique en cas d’échec.",
+    "agentRole": "synchronisation voix CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "gracefulCancellation": true,
+    "resources": {
+      "profile": "audio-processing",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/capcut-voice-sync-native-service.mjs --action apply --request <agent-inputs\\voice-sync.json> --sha256 <empreinte> --preflight-fingerprint <empreinte>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-voice-sync-native-service.mjs",
+        "--action",
+        "apply",
+        "--request",
+        {
+          "input": "requestPath"
+        },
+        "--sha256",
+        {
+          "input": "requestSha256"
+        },
+        "--preflight-fingerprint",
+        {
+          "input": "preflightFingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande de synchronisation Desktop v1",
+        "type": "path",
+        "required": true,
+        "placeholder": "%LOCALAPPDATA%\\TrackContent\\Desktop\\agent-inputs\\voice-sync.json"
+      },
+      {
+        "id": "requestSha256",
+        "label": "Empreinte exacte de la demande",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "SHA-256"
+      },
+      {
+        "id": "preflightFingerprint",
+        "label": "Empreinte du précontrôle confirmé",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "SHA-256"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvelles pistes voix et mots dans le brouillon lié",
+      "Sauvegarde des fichiers CapCut modifiés",
+      "Rapport vérifié et inscrit comme résultat Desktop"
+    ],
+    "estimatedDurationSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-narration-duo",
+    "name": "Générer une narration Edge TTS à deux voix",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Génère les répliques Edge TTS de deux rôles déclarés dans un manifeste local au projet, place le MP3 dans le hub média partagé et écrit un reçu Studio à écouter dans Montage vidéo → Audio → Sources. Aucun MP3 ni statut de revue n’est publié dans Outils web.",
+    "agentRole": "génération de narration alternée",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 1024,
+      "cpuThreads": 2,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/generate-voice-narration-duo.mjs --manifest <project/<id>/production/narration-duo-manifest.json>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/generate-voice-narration-duo.mjs",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste du duo vocal",
+        "type": "path",
+        "required": true,
+        "placeholder": "project/00000016/production/narration-v2-duo-manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP3 complet alternant les deux voix, rangé sous medias/<folderId>/02_generations/voix",
+      "Rapport, reçu et sous-titres textuels sous project/<folderId>/production/audio",
+      "Reçu local vérifié dans Studio → Audio → Sources"
+    ],
+    "estimatedDurationSeconds": 1200,
+    "timeoutSeconds": 1800,
+    "reversible": true
+  },
+  {
+    "id": "audio.kokoro-fr",
+    "name": "Option sur demande · narration Kokoro locale",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Option locale à utiliser uniquement si l’utilisateur demande explicitement Kokoro ou donne son autorisation après demande. Ne jamais basculer vers Kokoro à la suite d’une erreur Edge TTS. Produit une voix française avec Kokoro-82M installé dans `.venv-kokoro` (voix `ff_siwis`), sans service en ligne : découpe par phrases, vitesse et pause réglables, WAV 24 kHz en sortie. Calibrer la cadence sur la piste de textes et faire valider l’audition avant toute narration complète.",
+    "agentRole": "voix off",
+    "language": "python",
+    "risk": "render",
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/generate-kokoro-fr.py --input <texte> --output <wav> --user-authorization <demande-explicite|permission-explicite> [--voice ff_siwis] [--speed 1.15] [--pause 0.12]",
+    "command": {
+      "executable": "$python_kokoro",
+      "args": [
+        "tools/generate-kokoro-fr.py",
+        "--input",
+        {
+          "input": "inputText"
+        },
+        "--output",
+        {
+          "input": "outputWav"
+        },
+        "--user-authorization",
+        {
+          "input": "authorization"
+        },
+        {
+          "input": "voice",
+          "flag": "--voice"
+        },
+        {
+          "input": "speed",
+          "flag": "--speed"
+        },
+        {
+          "input": "pause",
+          "flag": "--pause"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "inputText",
+        "label": "Chemin du texte source",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000006\\production\\narration.txt"
+      },
+      {
+        "id": "outputWav",
+        "label": "Chemin du WAV de sortie",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000006\\production\\voix-off.wav"
+      },
+      {
+        "id": "authorization",
+        "label": "Demande ou permission explicite de l’utilisateur",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "demande-explicite",
+          "permission-explicite"
+        ]
+      },
+      {
+        "id": "voice",
+        "label": "Voix Kokoro",
+        "type": "text",
+        "required": false,
+        "placeholder": "ff_siwis"
+      },
+      {
+        "id": "speed",
+        "label": "Vitesse (0,75 à 1,20)",
+        "type": "number",
+        "required": false,
+        "minimum": 0.75,
+        "maximum": 1.2,
+        "placeholder": "1.15"
+      },
+      {
+        "id": "pause",
+        "label": "Pause entre phrases, en secondes",
+        "type": "number",
+        "required": false,
+        "minimum": 0,
+        "maximum": 10,
+        "placeholder": "0.12"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "WAV PCM 16 bits 24 kHz",
+      "Durée mesurée affichée par le script"
+    ],
+    "estimatedDurationSeconds": 240,
+    "reversible": true
+  },
+  {
+    "id": "audio.gemini-tts",
+    "name": "Option sur demande · narration Gemini TTS par API",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Option à utiliser uniquement si l’utilisateur demande explicitement une voix Gemini ou donne son autorisation après demande ; ne jamais basculer vers Gemini à la suite d’une erreur Edge TTS. Envoie le texte à l’API Gemini (free tier AI Studio, sans moyen de paiement), avec une voix parmi trente noms d’étoiles et une consigne de style en anglais, découpe sur une fin de phrase avant le plafond par requête et assemble un WAV 24 kHz. La clé se lit seulement dans GEMINI_API_KEY et n’est jamais un paramètre enregistré. Le free tier autorise Google à entraîner ses modèles sur les entrées et sorties, avec relecture humaine possible : considérer le texte comme transmis à Google. Ne fournit aucun repère mot par mot ni sous-titre synchronisé Edge TTS.",
+    "agentRole": "voix off",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 1024,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/gemini-tts-runner.mjs --input <texte> --output <wav> --voice <voix> --user-authorization <demande-explicite|permission-explicite> [--model gemini-3.8-flash-tts] [--style <consigne>] [--max-chars-per-chunk 6000] [--dry-run]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/gemini-tts-runner.mjs",
+        "--input",
+        {
+          "input": "inputText"
+        },
+        "--output",
+        {
+          "input": "outputWav"
+        },
+        "--voice",
+        {
+          "input": "voice"
+        },
+        {
+          "input": "inputSha256",
+          "flag": "--input-sha256"
+        },
+        "--user-authorization",
+        {
+          "input": "authorization"
+        },
+        {
+          "input": "model",
+          "flag": "--model"
+        },
+        {
+          "input": "style",
+          "flag": "--style"
+        },
+        {
+          "input": "maxCharsPerChunk",
+          "flag": "--max-chars-per-chunk"
+        },
+        {
+          "input": "dryRun",
+          "flag": "--dry-run"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "inputText",
+        "label": "Chemin du texte source",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000006\\production\\narration.txt"
+      },
+      {
+        "id": "inputSha256",
+        "label": "Empreinte SHA-256 du texte source",
+        "type": "text",
+        "required": false
+      },
+      {
+        "id": "outputWav",
+        "label": "Chemin du WAV de sortie",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000006\\production\\voix-off.wav"
+      },
+      {
+        "id": "voice",
+        "label": "Voix Gemini",
+        "type": "choice",
+        "required": true,
+        "placeholder": "Kore",
+        "choices": [
+          "Achernar",
+          "Achird",
+          "Algenib",
+          "Algieba",
+          "Alnilam",
+          "Aoede",
+          "Autonoe",
+          "Callirrhoe",
+          "Charon",
+          "Despina",
+          "Enceladus",
+          "Erinome",
+          "Fenrir",
+          "Gacrux",
+          "Iapetus",
+          "Kore",
+          "Laomedeia",
+          "Leda",
+          "Orus",
+          "Pulcherrima",
+          "Puck",
+          "Rasalgethi",
+          "Sadachbia",
+          "Sadaltager",
+          "Schedar",
+          "Sulafat",
+          "Umbriel",
+          "Vindemiatrix",
+          "Zephyr",
+          "Zubenelgenubi"
+        ]
+      },
+      {
+        "id": "authorization",
+        "label": "Demande ou permission explicite de l’utilisateur",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "demande-explicite",
+          "permission-explicite"
+        ]
+      },
+      {
+        "id": "dryRun",
+        "label": "Découpage et budget affichés sans appel réseau",
+        "type": "choice",
+        "required": false,
+        "placeholder": "true",
+        "choices": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "model",
+        "label": "Modèle Gemini TTS",
+        "type": "text",
+        "required": false,
+        "placeholder": "gemini-3.8-flash-tts"
+      },
+      {
+        "id": "style",
+        "label": "Consigne de style, en anglais",
+        "type": "text",
+        "required": false,
+        "placeholder": "calm and documentary"
+      },
+      {
+        "id": "maxCharsPerChunk",
+        "label": "Caractères maximum par requête",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 200,
+        "maximum": 20000,
+        "placeholder": "6000"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "WAV PCM 16 bits 24 kHz assemblé",
+      "Durée, empreinte SHA-256 et nombre de morceaux",
+      "Aucun repère mot par mot : pas de sous-titres synchronisés"
+    ],
+    "estimatedDurationSeconds": 240,
+    "reversible": true
+  },
+  {
+    "id": "audio.gemini-tts-demo",
+    "name": "Option sur demande · narration Gemini TTS par la page de démonstration pilotée",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Faculté CEF du skill google-gemini-tts : pilote la page de démonstration Google Text-to-Speech dans le navigateur CEF intégré, règle texte, consigne de style, modèle, langue et voix, clique « SPEAK IT », attend l’état final et écrit le WAV que la page tient dans ts-app.__data.audio.content.src (data:audio/wav;base64, vérifié RIFF/WAVE). Ne demande aucune cle et n’active aucune facturation. La page plafonne à 4 000 octets de texte et 4 000 octets de consigne par requête. Un reCAPTCHA ou un passage en mode manuel arrête le pilote : l’humain termine la vérification, on reprend le pilotage puis on relance. Ne fournit aucun repère mot par mot ni sous-titre synchronisé Edge TTS. À n’employer que sur demande explicite d’une voix Google.",
+    "agentRole": "voix off",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 1024,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/gemini-tts-demo.mjs --text <texte> --output <wav> --user-authorization <demande-explicite|permission-explicite> [--voice Achernar] [--language fr-fr] [--style <consigne>] [--model <id>] [--dry-run] [--capture-only]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/gemini-tts-demo.mjs",
+        "--text",
+        {
+          "input": "inputText"
+        },
+        "--output",
+        {
+          "input": "outputWav"
+        },
+        "--user-authorization",
+        {
+          "input": "authorization"
+        },
+        {
+          "input": "voice",
+          "flag": "--voice"
+        },
+        {
+          "input": "language",
+          "flag": "--language"
+        },
+        {
+          "input": "style",
+          "flag": "--style"
+        },
+        {
+          "input": "model",
+          "flag": "--model"
+        },
+        {
+          "input": "dryRun",
+          "flag": "--dry-run"
+        },
+        {
+          "input": "captureOnly",
+          "flag": "--capture-only"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "inputText",
+        "label": "Chemin du texte source",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000006\\production\\narration.txt"
+      },
+      {
+        "id": "outputWav",
+        "label": "Chemin du WAV de sortie",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000006\\production\\voix-off.wav"
+      },
+      {
+        "id": "authorization",
+        "label": "Demande ou permission explicite de l’utilisateur",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "demande-explicite",
+          "permission-explicite"
+        ]
+      },
+      {
+        "id": "voice",
+        "label": "Voix Gemini",
+        "type": "text",
+        "required": false,
+        "placeholder": "Achernar"
+      },
+      {
+        "id": "language",
+        "label": "Langue ou locale affichée par la page",
+        "type": "text",
+        "required": false,
+        "placeholder": "fr-fr"
+      },
+      {
+        "id": "model",
+        "label": "Modèle affiché par la page",
+        "type": "text",
+        "required": false,
+        "placeholder": "gemini-3.1-flash-tts-preview"
+      },
+      {
+        "id": "style",
+        "label": "Consigne de style, en anglais",
+        "type": "text",
+        "required": false,
+        "placeholder": "calm and documentary"
+      },
+      {
+        "id": "dryRun",
+        "label": "État de la page relu sans envoi",
+        "type": "choice",
+        "required": false,
+        "placeholder": "true",
+        "choices": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "id": "captureOnly",
+        "label": "Récupérer un audio déjà produit sans recliquer",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "true",
+          "false"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "WAV écrit depuis le data URL de la page",
+      "Durée, format, empreinte SHA-256 et corps réellement envoyé",
+      "Aucun repère mot par mot : pas de sous-titres synchronisés"
+    ],
+    "estimatedDurationSeconds": 120,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-polish",
+    "name": "Nettoyer un fichier audio local",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Nettoie un fichier audio existant avec FFmpeg; ne génère pas de voix et ne modifie pas CapCut. Cette entrée n’écrase jamais une sortie existante.",
+    "agentRole": "préparation audio",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "audio-processing",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/voice-polish.mjs --input <audio> --output <nouvel-audio>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/voice-polish.mjs",
+        "--input",
+        {
+          "input": "inputAudio"
+        },
+        "--output",
+        {
+          "input": "outputAudio"
+        },
+        {
+          "input": "voiceSource",
+          "flag": "--voice-source"
+        },
+        {
+          "input": "voicePace",
+          "flag": "--voice-pace"
+        },
+        {
+          "input": "hum",
+          "flag": "--hum"
+        },
+        {
+          "input": "declip",
+          "flag": "--declip"
+        },
+        {
+          "input": "reportPath",
+          "flag": "--report"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "inputAudio",
+        "label": "Fichier audio source",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\voix-source.wav"
+      },
+      {
+        "id": "outputAudio",
+        "label": "Nouveau fichier audio de sortie",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\voix-propre.wav"
+      },
+      {
+        "id": "voiceSource",
+        "label": "Origine de la voix",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "generated",
+          "recorded"
+        ],
+        "placeholder": "generated"
+      },
+      {
+        "id": "voicePace",
+        "label": "Cadence",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "normal",
+          "calm",
+          "fast"
+        ],
+        "placeholder": "normal"
+      },
+      {
+        "id": "hum",
+        "label": "Traitement de la ronflette",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "auto",
+          "50",
+          "60",
+          "off"
+        ],
+        "placeholder": "off"
+      },
+      {
+        "id": "declip",
+        "label": "Réparer le clipping",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "off",
+          "on"
+        ],
+        "placeholder": "off"
+      },
+      {
+        "id": "reportPath",
+        "label": "Rapport JSON facultatif",
+        "type": "path",
+        "required": false,
+        "placeholder": "C:\\...\\voix-propre.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvel audio nettoyé",
+      "Rapport JSON si demandé",
+      "Fichier source conservé"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-transform",
+    "name": "Créer deux profils de timbre de voix",
+    "type": "task",
+    "family": "Production audio",
+    "description": "Crée localement les profils de timbre plus grave et plus clair déjà validés, conserve la vitesse, les formants et la source, et refuse tout remplacement de fichier.",
+    "agentRole": "préparation audio",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "audio-processing",
+      "memoryMiB": 3072,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-transform"
+      ]
+    },
+    "entrypoint": "tools/voice-transform.mjs --input <audio> [--output-grave <mp3>] [--output-claire <mp3>] --report <json>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/voice-transform.mjs",
+        "--input",
+        {
+          "input": "inputAudio"
+        },
+        {
+          "input": "graveOutput",
+          "flag": "--output-grave"
+        },
+        {
+          "input": "claireOutput",
+          "flag": "--output-claire"
+        },
+        "--report",
+        {
+          "input": "reportPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "inputAudio",
+        "label": "Fichier audio source",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\voix-source.mp4"
+      },
+      {
+        "id": "graveOutput",
+        "label": "Nouveau MP3 · voix plus grave",
+        "type": "path",
+        "required": false,
+        "placeholder": "C:\\...\\voix-voix-grave.mp3"
+      },
+      {
+        "id": "claireOutput",
+        "label": "Nouveau MP3 · voix plus claire",
+        "type": "path",
+        "required": false,
+        "placeholder": "C:\\...\\voix-voix-claire.mp3"
+      },
+      {
+        "id": "reportPath",
+        "label": "Rapport JSON",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\voix-profils-voix-rapport.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP3 192 kbit/s pour chaque profil sélectionné",
+      "Rapport de mesures",
+      "Fichier source conservé"
+    ],
+    "estimatedDurationSeconds": 90,
+    "reversible": true
+  }
+]

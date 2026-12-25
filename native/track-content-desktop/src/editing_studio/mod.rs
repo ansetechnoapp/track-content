@@ -235,9 +235,9 @@ pub use script_visuals::ScriptVisualVoiceReference;
 pub use script_visuals::{
     ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin, ScriptVisualPassage,
     ScriptVisualPlacement, ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
-    ScriptVisualWordCue,
+    ScriptVisualSource, ScriptVisualWordCue,
     VisualBeatRole, VisualCandidateKind, VisualDecision, VisualTargetMedium, VisualTimingBasis,
-    char_slice, sync_script_visual_document_with_composition,
+    char_slice, refresh_voice_reference_in_document, sync_script_visual_document_with_composition,
 };
 #[allow(unused_imports)]
 pub use script_visuals_check::{

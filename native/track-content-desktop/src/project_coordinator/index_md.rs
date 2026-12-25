@@ -52,7 +52,9 @@ pub(super) fn update_index_for_native_project(
         }
         if in_local_table {
             if trimmed.starts_with("## ") {
-                insert_at = Some(idx);
+                if insert_at.is_none() {
+                    insert_at = Some(idx);
+                }
                 break;
             }
             if trimmed.starts_with(&format!("| [{folder_id}]"))
@@ -71,6 +73,39 @@ pub(super) fn update_index_for_native_project(
     let insert_idx = insert_at
         .ok_or_else(|| "Section '## Dossiers locaux' introuvable dans Index.md.".to_owned())?;
     lines.insert(insert_idx, new_row);
+
+    let mut in_type_table = false;
+    let mut unclassified_updated = false;
+    let mut type_table_end: Option<usize> = None;
+    let folder_ref = format!("[{folder_id}](./{folder_id}/Info.md)");
+    for (idx, line) in lines.iter_mut().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## Répertoire par type") {
+            in_type_table = true;
+            continue;
+        }
+        if in_type_table {
+            if trimmed.starts_with("## ") {
+                type_table_end = Some(idx);
+                break;
+            }
+            if trimmed.starts_with("| Non classés |") {
+                if !trimmed.contains(&folder_ref) {
+                    let base = trimmed.trim_end_matches('|').trim_end();
+                    let sep = if base.ends_with('|') { " " } else { ", " };
+                    *line = format!("{base}{sep}{folder_ref} |");
+                }
+                unclassified_updated = true;
+                break;
+            }
+            if trimmed.starts_with('|') {
+                type_table_end = Some(idx + 1);
+            }
+        }
+    }
+    if !unclassified_updated && let Some(idx) = type_table_end {
+        lines.insert(idx, format!("| Non classés | type à confirmer | {folder_ref} |"));
+    }
 
     for line in &mut lines {
         let trimmed = line.trim();
@@ -130,4 +165,48 @@ pub(super) fn write_atomic(target: &Path, content: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_index_keeps_local_table_contiguous_and_adds_unclassified_type_entry() {
+        let sample = "\
+## État du registre — 2026-12-21
+
+| Dossiers-projets à la racine | 1 |
+| Dossiers dont la correspondance Studio est documentée | 1 |
+
+## Dossiers locaux
+
+| Dossier | Titre | Type | projectId | draftId | État |
+|---|---|---|---|---|---|
+| [00000020](./00000020/Info.md) | `Alpha` | Non classé | `p-20` | `À renseigner` | Natif |
+
+## Répertoire par type
+
+| Type de contenu | Statut | Dossiers |
+|---|---|---|
+| Non classés | type à confirmer | [00000020](./00000020/Info.md) |
+
+## Compteur de dossiers
+
+- Dernier identifiant attribué : `00000020`
+- Prochain identifiant : `00000021`
+";
+        let updated = update_index_for_native_project(
+            sample,
+            "00000021",
+            "p-21",
+            "Beta",
+            "2026-12-25",
+        )
+        .expect("index update should succeed");
+        assert!(updated.contains("| [00000020](./00000020/Info.md) | `Alpha` | Non classé | `p-20` | `À renseigner` | Natif |\n| [00000021](./00000021/Info.md) | `Beta` | Non classé | `p-21` | `À renseigner` | Natif Desktop (création locale Rust) |\n\n## Répertoire par type"));
+        assert!(updated.contains("| Non classés | type à confirmer | [00000020](./00000020/Info.md), [00000021](./00000021/Info.md) |"));
+        assert!(updated.contains("| Dossiers-projets à la racine | 2 |"));
+        assert!(updated.contains("- Prochain identifiant : `00000022`"));
+    }
 }

@@ -43,11 +43,11 @@ Les tables « Dossiers locaux », « Répertoire par type », « Projets Studio 
 | [00000014](./00000014/Info.md) | `60 secondes pour commencer` | Non classé | `projet-33d9a771-485a-485a-ad2b-e2cfff921104` | `6B51DAEF-6F73-4014-9145-EA874FA6C492` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000015](./00000015/Info.md) | `Les mots prennent le rythme` | Démonstration | `projet-67646b26-ebf9-4cc2-8572-e635d36b6073` | `223E5020-29C4-4913-9620-855C86DB224A` | Studio ↔ CapCut vérifiée; création locale par script |
 | [00000016](./00000016/Info.md) | `L'énigme de Chevaline : 8 minutes, 25 douilles, 0 mobile` | Récit documentaire | `projet-93c33ff9-7199-4c6b-9bac-4342b2502069` | `0A6785C7-AD27-4875-83E4-18B98475B878` | Studio ↔ CapCut vérifiée; création locale par script |
-
 | [00000017](./00000017/Info.md) | `EP01 — ASML : Le monopole invisible de l'IA` | Non classé | `projet-495c77b5-9bb0-400f-a755-23a2c328536b` | `À renseigner` | Natif Desktop (création locale Rust) |
 | [00000018](./00000018/Info.md) | `EP01 — Stuxnet : L'arme numérique sans Internet` | Non classé | `projet-e791b6da-d0f4-4677-b8a7-f424e6417768` | `À renseigner` | Natif Desktop (création locale Rust) |
 | [00000019](./00000019/Info.md) | `EP01 — Les câbles sous-marins : L'artère d'Internet` | Non classé | `projet-e05858f6-d400-4223-a048-acde7c298b17` | `À renseigner` | Natif Desktop (création locale Rust) |
 | [00000020](./00000020/Info.md) | `EP01 — BenchLab : n8n vs Make vs Zapier` | Non classé | `projet-7bac5dc2-caf7-4bd8-9f8e-3fabab83de38` | `À renseigner` | Natif Desktop (création locale Rust) |
+
 ## Répertoire par type
 
 Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n’implique aucun déplacement de dossier.
@@ -60,7 +60,7 @@ Vue générée à partir de la colonne « Type de contenu » ci-dessus; elle n�
 | Transformation avant / après |  | [00000002](./00000002/Info.md), [00000003](./00000003/Info.md) |
 | Tutoriel |  | [00000004](./00000004/Info.md) |
 | Vidéo explainer avec illustrations et animations synchronisées au discours |  | [00000005](./00000005/Info.md) |
-| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md), [00000010](./00000010/Info.md), [00000011](./00000011/Info.md), [00000012](./00000012/Info.md), [00000013](./00000013/Info.md), [00000014](./00000014/Info.md) |
+| Non classés | type à confirmer | [00000001](./00000001/Info.md), [00000007](./00000007/Info.md), [00000008](./00000008/Info.md), [00000009](./00000009/Info.md), [00000010](./00000010/Info.md), [00000011](./00000011/Info.md), [00000012](./00000012/Info.md), [00000013](./00000013/Info.md), [00000014](./00000014/Info.md), [00000017](./00000017/Info.md), [00000018](./00000018/Info.md), [00000019](./00000019/Info.md), [00000020](./00000020/Info.md) |
 
 ## Projets Studio et CapCut observés dans la base locale
 

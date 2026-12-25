@@ -1,0 +1,1273 @@
+[
+  {
+    "id": "desktop.ui-v2-capture",
+    "name": "Capturer un écran ou composant UI v2",
+    "type": "utility",
+    "family": "Diagnostic",
+    "description": "Capture avec précision n’importe quel écran, vue Studio, panneau, popover ou sélecteur CSS de Track Content Desktop (UI v2) via Edge/Chromium headless et le pont Rust local.",
+    "agentRole": "capture visuelle UI v2",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "pnpm run ui:capture -- --screen <id> --out <fichier.png>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/ui-v2-capture.mjs",
+        "--screen",
+        {
+          "input": "screen"
+        },
+        "--viewport",
+        {
+          "input": "viewport"
+        },
+        "--out",
+        {
+          "input": "outputPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "screen",
+        "label": "Écran cible",
+        "type": "text",
+        "required": true,
+        "defaultValue": "editing_studio",
+        "placeholder": "editing_studio | settings | home | ..."
+      },
+      {
+        "id": "viewport",
+        "label": "Résolution WxH",
+        "type": "text",
+        "required": true,
+        "defaultValue": "1360x860",
+        "placeholder": "1360x860 ou 1920x1028"
+      },
+      {
+        "id": "outputPath",
+        "label": "Chemin PNG de sortie",
+        "type": "path",
+        "required": true,
+        "placeholder": "Ecran/capture.png"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Capture PNG précise (fenêtre entière, sélecteur DOM ou région) et reçu JSON optionnel"
+    ],
+    "estimatedDurationSeconds": 8,
+    "reversible": true
+  },
+  {
+    "id": "runtime.node-version",
+    "name": "Vérifier Node.js",
+    "type": "utility",
+    "family": "Diagnostic",
+    "description": "Confirme que le runtime Node.js attendu par les scripts est disponible.",
+    "agentRole": "diagnostic",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "node --version",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "--version"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Version Node.js dans le journal"
+    ],
+    "estimatedDurationSeconds": 2,
+    "reversible": true
+  },
+  {
+    "id": "runtime.python-version",
+    "name": "Vérifier Python",
+    "type": "utility",
+    "family": "Diagnostic",
+    "description": "Confirme que Python est disponible pour les scripts CapCut et vidéo.",
+    "agentRole": "diagnostic",
+    "language": "python",
+    "risk": "read",
+    "entrypoint": "python --version",
+    "command": {
+      "executable": "python",
+      "args": [
+        "--version"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Version Python dans le journal"
+    ],
+    "estimatedDurationSeconds": 2,
+    "reversible": true
+  },
+  {
+    "id": "video.svg-prepare",
+    "name": "Nettoyer et inventorier un SVG (Illustrator -> Studio)",
+    "type": "utility",
+    "family": "Illustration · Vectoriel",
+    "description": "Valide la sécurité d’un SVG (zéro script/réseau), l’optimise via SVGO en préservant les IDs de calques et liste les calques animables par GSAP/Motion.",
+    "agentRole": "préparation vectorielle SVG",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/svg-asset-prepare.mjs --input <file.svg>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/svg-asset-prepare.mjs",
+        "--input",
+        {
+          "input": "inputPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "inputPath",
+        "label": "Fichier SVG source",
+        "type": "path",
+        "required": true,
+        "placeholder": "medias/00000013/01_sources/logo.svg"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "SVG optimisé sans script ni URL distante",
+      "viewBox, dimensions et liste des calques id= animables"
+    ],
+    "estimatedDurationSeconds": 3,
+    "reversible": true
+  },
+  {
+    "id": "video.ffmpeg-version",
+    "name": "Vérifier FFmpeg",
+    "type": "utility",
+    "family": "Diagnostic",
+    "description": "Confirme que FFmpeg est trouvable avant toute préparation ou rendu vidéo.",
+    "agentRole": "diagnostic",
+    "language": "binary",
+    "risk": "read",
+    "entrypoint": "ffmpeg -version",
+    "command": {
+      "executable": "ffmpeg",
+      "args": [
+        "-version"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Version et build FFmpeg dans le journal"
+    ],
+    "estimatedDurationSeconds": 3,
+    "reversible": true
+  },
+  {
+    "id": "video.openverse-image-search",
+    "name": "Chercher des images ouvertes",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Recherche des images Openverse sans clé, filtre par défaut CC0 et domaine public, puis peut préparer un manifeste pour une image choisie. Les licences et droits de tiers restent à vérifier.",
+    "agentRole": "recherche de médias",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 128,
+      "cpuThreads": 1,
+      "locks": [
+        "openverse-search"
+      ]
+    },
+    "entrypoint": "tools/openverse-image-search.mjs --query <termes> [--license cc0,pdm] [--limit 8] [--pick <uuid> --manifest <chemin>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/openverse-image-search.mjs",
+        {
+          "input": "query",
+          "flag": "--query"
+        },
+        {
+          "input": "licenseFilter",
+          "flag": "--license"
+        },
+        {
+          "input": "limit",
+          "flag": "--limit"
+        },
+        {
+          "input": "pickedId",
+          "flag": "--pick"
+        },
+        {
+          "input": "manifestPath",
+          "flag": "--manifest"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "query",
+        "label": "Sujet de l’image",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "licenseFilter",
+        "label": "Licences : cc0,pdm,by,by-sa",
+        "type": "text",
+        "required": false,
+        "placeholder": "cc0,pdm"
+      },
+      {
+        "id": "limit",
+        "label": "Nombre de candidats (1–20)",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 1,
+        "maximum": 20,
+        "placeholder": "8"
+      },
+      {
+        "id": "pickedId",
+        "label": "UUID d’un résultat pour préparer son manifeste",
+        "type": "text",
+        "required": false
+      },
+      {
+        "id": "manifestPath",
+        "label": "Chemin du nouveau manifeste dans le dépôt",
+        "type": "text",
+        "required": false
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Candidats JSON avec page source, auteur, dimensions et licence",
+      "Avec UUID et chemin : manifeste compatible avec video.media-research-review"
+    ],
+    "estimatedDurationSeconds": 10,
+    "timeoutSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "video.archive-media-search",
+    "name": "Chercher dans les archives & vecteurs sans clé",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Interroge sans clé API ni navigateur externe Wikimedia Commons, Internet Archive, NASA, The Met Museum (v1.1), Art Institute of Chicago, Library of Congress (loc), Iconify (SVG nettoyé SVGO) et Wikipedia.",
+    "agentRole": "recherche documentaire et d'archives",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 128,
+      "cpuThreads": 1,
+      "locks": [
+        "archive-media-search"
+      ]
+    },
+    "entrypoint": "tools/media-archive-search.mjs --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|iconify|wikipedia|loc> --query <termes> [--kind image|video|svg] [--limit 8] [--pick <id1,id2> --manifest <chemin> [--append] | --output-svg <fichier.svg>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/media-archive-search.mjs",
+        {
+          "input": "provider",
+          "flag": "--provider"
+        },
+        {
+          "input": "query",
+          "flag": "--query"
+        },
+        {
+          "input": "kind",
+          "flag": "--kind"
+        },
+        {
+          "input": "limit",
+          "flag": "--limit"
+        },
+        {
+          "input": "pickedId",
+          "flag": "--pick"
+        },
+        {
+          "input": "manifestPath",
+          "flag": "--manifest"
+        },
+        {
+          "input": "outputSvgPath",
+          "flag": "--output-svg"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "provider",
+        "label": "Fournisseur",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "wikimedia",
+          "internet-archive",
+          "nasa",
+          "met-museum",
+          "art-institute-chicago",
+          "iconify",
+          "wikipedia",
+          "loc"
+        ]
+      },
+      {
+        "id": "query",
+        "label": "Mots-clés",
+        "type": "text",
+        "required": true,
+        "placeholder": "apollo 11 launch"
+      },
+      {
+        "id": "kind",
+        "label": "Type",
+        "type": "choice",
+        "required": false,
+        "default": "image",
+        "choices": [
+          "image",
+          "video",
+          "svg"
+        ]
+      },
+      {
+        "id": "limit",
+        "label": "Nombre maximal",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 1,
+        "maximum": 25,
+        "placeholder": "8"
+      },
+      {
+        "id": "pickedId",
+        "label": "Identifiant choisi",
+        "type": "text",
+        "required": false
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste à préparer",
+        "type": "text",
+        "required": false
+      },
+      {
+        "id": "outputSvgPath",
+        "label": "SVG nettoyé à écrire (Iconify)",
+        "type": "text",
+        "required": false
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Candidats JSON avec URL, créateur et licence vérifiée",
+      "Manifeste compatible video.media-research-review ou SVG nettoyé SVGO"
+    ],
+    "estimatedDurationSeconds": 15,
+    "timeoutSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "desktop.browser-ensure",
+    "name": "Démarrer et vérifier le navigateur CEF intégré",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Démarre Track Content Desktop si fermé, réveille le navigateur CEF intégré en mode contrôlé CDP, attend la disponibilité des cibles /json/list et peut forcer la récupération d’un processus bloqué.",
+    "agentRole": "préparation du navigateur intégré",
+    "language": "node",
+    "risk": "write",
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 128,
+      "cpuThreads": 1,
+      "locks": [
+        "sites-browser-automation"
+      ]
+    },
+    "entrypoint": "native/track-content-desktop/agent-control.mjs browser-ensure [url] [--browser-profile <nom>] [--force]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "native/track-content-desktop/agent-control.mjs",
+        "browser-ensure",
+        {
+          "input": "url",
+          "flag": "--url"
+        },
+        {
+          "input": "browserProfile",
+          "flag": "--browser-profile"
+        },
+        "--force"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "url",
+        "label": "URL HTTP/HTTPS à ouvrir (facultatif)",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://labs.google/fx/tools/flow"
+      },
+      {
+        "id": "browserProfile",
+        "label": "Profil CEF cible (Personnel ou Recherche B-roll)",
+        "type": "text",
+        "required": false,
+        "placeholder": "Personnel"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "État prêt du Desktop et de CEF (session_id, endpoint CDP, cibles actives)",
+      "Récupération forcée des processus Track Content orphelins si nécessaire"
+    ],
+    "estimatedDurationSeconds": 20,
+    "timeoutSeconds": 180,
+    "reversible": true
+  },
+  {
+    "id": "video.broll-browser-observe",
+    "name": "Observer les résultats et fiches B-roll",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Lit le navigateur intégré, collecte les cartes ou inspecte une fiche et enregistre une observation JSON réutilisable. Un CAPTCHA ou une connexion conserve une commande de reprise sur le même onglet.",
+    "agentRole": "recherche de médias",
+    "language": "node",
+    "risk": "write",
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 128,
+      "cpuThreads": 1,
+      "locks": [
+        "sites-browser-automation"
+      ]
+    },
+    "entrypoint": "native/track-content-desktop/agent-control.mjs <action> <site> [target_id] --output <nouveau.json> --summary",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "native/track-content-desktop/agent-control.mjs",
+        {
+          "input": "action"
+        },
+        {
+          "input": "site"
+        },
+        {
+          "input": "targetId"
+        },
+        {
+          "input": "limit",
+          "flag": "--limit"
+        },
+        {
+          "input": "scrolls",
+          "flag": "--scrolls"
+        },
+        {
+          "input": "outputPath",
+          "flag": "--output"
+        },
+        "--summary"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "action",
+        "label": "Lecture à effectuer",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "broll-results",
+          "broll-collect",
+          "broll-inspect",
+          "broll-resume"
+        ]
+      },
+      {
+        "id": "site",
+        "label": "Site",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "pexels",
+          "pixabay",
+          "mixkit",
+          "coverr",
+          "openverse"
+        ]
+      },
+      {
+        "id": "targetId",
+        "label": "Identifiant exact de l’onglet",
+        "type": "text",
+        "required": false
+      },
+      {
+        "id": "limit",
+        "label": "Nombre de candidats (1–50)",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 1,
+        "maximum": 50
+      },
+      {
+        "id": "scrolls",
+        "label": "Défilements maximum (0–5)",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 0,
+        "maximum": 5
+      },
+      {
+        "id": "outputPath",
+        "label": "Nouveau fichier d’observation dans le dépôt",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Observation JSON : candidats ou métadonnées et variantes vidéo observées",
+      "État de la page et commande de reprise après intervention humaine",
+      "Horodatages de la lecture et progression de la collecte"
+    ],
+    "estimatedDurationSeconds": 15,
+    "timeoutSeconds": 120,
+    "reversible": true
+  },
+  {
+    "id": "video.media-research-review",
+    "name": "Contrôler une recherche B-roll",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Contrôle les fichiers sélectionnés, leur provenance, leurs empreintes et les SRT; produit une galerie et des propositions de coupes sans modifier CapCut. Peut acquérir les URL publiques déjà observées si demandé.",
+    "agentRole": "recherche de médias",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 768,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/media-research-review.mjs --local-project-id <folderId> --manifest <manifest> [--acquire]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/media-research-review.mjs",
+        "--local-project-id",
+        {
+          "input": "localProjectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--mode",
+        {
+          "input": "mode"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "localProjectId",
+        "label": "Identifiant local à huit chiffres du projet qui reçoit les médias",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000016"
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste de recherche local",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "mode",
+        "label": "Contrôle local ou acquisition des fichiers manquants",
+        "type": "choice",
+        "required": true,
+        "placeholder": "review",
+        "choices": [
+          "review",
+          "acquire"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "review/report.json : provenance et contrôles",
+      "review/gallery.html : aperçu et téléchargement",
+      "Coupes proposées à partir de SRT"
+    ],
+    "estimatedDurationSeconds": 60,
+    "timeoutSeconds": 600,
+    "reversible": true
+  },
+  {
+    "id": "media.hub-migration-preview",
+    "name": "Prévisualiser la migration du hub média",
+    "type": "task",
+    "family": "Médias · Hub partagé",
+    "description": "Calcule les destinations, empreintes SHA-256, mises à jour de métadonnées et éventuels chemins CapCut sans créer ni déplacer de fichier. Un autre worktree peut être ciblé par projectRoot si son Info.md confirme la même identité canonique.",
+    "agentRole": "gestion du hub média",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/migrate-media-hub.mjs --project <folderId> [--project-root <project/>] --dry-run",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/migrate-media-hub.mjs",
+        "--project",
+        {
+          "input": "localProjectId"
+        },
+        {
+          "input": "projectRoot",
+          "flag": "--project-root"
+        },
+        "--dry-run"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "localProjectId",
+        "label": "Identifiant numérique du dossier-projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000016"
+      },
+      {
+        "id": "projectRoot",
+        "label": "Dossier project/ du worktree courant, si sa copie doit être auditée",
+        "type": "path",
+        "required": false,
+        "placeholder": "C:\\...\\project"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Destinations du hub avec tailles et empreintes SHA-256",
+      "Métadonnées à actualiser",
+      "Chemins CapCut à re-lier et sauvegarder"
+    ],
+    "estimatedDurationSeconds": 20,
+    "timeoutSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "media.hub-migration-apply",
+    "name": "Migrer les médias dans le hub partagé",
+    "type": "task",
+    "family": "Médias · Hub partagé",
+    "description": "Après la prévisualisation, migre les binaires vers medias/, vérifie SHA-256 avant de supprimer les anciennes copies, met à jour les métadonnées et re-lie le brouillon CapCut exact avec sauvegarde des miroirs concernés. Un autre worktree peut être ciblé par projectRoot si son Info.md confirme la même identité canonique.",
+    "agentRole": "migration de médias",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "media-hub-migration"
+      ]
+    },
+    "entrypoint": "tools/migrate-media-hub.mjs --project <folderId> [--project-root <project/>] --apply",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/migrate-media-hub.mjs",
+        "--project",
+        {
+          "input": "localProjectId"
+        },
+        {
+          "input": "projectRoot",
+          "flag": "--project-root"
+        },
+        "--apply"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "localProjectId",
+        "label": "Identifiant numérique du dossier-projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000016"
+      },
+      {
+        "id": "projectRoot",
+        "label": "Dossier project/ du worktree courant, si sa copie doit être migrée",
+        "type": "path",
+        "required": false,
+        "placeholder": "C:\\...\\project"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Médias dans le hub commun et empreintes revérifiées",
+      "Manifest de migration JSON suivi par Git",
+      "Sauvegarde CapCut horodatée si un chemin média doit être re-lié"
+    ],
+    "estimatedDurationSeconds": 60,
+    "timeoutSeconds": 1800,
+    "reversible": true
+  },
+  {
+    "id": "video.media-research-gallery",
+    "name": "Afficher les résultats B-roll locaux",
+    "type": "utility",
+    "family": "Médias · Recherche B-roll",
+    "description": "Sert la galerie vérifiée et ses seuls fichiers référencés sur 127.0.0.1:3777; fonctionne tant que le processus reste actif.",
+    "agentRole": "consultation des médias",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 128,
+      "cpuThreads": 1,
+      "locks": [
+        "media-research-gallery"
+      ]
+    },
+    "entrypoint": "tools/media-research-gallery.mjs --manifest <manifest>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/media-research-gallery.mjs",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste déjà contrôlé",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "http://127.0.0.1:3777/ : lecture, sources et téléchargement"
+    ],
+    "estimatedDurationSeconds": 5,
+    "timeoutSeconds": 86400,
+    "reversible": true
+  },
+  {
+    "id": "video.scene-media-acquire",
+    "name": "Acquérir et découper en lot les A-rolls et B-rolls de scènes",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Pipeline unifié A-roll/B-roll : cascade multi-sources gratuite (Pixabay Vidéo/Photo API en CLI directe via Keyring Rust, Wikimedia, NASA, Internet Archive, Library of Congress, Musées CC0), découpe courte HTTP Range + PySceneDetect mono-plan, nettoyage des silences A-roll, stockage dans medias/<folderId>/01_sources/, contrôle visuel pHash/contraste et planche-contact PNG.",
+    "agentRole": "acquisition batch vidéos et images",
+    "language": "node",
+    "risk": "write",
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 2,
+      "locks": [
+        "scene-media-acquire"
+      ]
+    },
+    "entrypoint": "tools/scene-media-runner.mjs --project-id <projet-... | folderId> [--query <termes> | --scenes-file <scenes.json> | --from-routing <routing.json>] [--role b_roll|a_roll] [--prefer video|image] [--batch-name <nom>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/scene-media-runner.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        {
+          "input": "query",
+          "flag": "--query"
+        },
+        {
+          "input": "scenesFile",
+          "flag": "--scenes-file"
+        },
+        {
+          "input": "routingFile",
+          "flag": "--from-routing"
+        },
+        {
+          "input": "role",
+          "flag": "--role"
+        },
+        {
+          "input": "prefer",
+          "flag": "--prefer"
+        },
+        {
+          "input": "durationSec",
+          "flag": "--duration-sec"
+        },
+        {
+          "input": "batchName",
+          "flag": "--batch-name"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant projet Studio ou dossier 8 chiffres",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000017"
+      },
+      {
+        "id": "query",
+        "label": "Requête directe pour une scène unique",
+        "type": "text",
+        "required": false,
+        "placeholder": "semiconductor cleanroom engineer"
+      },
+      {
+        "id": "scenesFile",
+        "label": "Fichier JSON multi-scènes (1–100 scènes)",
+        "type": "path",
+        "required": false
+      },
+      {
+        "id": "routingFile",
+        "label": "Plan de routage issu de video.script-visuals-route",
+        "type": "path",
+        "required": false
+      },
+      {
+        "id": "role",
+        "label": "Rôle éditorial",
+        "type": "choice",
+        "required": false,
+        "default": "b_roll",
+        "choices": [
+          "b_roll",
+          "a_roll"
+        ]
+      },
+      {
+        "id": "prefer",
+        "label": "Priorité média",
+        "type": "choice",
+        "required": false,
+        "default": "video",
+        "choices": [
+          "video",
+          "image"
+        ]
+      },
+      {
+        "id": "durationSec",
+        "label": "Durée cible de coupe vidéo (s)",
+        "type": "number",
+        "required": false,
+        "minimum": 1,
+        "maximum": 60,
+        "placeholder": "5"
+      },
+      {
+        "id": "batchName",
+        "label": "Nom du lot pour le manifeste et la planche-contact",
+        "type": "text",
+        "required": false,
+        "placeholder": "acte-01"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Médias vidéos MP4 découpés et images brutes dans medias/<folderId>/01_sources/{b-roll,images}/",
+      "Manifeste track-content-media-acquisition-v1, reçus JSON et table Markdown des crédits juridiques",
+      "Planche-contact PNG annotée + contrôle qualité pHash / contraste via tools/scene_media_processor.py"
+    ],
+    "estimatedDurationSeconds": 25,
+    "timeoutSeconds": 600,
+    "reversible": true
+  },
+  {
+    "id": "video.tools-check",
+    "name": "Contrôler les outils vidéo locaux",
+    "type": "task",
+    "family": "Diagnostic",
+    "description": "Vérifie FFmpeg, FFprobe et l’environnement Python OTIO pour les conversions et contrôles techniques; le montage est réalisé dans CapCut.",
+    "agentRole": "préparation vidéo",
+    "language": "powershell",
+    "risk": "read",
+    "entrypoint": "tools/check-video-tools.ps1",
+    "command": {
+      "executable": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "tools/check-video-tools.ps1"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Rapport de disponibilité des outils"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "video.gimp-image-treatment-preflight",
+    "name": "Précontrôler un traitement d’images GIMP",
+    "type": "task",
+    "family": "Images · GIMP",
+    "description": "Vérifie le manifeste contextuel, les documents du projet, les images sources, les paramètres bornés et la disponibilité de GIMP 3 sans écrire de fichier.",
+    "agentRole": "préparation d’images",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/gimp-image-treatment.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/gimp-image-treatment.mjs",
+        "--action",
+        "preflight",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--local-project-id",
+        {
+          "input": "localProjectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio exact de Info.md",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "localProjectId",
+        "label": "Dossier local à huit chiffres",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000013"
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste relatif à la racine du dépôt",
+        "type": "text",
+        "required": true,
+        "placeholder": "project/00000013/production/gimp-image-treatment-manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Identité du projet et documents lus",
+      "Sources, empreintes, dimensions et traitements prévus",
+      "Version et binaire GIMP 3 trouvés",
+      "Chemin de sortie neuf vérifié"
+    ],
+    "estimatedDurationSeconds": 10,
+    "timeoutSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "video.gimp-image-treatment-apply",
+    "name": "Retoucher les images du projet dans GIMP",
+    "type": "task",
+    "family": "Images · GIMP",
+    "description": "Applique les interventions propres à chaque image dans une seule passe GIMP 3 headless; conserve chaque original, produit un XCF modifiable, un PNG sans perte et un rapport d’empreintes à contrôler visuellement.",
+    "agentRole": "retouche contextuelle d’images",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render",
+        "gimp-image-treatment"
+      ]
+    },
+    "entrypoint": "tools/gimp-image-treatment.mjs --action apply (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/gimp-image-treatment.mjs",
+        "--action",
+        "apply",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--local-project-id",
+        {
+          "input": "localProjectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio exact de Info.md",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "localProjectId",
+        "label": "Dossier local à huit chiffres",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000013"
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste précontrôlé relatif à la racine du dépôt",
+        "type": "text",
+        "required": true,
+        "placeholder": "project/00000013/production/gimp-image-treatment-manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Originals préservés et empreintes source enregistrées",
+      "XCF éditable et PNG lossless par image",
+      "Rapport GIMP, paramètres créatifs et checklist de revue"
+    ],
+    "estimatedDurationSeconds": 180,
+    "timeoutSeconds": 1800,
+    "reversible": true
+  },
+  {
+    "id": "video.contact-sheets",
+    "name": "Créer des planches de captures vidéo",
+    "type": "task",
+    "family": "Analyse et captures",
+    "description": "Analyse un média vidéo explicitement sélectionné dans le brouillon CapCut lié, puis enregistre les planches, la timeline et le brief dans la bibliothèque Desktop sans modifier la source.",
+    "agentRole": "analyse vidéo",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 3072,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/contact-sheet-native-runner.mjs --project-id <projectId> --media-id <mediaId> --mode <interval|scene> --interval-seconds <secondes> --captures-per-sheet <4|6|9> --confirm",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/contact-sheet-native-runner.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--media-id",
+        {
+          "input": "mediaId"
+        },
+        "--mode",
+        {
+          "input": "mode"
+        },
+        "--interval-seconds",
+        {
+          "input": "intervalSeconds"
+        },
+        "--captures-per-sheet",
+        {
+          "input": "capturesPerSheet"
+        },
+        "--confirm"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif lié à CapCut",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "mediaId",
+        "label": "Média sélectionné dans le brouillon CapCut",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "mode",
+        "label": "Méthode de sélection",
+        "type": "choice",
+        "required": true,
+        "placeholder": "interval",
+        "choices": [
+          "interval",
+          "scene"
+        ]
+      },
+      {
+        "id": "intervalSeconds",
+        "label": "Intervalle en secondes (0,1 à 300 par pas de 0,5)",
+        "type": "number",
+        "required": true,
+        "minimum": 0.1,
+        "maximum": 300,
+        "step": 0.5,
+        "placeholder": "2"
+      },
+      {
+        "id": "capturesPerSheet",
+        "label": "Captures maximum par planche",
+        "type": "choice",
+        "required": true,
+        "placeholder": "6",
+        "choices": [
+          "4",
+          "6",
+          "9"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Planches JPEG locales",
+      "Rapport JSON",
+      "Timeline à copier",
+      "Brief éditorial à copier"
+    ],
+    "estimatedDurationSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "video.reference-contact-sheet",
+    "name": "Échantillonner une vidéo de référence locale",
+    "type": "task",
+    "family": "Analyse et captures",
+    "description": "Crée une planche de 12 captures espacées de 5 secondes depuis un MP4 relatif au dossier canonique, sans modifier la vidéo source.",
+    "agentRole": "analyse vidéo",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 1024,
+      "cpuThreads": 1,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/reference-contact-sheet.mjs --project-id <projectId> [--source-path <chemin-relatif> --output-name <nom.jpg>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/reference-contact-sheet.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        {
+          "input": "sourcePath",
+          "flag": "--source-path"
+        },
+        {
+          "input": "outputName",
+          "flag": "--output-name"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio exact du dossier source",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sourcePath",
+        "label": "MP4 relatif au projet (vide = référence à la racine)",
+        "type": "path",
+        "required": false
+      },
+      {
+        "id": "outputName",
+        "label": "Nom de sortie dans production/",
+        "type": "text",
+        "required": false,
+        "placeholder": "reference-contact-sheet.jpg"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Planche JPEG locale pour la revue du rythme et des visuels",
+      "Source et horodatages échantillonnés dans le rapport JSON"
+    ],
+    "estimatedDurationSeconds": 20,
+    "reversible": true
+  }
+]

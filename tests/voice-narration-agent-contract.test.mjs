@@ -107,7 +107,7 @@ test("le duo crée un reçu local pour le Studio et les anciens contrats web son
       const dir = new URL("../tools/registry/", import.meta.url);
       const parts = [
         await readFile(new URL("../tools/agent-script-registry.mjs", import.meta.url), "utf8"),
-        ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs")).map((f) => readFile(new URL(f, dir), "utf8")))),
+        ...(await Promise.all((await readdir(dir)).filter((f) => f.endsWith(".mjs") || f.endsWith(".json")).map((f) => readFile(new URL(f, dir), "utf8")))),
       ];
       return parts.join("\n");
     })(),
@@ -136,7 +136,7 @@ test("le duo crée un reçu local pour le Studio et les anciens contrats web son
   assert.equal(duoContract.executionDisabledReason, undefined);
   assert.equal(duoContract.desktopApprovalOnly, true);
   assert.ok(duoContract.resources.locks.includes("voice-tts"));
-  assert.match(registry, /id: "audio\.voice-narration-duo"/);
+  assert.match(registry, /"?id"?:\s*"audio\.voice-narration-duo"/);
   assert.match(runner, /"audio\.voice-narration-duo"/);
 });
 

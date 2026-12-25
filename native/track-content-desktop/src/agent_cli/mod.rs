@@ -1397,7 +1397,7 @@ fn print_help() {
   editing-studio stage rig-set|rig-auto-fit|compose-shot <request.json> [--dry-run]\n\
   editing-studio frame-review thumbnail-export <request.json> [--dry-run]\n\
   editing-studio code-artefacts scan|classify|purge\n\
-  editing-studio pipeline capabilities|status|animate-stills|pilot-review|delivery-gate\n\
+  editing-studio pipeline capabilities|radio-cut|status|animate-stills|pilot-review|delivery-gate\n\
   editing-studio script-visuals check <project-id>\n\
   speech validate|export|separation-plan <request.json>\n\
   projects sync\n\

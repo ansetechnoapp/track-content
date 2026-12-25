@@ -171,6 +171,36 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         rationale: "Sous-module registre : integrations CapCut et entrees legacy",
     },
     GovernedToolEntry {
+        rel_path: "tools/registry/diagnostics-and-media.json",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Catalogue JSON SSOT : diagnostic et recherche medias",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/motion-and-canvas.json",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Catalogue JSON SSOT : motion, canvas, vectorize et OpenToonz",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/audio-and-speech.json",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Catalogue JSON SSOT : audio, Audacity, paroles et TTS",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/projects-and-studio.json",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Catalogue JSON SSOT : projets, Studio et orchestration",
+    },
+    GovernedToolEntry {
+        rel_path: "tools/registry/capcut-and-legacy.json",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: None,
+        rationale: "Catalogue JSON SSOT : integrations CapCut et entrees legacy",
+    },
+    GovernedToolEntry {
         rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-scene-engine.js",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),

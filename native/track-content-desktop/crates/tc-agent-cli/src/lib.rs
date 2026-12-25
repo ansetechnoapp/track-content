@@ -26,6 +26,8 @@ pub mod dynamic_text_cli_support;
 pub mod storage;
 pub mod ui_bridge;
 pub mod ui_v2;
+#[path = "../../../src/native_script_engine/mod.rs"]
+pub mod native_script_engine;
 #[path = "../../../src/script_bridge.rs"]
 pub mod script_bridge;
 #[path = "../../../src/tool_catalog.rs"]

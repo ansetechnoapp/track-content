@@ -1,0 +1,1227 @@
+[
+  {
+    "id": "video.script-visuals-route",
+    "name": "Router les beats visuels vers les skills",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Transforme les beats de script-visuals show en plan de routage multi-matières relié aux skills spécialisés (Wikimedia, Stock, Internet Archive, Musées/NASA, Iconify SVG, Google Flow CEF, Motion).",
+    "agentRole": "orchestration recherche visuelle",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 128,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/script-visuals-orchestrator.mjs plan-route --show-json <show.json> [--folder-id <folderId>] [--act <actId>] [--output <routing.json>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/script-visuals-orchestrator.mjs",
+        "plan-route",
+        "--show-json",
+        {
+          "input": "showJsonPath"
+        },
+        {
+          "input": "folderId",
+          "flag": "--folder-id"
+        },
+        {
+          "input": "actId",
+          "flag": "--act"
+        },
+        {
+          "input": "outputPath",
+          "flag": "--output"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "showJsonPath",
+        "label": "Export JSON de editing-studio script-visuals show",
+        "type": "path",
+        "required": true
+      },
+      {
+        "id": "folderId",
+        "label": "Identifiant numérique du projet",
+        "type": "text",
+        "required": false,
+        "placeholder": "00000016"
+      },
+      {
+        "id": "actId",
+        "label": "Identifiant d’acte à filtrer",
+        "type": "text",
+        "required": false,
+        "placeholder": "acte-01"
+      },
+      {
+        "id": "outputPath",
+        "label": "Chemin de sortie du plan de routage JSON",
+        "type": "path",
+        "required": false
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Plan de routage track-content-visual-routing-v1 par beat et par skill"
+    ],
+    "estimatedDurationSeconds": 5,
+    "timeoutSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "video.script-visuals-execute-route",
+    "name": "Exécuter la recherche multi-sources d’un acte",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Exécute en parallèle borné les recherches sans clé (Wikimedia, Internet Archive, NASA, Iconify) pour chaque beat d’un acte, déduplique entre beats, télécharge optionnellement dans medias/<folderId>/ et isole les beats restants pour Google Flow / CEF / Studio.",
+    "agentRole": "exécution recherche visuelle multi-sources",
+    "language": "node",
+    "risk": "write",
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "archive-media-search"
+      ]
+    },
+    "entrypoint": "tools/script-visuals-orchestrator.mjs execute-route --show-json <show.json> --folder-id <folderId> [--act <actId>] [--limit <3>] [--download] [--output <execution.json>] [--manifest-out <acquisition.json>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/script-visuals-orchestrator.mjs",
+        "execute-route",
+        "--show-json",
+        {
+          "input": "showJsonPath"
+        },
+        "--folder-id",
+        {
+          "input": "folderId"
+        },
+        {
+          "input": "actId",
+          "flag": "--act"
+        },
+        {
+          "input": "limit",
+          "flag": "--limit"
+        },
+        {
+          "input": "outputPath",
+          "flag": "--output"
+        },
+        {
+          "input": "manifestOutPath",
+          "flag": "--manifest-out"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "showJsonPath",
+        "label": "Export JSON de editing-studio script-visuals show",
+        "type": "path",
+        "required": true
+      },
+      {
+        "id": "folderId",
+        "label": "Identifiant numérique du projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000016"
+      },
+      {
+        "id": "actId",
+        "label": "Identifiant d’acte à filtrer",
+        "type": "text",
+        "required": false,
+        "placeholder": "acte-01"
+      },
+      {
+        "id": "limit",
+        "label": "Nombre de candidats par beat (1–20)",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 1,
+        "maximum": 20,
+        "placeholder": "3"
+      },
+      {
+        "id": "outputPath",
+        "label": "Chemin de sortie du rapport d’exécution JSON",
+        "type": "path",
+        "required": false
+      },
+      {
+        "id": "manifestOutPath",
+        "label": "Chemin de sortie du manifeste d’acquisition JSON",
+        "type": "path",
+        "required": false
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Rapport track-content-visual-execution-v1 avec beats résolus et file CEF/Studio",
+      "Manifeste d’acquisition prêt pour ingest-acquired"
+    ],
+    "estimatedDurationSeconds": 25,
+    "timeoutSeconds": 180,
+    "reversible": true
+  },
+  {
+    "id": "video.script-visuals-ingest",
+    "name": "Ingérer et dédupliquer les médias acquis",
+    "type": "task",
+    "family": "Médias · Recherche B-roll",
+    "description": "Vérifie SHA-256 et empreinte perceptuelle (image-phash) d’un manifeste d’acquisition, plafonne les images fixes à 6 s et génère un JSON prêt pour editing-studio script-visuals import.",
+    "agentRole": "ingestion médias vérifiée",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/script-visuals-orchestrator.mjs ingest-acquired --manifest <acq.json> --project-id <id> --folder-id <folderId> --expected-revision <rev> [--show-json <show.json>] [--output <import.json>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/script-visuals-orchestrator.mjs",
+        "ingest-acquired",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--folder-id",
+        {
+          "input": "folderId"
+        },
+        "--expected-revision",
+        {
+          "input": "expectedRevision"
+        },
+        {
+          "input": "showJsonPath",
+          "flag": "--show-json"
+        },
+        {
+          "input": "outputPath",
+          "flag": "--output"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste d’acquisition vérifié",
+        "type": "path",
+        "required": true
+      },
+      {
+        "id": "projectId",
+        "label": "projectId Studio canonique",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "folderId",
+        "label": "Identifiant numérique du projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000016"
+      },
+      {
+        "id": "expectedRevision",
+        "label": "Révision courante de Visuels du script",
+        "type": "number",
+        "required": true,
+        "integer": true,
+        "minimum": 1
+      },
+      {
+        "id": "showJsonPath",
+        "label": "Export JSON de script-visuals show",
+        "type": "path",
+        "required": false
+      },
+      {
+        "id": "outputPath",
+        "label": "Chemin de sortie de la demande d’import",
+        "type": "path",
+        "required": false
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Demande script-visual-agent-import.v1 prête pour editing-studio script-visuals import"
+    ],
+    "estimatedDurationSeconds": 10,
+    "timeoutSeconds": 120,
+    "reversible": true
+  },
+  {
+    "id": "video.studio-review-publish",
+    "name": "Déposer les propositions dans le Studio de montage",
+    "type": "task",
+    "family": "Studio · Revue",
+    "description": "Dépose douze images distinctes par scène et les versions MP4 dans le Studio ouvert, avec descriptions par frame, empreintes, révisions immuables et reçus idempotents. La décision de validation reste dans le Studio.",
+    "agentRole": "publication des propositions pour revue",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "timeoutSeconds": 3600,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 1536,
+      "cpuThreads": 2,
+      "locks": [
+        "studio-publish",
+        "native:editing-studio-media"
+      ]
+    },
+    "entrypoint": "tools/studio-review-publish.mjs --project-id <projectId> --manifest <project/.../review.json>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/studio-review-publish.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste de revue du Studio",
+        "type": "path",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Scènes avec douze frames distinctes chacune dans le Studio",
+      "Versions MP4 dans la bibliothèque et le lecteur",
+      "Reçu de dépôt et affichage de la planche"
+    ],
+    "estimatedDurationSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "video.prepare-workspace",
+    "name": "Préparer un workspace vidéo",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Crée l’arborescence locale de production depuis un manifeste et bloque la préparation média si les droits ne sont pas exploitables.",
+    "agentRole": "préparation vidéo",
+    "language": "node",
+    "risk": "write",
+    "entrypoint": "tools/studio-prepare.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/studio-prepare.mjs",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--output",
+        {
+          "input": "outputPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste de production JSON",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\manifest.json"
+      },
+      {
+        "id": "outputPath",
+        "label": "Dossier de sortie vide",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\production"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Workspace de production",
+      "Contrôle des droits",
+      "Storyboard CSV"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "video.render-vertical",
+    "name": "Rendre une vidéo verticale",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Encode localement un MP4 vertical 1080×1920 avec FFmpeg après vérification du manifeste, des droits et des assets image/audio.",
+    "agentRole": "rendu vidéo",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 3072,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/studio-render.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/studio-render.mjs",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--image",
+        {
+          "input": "imagePath"
+        },
+        "--audio",
+        {
+          "input": "audioPath"
+        },
+        "--output",
+        {
+          "input": "outputPath"
+        },
+        "--force"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste de production JSON",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\manifest.json"
+      },
+      {
+        "id": "imagePath",
+        "label": "Image locale principale",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\image.png"
+      },
+      {
+        "id": "audioPath",
+        "label": "Narration audio locale",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\voix.wav"
+      },
+      {
+        "id": "outputPath",
+        "label": "MP4 de sortie",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\video.mp4"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP4 1080×1920",
+      "Validation technique du rendu"
+    ],
+    "estimatedDurationSeconds": 900,
+    "reversible": false
+  },
+  {
+    "id": "video.codex-training-render",
+    "name": "Rendre la formation Codex illustrée",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Produit huit scènes illustrées originales et une narration française locale pour le projet 00000004; rend la composition une seule fois puis extrait et encode les huit clips verticaux pour CapCut et l’aperçu MP4.",
+    "agentRole": "réalisation vidéo",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2304,
+      "cpuThreads": 3,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/render-codex-training.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/render-codex-training.mjs"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Aperçu 1080×1920 de 60 secondes",
+      "Huit scènes MP4 avec narration",
+      "Manifeste de montage CapCut"
+    ],
+    "estimatedDurationSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "studio.broll-assemble",
+    "name": "Assembler les B-rolls sur la timeline Studio",
+    "type": "task",
+    "family": "Montage vidéo · Assemblage",
+    "description": "Analyse les B-rolls du projet et les insère sur la timeline de la Composition active selon les pauses de la voix off ou une cadence cible. L’édition est regroupée pour Annuler/Rétablir.",
+    "agentRole": "assemblage B-roll Studio",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 768,
+      "cpuThreads": 1
+    },
+    "timeoutSeconds": 180,
+    "entrypoint": "tools/studio-broll-assemble.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/studio-broll-assemble.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--composition-id",
+        {
+          "input": "compositionId"
+        },
+        "--target-track",
+        {
+          "input": "targetTrack"
+        },
+        "--duration-seconds",
+        {
+          "input": "durationSeconds"
+        },
+        "--strategy",
+        {
+          "input": "strategy"
+        },
+        "--cadence-seconds",
+        {
+          "input": "cadenceSeconds"
+        },
+        "--start-seconds",
+        {
+          "input": "startSeconds"
+        },
+        "--scaling-mode",
+        {
+          "input": "scalingMode"
+        },
+        "--under-supply",
+        {
+          "input": "underSupply"
+        },
+        "--source-media-paths",
+        {
+          "input": "sourceMediaPaths"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "projectId canonique",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "compositionId",
+        "label": "Composition active",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "targetTrack",
+        "label": "Piste cible (ID)",
+        "type": "text",
+        "required": true,
+        "placeholder": "track-v2"
+      },
+      {
+        "id": "durationSeconds",
+        "label": "Durée à couvrir (secondes)",
+        "type": "number",
+        "required": true,
+        "minimum": 0.1,
+        "maximum": 21600,
+        "step": 0.1,
+        "placeholder": "30"
+      },
+      {
+        "id": "strategy",
+        "label": "Stratégie",
+        "type": "choice",
+        "required": true,
+        "placeholder": "voice_sync",
+        "choices": [
+          "voice_sync",
+          "cadence_us",
+          "fill_selection"
+        ]
+      },
+      {
+        "id": "cadenceSeconds",
+        "label": "Cadence cible (secondes, mode cadence_us)",
+        "type": "number",
+        "required": false,
+        "minimum": 0.6,
+        "maximum": 5,
+        "step": 0.1,
+        "placeholder": "1.5"
+      },
+      {
+        "id": "startSeconds",
+        "label": "Début en secondes (vide = curseur ou sélection)",
+        "type": "number",
+        "required": false,
+        "minimum": 0,
+        "maximum": 21600,
+        "step": 0.1
+      },
+      {
+        "id": "scalingMode",
+        "label": "Adaptation du ratio",
+        "type": "choice",
+        "required": false,
+        "placeholder": "center_crop",
+        "choices": [
+          "center_crop",
+          "fit_blur_backdrop"
+        ]
+      },
+      {
+        "id": "underSupply",
+        "label": "Sources insuffisantes",
+        "type": "choice",
+        "required": false,
+        "placeholder": "loop",
+        "choices": [
+          "loop",
+          "partial"
+        ]
+      },
+      {
+        "id": "sourceMediaPaths",
+        "label": "Sources vidéo additionnelles (un chemin absolu par ligne)",
+        "type": "textarea",
+        "required": false,
+        "placeholder": "C:\\...\\plan-01.mp4"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Reçu JSON avec clips insérés, timecodes et statut transactionnel"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "video.capcut-manifest",
+    "name": "Préparer le manifeste CapCut depuis des MP4",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Inspecte les MP4 locaux d’un dossier-projet, confirme le projectId Studio lié et produit un manifeste CapCut 9:16 ou 16:9 réutilisable.",
+    "agentRole": "préparation du montage",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/create-capcut-manifest.mjs --project <identifiant> --studio-project-id <projectId> --format <9:16|16:9> --media-dir <medias/<id>/...> --track-name <nom>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/create-capcut-manifest.mjs",
+        "--project",
+        {
+          "input": "localProjectId"
+        },
+        "--studio-project-id",
+        {
+          "input": "projectId"
+        },
+        "--format",
+        {
+          "input": "format"
+        },
+        "--media-dir",
+        {
+          "input": "mediaDirectory"
+        },
+        "--track-name",
+        {
+          "input": "trackName"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio exact du projet actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "localProjectId",
+        "label": "Identifiant du dossier-projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000004"
+      },
+      {
+        "id": "mediaDirectory",
+        "label": "Dossier MP4 relatif à medias/<folderId>",
+        "type": "text",
+        "required": true,
+        "placeholder": "04_rendus/master_1080p"
+      },
+      {
+        "id": "format",
+        "label": "Format de sortie",
+        "type": "choice",
+        "required": true,
+        "placeholder": "9:16",
+        "choices": [
+          "9:16",
+          "16:9"
+        ]
+      },
+      {
+        "id": "trackName",
+        "label": "Nom de la nouvelle piste CapCut",
+        "type": "text",
+        "required": true,
+        "placeholder": "Track Content · Projet · Montage"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Manifeste avec projectId et draftId vérifiés",
+      "Durées, dimensions, cadence et audio mesurés avec ffprobe"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "scripts.catalog-check",
+    "name": "Vérifier le catalogue des scripts",
+    "type": "utility",
+    "family": "Gestion des scripts",
+    "description": "Vérifie les identifiants, les entrées, les étapes de workflow, les raccourcis et leurs références sans lancer les scripts métier.",
+    "agentRole": "maintenance du catalogue",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "scripts/doctor.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "scripts/doctor.mjs"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Catalogue contrôlé",
+      "Raccourcis résolus",
+      "Erreurs de contrat détaillées si présentes"
+    ],
+    "estimatedDurationSeconds": 2,
+    "reversible": true
+  },
+  {
+    "id": "scripts.resource-status",
+    "name": "Voir le budget RAM/CPU des scripts",
+    "type": "utility",
+    "family": "Gestion des scripts",
+    "description": "Affiche la mémoire disponible, la réserve configurée, les réservations actives entre processus et le plafond CPU utilisé par l’ordonnanceur local.",
+    "agentRole": "diagnostic des ressources",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/resource-scheduler-status.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/resource-scheduler-status.mjs"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Mémoire libre et réserve RAM",
+      "Plafond CPU",
+      "Réservations actives des scripts"
+    ],
+    "estimatedDurationSeconds": 1,
+    "reversible": true
+  },
+  {
+    "id": "project.dossier-audit",
+    "name": "Auditer les dossiers Studio / CapCut",
+    "type": "utility",
+    "family": "Dossiers de production",
+    "description": "Vérifie les identifiants, les titres exacts, la parité des dossiers avec Studio et les liaisons uniques avec CapCut, sans écriture.",
+    "agentRole": "audit des projets",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/project-dossier-manager.mjs audit",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-dossier-manager.mjs",
+        "audit"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Parité dossier ↔ Studio ↔ CapCut",
+      "Prochain identifiant numérique réservé",
+      "Erreurs de liaison éventuelles"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true
+  },
+  {
+    "id": "project.registry-audit",
+    "name": "Auditer la parité des projets entre dossiers, web et Desktop",
+    "type": "utility",
+    "family": "Dossiers de production",
+    "description": "Compare en lecture seule les identités projectId/titre/draftId entre project/, Index.md, Studio/D1, SQLite Desktop, les dossiers Desktop importés et l’inventaire CapCut. Signale explicitement les services indisponibles; ne modifie aucune source.",
+    "agentRole": "contrôle de synchronisation du registre projet",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/project-registry-audit.mjs [--json]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-registry-audit.mjs"
+      ]
+    },
+    "inputs": [],
+    "steps": [
+      "Comparer les dossiers numériques et les lignes générées de project/Index.md.",
+      "Lire SQLite Desktop en mode lecture seule et compter tous les projets, archives comprises.",
+      "Interroger les API locales Studio et CapCut; marquer une source indisponible comme non vérifiée.",
+      "Comparer chaque projectId, titre exact et draftId sans rapprochement approximatif."
+    ],
+    "outputs": [
+      "Comptes total/actif/archivé par registre",
+      "Écarts d’identité exacts",
+      "Statut v2: in_sync, divergent ou unverified"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true,
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    }
+  },
+  {
+    "id": "project.registry-sync",
+    "name": "Synchroniser automatiquement les identités des projets",
+    "type": "utility",
+    "family": "Dossiers de production",
+    "description": "Projette sous bail partagé les identités exactes de project/ et Studio/D1 dans la bibliothèque Desktop. Vérifie l’inventaire CapCut et marque toute liaison absente ou au titre différent comme bloquée; ne touche pas aux données métier ni à CapCut.",
+    "agentRole": "synchronisation automatique des identités projet",
+    "language": "node",
+    "risk": "write",
+    "automaticMaintenance": true,
+    "entrypoint": "tools/project-registry-sync.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-registry-sync.mjs"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Projets actifs et archivés visibles dans Desktop",
+      "Empreinte source et reçu idempotent",
+      "Liaisons CapCut vérifiées ou explicitement bloquées"
+    ],
+    "estimatedDurationSeconds": 30,
+    "timeoutSeconds": 120,
+    "reversible": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "project-registry-write"
+      ]
+    }
+  },
+  {
+    "id": "project.dossier-index",
+    "name": "Régénérer les vues du registre de dossiers",
+    "type": "utility",
+    "family": "Dossiers de production",
+    "description": "Recalcule project/Index.md (table des dossiers, répertoire par type, mesures, compteurs) à partir des Info.md et de l’inventaire local Studio/CapCut. À lancer après tout changement de type de contenu.",
+    "agentRole": "tenue du registre project/Index.md",
+    "language": "node",
+    "risk": "write",
+    "entrypoint": "tools/project-dossier-manager.mjs index",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-dossier-manager.mjs",
+        "index"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "project/Index.md régénéré",
+      "Écarts d’identité encore bloquants",
+      "Réaudit de confirmation"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "project.type-reconcile",
+    "name": "Normaliser le type de contenu d’un dossier",
+    "type": "task",
+    "family": "Dossiers de production",
+    "description": "Aligne le type de contenu d’un dossier-projet sur la typologie : écrit dans le projet Studio par l’API locale, relit la valeur, puis réécrit la ligne canonique d’Info.md. Le type reste une vue : aucun dossier n’est déplacé ni renommé.",
+    "agentRole": "classement éditorial des projets",
+    "language": "node",
+    "risk": "write",
+    "entrypoint": "tools/project-content-type-reconcile.mjs apply --folder <identifiant> --type <type> [--from <libellé>] [--subject-to <libellé>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-content-type-reconcile.mjs",
+        "apply",
+        "--folder",
+        {
+          "input": "localProjectId"
+        },
+        "--type",
+        {
+          "input": "contentType"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "localProjectId",
+        "label": "Identifiant du dossier-projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000003"
+      },
+      {
+        "id": "contentType",
+        "label": "Type de contenu confirmé (canonique ou déjà déclaré dans Studio)",
+        "type": "text",
+        "required": true,
+        "placeholder": "Transformation avant / après"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Projet Studio avec son type de contenu normalisé",
+      "Ligne « Type de contenu » d’Info.md alignée sur Studio",
+      "Description libre repliée sur la ligne sujet du dossier"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "project.dossier-create",
+    "name": "Créer un nouveau projet de production",
+    "type": "task",
+    "family": "Dossiers de production",
+    "description": "Crée un projet Studio et un brouillon CapCut liés au titre exact, attribue le prochain identifiant numérique et prépare un dossier générique que l’agent complète avec les informations connues.",
+    "agentRole": "orchestration locale des projets",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "project-registry-write",
+        "project-dossier-index"
+      ]
+    },
+    "entrypoint": "tools/project-dossier-manager.mjs create --title <titre exact> [options de brief connues]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-dossier-manager.mjs",
+        "create",
+        "--title",
+        {
+          "input": "title"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "title",
+        "label": "Titre exact du nouveau projet Studio / CapCut",
+        "type": "text",
+        "required": true,
+        "placeholder": "Titre du nouveau projet"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Projet CapCut vide",
+      "Projet Studio lié au titre exact",
+      "Dossier numérique avec Info, plan, prompts génériques et users vierge",
+      "Index recalculé et parité auditée"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": false
+  },
+  {
+    "id": "project.capcut-title-reconcile",
+    "name": "Aligner un titre CapCut sur son projet canonique",
+    "type": "task",
+    "family": "Dossiers de production",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "description": "Corrige explicitement un titre divergent après vérification du dossier, de D1 et du draftId; CapCut fermé, sauvegarde des JSON et contrôle des miroirs.",
+    "agentRole": "réconciliation explicite du registre",
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "project-registry-write"
+      ]
+    },
+    "entrypoint": "tools/capcut-title-reconcile.mjs",
+    "command": {
+      "executable": "node",
+      "args": [
+        "tools/capcut-title-reconcile.mjs",
+        "--folder",
+        {
+          "input": "folderId"
+        },
+        "--expected-title",
+        {
+          "input": "expectedTitle"
+        },
+        "--title",
+        {
+          "input": "title"
+        },
+        "--apply"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "folderId",
+        "label": "Dossier canonique",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "expectedTitle",
+        "label": "Titre CapCut observé avant correction",
+        "type": "text",
+        "required": true
+      },
+      {
+        "id": "title",
+        "label": "Titre canonique explicitement confirmé",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Titre CapCut exact",
+      "Sauvegarde JSON et manifeste",
+      "Relecture de l’inventaire"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "video.preflight",
+    "name": "Préflight montage vidéo",
+    "type": "workflow",
+    "family": "Production vidéo",
+    "description": "Enchaîne les contrôles de runtime, FFmpeg, outils vidéo et adaptateurs CapCut avant de laisser un agent préparer un montage.",
+    "agentRole": "chef d’orchestre vidéo",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "workflow local séquentiel",
+    "command": {
+      "executable": "workflow",
+      "args": []
+    },
+    "inputs": [],
+    "steps": [
+      {
+        "scriptId": "runtime.node-version",
+        "label": "Runtime Node.js"
+      },
+      {
+        "scriptId": "runtime.python-version",
+        "label": "Runtime Python"
+      },
+      {
+        "scriptId": "video.ffmpeg-version",
+        "label": "FFmpeg"
+      },
+      {
+        "scriptId": "video.tools-check",
+        "label": "Outils vidéo"
+      },
+      {
+        "scriptId": "capcut.adapters",
+        "label": "Adaptateurs CapCut"
+      }
+    ],
+    "outputs": [
+      "Journal de préflight",
+      "Décision prête / à corriger"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "project.full-preflight",
+    "name": "Préflight complet projet et vidéo",
+    "type": "workflow",
+    "family": "Diagnostic",
+    "description": "Vérifie d’abord la cohérence des dossiers Studio / CapCut, puis les runtimes vidéo, FFmpeg et adaptateurs CapCut. Lecture seule.",
+    "agentRole": "diagnostic de préparation",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "workflow local séquentiel",
+    "command": {
+      "executable": "workflow",
+      "args": []
+    },
+    "inputs": [],
+    "steps": [
+      {
+        "scriptId": "project.dossier-audit",
+        "label": "Identité et liaison des projets"
+      },
+      {
+        "scriptId": "video.preflight",
+        "label": "Runtimes et compatibilité vidéo"
+      }
+    ],
+    "outputs": [
+      "Audit Studio / CapCut",
+      "Journal du préflight vidéo",
+      "Étapes bloquantes clairement identifiées"
+    ],
+    "estimatedDurationSeconds": 45,
+    "reversible": true
+  },
+  {
+    "id": "video.vertical-baseline",
+    "name": "Template de préparation verticale",
+    "type": "template",
+    "family": "Templates agent",
+    "description": "Plan consultatif réutilisable pour une vidéo verticale. Prépare les étapes et les ressources à vérifier; ne lance pas les rendus ni l’écriture CapCut.",
+    "agentRole": "producteur vidéo",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "template://video.vertical-baseline",
+    "command": {
+      "executable": "template",
+      "args": []
+    },
+    "inputs": [
+      {
+        "id": "brief",
+        "label": "Brief ou objectif de la vidéo",
+        "type": "text",
+        "required": false,
+        "placeholder": "Ex. expliquer une transformation en 45 s"
+      }
+    ],
+    "steps": [
+      {
+        "scriptId": "video.preflight",
+        "label": "Préflight environnement"
+      },
+      {
+        "scriptId": "capcut.adapters",
+        "label": "Compatibilité CapCut"
+      },
+      {
+        "scriptId": "video.capcut-manifest",
+        "label": "Manifeste depuis les MP4 du projet"
+      },
+      {
+        "scriptId": "capcut.production-export",
+        "label": "Assemblage CapCut protégé"
+      }
+    ],
+    "outputs": [
+      "Plan de tâche pour l’agent",
+      "Étapes et prérequis CapCut à confirmer"
+    ],
+    "estimatedDurationSeconds": 1,
+    "reversible": true
+  }
+]

@@ -28,3 +28,36 @@
     - `editing-studio pipeline capabilities` : JSON valide listant les 5 commandes et les 5 presets.
     - `agent resolve --task "animer automatiquement les images fixes de la timeline"` : `cli.editing_studio.pipeline.animate_stills` remonté en **position #1**.
   - **Note de coordination :** `orchestrateur-multi-agents` imposant uniquement `gpt-6-luna (xhigh)`, `Gemini 3.8 Flash (High)` ou `claude Sonnet 5.5 (Medium)` (non exposés dans l'enum `invoke_subagent`), les lots ont été exécutés directement sans substitution silencieuse de modèle.
+
+## Phase 2 — Suite recommandée (SSOT JSON, moteur Rust natif et `pipeline radio-cut`)
+
+- **Correctifs de fiabilité et tests préexistants :**
+  - `native/track-content-desktop/src/ui_bridge/scripts.rs` : `scripts.approve_and_run` transmet désormais l'`approval_id` retourné par `approve` à la requête `run`.
+  - `native/track-content-desktop/src/project_coordinator/index_md.rs` : correction de `update_index_for_native_project` pour ne pas écraser `insert_at` par la ligne `## Répertoire par type`, garder `## Dossiers locaux` contigu et ajouter les nouveaux dossiers natifs à `| Non classés |` (avec test unitaire `update_index_keeps_local_table_contiguous_and_adds_unclassified_type_entry`).
+  - `project/Index.md` : suppression de la ligne vide entre `00000016` et `00000017`, ajout de la ligne vide avant `## Répertoire par type` et ajout de `[00000017]`..`[00000020]` dans `| Non classés |`.
+  - `tests/agent-script-manager-contract.test.mjs` : migration des assertions vers `ui_bridge/scripts.rs` et `AgentScriptsInspector.svelte` (UI v2).
+- **SSOT JSON déclaratif (`tools/registry/*.json`) :**
+  - Conversion des 5 modules en JSON déclaratif pur (`diagnostics-and-media.json` 35,1 Ko, `motion-and-canvas.json` 47,6 Ko, `audio-and-speech.json` 67,1 Ko, `projects-and-studio.json` 34,4 Ko, `capcut-and-legacy.json` 60,5 Ko), hydratés via `loadRegistryJson` dans `tools/registry/dsl.mjs` avec 5 chargeurs `.mjs` de 0,1 Ko.
+  - Mise à jour des 4 tests regex de contrat et déclaration explicite des 5 JSON dans `native/track-content-desktop/src/agent_registry/tool_governance.rs`.
+- **Moteur Rust natif (`native_script_engine/`) sans démon Node au démarrage :**
+  - Nouveaux modules sous `native/track-content-desktop/src/native_script_engine/` : `catalog.rs` (22,1 Ko, avec `WorkflowStep` untagged `Executable | Informational | Text`), `scheduler.rs` (16,3 Ko, `acquire_lease` unifié), `runner.rs` (26,2 Ko), `mod.rs` (19,1 Ko).
+  - Raccordement dans `crates/tc-agent-cli/src/lib.rs` et `src/script_bridge.rs` : les 10 commandes cœur tournent en Rust natif ; le pont Node (`script-bridge.mjs`) n'est lancé paresseusement que pour les commandes héritées CapCut/Vectorize.
+- **Macro native `editing-studio pipeline radio-cut` :**
+  - Nouveau module `native/track-content-desktop/src/agent_cli/editing_studio/radio_cut.rs` (17,7 Ko) : import de la voix off validée, parsing SRT (BOM/CRLF/multiligne) ou répartition proportionnelle du texte script, création/mise à jour de chronologie, initialisation des passages `script-visuals` alignés et signalement des beats dépassant `max_beat_sec`.
+  - Réexports `ScriptVisualSource` et `refresh_voice_reference_in_document` ajoutés dans `src/editing_studio/mod.rs`.
+  - Raccordement dans `editing_studio.rs`, `pipeline.rs` (38,6 Ko), `agent_cli/mod.rs`, `catalog_cli_studio_ext.rs` (`cli.editing_studio.pipeline.radio_cut`) et `memory/agents/13-pipeline-script-vers-video.md`.
+- **Validation Phase 2 (100 % CPU, après dernières éditions) :**
+  - **Node (15 fichiers) :** **89/89 PASS**, 0 échec (15,96 s).
+  - **Cargo Clippy (`--workspace --bins --tests -- -D warnings`) :** PASS (0 avertissement, 0 erreur).
+  - **Tests Rust :**
+    - `tc-agent-cli --lib native_script_engine` : **3/3 PASS** (0,90 s).
+    - `tc-agent-cli --lib agent_registry` : **37/37 PASS** (1,90 s).
+    - `tc-agent-cli --lib pipeline` : **2/2 PASS** (0,01 s).
+    - `tc-agent-cli --lib radio_cut` : **3/3 PASS** (0,00 s).
+    - `tc-agent-cli --lib catalog_lists_every_timeline_and_sequence_action` : **1/1 PASS** (0,06 s).
+    - `tc-studio --lib index_md` : **2/2 PASS** (0,00 s).
+  - **Smoke-tests CLI réels (`track-content-desktop.exe --compact`) :**
+    - `scripts list` : catalogue actif retourné en JSON via `NativeScriptEngine` (zéro démon Node).
+    - `editing-studio pipeline capabilities` : 6 commandes listées dont `radio-cut`.
+    - `agent resolve --task "importer la voix off et le srt pour preparer le radio cut"` : `cli.editing_studio.pipeline.radio_cut` classé **#1**.
+  - **Modularité :** tous les nouveaux fichiers Rust sont < 40 Ko (`scheduler.rs` 16,3 Ko, `radio_cut.rs` 17,7 Ko, `mod.rs` 19,1 Ko, `catalog.rs` 22,1 Ko, `runner.rs` 26,2 Ko, `pipeline.rs` 38,6 Ko).

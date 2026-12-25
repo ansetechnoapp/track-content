@@ -1,0 +1,2247 @@
+[
+  {
+    "id": "video.pixi-storyboard-render",
+    "name": "Rendre un aperçu animé PixiJS depuis une planche approuvée",
+    "type": "task",
+    "family": "Animation · PixiJS/WebGL 2",
+    "description": "Anime les images fixes d’un storyboard dont la planche est approuvée, avec des mouvements de caméra déterministes, des superpositions typographiques fixes et des particules discrètes. Encode un aperçu silencieux H.264 avec WebCodecs, plafonné à 360 px côté court, puis vérifie le MP4 avec FFprobe et un décodage complet.",
+    "agentRole": "rendu PixiJS de storyboard",
+    "language": "node",
+    "risk": "render",
+    "legacy": true,
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "timeoutSeconds": 1800,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/pixi-storyboard-render.mjs --project-id <projectId> --manifest <project/.../manifest.json> (planche approuvée requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/pixi-storyboard-render.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio du projet",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste PixiJS du storyboard",
+        "type": "path",
+        "required": true,
+        "placeholder": "project/00000013/production/pixi-preview/manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Aperçu MP4 H.264 silencieux avec caméra et particules",
+      "Rapport JSON avec validation de planche, moteurs, paramètres et SHA-256",
+      "Rendu enregistré sous production/pixi-preview/renders/"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "capcut.caption-conversion-preflight",
+    "name": "Précontrôler la conversion des légendes Pro",
+    "type": "task",
+    "family": "CapCut · Légendes",
+    "description": "Inspecte le brouillon CapCut exactement lié au projet Desktop, détecte les légendes Pro et vérifie si la conversion standard est déjà appliquée. Lecture seule.",
+    "agentRole": "contrôle CapCut",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/capcut-caption-native-runner.mjs --action preflight --draft-id <draftId>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-caption-native-runner.mjs",
+        "--action",
+        "preflight",
+        "--draft-id",
+        {
+          "input": "draftId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "draftId",
+        "label": "Brouillon lié au projet actif",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nombre de segments et textes Pro",
+      "Version du schéma, empreinte des miroirs et état CapCut",
+      "Détection idempotente de la piste standard"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "capcut.caption-conversion-apply",
+    "name": "Convertir les légendes Pro en textes standards",
+    "type": "task",
+    "family": "CapCut · Légendes",
+    "description": "Sauvegarde les miroirs du brouillon exact lié, ajoute une piste standard idempotente, masque les segments Pro source, puis vérifie les miroirs et préserve les autres pistes.",
+    "agentRole": "écriture CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "capcut-caption-conversion"
+      ]
+    },
+    "entrypoint": "tools/capcut-caption-native-runner.mjs --action apply --draft-id <draftId>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-caption-native-runner.mjs",
+        "--action",
+        "apply",
+        "--draft-id",
+        {
+          "input": "draftId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "draftId",
+        "label": "Brouillon lié au projet actif",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Sauvegarde vérifiée des miroirs CapCut",
+      "Nouvelle piste de textes standards et audit",
+      "Rapport JSON dans la bibliothèque Desktop"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": false
+  },
+  {
+    "id": "capcut.transitions-plan",
+    "name": "Précontrôler une action de transitions",
+    "type": "task",
+    "family": "CapCut · Transitions",
+    "description": "Vérifie le brouillon lié, l’état de CapCut, les miroirs et le plan demandé sans écrire.",
+    "agentRole": "contrôle CapCut",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-control"
+      ]
+    },
+    "entrypoint": "tools/capcut-control-native-runner.mjs --action plan",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-control-native-runner.mjs",
+        "--action",
+        "plan",
+        "--target-action",
+        {
+          "input": "targetAction"
+        },
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        {
+          "input": "transitionSlug",
+          "flag": "--transition-slug"
+        },
+        {
+          "input": "transitionSequence",
+          "flag": "--transition-sequence"
+        },
+        {
+          "input": "backup",
+          "flag": "--backup"
+        },
+        {
+          "input": "expectedFingerprint",
+          "flag": "--expected-fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio / CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedFingerprint",
+        "label": "Empreinte de l’audit affiché",
+        "type": "text",
+        "hidden": true
+      },
+      {
+        "id": "targetAction",
+        "label": "Action",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "apply",
+          "remove-all",
+          "restore"
+        ],
+        "placeholder": "apply"
+      },
+      {
+        "id": "transitionSlug",
+        "label": "Transition unique (facultatif)",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "bandes-dynamiques",
+          "balayage-avec-bogue",
+          "balayage-avec-zoom",
+          "balayage-eclat",
+          "balayage-arc",
+          "centre-agrandi",
+          "decalage-echo",
+          "decoupage-balayage",
+          "distorsion-cauchemardesque",
+          "effacement-ondulant",
+          "flash-couleurs",
+          "flou-focalisation",
+          "flux-liquide",
+          "fondu-panneau",
+          "fonte-rotative",
+          "fuite-solaire",
+          "morphing-rvb",
+          "parcours-domino",
+          "pieces-grille",
+          "pixellise",
+          "publier-3d",
+          "rayures-decalees",
+          "retournement-collage",
+          "retour-bas",
+          "rotation-doigt",
+          "scintillement-flou",
+          "vue-bleu-rose"
+        ]
+      },
+      {
+        "id": "transitionSequence",
+        "label": "Template JSON (facultatif)",
+        "type": "textarea",
+        "placeholder": "[\"fondu-panneau\",\"balayage-eclat\"]"
+      },
+      {
+        "id": "backup",
+        "label": "Sauvegarde connue à restaurer",
+        "type": "path"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Plan d’action lié et sans écriture",
+      "Empreinte des miroirs",
+      "Erreurs du précontrôle"
+    ],
+    "estimatedDurationSeconds": 10,
+    "reversible": true
+  },
+  {
+    "id": "capcut.transitions-apply",
+    "name": "Appliquer des transitions aux raccords",
+    "type": "task",
+    "family": "CapCut · Transitions",
+    "description": "Applique après confirmation une transition ou une séquence, crée une sauvegarde et vérifie les miroirs CapCut.",
+    "agentRole": "écriture CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "capcut-control"
+      ]
+    },
+    "entrypoint": "tools/capcut-control-native-runner.mjs --action apply",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-control-native-runner.mjs",
+        "--action",
+        "apply",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        {
+          "input": "transitionSlug",
+          "flag": "--transition-slug"
+        },
+        {
+          "input": "transitionSequence",
+          "flag": "--transition-sequence"
+        },
+        {
+          "input": "expectedFingerprint",
+          "flag": "--expected-fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio / CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedFingerprint",
+        "label": "Empreinte de l’audit affiché",
+        "type": "text",
+        "hidden": true
+      },
+      {
+        "id": "transitionSlug",
+        "label": "Slug d’une transition locale",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "bandes-dynamiques",
+          "balayage-avec-bogue",
+          "balayage-avec-zoom",
+          "balayage-eclat",
+          "balayage-arc",
+          "centre-agrandi",
+          "decalage-echo",
+          "decoupage-balayage",
+          "distorsion-cauchemardesque",
+          "effacement-ondulant",
+          "flash-couleurs",
+          "flou-focalisation",
+          "flux-liquide",
+          "fondu-panneau",
+          "fonte-rotative",
+          "fuite-solaire",
+          "morphing-rvb",
+          "parcours-domino",
+          "pieces-grille",
+          "pixellise",
+          "publier-3d",
+          "rayures-decalees",
+          "retournement-collage",
+          "retour-bas",
+          "rotation-doigt",
+          "scintillement-flou",
+          "vue-bleu-rose"
+        ]
+      },
+      {
+        "id": "transitionSequence",
+        "label": "Template personnalisé JSON (facultatif)",
+        "type": "textarea",
+        "placeholder": "[\"fondu-panneau\",\"balayage-eclat\"]"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Sauvegarde avant écriture",
+      "Rapport avant/après",
+      "Vérification du brouillon lié et de ses miroirs"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": false
+  },
+  {
+    "id": "capcut.transitions-remove-all",
+    "name": "Retirer toutes les transitions",
+    "type": "task",
+    "family": "CapCut · Transitions",
+    "description": "Retire les transitions après confirmation, conserve pistes et segments, sauvegarde puis vérifie la timeline.",
+    "agentRole": "écriture CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "capcut-control"
+      ]
+    },
+    "entrypoint": "tools/capcut-control-native-runner.mjs --action remove-all",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-control-native-runner.mjs",
+        "--action",
+        "remove-all",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        {
+          "input": "expectedFingerprint",
+          "flag": "--expected-fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio / CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedFingerprint",
+        "label": "Empreinte de l’audit affiché",
+        "type": "text",
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nombre de transitions retirées",
+      "Sauvegarde",
+      "Vérification après écriture"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": false
+  },
+  {
+    "id": "capcut.transitions-restore",
+    "name": "Restaurer une sauvegarde CapCut",
+    "type": "task",
+    "family": "CapCut · Transitions",
+    "description": "Restaure uniquement une sauvegarde enregistrée dans les opérations Desktop du projet actif et vérifie le brouillon lié.",
+    "agentRole": "restauration CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write",
+        "capcut-control"
+      ]
+    },
+    "entrypoint": "tools/capcut-control-native-runner.mjs --action restore",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-control-native-runner.mjs",
+        "--action",
+        "restore",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--backup",
+        {
+          "input": "backup"
+        },
+        {
+          "input": "expectedFingerprint",
+          "flag": "--expected-fingerprint"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio / CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedFingerprint",
+        "label": "Empreinte de l’audit affiché",
+        "type": "text",
+        "hidden": true
+      },
+      {
+        "id": "backup",
+        "label": "Sauvegarde issue d’une opération Desktop",
+        "type": "path",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Sauvegarde vérifiée depuis SQLite Desktop",
+      "Rapport avant/après",
+      "Vérification du brouillon et de ses miroirs"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": false
+  },
+  {
+    "id": "capcut.draft-inspect",
+    "name": "Inspecter les médias du brouillon CapCut",
+    "type": "task",
+    "family": "CapCut · Classification des médias",
+    "description": "Lit le brouillon CapCut strictement lié et rapporte les médias vidéo, image et audio visibles avec leurs occurrences, sans écrire dans les fichiers du brouillon.",
+    "agentRole": "inspection CapCut en lecture seule",
+    "language": "node",
+    "risk": "read",
+    "registerProjectArtifacts": true,
+    "entrypoint": "tools/capcut-draft-inspection-cli.mjs",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-draft-inspection-cli.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Médias vidéo/image/audio disponibles dans le brouillon lié",
+      "Occurrences et état du miroir horizontal",
+      "Empreinte source CapCut et rapport JSON inscrit dans les artefacts Desktop"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "capcut.frame-animation-inspect",
+    "name": "Inspecter les vidéos visibles d’un brouillon CapCut",
+    "type": "task",
+    "family": "CapCut · Animation des captures",
+    "description": "Inspecte le brouillon exactement lié et rapporte les vidéos lisibles, portions visibles, transformations, avertissements et blocages, sans modifier le brouillon.",
+    "agentRole": "inspection CapCut",
+    "language": "node",
+    "risk": "read",
+    "registerProjectArtifacts": true,
+    "entrypoint": "tools/capcut-frame-animation-native-runner.mjs --action inspect",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-frame-animation-native-runner.mjs",
+        "--action",
+        "inspect",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Rapport des médias et occurrences visibles",
+      "Blocages et avertissements par source",
+      "Rapport JSON avec empreinte dans Desktop"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "capcut.frame-animation-preflight",
+    "name": "Précontrôler une session de captures",
+    "type": "task",
+    "family": "CapCut · Animation des captures",
+    "description": "Valide les mediaIds, le mode, le template, FFmpeg, l’espace Desktop, la réserve RAM/CPU, le verrou heavy-render et le projet strictement lié; aucun rendu n’est démarré.",
+    "agentRole": "précontrôle de captures",
+    "language": "node",
+    "risk": "read",
+    "registerProjectArtifacts": true,
+    "entrypoint": "tools/capcut-frame-animation-native-runner.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-frame-animation-native-runner.mjs",
+        "--action",
+        "preflight",
+        "--target-action",
+        {
+          "input": "targetAction"
+        },
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--media-ids",
+        {
+          "input": "mediaIds"
+        },
+        "--mode",
+        {
+          "input": "mode"
+        },
+        "--capture-density",
+        {
+          "input": "captureDensity"
+        },
+        "--capture-count",
+        {
+          "input": "captureCount"
+        },
+        "--duration",
+        {
+          "input": "duration"
+        },
+        "--audio",
+        {
+          "input": "audio"
+        },
+        "--template-json",
+        {
+          "input": "templateJson"
+        },
+        {
+          "input": "sessionId",
+          "flag": "--session-id"
+        },
+        {
+          "input": "renderId",
+          "flag": "--render-id"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "mediaIds",
+        "label": "Vidéos explicitement sélectionnées",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "[]"
+      },
+      {
+        "id": "mode",
+        "label": "Mode",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "single",
+        "choices": [
+          "single",
+          "multi",
+          "batch"
+        ]
+      },
+      {
+        "id": "captureDensity",
+        "label": "Densité",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "auto",
+        "choices": [
+          "auto",
+          "manual"
+        ]
+      },
+      {
+        "id": "captureCount",
+        "label": "Nombre manuel de captures (30–150)",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "minimum": 30,
+        "maximum": 150,
+        "step": 1,
+        "placeholder": "30"
+      },
+      {
+        "id": "duration",
+        "label": "Durée de sortie en secondes (1–5)",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "minimum": 1,
+        "maximum": 5,
+        "step": 1,
+        "placeholder": "5"
+      },
+      {
+        "id": "audio",
+        "label": "Ajouter les extraits audio",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "false",
+        "choices": [
+          "false",
+          "true"
+        ]
+      },
+      {
+        "id": "templateJson",
+        "label": "Template versionné",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "targetAction",
+        "label": "Action à précontrôler",
+        "type": "choice",
+        "required": true,
+        "placeholder": "capture",
+        "choices": [
+          "capture",
+          "render",
+          "insert"
+        ]
+      },
+      {
+        "id": "sessionId",
+        "label": "Session à rendre",
+        "type": "text",
+        "required": false,
+        "hidden": true
+      },
+      {
+        "id": "renderId",
+        "label": "Rendu à insérer",
+        "type": "text",
+        "required": false,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Blocages par média et paramètres",
+      "Compatibilité FFmpeg et filtres",
+      "Espace, RAM/CPU et admission du verrou partagé"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "capcut.frame-animation-capture",
+    "name": "Capturer les portions vidéo visibles",
+    "type": "task",
+    "family": "CapCut · Animation des captures",
+    "description": "Extrait 30 à 150 images par source à partir des portions visibles du brouillon lié, conserve les sessions reprises sur disque et vérifie chaque JPEG.",
+    "agentRole": "capture vidéo",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "registerProjectArtifacts": true,
+    "timeoutSeconds": 1800,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/capcut-frame-animation-native-runner.mjs --action capture (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-frame-animation-native-runner.mjs",
+        "--action",
+        "capture",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--media-ids",
+        {
+          "input": "mediaIds"
+        },
+        "--mode",
+        {
+          "input": "mode"
+        },
+        "--capture-density",
+        {
+          "input": "captureDensity"
+        },
+        "--capture-count",
+        {
+          "input": "captureCount"
+        },
+        "--duration",
+        {
+          "input": "duration"
+        },
+        "--audio",
+        {
+          "input": "audio"
+        },
+        "--template-json",
+        {
+          "input": "templateJson"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "mediaIds",
+        "label": "Vidéos explicitement sélectionnées",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "[]"
+      },
+      {
+        "id": "mode",
+        "label": "Mode",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "single",
+        "choices": [
+          "single",
+          "multi",
+          "batch"
+        ]
+      },
+      {
+        "id": "captureDensity",
+        "label": "Densité",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "auto",
+        "choices": [
+          "auto",
+          "manual"
+        ]
+      },
+      {
+        "id": "captureCount",
+        "label": "Nombre manuel de captures (30–150)",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "minimum": 30,
+        "maximum": 150,
+        "step": 1,
+        "placeholder": "30"
+      },
+      {
+        "id": "duration",
+        "label": "Durée de sortie en secondes (1–5)",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "minimum": 1,
+        "maximum": 5,
+        "step": 1,
+        "placeholder": "5"
+      },
+      {
+        "id": "audio",
+        "label": "Ajouter les extraits audio",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "false",
+        "choices": [
+          "false",
+          "true"
+        ]
+      },
+      {
+        "id": "templateJson",
+        "label": "Template versionné",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "JPG de chaque capture",
+      "Session et progression récupérables",
+      "Rapport JSON et empreintes Desktop"
+    ],
+    "estimatedDurationSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "capcut.frame-animation-render",
+    "name": "Rendre l’animation MP4 des captures",
+    "type": "task",
+    "family": "CapCut · Animation des captures",
+    "description": "Reprend une session prête, applique le template choisi, vérifie l’encodeur et enregistre le MP4 et son rapport dans les résultats Desktop.",
+    "agentRole": "rendu d’animation",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "registerProjectArtifacts": true,
+    "timeoutSeconds": 1800,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/capcut-frame-animation-native-runner.mjs --action render (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-frame-animation-native-runner.mjs",
+        "--action",
+        "render",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--session-id",
+        {
+          "input": "sessionId"
+        },
+        "--output-title",
+        {
+          "input": "outputTitle"
+        },
+        "--template-json",
+        {
+          "input": "templateJson"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "sessionId",
+        "label": "Session de captures prête",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "outputTitle",
+        "label": "Nom du MP4",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "animation-captures"
+      },
+      {
+        "id": "templateJson",
+        "label": "Template versionné",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP4 vérifié par signature",
+      "Prévisualisation et sortie locale",
+      "Rapport et empreinte SHA-256 liés au projet"
+    ],
+    "estimatedDurationSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "capcut.frame-animation-insert",
+    "name": "Insérer l’animation sur une nouvelle piste CapCut",
+    "type": "task",
+    "family": "CapCut · Animation des captures",
+    "description": "CapCut fermé, ajoute une piste vidéo au brouillon lié après sauvegarde transactionnelle, contrôle des pistes existantes et des miroirs, puis validation du reçu.",
+    "agentRole": "insertion CapCut protégée",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "registerProjectArtifacts": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 768,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/capcut-frame-animation-native-runner.mjs --action insert (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-frame-animation-native-runner.mjs",
+        "--action",
+        "insert",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--render-id",
+        {
+          "input": "renderId"
+        },
+        "--output-title",
+        {
+          "input": "outputTitle"
+        },
+        "--insert-at",
+        {
+          "input": "insertAt"
+        },
+        "--insert-time",
+        {
+          "input": "insertTime"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "renderId",
+        "label": "Rendu MP4 terminé",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "outputTitle",
+        "label": "Nom de la piste ajoutée",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "Animation des captures"
+      },
+      {
+        "id": "insertAt",
+        "label": "Position",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "end",
+        "choices": [
+          "end",
+          "manual"
+        ]
+      },
+      {
+        "id": "insertTime",
+        "label": "Position manuelle en secondes",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "minimum": 0,
+        "step": 0.1,
+        "placeholder": "0"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvelle piste vidéo dans le brouillon lié",
+      "Pistes existantes et miroirs vérifiés",
+      "Sauvegarde/restauration transactionnelle et reçu Desktop"
+    ],
+    "estimatedDurationSeconds": 60,
+    "reversible": true
+  },
+  {
+    "id": "video.codex-training-validation-render",
+    "name": "Valider le rendu HyperFrames Codex dans work/",
+    "type": "task",
+    "family": "Production vidéo · Validation HyperFrames",
+    "description": "Rend les huit scènes et l’aperçu Codex sous work/codex-training-hyperframes-validation; les sorties de production, le manifeste CapCut existant et le brouillon restent intacts.",
+    "agentRole": "validation de rendu HyperFrames",
+    "language": "node",
+    "risk": "render",
+    "legacy": true,
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "gracefulCancellation": true,
+    "timeoutSeconds": 5400,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2304,
+      "cpuThreads": 3,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/render-codex-training.mjs --output-dir work/codex-training-hyperframes-validation --reuse-voice (approbation Desktop ou conversationnelle via approve-run)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/render-codex-training.mjs",
+        "--output-dir",
+        "work/codex-training-hyperframes-validation",
+        "--reuse-voice"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "WebM HyperFrames 1080×1920 · 30 i/s · 60 s",
+      "Aperçu MP4 avec narration et huit clips de scène sous work/",
+      "Manifeste de validation sous work/"
+    ],
+    "estimatedDurationSeconds": 3600,
+    "reversible": true
+  },
+  {
+    "id": "video.ambient-bed-generate",
+    "name": "Générer le lit sonore ambiant local",
+    "type": "task",
+    "family": "Production vidéo · Audio",
+    "description": "Synthétise une musique d’ambiance originale en WAV 48 kHz stéréo, sans échantillon ni service externe, dans le dossier HyperFrames canonique du projet.",
+    "agentRole": "production audio",
+    "language": "python",
+    "risk": "write",
+    "legacy": true,
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "project/<folderId>/production/hyperframes/scripts/generate-ambient.py --project-id <projectId>",
+    "command": {
+      "executable": "python",
+      "args": [
+        {
+          "input": "scriptPath"
+        },
+        "--project-id",
+        {
+          "input": "projectId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio exact du projet actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "scriptPath",
+        "label": "Script Python ambiant du projet",
+        "type": "path",
+        "required": false,
+        "defaultValue": "project/00000008/production/hyperframes/scripts/generate-ambient.py",
+        "placeholder": "project/<folderId>/production/hyperframes/scripts/generate-ambient.py"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "WAV stéréo 48 kHz",
+      "1 732 images de durée, fondu d’entrée et fondu de sortie cohérents"
+    ],
+    "estimatedDurationSeconds": 45,
+    "reversible": true
+  },
+  {
+    "id": "capcut.overlay-insert",
+    "name": "Incruster les illustrations overlay dans CapCut",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Ajoute les médias overlay du manifeste sur une seule nouvelle piste du brouillon lié, à des positions absolues, sans jamais modifier les pistes existantes; verrou, empreinte, snapshots et restauration automatique.",
+    "agentRole": "montage CapCut",
+    "language": "node",
+    "risk": "write",
+    "executionDisabledReason": "Cette commande overlay historique accepte un manifeste arbitraire et ne vérifie pas la liaison canonique projectId/draftId; elle est désactivée jusqu’à l’ajout de ce contrôle.",
+    "entrypoint": "tools/capcut-overlay-insert.mjs --manifest <chemin-overlay-manifest>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-overlay-insert.mjs",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste overlay local",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000005\\production\\capcut-overlay-manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvelle piste CapCut avec segments positionnés",
+      "Contrôle des 4 miroirs",
+      "Restauration automatique en cas d’échec"
+    ],
+    "estimatedDurationSeconds": 45,
+    "reversible": true
+  },
+  {
+    "id": "video.motion-sequence-preflight",
+    "name": "Précontrôler un export Motion WebM",
+    "type": "task",
+    "family": "Motion · animations historiques",
+    "description": "Vérifie les 53 séquences, les réglages, les médias hashés, HyperFrames, FFmpeg, Chrome Headless Shell, la destination et l’espace disque sans lancer de rendu.",
+    "agentRole": "précontrôle Motion WebM",
+    "language": "node",
+    "risk": "read",
+    "legacy": true,
+    "entrypoint": "tools/motion-sequence-desktop-runner.mjs --preflight-only --request <fichier-json> (appelé depuis Desktop)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/motion-sequence-desktop-runner.mjs",
+        "--preflight-only",
+        "--request",
+        {
+          "input": "requestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande de rendu créée par Track Content Desktop",
+        "type": "path",
+        "required": true,
+        "placeholder": "%USERPROFILE%\\.track-content\\TrackContent\\Desktop\\agent-inputs\\*.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Séquences et médias du projet contrôlés",
+      "SHA-256 de la demande et du snapshot à approuver",
+      "Versions HyperFrames/FFmpeg/Chrome headless vérifiées",
+      "Dimensions, nombre d’images, destination et disque estimés"
+    ],
+    "estimatedDurationSeconds": 8,
+    "reversible": true
+  },
+  {
+    "id": "capcut.adapters",
+    "name": "Lister les adaptateurs CapCut",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Expose les versions de schéma et opérations CapCut connues par la chaîne locale.",
+    "agentRole": "audit CapCut",
+    "language": "python",
+    "risk": "read",
+    "entrypoint": "tools/capcut_split.py adapters",
+    "command": {
+      "executable": "python",
+      "args": [
+        "tools/capcut_split.py",
+        "adapters",
+        "--json"
+      ]
+    },
+    "inputs": [],
+    "steps": [],
+    "outputs": [
+      "Registre JSON des adaptateurs"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "capcut.inspect",
+    "name": "Inspecter un projet CapCut",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Produit un rapport de lecture seule sur une timeline CapCut locale avant toute modification.",
+    "agentRole": "audit CapCut",
+    "language": "python",
+    "risk": "read",
+    "entrypoint": "tools/capcut_split.py inspect <projet>",
+    "command": {
+      "executable": "python",
+      "args": [
+        "tools/capcut_split.py",
+        "inspect",
+        {
+          "input": "projectPath"
+        },
+        "--json"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet ou de draft_content.json",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\draft_content.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Rapport JSON de timeline",
+      "Empreinte de projet"
+    ],
+    "estimatedDurationSeconds": 20,
+    "reversible": true
+  },
+  {
+    "id": "capcut.split-preflight",
+    "name": "Préparer une découpe CapCut sans écrire",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Calcule et valide des points de coupe sur une piste vidéo choisie; lecture seule, à exécuter avant toute écriture.",
+    "agentRole": "préparation de timeline CapCut",
+    "language": "python",
+    "risk": "read",
+    "entrypoint": "tools/capcut_split.py preflight <projet> --at <secondes> --track-index <index>",
+    "command": {
+      "executable": "python",
+      "args": [
+        "tools/capcut_split.py",
+        "preflight",
+        {
+          "input": "projectPath"
+        },
+        "--at",
+        {
+          "input": "cutPositions"
+        },
+        "--track-index",
+        {
+          "input": "trackIndex"
+        },
+        "--json"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet CapCut ou de draft_content.json",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\draft_content.json"
+      },
+      {
+        "id": "cutPositions",
+        "label": "Points de coupe en secondes, séparés par des virgules",
+        "type": "text",
+        "required": true,
+        "placeholder": "3.2,6.5"
+      },
+      {
+        "id": "trackIndex",
+        "label": "Index de la piste vidéo inspectée",
+        "type": "number",
+        "required": true,
+        "minimum": 0,
+        "integer": true,
+        "placeholder": "0"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Plan JSON et piste vidéo visée",
+      "Validation de l’adaptateur et des miroirs",
+      "Aucune écriture CapCut"
+    ],
+    "estimatedDurationSeconds": 20,
+    "reversible": true
+  },
+  {
+    "id": "capcut.split-apply",
+    "name": "Appliquer une découpe CapCut validée",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Applique les points de coupe à la seule piste vidéo choisie. Exige CapCut fermé, refait le contrôle immédiatement et crée une sauvegarde complète.",
+    "agentRole": "montage CapCut",
+    "language": "python",
+    "risk": "write",
+    "executionDisabledReason": "Cette commande CapCut historique accepte un chemin de brouillon arbitraire et ne vérifie pas la liaison canonique projectId/draftId; elle est désactivée jusqu’à l’ajout de ce contrôle.",
+    "entrypoint": "tools/capcut_split.py split <projet> --at <secondes> --track-index <index> --apply",
+    "command": {
+      "executable": "python",
+      "args": [
+        "tools/capcut_split.py",
+        "split",
+        {
+          "input": "projectPath"
+        },
+        "--at",
+        {
+          "input": "cutPositions"
+        },
+        "--track-index",
+        {
+          "input": "trackIndex"
+        },
+        "--apply",
+        "--json"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet CapCut ou de draft_content.json",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\draft_content.json"
+      },
+      {
+        "id": "cutPositions",
+        "label": "Points de coupe en secondes, séparés par des virgules",
+        "type": "text",
+        "required": true,
+        "placeholder": "3.2,6.5"
+      },
+      {
+        "id": "trackIndex",
+        "label": "Index de la piste vidéo inspectée",
+        "type": "number",
+        "required": true,
+        "minimum": 0,
+        "integer": true,
+        "placeholder": "0"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Découpe appliquée à la piste choisie",
+      "Sauvegarde complète et vérification des miroirs"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "capcut.cut-repair-preflight",
+    "name": "Précontrôler une réparation de coupes CapCut par manifeste",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Vérifie l’identité canonique, l’adaptateur de version, les miroirs et les changements de segments décrits dans un manifeste, sans écrire.",
+    "agentRole": "préparation de timeline CapCut",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-control"
+      ]
+    },
+    "entrypoint": "tools/capcut-cut-repair.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-cut-repair.mjs",
+        "--action",
+        "preflight",
+        "--folder",
+        {
+          "input": "folderId"
+        },
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "folderId",
+        "label": "Dossier canonique",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectId",
+        "label": "Projet de production canonique",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste de réparation dans le dossier du projet",
+        "type": "path",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Vérification projectId/draftId/titre exacts",
+      "Compatibilité CapCut et empreinte des miroirs",
+      "Plan des nouvelles plages source et timeline",
+      "Aucune écriture CapCut"
+    ],
+    "estimatedDurationSeconds": 20,
+    "reversible": true
+  },
+  {
+    "id": "capcut.cut-repair-apply",
+    "name": "Appliquer une réparation de coupes CapCut par manifeste",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Applique uniquement les limites et séparations du manifeste lié au projet canonique; exige CapCut fermé, sauvegarde complète et vérifie les quatre miroirs après écriture.",
+    "agentRole": "montage CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/capcut-cut-repair.mjs --action apply",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-cut-repair.mjs",
+        "--action",
+        "apply",
+        "--folder",
+        {
+          "input": "folderId"
+        },
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "folderId",
+        "label": "Dossier canonique",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectId",
+        "label": "Projet de production canonique",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste de réparation relu dans le dossier du projet",
+        "type": "path",
+        "required": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Sauvegarde du brouillon CapCut",
+      "Plages source et positionnement recalés",
+      "Inspection post-écriture et miroirs vérifiés"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "capcut.remove-preflight",
+    "name": "Préparer un retrait de plages CapCut",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Simule le retrait de plages avec décalage de timeline. Lecture seule; le contrôle refuse les pistes non vidéo pour éviter leur désynchronisation.",
+    "agentRole": "préparation de timeline CapCut",
+    "language": "python",
+    "risk": "read",
+    "entrypoint": "tools/capcut_split.py remove <projet> --segments <plages>",
+    "command": {
+      "executable": "python",
+      "args": [
+        "tools/capcut_split.py",
+        "remove",
+        {
+          "input": "projectPath"
+        },
+        "--segments",
+        {
+          "input": "segments"
+        },
+        "--json"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet CapCut ou de draft_content.json",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\draft_content.json"
+      },
+      {
+        "id": "segments",
+        "label": "Plages start-end en secondes ou timecodes",
+        "type": "text",
+        "required": true,
+        "placeholder": "00:00:02.000-00:00:04.000"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Plan de retrait et nouvelle durée",
+      "Vérification des types de piste",
+      "Aucune écriture CapCut"
+    ],
+    "estimatedDurationSeconds": 20,
+    "reversible": true
+  },
+  {
+    "id": "capcut.remove-apply",
+    "name": "Appliquer le retrait de plages CapCut",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Retire les plages validées et décale la timeline vidéo. Exige CapCut fermé, refait le contrôle, refuse les pistes non vidéo et crée une sauvegarde complète.",
+    "agentRole": "montage CapCut",
+    "language": "python",
+    "risk": "write",
+    "executionDisabledReason": "Cette commande CapCut historique accepte un chemin de brouillon arbitraire et ne vérifie pas la liaison canonique projectId/draftId; elle est désactivée jusqu’à l’ajout de ce contrôle.",
+    "entrypoint": "tools/capcut_split.py remove <projet> --segments <plages> --apply",
+    "command": {
+      "executable": "python",
+      "args": [
+        "tools/capcut_split.py",
+        "remove",
+        {
+          "input": "projectPath"
+        },
+        "--segments",
+        {
+          "input": "segments"
+        },
+        "--apply",
+        "--json"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectPath",
+        "label": "Chemin du projet CapCut ou de draft_content.json",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\draft_content.json"
+      },
+      {
+        "id": "segments",
+        "label": "Plages start-end en secondes ou timecodes",
+        "type": "text",
+        "required": true,
+        "placeholder": "00:00:02.000-00:00:04.000"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Plages retirées et timeline décalée",
+      "Sauvegarde complète et vérification des miroirs"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "capcut.production-export",
+    "name": "Assembler une production dans CapCut",
+    "type": "task",
+    "family": "CapCut",
+    "description": "Ajoute les scènes du manifeste canonique sur une nouvelle piste du brouillon CapCut lié; contrôle projectId, draftId et titre, accepte 9:16 ou 16:9 et ne change le canevas que si le brouillon est entièrement vide.",
+    "agentRole": "montage CapCut",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/capcut-production-export.mjs --project-id <projectId> --manifest <chemin-manifeste>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/capcut-production-export.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Identifiant Studio exact du projet actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste du dossier de production canonique",
+        "type": "path",
+        "required": true,
+        "placeholder": "C:\\...\\project\\00000008\\production\\capcut-manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvelle piste CapCut avec tous les clips du manifeste",
+      "Insertion après la fin de la timeline existante",
+      "Contrôle et restauration des miroirs"
+    ],
+    "estimatedDurationSeconds": 45,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-audition",
+    "name": "Préparer des auditions vocales pour un projet",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Ancien contrat retiré. Les auditions se font dans Studio → Audio → Générer une voix; les rendus sont présentés dans Sources et ne sont jamais publiés comme artefacts Outils web.",
+    "agentRole": "préparation des auditions vocales",
+    "language": "node",
+    "risk": "write",
+    "executionDisabledReason": "Ce contrat d’audition publiait ses résultats dans Outils web. Utilise Studio de montage → Audio → Générer une voix.",
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/generate-voice-auditions.mjs --manifest <manifest.json> [--voices <all|male|female|denise|ariane|charline>] --profile <natural|warm|clear|dynamic>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/generate-voice-auditions.mjs",
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        {
+          "input": "voices",
+          "flag": "--voices"
+        },
+        {
+          "input": "profile",
+          "flag": "--profile"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "manifestPath",
+        "label": "Manifeste des extraits d’audition",
+        "type": "path",
+        "required": true,
+        "placeholder": "project/00000006/production/voice-audition-manifest.json"
+      },
+      {
+        "id": "voices",
+        "label": "Voix à comparer",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "all",
+          "male",
+          "female",
+          "denise",
+          "ariane",
+          "charline"
+        ],
+        "placeholder": "— voix par défaut du projet —"
+      },
+      {
+        "id": "profile",
+        "label": "Profil vocal",
+        "type": "choice",
+        "required": true,
+        "choices": [
+          "natural",
+          "warm",
+          "clear",
+          "dynamic"
+        ],
+        "placeholder": "natural"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Ancien contrat conservé pour diagnostic; exécution désactivée"
+    ],
+    "estimatedDurationSeconds": 180,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-review-status",
+    "name": "Lire la validation des auditions vocales",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Ancien lecteur de décisions Outils web retiré. La validation des auditions Edge se fait dans Studio → Audio; aucune décision de voix n’est lue depuis le registre web.",
+    "agentRole": "lecture de la validation utilisateur",
+    "language": "node",
+    "risk": "read",
+    "executionDisabledReason": "Le registre partagé Outils web n’est plus utilisé pour valider une voix. Reprends l’audition dans Studio → Audio.",
+    "entrypoint": "tools/voice-review-status.mjs --project-id <projectId> --batch-id <batchId>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/voice-review-status.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--batch-id",
+        {
+          "input": "batchId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Studio exact",
+        "type": "text",
+        "required": true,
+        "placeholder": "projectId retourné par le contexte Desktop"
+      },
+      {
+        "id": "batchId",
+        "label": "Batch d’auditions à vérifier",
+        "type": "text",
+        "required": true,
+        "placeholder": "Identifiant du rapport d’audition"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Ancien lecteur de décisions conservé pour diagnostic; exécution désactivée"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-narration",
+    "name": "Générer une narration Edge TTS après validation de la voix",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Ancien contrat de narration Outils web retiré. Pour une voix unique, utilise Studio → Audio → Générer une voix; pour un duo, lance le mode duo intégré au Studio.",
+    "agentRole": "génération de narration complète",
+    "language": "node",
+    "risk": "write",
+    "executionDisabledReason": "Ce contrat de narration dépendait des validations Outils web. Utilise le générateur natif du Studio de montage.",
+    "resources": {
+      "profile": "speech-inference",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "voice-tts"
+      ]
+    },
+    "entrypoint": "tools/generate-voice-narration.mjs --narration-path <project/<id>/production/narration-v1.txt> --audition-batch-id <batchId>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/generate-voice-narration.mjs",
+        "--narration-path",
+        {
+          "input": "narrationPath"
+        },
+        "--audition-batch-id",
+        {
+          "input": "auditionBatchId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "narrationPath",
+        "label": "Texte confirmé du projet",
+        "type": "path",
+        "required": true,
+        "placeholder": "project/00000002/production/narration-v1.txt"
+      },
+      {
+        "id": "auditionBatchId",
+        "label": "Batch historique",
+        "type": "text",
+        "required": true,
+        "placeholder": "Ancien contrat retiré"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Contrat historique conservé pour diagnostic; exécution désactivée"
+    ],
+    "estimatedDurationSeconds": 180,
+    "reversible": true
+  },
+  {
+    "id": "audio.voice-narration-review-status",
+    "name": "Lire la validation d’une narration complète",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Ancien lecteur de décisions de narration Outils web retiré. Les validations de rendu vivent dans le Studio de montage.",
+    "agentRole": "lecture de validation audio",
+    "language": "node",
+    "risk": "read",
+    "executionDisabledReason": "Le registre partagé Outils web n’est plus la source d’approbation audio. Reprends le reçu dans Studio → Audio → Sources.",
+    "entrypoint": "tools/voice-narration-review-status.mjs --project-id <projectId> --request-id <requestId>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/voice-narration-review-status.mjs",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--request-id",
+        {
+          "input": "requestId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Studio exact",
+        "type": "text",
+        "required": true,
+        "placeholder": "projectId du contexte Desktop"
+      },
+      {
+        "id": "requestId",
+        "label": "Identifiant de l’audio complet soumis",
+        "type": "text",
+        "required": true,
+        "placeholder": "requestId retourné par audio.voice-narration"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Ancien lecteur de décisions conservé pour diagnostic; exécution désactivée"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  }
+]

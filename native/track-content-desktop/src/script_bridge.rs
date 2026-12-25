@@ -9,17 +9,25 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-/// Persistent JSON-lines connection to the existing allowlisted agent-script registry.
+/// Pont unifié : moteur natif Rust en priorité (zéro processus Node au démarrage),
+/// et relais paresseux vers `script-bridge.mjs` uniquement pour les 5 commandes legacy
+/// (`vectorize.sources`, `captures.sources`, `capcut.audit`, `capcut.transitions.plan`, `capcut.cut.preview`).
 pub struct ScriptBridge {
-    requests: Sender<Value>,
+    engine: Arc<crate::native_script_engine::NativeScriptEngine>,
+    responses_tx: Sender<Value>,
     responses: Receiver<Value>,
+    legacy: Mutex<Option<LegacyNodeBridge>>,
+}
+
+struct LegacyNodeBridge {
+    requests: Sender<Value>,
 }
 
 const MAX_STDERR_LINE_BYTES: usize = 8 * 1024;
 const MAX_STDERR_DIAGNOSTIC_BYTES: usize = 2_000;
 
-impl ScriptBridge {
-    pub fn start() -> Result<Self, String> {
+impl LegacyNodeBridge {
+    fn start(response_tx: Sender<Value>) -> Result<Self, String> {
         let executable = std::env::current_exe()
             .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
         let root = distribution_root(&executable)?;
@@ -92,7 +100,6 @@ impl ScriptBridge {
             .ok_or_else(|| "Journal d’erreur du pont Node indisponible.".to_owned())?;
 
         let (request_tx, request_rx) = mpsc::channel::<Value>();
-        let (response_tx, response_rx) = mpsc::channel::<Value>();
         thread::Builder::new()
             .name("desktop-agent-script-writer".to_owned())
             .spawn(move || {
@@ -121,11 +128,6 @@ impl ScriptBridge {
             })
             .map_err(|error| format!("Impossible de démarrer la lecture du pont Node : {error}"))?;
 
-        // Stderr is a diagnostic stream, not part of the JSON-lines protocol. In
-        // particular, Node emits harmless ExperimentalWarning messages for
-        // node:sqlite; turning each one into bridge.error makes successful CLI
-        // requests fail. Keep a bounded tail for reporting only if Node exits
-        // unexpectedly, while always draining the pipe.
         let stderr_tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
         let reader_tail = Arc::clone(&stderr_tail);
         thread::Builder::new()
@@ -161,14 +163,92 @@ impl ScriptBridge {
 
         Ok(Self {
             requests: request_tx,
-            responses: response_rx,
+        })
+    }
+}
+
+impl ScriptBridge {
+    pub fn start() -> Result<Self, String> {
+        let executable = std::env::current_exe()
+            .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
+        let root = distribution_root(&executable)?;
+        let node = node_executable(&root, cfg!(debug_assertions))?;
+        let desktop_data_dir = crate::desktop_data::local_root_os()
+            .map(PathBuf::from)
+            .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); cette version cible Windows.".to_owned())?
+            .join("TrackContent/Desktop");
+        let runs_dir = desktop_data_dir.join("agent-script-runs");
+        std::fs::create_dir_all(&runs_dir).map_err(|error| {
+            format!("Impossible de créer le journal des scripts agents : {error}")
+        })?;
+        let engine = Arc::new(crate::native_script_engine::NativeScriptEngine::new(
+            root,
+            runs_dir,
+            desktop_data_dir,
+            executable,
+            node,
+        )?);
+        let (responses_tx, responses) = mpsc::channel::<Value>();
+        Ok(Self {
+            engine,
+            responses_tx,
+            responses,
+            legacy: Mutex::new(None),
         })
     }
 
-    pub fn send(&self, request: Value) -> Result<(), String> {
-        self.requests
+    fn send_legacy(&self, request: Value) -> Result<(), String> {
+        let mut guard = self
+            .legacy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(LegacyNodeBridge::start(self.responses_tx.clone())?);
+        }
+        guard
+            .as_ref()
+            .ok_or_else(|| "Le pont des scripts agents est arrêté.".to_owned())?
+            .requests
             .send(request)
             .map_err(|_| "Le pont des scripts agents est arrêté.".to_owned())
+    }
+
+    pub fn send(&self, request: Value) -> Result<(), String> {
+        let command = request
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if crate::native_script_engine::NativeScriptEngine::is_native_command(command) {
+            let id = request
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let engine = Arc::clone(&self.engine);
+            let tx = self.responses_tx.clone();
+            if matches!(command, "diagnostics" | "scheduler.status" | "runs_all" | "runs") {
+                thread::Builder::new()
+                    .name("native-script-dispatch".to_owned())
+                    .spawn(move || {
+                        if let Some(res) = engine.dispatch(&request) {
+                            let msg = match res {
+                                Ok(result) => serde_json::json!({ "id": id, "result": result }),
+                                Err(error) => serde_json::json!({ "id": id, "error": error }),
+                            };
+                            let _ = tx.send(msg);
+                        }
+                    })
+                    .map_err(|e| format!("Impossible de traiter la requête native : {e}"))?;
+            } else if let Some(res) = engine.dispatch(&request) {
+                let msg = match res {
+                    Ok(result) => serde_json::json!({ "id": id, "result": result }),
+                    Err(error) => serde_json::json!({ "id": id, "error": error }),
+                };
+                let _ = tx.send(msg);
+            }
+            return Ok(());
+        }
+        self.send_legacy(request)
     }
 
     pub fn request(&self, id: &str, command: &str, mut payload: Value) -> Result<Value, String> {
@@ -178,7 +258,10 @@ impl ScriptBridge {
         let object = payload.as_object_mut().expect("objet JSON créé ci-dessus");
         object.insert("id".to_owned(), serde_json::json!(id));
         object.insert("command".to_owned(), serde_json::json!(command));
-        self.send(payload)?;
+        if let Some(result) = self.engine.dispatch(&payload) {
+            return result;
+        }
+        self.send_legacy(payload)?;
         loop {
             match self.responses.recv_timeout(Duration::from_secs(300)) {
                 Ok(response) if response.get("id").and_then(Value::as_str) == Some(id) => {
@@ -459,7 +542,7 @@ fn desktop_ffmpeg_path(root: &Path) -> PathBuf {
     runtime_dir(root).join("ffmpeg.exe")
 }
 
-fn apply_bundled_ffmpeg_environment(command: &mut Command, root: &Path) {
+pub(crate) fn apply_bundled_ffmpeg_environment(command: &mut Command, root: &Path) {
     let ffmpeg = desktop_ffmpeg_path(root);
     if ffmpeg.is_file() {
         command

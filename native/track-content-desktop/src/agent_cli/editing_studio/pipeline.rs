@@ -31,6 +31,7 @@ const MAX_INTENSITY: f64 = 2.5;
 
 pub const COMMANDS: &[&str] = &[
     "editing-studio pipeline capabilities",
+    "editing-studio pipeline radio-cut <request.json> [--dry-run]",
     "editing-studio pipeline status <project-id> [--composition-id <id>] [--act <act-id>]",
     "editing-studio pipeline animate-stills <request.json> [--dry-run]",
     "editing-studio pipeline pilot-review <project-id> <composition-id> [--act <act-id>] [--contact-sheet <N>] [--start-sec <sec>] [--end-sec <sec>] [--width <px>] [--out <path.png>]",
@@ -115,7 +116,7 @@ pub fn capabilities_value() -> Value {
             "atomic_single_undo": true
         },
         "workflow_order": [
-            "1. Verrouiller la voix off et les bornes SRT.",
+            "1. Verrouiller la voix off et les bornes SRT via editing-studio pipeline radio-cut <request.json>.",
             "2. Découper en beats courts via editing-studio script-visuals edit.",
             "3. Lancer tools/script-visuals-orchestrator.mjs execute-route puis ingest-acquired.",
             "4. Diagnostiquer via editing-studio pipeline status <project-id>.",
@@ -129,19 +130,20 @@ pub fn capabilities_value() -> Value {
 pub fn handle_pipeline_cli(args: &[String]) -> Result<(), String> {
     let Some(sub) = args.first().map(String::as_str) else {
         return Err(
-            "Usage: editing-studio pipeline <capabilities|status|animate-stills|pilot-review|delivery-gate> ..."
+            "Usage: editing-studio pipeline <capabilities|radio-cut|status|animate-stills|pilot-review|delivery-gate> ..."
                 .to_owned(),
         );
     };
     let rest = &args[1..];
     match sub {
         "capabilities" => print_json(&capabilities_value()),
+        "radio-cut" => super::radio_cut::cmd_radio_cut(rest),
         "status" => cmd_status(rest),
         "animate-stills" => cmd_animate_stills(rest),
         "pilot-review" => cmd_pilot_review(rest),
         "delivery-gate" => cmd_delivery_gate(rest),
         other => Err(format!(
-            "Sous-commande editing-studio pipeline inconnue : {other}. Attendu : capabilities, status, animate-stills, pilot-review, delivery-gate."
+            "Sous-commande editing-studio pipeline inconnue : {other}. Attendu : capabilities, radio-cut, status, animate-stills, pilot-review, delivery-gate."
         )),
     }
 }

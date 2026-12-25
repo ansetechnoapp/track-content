@@ -1,0 +1,1715 @@
+[
+  {
+    "id": "video.canvas-webcodecs-render",
+    "name": "Rendre la recréation Canvas/WebCodecs",
+    "type": "task",
+    "family": "Animation · Canvas/WebCodecs",
+    "description": "Rend la composition TypeScript déterministe du projet 00000008 avec Canvas 2D + WebCodecs H.264 dans Chrome Headless Shell, remuxe la bande-son de la vidéo source et vérifie le MP4 complet.",
+    "agentRole": "rendu Canvas/WebCodecs",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "gracefulCancellation": true,
+    "timeoutSeconds": 1800,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/project-canvas-webcodecs-render.mjs --action render --project-id <projectId> --quality <preview|final> (approval required)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/project-canvas-webcodecs-render.mjs",
+        "--action",
+        "render",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--quality",
+        {
+          "input": "quality"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "quality",
+        "label": "Qualité du rendu",
+        "type": "choice",
+        "required": true,
+        "placeholder": "preview",
+        "choices": [
+          "preview",
+          "final"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP4 H.264 vérifié à 720p aperçu ou 1080p final",
+      "Audio AAC repris de la source",
+      "Rapport SHA-256 dans les résultats Desktop et copie dans le projet"
+    ],
+    "estimatedDurationSeconds": 180,
+    "reversible": true
+  },
+  {
+    "id": "video.canvas-webcodecs-manifest-render",
+    "name": "Rendre une composition Canvas/WebCodecs depuis son manifeste",
+    "type": "task",
+    "family": "Animation · Canvas/WebCodecs",
+    "description": "Rend une composition JavaScript pilotée par manifeste de projet dans Canvas 2D via CanvasRenderer CEF windowless et WebCodecs H.264, puis ajoute la narration et vérifie le MP4 complet.",
+    "agentRole": "rendu Canvas/WebCodecs",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "registerProjectArtifacts": true,
+    "gracefulCancellation": true,
+    "timeoutSeconds": 5400,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/canvas-webcodecs-render.mjs --action render --project-id <projectId> --manifest <project/.../manifest.json> --quality <preview|final> (CanvasRenderer CEF windowless; approval required)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/canvas-webcodecs-render.mjs",
+        "--action",
+        "render",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--quality",
+        {
+          "input": "quality"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste Canvas/WebCodecs du projet",
+        "type": "path",
+        "required": true,
+        "placeholder": "project/00000009/production/canvas-webcodecs/manifest.json"
+      },
+      {
+        "id": "quality",
+        "label": "Qualité du rendu",
+        "type": "choice",
+        "required": true,
+        "placeholder": "preview",
+        "choices": [
+          "preview",
+          "final"
+        ]
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP4 H.264 généré avec Canvas 2D + WebCodecs",
+      "Narration AAC stéréo 48 kHz",
+      "Rapport SHA-256 et copie du rendu dans le projet"
+    ],
+    "estimatedDurationSeconds": 420,
+    "reversible": true
+  },
+  {
+    "id": "video.canvas-webcodecs-styleframe",
+    "name": "Exporter une frame de conception Canvas",
+    "type": "task",
+    "family": "Animation · Canvas/WebCodecs",
+    "description": "Exécute une seule frame d’une composition Canvas 2D avec ses assets réels et l’écrit en PNG dans le dossier canonique du projet. Aucun encodeur MP4 ni piste audio n’est requis.",
+    "agentRole": "frame de conception Canvas",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "conversationApprovalAllowed": true,
+    "gracefulCancellation": true,
+    "timeoutSeconds": 180,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 2048,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/canvas-webcodecs-render.mjs --action export-frame --project-id <projectId> --manifest <project/.../manifest.json> --frame-index <0-based-index>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/canvas-webcodecs-render.mjs",
+        "--action",
+        "export-frame",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--frame-index",
+        {
+          "input": "frameIndex"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste Canvas/WebCodecs du projet",
+        "type": "path",
+        "required": true,
+        "placeholder": "project/00000009/production/canvas-webcodecs/manifest.json"
+      },
+      {
+        "id": "frameIndex",
+        "label": "Numéro de frame dans la composition (à partir de zéro)",
+        "type": "number",
+        "required": true,
+        "integer": true,
+        "minimum": 0,
+        "step": 1
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Frame PNG calculée par le même renderFrame et les mêmes assets que l’animation",
+      "Rapport JSON avec composition, frame, heure, assets et empreintes",
+      "Image enregistrée sous production/design-frames/canvas-export/"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "vectorize.preflight",
+    "name": "Précontrôler Vectorize",
+    "type": "task",
+    "family": "Illustration · Vectorize",
+    "description": "Vérifie la liaison exacte, la photo choisie, VTracer/Pillow, SVGO, HyperFrames 0.8.41, FFmpeg, la destination et le budget avant de lancer le rendu.",
+    "agentRole": "préflight Vectorize",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "tools/vectorize-native-runner.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/vectorize-native-runner.mjs",
+        "--action",
+        "preflight",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--expected-revision",
+        {
+          "input": "expectedRevision"
+        },
+        "--source-media-id",
+        {
+          "input": "sourceMediaId"
+        },
+        "--profile",
+        {
+          "input": "profile"
+        },
+        {
+          "input": "prompt",
+          "flag": "--prompt"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedRevision",
+        "label": "Révision du projet Desktop",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "integer": true,
+        "minimum": 1
+      },
+      {
+        "id": "sourceMediaId",
+        "label": "Photo choisie dans CapCut",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "profile",
+        "label": "Profil de vectorisation",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "illustration-couleur",
+        "choices": [
+          "illustration-couleur",
+          "personnage-plat",
+          "logo",
+          "noir-et-blanc"
+        ]
+      },
+      {
+        "id": "prompt",
+        "label": "Prompt facultatif",
+        "type": "textarea",
+        "required": false,
+        "hidden": true,
+        "placeholder": ""
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "État exact du média et du runtime local",
+      "Espace et dépendances vérifiés sans téléchargement ni rendu"
+    ],
+    "estimatedDurationSeconds": 15,
+    "reversible": true
+  },
+  {
+    "id": "vectorize.run",
+    "name": "Vectoriser et animer l’illustration",
+    "type": "task",
+    "family": "Illustration · Vectorize",
+    "description": "Exécute le pipeline local VTracer → SVG groupé → SVGO → HyperFrames; conserve le SVG, le MP4 vertical et les neuf poses dans la bibliothèque Desktop.",
+    "agentRole": "vectorisation locale",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "gracefulCancellation": true,
+    "timeoutSeconds": 1800,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/vectorize-native-runner.mjs --action run (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/vectorize-native-runner.mjs",
+        "--action",
+        "run",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--expected-revision",
+        {
+          "input": "expectedRevision"
+        },
+        "--source-media-id",
+        {
+          "input": "sourceMediaId"
+        },
+        "--profile",
+        {
+          "input": "profile"
+        },
+        {
+          "input": "prompt",
+          "flag": "--prompt"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedRevision",
+        "label": "Révision du projet Desktop",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "integer": true,
+        "minimum": 1
+      },
+      {
+        "id": "sourceMediaId",
+        "label": "Photo choisie dans CapCut",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "profile",
+        "label": "Profil de vectorisation",
+        "type": "choice",
+        "required": true,
+        "hidden": true,
+        "placeholder": "illustration-couleur",
+        "choices": [
+          "illustration-couleur",
+          "personnage-plat",
+          "logo",
+          "noir-et-blanc"
+        ]
+      },
+      {
+        "id": "prompt",
+        "label": "Prompt facultatif",
+        "type": "textarea",
+        "required": false,
+        "hidden": true,
+        "placeholder": ""
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "SVG brut, groupé et optimisé",
+      "MP4 1080×1920 de cinq secondes et neuf images de référence",
+      "Artefacts liés au projet et vérifiés par SHA-256"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "vectorize.export",
+    "name": "Ajouter le rendu dans une nouvelle piste CapCut",
+    "type": "task",
+    "family": "Illustration · Vectorize",
+    "description": "Après fermeture de CapCut, vérifie le job terminé puis ajoute son MP4 à la fin du brouillon lié sur une piste dédiée, avec sauvegarde, contrôle des miroirs et restauration en cas d’échec.",
+    "agentRole": "écriture CapCut append-only",
+    "language": "node",
+    "risk": "write",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "write",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "capcut-write"
+      ]
+    },
+    "entrypoint": "tools/vectorize-native-runner.mjs --action export (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/vectorize-native-runner.mjs",
+        "--action",
+        "export",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--draft-id",
+        {
+          "input": "draftId"
+        },
+        "--project-title",
+        {
+          "input": "projectTitle"
+        },
+        "--expected-revision",
+        {
+          "input": "expectedRevision"
+        },
+        "--job-id",
+        {
+          "input": "jobId"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "draftId",
+        "label": "Brouillon CapCut lié",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "projectTitle",
+        "label": "Titre Studio/CapCut exact",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "expectedRevision",
+        "label": "Révision du projet Desktop",
+        "type": "number",
+        "required": true,
+        "hidden": true,
+        "integer": true,
+        "minimum": 1
+      },
+      {
+        "id": "jobId",
+        "label": "Job Vectorize terminé",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Nouvelle piste dédiée vérifiée dans le projet courant",
+      "Pistes existantes conservées",
+      "Résultat idempotent et opération Desktop enregistrée"
+    ],
+    "estimatedDurationSeconds": 30,
+    "reversible": true
+  },
+  {
+    "id": "opentoonz.preflight",
+    "name": "Précontrôler une scène OpenToonz",
+    "type": "task",
+    "family": "Animation 2D · OpenToonz",
+    "description": "Vérifie le registre project/ canonique, l’identité Studio, les documents de contexte, le manifeste, la scène TNZ, tcomposer 1.8.x, TOONZROOT, FFmpeg/FFprobe et VP9 avec alpha, la plage, le disque et le scheduler sans lancer de rendu.",
+    "agentRole": "préparation de rendu OpenToonz",
+    "language": "node",
+    "risk": "read",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "tools/opentoonz-render-runner.mjs --action preflight",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/opentoonz-render-runner.mjs",
+        "--action",
+        "preflight",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--local-project-id",
+        {
+          "input": "localProjectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "localProjectId",
+        "label": "Dossier local numérique du projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000013"
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste relatif à la racine du registre project/",
+        "type": "path",
+        "required": true,
+        "placeholder": "00000013/production/opentoonz/render-manifest.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Dépendances locales, documents du projet, scène et plage vérifiés",
+      "Espace disque et ressources disponibles pour les PNG et le WebM",
+      "Compatibilité FFmpeg/FFprobe, VP9 yuva420p et vérification alpha confirmée",
+      "preflightDigest lié au manifeste, à la scène, aux moteurs et aux paramètres"
+    ],
+    "estimatedDurationSeconds": 15,
+    "timeoutSeconds": 120,
+    "reversible": true
+  },
+  {
+    "id": "opentoonz.render",
+    "name": "Rendre une scène OpenToonz",
+    "type": "task",
+    "family": "Animation 2D · OpenToonz",
+    "description": "Rend jusqu’à 300 images d’une scène TNZ enregistrée, contrôle les PNG puis assemble un WebM VP9 yuva420p sans audio à la cadence du manifeste; FFprobe vérifie le conteneur, le nombre d’images, les dimensions et le décodage alpha. Garde PNG, WebM, rapport et journaux; approbation Desktop fraîche obligatoire.",
+    "agentRole": "rendu batch OpenToonz",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "gracefulCancellation": true,
+    "timeoutSeconds": 7200,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render",
+        "opentoonz-render"
+      ]
+    },
+    "entrypoint": "tools/opentoonz-render-runner.mjs --action render (approbation Desktop et preflightDigest requis)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/opentoonz-render-runner.mjs",
+        "--action",
+        "render",
+        "--project-id",
+        {
+          "input": "projectId"
+        },
+        "--local-project-id",
+        {
+          "input": "localProjectId"
+        },
+        "--manifest",
+        {
+          "input": "manifestPath"
+        },
+        "--preflight-digest",
+        {
+          "input": "preflightDigest"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "projectId",
+        "label": "Projet Desktop actif",
+        "type": "text",
+        "required": true,
+        "hidden": true
+      },
+      {
+        "id": "localProjectId",
+        "label": "Dossier local numérique du projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000013"
+      },
+      {
+        "id": "manifestPath",
+        "label": "Manifeste contrôlé, relatif à la racine du registre project/",
+        "type": "path",
+        "required": true,
+        "placeholder": "00000013/production/opentoonz/render-manifest.json"
+      },
+      {
+        "id": "preflightDigest",
+        "label": "SHA-256 retourné par opentoonz.preflight",
+        "type": "text",
+        "required": true,
+        "placeholder": "64 caractères hexadécimaux"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Séquence PNG contrôlée par nombre, signature, dimensions et canal alpha; chaque fichier est hashé",
+      "WebM VP9 avec alpha, cadence, dimensions et nombre d’images vérifiés par FFprobe et décodage alpha",
+      "Rapport de rendu, journaux tcomposer/FFmpeg et PNG/WebM dans production/opentoonz/renders/<run-id>",
+      "Scène TNZ source laissée intacte et empreinte relue"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "video.overlay-render",
+    "name": "Rendre les illustrations overlay alpha",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Rend via HyperFrames les scènes du manifeste overlay d’un dossier-projet en ProRes 4444 alpha (MOV), vérifie chaque fichier avec ffprobe et prépare le manifeste d’insertion CapCut.",
+    "agentRole": "réalisation vidéo",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 2,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/render-overlay-illustrations.mjs --project <identifiant> [--scene <n>] [--preview]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/render-overlay-illustrations.mjs",
+        "--project",
+        {
+          "input": "localProjectId"
+        },
+        {
+          "input": "sceneNumber",
+          "flag": "--scene"
+        },
+        "--preview"
+      ]
+    },
+    "inputs": [
+      {
+        "id": "localProjectId",
+        "label": "Identifiant du dossier-projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000005"
+      },
+      {
+        "id": "sceneNumber",
+        "label": "Numéro de scène (optionnel, 0 = toutes)",
+        "type": "number",
+        "required": false,
+        "minimum": 0,
+        "integer": true,
+        "placeholder": "0"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MOV ProRes 4444 alpha par scène",
+      "Manifeste d’insertion capcut-overlay-manifest.json",
+      "Rapport de rendu vérifié ffprobe"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "video.overlay-preview",
+    "name": "Composer l’aperçu overlay",
+    "type": "task",
+    "family": "Production vidéo",
+    "description": "Superpose les MOV alpha du manifeste overlay sur la vidéo source du brouillon CapCut par horodatage absolu, dans une seule passe FFmpeg. La limite borne la durée totale; le chemin de sortie peut être choisi.",
+    "agentRole": "contrôle qualité vidéo",
+    "language": "node",
+    "risk": "render",
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 3,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/compose-overlay-preview.mjs --project <identifiant> [--limit <s>] [--out <mp4>]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/compose-overlay-preview.mjs",
+        "--project",
+        {
+          "input": "localProjectId"
+        },
+        {
+          "input": "limitSeconds",
+          "flag": "--limit"
+        },
+        {
+          "input": "outputPath",
+          "flag": "--out"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "localProjectId",
+        "label": "Identifiant du dossier-projet",
+        "type": "text",
+        "required": true,
+        "placeholder": "00000005"
+      },
+      {
+        "id": "limitSeconds",
+        "label": "Durée maximale en secondes (0 = tout)",
+        "type": "number",
+        "required": false,
+        "minimum": 0,
+        "placeholder": "0"
+      },
+      {
+        "id": "outputPath",
+        "label": "Chemin du MP4 de sortie (facultatif)",
+        "type": "path",
+        "required": false,
+        "placeholder": "work/aperçu-overlay.mp4"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Aperçu MP4 avec les incrustations aux bons moments",
+      "Une passe d'encodage vidéo",
+      "Durée plafonnée à la limite demandée",
+      "Cadence constante conforme au manifeste",
+      "Timeline continue décodable sans erreur"
+    ],
+    "estimatedDurationSeconds": 240,
+    "reversible": true
+  },
+  {
+    "id": "video.motion-sequence-render",
+    "name": "Rendre les animations Motion en WebM",
+    "type": "task",
+    "family": "Motion · animations historiques",
+    "description": "Rend la séquence sélectionnée ou le montage avec le dessin Canvas Motion partagé seulement si le fichier correspond au fingerprint du précontrôle approuvé, puis vérifie et remet le WebM à l’application Desktop.",
+    "agentRole": "rendu Motion WebM",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "registerProjectArtifacts": true,
+    "gracefulCancellation": true,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 3,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "tools/motion-sequence-desktop-runner.mjs --request <fichier-json> --preflight-request-sha256 <sha256> (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/motion-sequence-desktop-runner.mjs",
+        "--request",
+        {
+          "input": "requestPath"
+        },
+        "--preflight-request-sha256",
+        {
+          "input": "preflightRequestSha256"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande Motion précontrôlée créée par Track Content Desktop",
+        "type": "path",
+        "required": true,
+        "placeholder": "%USERPROFILE%\\.track-content\\TrackContent\\Desktop\\agent-inputs\\*.json"
+      },
+      {
+        "id": "preflightRequestSha256",
+        "label": "SHA-256 du fichier Motion renvoyé par le précontrôle Desktop",
+        "type": "text",
+        "required": true,
+        "hidden": true,
+        "placeholder": "64 caractères hexadécimaux"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "WebM 30 i/s · dimensions · durée · SHA-256 vérifiés",
+      "Reçu v1 lié à la demande, au snapshot, au projectId et à la révision",
+      "Artefact inscrit dans Opérations et résultats"
+    ],
+    "estimatedDurationSeconds": 240,
+    "reversible": true
+  },
+  {
+    "id": "video.motion-template-preflight",
+    "name": "Précontrôler un rendu Motion HyperFrames",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Vérifie le storyboard et les médias du projet, HyperFrames/Chrome Headless Shell/FFmpeg, la destination et l’espace disque sans démarrer de rendu.",
+    "agentRole": "précontrôle Motion HyperFrames",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "node --experimental-strip-types tools/motion-template-desktop-runner.mjs --preflight-only --request <fichier-json> (appelé depuis Desktop)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "--experimental-strip-types",
+        "tools/motion-template-desktop-runner.mjs",
+        "--preflight-only",
+        "--request",
+        {
+          "input": "requestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande Motion créée par Track Content Desktop",
+        "type": "path",
+        "required": true,
+        "placeholder": "%USERPROFILE%\\.track-content\\TrackContent\\Desktop\\agent-inputs\\*.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Storyboard et médias du projet contrôlés",
+      "Versions HyperFrames/FFmpeg/Chrome Headless Shell et service média vérifiés",
+      "Destination, espace disque et bail de ressources consultés"
+    ],
+    "estimatedDurationSeconds": 8,
+    "reversible": true
+  },
+  {
+    "id": "video.motion-template-render",
+    "name": "Rendre le template Motion en MP4",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Rend l’aperçu 540p ou le MP4 1080p avec HyperFrames et le catalogue embarqué, puis produit un reçu vérifié pour la bibliothèque Desktop.",
+    "agentRole": "rendu Motion HyperFrames",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 3,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "node --experimental-strip-types tools/motion-template-desktop-runner.mjs --request <fichier-json> (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "--experimental-strip-types",
+        "tools/motion-template-desktop-runner.mjs",
+        "--request",
+        {
+          "input": "requestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande Motion créée et précontrôlée par Track Content Desktop",
+        "type": "path",
+        "required": true,
+        "placeholder": "%USERPROFILE%\\.track-content\\TrackContent\\Desktop\\agent-inputs\\*.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP4 vérifié · SHA-256 · dimensions · durée",
+      "Reçu v1 associé au projectId et à la révision",
+      "Résultat enregistré dans le centre Opérations et résultats"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "video.motion-style-extractor",
+    "name": "Extraire le style d’une vidéo de référence",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Sonde une vidéo du web ou du disque, découpe les plans, échantillonne la palette et reconnaît les mouvements, puis écrit une empreinte JSON et un squelette de gabarit motion conforme aux manifests du Studio de montage.",
+    "agentRole": "empreinte motion d’une vidéo de référence",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 384,
+      "cpuThreads": 1,
+      "locks": []
+    },
+    "entrypoint": "node tools/motion-style-extractor.mjs <url-ou-chemin-mp4> [--out <dossier>] [--max-seconds 30]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/motion-style-extractor.mjs",
+        {
+          "input": "source"
+        },
+        "--out",
+        {
+          "input": "outDir"
+        },
+        "--max-seconds",
+        {
+          "input": "maxSeconds"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "source",
+        "label": "Vidéo de référence : URL ou chemin MP4",
+        "type": "text",
+        "required": true,
+        "placeholder": "https://exemple.tld/ref.mp4 ou output/ref.mp4"
+      },
+      {
+        "id": "outDir",
+        "label": "Dossier de sortie des analyses",
+        "type": "text",
+        "required": false,
+        "placeholder": "output/tmp/motion-style"
+      },
+      {
+        "id": "maxSeconds",
+        "label": "Fenêtre analysée, de 5 à 30 secondes",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 5,
+        "maximum": 30,
+        "placeholder": "30"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "style-blueprint.json · canevas, plans, palette et primitives motion suggérées",
+      "template-draft.v1.json · gabarit motion à affiner puis à poser dans le Studio",
+      "Images clés, planche de contact et sommaire JSON dans le journal"
+    ],
+    "estimatedDurationSeconds": 90,
+    "timeoutSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "video.template-factory",
+    "name": "Générer un template + skill + pêle-mêle WebP depuis une vidéo",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Analyse une vidéo de référence, crée des fiches de provenance versionnées et des manifestes TemplateManifest compatibles VectorRig/HtmlWidget, sépare les clips texte des graphiques, puis produit un pêle-mêle WebP. Le MP4 reste une source d’analyse et n’est pas téléversé; la synchronisation CDN concerne uniquement le WebP.",
+    "agentRole": "usine de templates motion et pêle-mêle WebP",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "templates-hub-write"
+      ]
+    },
+    "entrypoint": "node tools/template-factory.mjs <url-ou-chemin-mp4> --slug <slug> [--skill <skill-id>] [--reference-id <id>] [--sync-cdn online|local_only]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/template-factory.mjs",
+        {
+          "input": "source"
+        },
+        "--slug",
+        {
+          "input": "slug"
+        },
+        {
+          "input": "skillId",
+          "flag": "--skill"
+        },
+        {
+          "input": "rows",
+          "flag": "--rows"
+        },
+        {
+          "input": "referenceId",
+          "flag": "--reference-id"
+        },
+        {
+          "input": "creator",
+          "flag": "--creator"
+        },
+        {
+          "input": "platform",
+          "flag": "--platform"
+        },
+        {
+          "input": "discoveryPageUrl",
+          "flag": "--discovery-url"
+        },
+        {
+          "input": "originalPostUrl",
+          "flag": "--post-url"
+        },
+        {
+          "input": "sourceVideoUrl",
+          "flag": "--source-video-url"
+        },
+        {
+          "input": "rightsStatus",
+          "flag": "--rights-status"
+        },
+        {
+          "input": "syncCdn",
+          "flag": "--sync-cdn"
+        },
+        {
+          "input": "narrativeRole",
+          "flag": "--narrative-role"
+        },
+        {
+          "input": "motionEnergy",
+          "flag": "--motion-energy"
+        },
+        {
+          "input": "mediaMode",
+          "flag": "--media-mode"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "source",
+        "label": "Vidéo de référence : URL ou chemin MP4",
+        "type": "text",
+        "required": true,
+        "placeholder": "https://exemple.tld/ref.mp4 ou scratch/ref.mp4"
+      },
+      {
+        "id": "slug",
+        "label": "Identifiant du template (kebab-case)",
+        "type": "text",
+        "required": true,
+        "placeholder": "fable-hook-split"
+      },
+      {
+        "id": "skillId",
+        "label": "Identifiant du skill lié",
+        "type": "text",
+        "required": false,
+        "placeholder": "fable-kinetic-tech"
+      },
+      {
+        "id": "rows",
+        "label": "Rangées du pêle-mêle (3 ou 4)",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 2,
+        "maximum": 4,
+        "placeholder": "4"
+      },
+      {
+        "id": "referenceId",
+        "label": "Identifiant partagé de provenance (facultatif)",
+        "type": "text",
+        "required": false,
+        "placeholder": "source-auteur-reel"
+      },
+      {
+        "id": "creator",
+        "label": "Créateur de la référence",
+        "type": "text",
+        "required": false,
+        "placeholder": "@nom"
+      },
+      {
+        "id": "platform",
+        "label": "Plateforme d’origine",
+        "type": "text",
+        "required": false,
+        "placeholder": "X, YouTube, Pinterest…"
+      },
+      {
+        "id": "discoveryPageUrl",
+        "label": "Page qui documente la référence",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://…"
+      },
+      {
+        "id": "originalPostUrl",
+        "label": "Publication originale",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://…"
+      },
+      {
+        "id": "sourceVideoUrl",
+        "label": "URL HTTPS du MP4 source (si entrée locale)",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://…"
+      },
+      {
+        "id": "rightsStatus",
+        "label": "Statut des droits",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "unverified",
+          "licensed",
+          "permission_granted",
+          "public_domain",
+          "restricted"
+        ],
+        "placeholder": "unverified"
+      },
+      {
+        "id": "syncCdn",
+        "label": "Stockage en ligne du pêle-mêle",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "online",
+          "local_only"
+        ],
+        "placeholder": "local_only"
+      },
+      {
+        "id": "narrativeRole",
+        "label": "Rôle narratif normalisé",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "hook",
+          "setup",
+          "proof",
+          "metric",
+          "comparison",
+          "diagram",
+          "quote",
+          "outro",
+          "cta"
+        ],
+        "placeholder": "hook"
+      },
+      {
+        "id": "motionEnergy",
+        "label": "Énergie motion normalisée",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "kinetic",
+          "snappy",
+          "calm",
+          "editorial",
+          "cinematic"
+        ],
+        "placeholder": "kinetic"
+      },
+      {
+        "id": "mediaMode",
+        "label": "Mode média normalisé",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "text-only",
+          "graphic-only",
+          "needs-image",
+          "needs-broll",
+          "hybrid"
+        ],
+        "placeholder": "graphic-only"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "templates-hub/manifests/<slug>.v<version>.json",
+      "templates-hub/references/<id>.v<version>.json",
+      "templates-hub/boards/<shard>/<sha>.webp (ImageKit/Publitio/Cloudinary uniquement si configuré et demandé)",
+      "templates-hub/skills/<skill-id>.md",
+      "Commande d’indexation à lancer ensuite : editing-studio template index"
+    ],
+    "estimatedDurationSeconds": 120,
+    "timeoutSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "video.reference-ingest",
+    "name": "Ingérer une référence sans créer de template générique",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Analyse une vidéo de référence et enregistre provenance, palette, beats et planches paginées sans écrire de manifeste ou de skill générique.",
+    "agentRole": "ingestion de références visuelles",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 512,
+      "cpuThreads": 1,
+      "locks": [
+        "templates-hub-write"
+      ]
+    },
+    "entrypoint": "node tools/template-factory.mjs <url-ou-chemin-mp4> --mode reference_only [--slug <slug>] [--sync-cdn online|local_only]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/template-factory.mjs",
+        {
+          "input": "source"
+        },
+        "--mode",
+        "reference_only",
+        {
+          "input": "slug",
+          "flag": "--slug"
+        },
+        {
+          "input": "referenceId",
+          "flag": "--reference-id"
+        },
+        {
+          "input": "creator",
+          "flag": "--creator"
+        },
+        {
+          "input": "platform",
+          "flag": "--platform"
+        },
+        {
+          "input": "discoveryPageUrl",
+          "flag": "--discovery-url"
+        },
+        {
+          "input": "originalPostUrl",
+          "flag": "--post-url"
+        },
+        {
+          "input": "sourceVideoUrl",
+          "flag": "--source-video-url"
+        },
+        {
+          "input": "rightsStatus",
+          "flag": "--rights-status"
+        },
+        {
+          "input": "syncCdn",
+          "flag": "--sync-cdn"
+        },
+        {
+          "input": "narrativeRole",
+          "flag": "--narrative-role"
+        },
+        {
+          "input": "motionEnergy",
+          "flag": "--motion-energy"
+        },
+        {
+          "input": "mediaMode",
+          "flag": "--media-mode"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "source",
+        "label": "Vidéo de référence : URL ou chemin MP4",
+        "type": "text",
+        "required": true,
+        "placeholder": "https://exemple.tld/ref.mp4 ou scratch/ref.mp4"
+      },
+      {
+        "id": "slug",
+        "label": "Identifiant de référence (facultatif)",
+        "type": "text",
+        "required": false,
+        "placeholder": "fable-hook-split"
+      },
+      {
+        "id": "referenceId",
+        "label": "Identifiant partagé de provenance",
+        "type": "text",
+        "required": false,
+        "placeholder": "source-auteur-reel"
+      },
+      {
+        "id": "creator",
+        "label": "Créateur de la référence",
+        "type": "text",
+        "required": false,
+        "placeholder": "@nom"
+      },
+      {
+        "id": "platform",
+        "label": "Plateforme d’origine",
+        "type": "text",
+        "required": false,
+        "placeholder": "X, YouTube, Pinterest…"
+      },
+      {
+        "id": "discoveryPageUrl",
+        "label": "Page qui documente la référence",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://…"
+      },
+      {
+        "id": "originalPostUrl",
+        "label": "Publication originale",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://…"
+      },
+      {
+        "id": "sourceVideoUrl",
+        "label": "URL HTTPS du MP4 source",
+        "type": "text",
+        "required": false,
+        "placeholder": "https://…"
+      },
+      {
+        "id": "rightsStatus",
+        "label": "Statut des droits",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "unverified",
+          "licensed",
+          "permission_granted",
+          "public_domain",
+          "restricted"
+        ],
+        "placeholder": "unverified"
+      },
+      {
+        "id": "syncCdn",
+        "label": "Stockage en ligne des planches",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "online",
+          "local_only"
+        ],
+        "placeholder": "local_only"
+      },
+      {
+        "id": "narrativeRole",
+        "label": "Rôle narratif normalisé",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "hook",
+          "setup",
+          "proof",
+          "metric",
+          "comparison",
+          "diagram",
+          "quote",
+          "outro",
+          "cta"
+        ],
+        "placeholder": "hook"
+      },
+      {
+        "id": "motionEnergy",
+        "label": "Énergie motion normalisée",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "kinetic",
+          "snappy",
+          "calm",
+          "editorial",
+          "cinematic"
+        ],
+        "placeholder": "kinetic"
+      },
+      {
+        "id": "mediaMode",
+        "label": "Mode média normalisé",
+        "type": "choice",
+        "required": false,
+        "choices": [
+          "text-only",
+          "graphic-only",
+          "needs-image",
+          "needs-broll",
+          "hybrid"
+        ],
+        "placeholder": "graphic-only"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "templates-hub/references/<id>.v<version>.json",
+      "templates-hub/boards/<shard>/<sha>.webp",
+      "JSON référence, palette, beats et prochaine étape de rédaction"
+    ],
+    "estimatedDurationSeconds": 120,
+    "timeoutSeconds": 900,
+    "reversible": true
+  },
+  {
+    "id": "video.template-board-generate",
+    "name": "Générer un pêle-mêle WebP augmenté pour un template",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Extrait les frames représentatives d'une vidéo et compose un pêle-mêle WebP léger avec timecodes et résumé visuel sharded par SHA-256.",
+    "agentRole": "générateur de pêle-mêle WebP",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 384,
+      "cpuThreads": 1,
+      "locks": [
+        "templates-hub-write"
+      ]
+    },
+    "entrypoint": "node tools/template-board-generator.mjs <chemin-video.mp4> [--rows 3|4]",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/template-board-generator.mjs",
+        {
+          "input": "source"
+        },
+        "--rows",
+        {
+          "input": "rows"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "source",
+        "label": "Vidéo source MP4",
+        "type": "text",
+        "required": true,
+        "placeholder": "scratch/ref.mp4"
+      },
+      {
+        "id": "rows",
+        "label": "Rangées du pêle-mêle (3 ou 4)",
+        "type": "number",
+        "required": false,
+        "integer": true,
+        "minimum": 2,
+        "maximum": 4,
+        "placeholder": "4"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "templates-hub/boards/<shard>/<sha>.webp"
+    ],
+    "estimatedDurationSeconds": 45,
+    "timeoutSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "video.cdn-pool-sync",
+    "name": "Synchroniser les pêle-mêles WebP vers le pool Multi-CDN",
+    "type": "task",
+    "family": "Motion · templates vidéo",
+    "description": "Interroge les quotas ImageKit, Publitio et Cloudinary et pousse les pêle-mêles WebP locaux non synchronisés selon le shard disponible.",
+    "agentRole": "synchronisation multi-CDN sans carte bancaire",
+    "language": "node",
+    "risk": "write",
+    "resources": {
+      "profile": "light",
+      "memoryMiB": 256,
+      "cpuThreads": 1,
+      "locks": [
+        "templates-hub-write"
+      ]
+    },
+    "entrypoint": "node tools/cdn-storage-pool.mjs <status|sync>",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "tools/cdn-storage-pool.mjs",
+        {
+          "input": "action"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "action",
+        "label": "Action du pool Multi-CDN (status ou sync)",
+        "type": "text",
+        "required": true,
+        "placeholder": "status"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "templates-hub/cdn-quota-ledger.json",
+      "URLs distantes des pêle-mêles WebP"
+    ],
+    "estimatedDurationSeconds": 30,
+    "timeoutSeconds": 300,
+    "reversible": true
+  },
+  {
+    "id": "video.dynamic-text-preflight",
+    "name": "Précontrôler un rendu Texte dynamique",
+    "type": "task",
+    "family": "Texte dynamique",
+    "description": "Vérifie les entrées, HyperFrames, Chrome Headless Shell, FFmpeg, les versions et l’espace disque sans démarrer de rendu ni créer de fichier résultat.",
+    "agentRole": "précontrôle de rendu",
+    "language": "node",
+    "risk": "read",
+    "entrypoint": "node --experimental-strip-types tools/dynamic-text-render-runner.mjs --preflight-only --request <fichier-json> (appelé depuis Desktop)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "--experimental-strip-types",
+        "tools/dynamic-text-render-runner.mjs",
+        "--preflight-only",
+        "--request",
+        {
+          "input": "requestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande JSON créée par Track Content Desktop",
+        "type": "path",
+        "required": true,
+        "placeholder": "%USERPROFILE%\\.track-content\\TrackContent\\Desktop\\agent-inputs\\*.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "Versions HyperFrames/Node/FFmpeg/Chrome headless vérifiées",
+      "Dossier de sortie planifié",
+      "Estimation d’espace libre et profil d’image"
+    ],
+    "estimatedDurationSeconds": 5,
+    "reversible": true
+  },
+  {
+    "id": "video.dynamic-text-render",
+    "name": "Rendre le texte dynamique en MP4",
+    "type": "task",
+    "family": "Texte dynamique",
+    "description": "Rend l’aperçu vertical 540p ou le MP4 vertical 1080p via HyperFrames, sous le bail partagé heavy-render, puis conserve le résultat dans la bibliothèque Desktop du projet.",
+    "agentRole": "rendu Texte dynamique",
+    "language": "node",
+    "risk": "render",
+    "desktopApprovalOnly": true,
+    "registerProjectArtifacts": true,
+    "resources": {
+      "profile": "render",
+      "memoryMiB": 4096,
+      "cpuThreads": 3,
+      "locks": [
+        "heavy-render"
+      ]
+    },
+    "entrypoint": "node --experimental-strip-types tools/dynamic-text-render-runner.mjs --request <fichier-json> (confirmation Desktop requise)",
+    "command": {
+      "executable": "$node",
+      "args": [
+        "--experimental-strip-types",
+        "tools/dynamic-text-render-runner.mjs",
+        "--request",
+        {
+          "input": "requestPath"
+        }
+      ]
+    },
+    "inputs": [
+      {
+        "id": "requestPath",
+        "label": "Demande JSON créée par Track Content Desktop",
+        "type": "path",
+        "required": true,
+        "placeholder": "%USERPROFILE%\\.track-content\\TrackContent\\Desktop\\agent-inputs\\*.json"
+      }
+    ],
+    "steps": [],
+    "outputs": [
+      "MP4 vertical vérifié et empreinte SHA-256",
+      "Artefact et opération ajoutés à SQLite",
+      "Historique de l’exécution agent"
+    ],
+    "estimatedDurationSeconds": 300,
+    "reversible": true
+  }
+]

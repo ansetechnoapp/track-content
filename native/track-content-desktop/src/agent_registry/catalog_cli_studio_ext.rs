@@ -441,11 +441,15 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "Contrôle titre, texte de miniature, badge et anti-répétition face aux derniers sujets de la chaîne (score /100, déterministe).",
             "editing-studio packaging audit [--project <id>] [--channel-id <id>] [--title \"<titre>\"] [--thumbnail-headline \"<texte>\"] [--badge \"<badge>\"] [--max-words <n>]", &["packaging audit"], &["packaging", "miniature", "titre", "thumbnail", "audit", "repetition", "répétition", "feed"],
             Some("studio-packaging-audit-request.v1.schema.json"), R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.retention.audit"], "track-content-desktop --compact editing-studio packaging audit --title \"n8n vs Make vs Zapier : le test sur 10 000 taches\" --thumbnail-headline \"10x MOINS CHER\""),
-        // --- Pipeline Macros (5) ---
+        // --- Pipeline Macros (6) ---
         cli("cli.editing_studio.pipeline.capabilities", Montage, Discover, "Capacités Pipeline Montage",
             "Liste les macros natives editing-studio pipeline, les presets d'animation et l'ordre d'exécution recommandé.",
             "editing-studio pipeline capabilities", &["pipeline capabilities"], &["pipeline", "macro", "workflow", "capacites", "montage"],
-            None, R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.pipeline.status"], "track-content-desktop --compact editing-studio pipeline capabilities"),
+            None, R::Read, H::None, true, false, &[], &[], &["cli.editing_studio.pipeline.radio_cut", "cli.editing_studio.pipeline.status"], "track-content-desktop --compact editing-studio pipeline capabilities"),
+        cli("cli.editing_studio.pipeline.radio_cut", Montage, Edit, "Importer Radio Cut Voix Off",
+            "Importe une voix off validée, parse le SRT (ou répartit le script proportionnellement), crée ou met à jour la chronologie et initialise les passages script-visuals alignés.",
+            "editing-studio pipeline radio-cut <request.json> [--dry-run]", &["pipeline radio-cut"], &["pipeline", "radio-cut", "voix off", "srt", "passages", "chronologie"],
+            None, R::Write, H::None, false, true, &[ActiveProject], &["cli.editing_studio.pipeline.capabilities"], &["cli.editing_studio.pipeline.status", "cli.editing_studio.script_visuals.edit"], "track-content-desktop --compact editing-studio pipeline radio-cut req.json --dry-run"),
         cli("cli.editing_studio.pipeline.status", Montage, Inspect, "Statut Pipeline Montage",
             "Diagnostic unifié d'un projet (composition, images statiques, text-audio, rétention, script-visuals) et prochaines commandes.",
             "editing-studio pipeline status <project-id> [--composition-id <id>] [--act <act-id>]", &["pipeline status"], &["pipeline", "status", "diagnostic", "montage", "etape"],

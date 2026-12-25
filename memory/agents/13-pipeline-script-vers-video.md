@@ -7,7 +7,7 @@ Consigne transversale permanente pour tout agent chargé de transformer un scrip
 1. **Audit éditorial et oralité du script**
    - Vérifier les faits, dater/attribuer les sources (`search-web-factcheck-press`), éliminer le style écrit lourd à l’oral et mesurer le débit réel (~135–145 mots/min).
 2. **Verrouiller le *radio cut* (voix off validée + SRT)**
-   - Générer/valider la voix complète avant toute recherche visuelle. Aucune durée n’est devinée : les timecodes du SRT deviennent la colonne vertébrale de la composition.
+   - Générer/valider la voix complète avant toute recherche visuelle. Aucune durée n’est devinée : importer la voix off et le SRT via `editing-studio pipeline radio-cut <request.json> [--dry-run]` afin de créer/mettre à jour la chronologie, initialiser les passages `script-visuals` alignés et détecter les beats dépassant `max_beat_sec`.
 3. **Étude visuelle du script (découpage en beats de 3 à 6 secondes)**
    - Ne jamais laisser des répliques de 15 à 40 secondes devenir un seul plan. Découper via `editing-studio script-visuals edit` (`split_passage_into_beats` + `set_passage_visual_spec`) en **beats visuels** courts portant chacun :
      - `act_id` / `act_label` (découpage par acte sur format long),
