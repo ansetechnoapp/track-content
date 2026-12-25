@@ -5,8 +5,11 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::editing_studio::auto_captions::{
-    CaptionStylePreset, apply_caption_style_batch, export_composition_srt,
-    generate_auto_captions_with_options, probe_whisper_runtime,
+    AutoCaptionsRequest, CaptionStylePreset, apply_caption_style_batch, export_composition_srt,
+    generate_auto_captions_v2, probe_whisper_runtime,
+};
+use crate::editing_studio::cloud_stt::{
+    CloudSttConfigRequest, SttEnginePreference, SttPrivacyMode, apply_cloud_config,
 };
 use crate::editing_studio::copyright_audit::run_copyright_audit;
 use crate::editing_studio::sfx_pack::{find_sfx_preset, materialize_sfx_file};
@@ -26,6 +29,14 @@ fn opt_str(params: &Value, camel: &str, snake: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+fn to_rpc_err(message: String) -> (&'static str, String) {
+    if message.starts_with("BILLING_REQUIRED_BLOCKED") {
+        ("billing_required_blocked", message)
+    } else {
+        ("studio_x4_error", message)
+    }
+}
+
 pub(super) fn dispatch(
     method: &str,
     pid: &str,
@@ -36,6 +47,7 @@ pub(super) fn dispatch(
         "studio.sfx.preview" => handle_sfx_preview(pid, params),
         "studio.captions.probe" => handle_captions_probe(),
         "studio.captions.generate" => handle_captions_generate(pid, params, events),
+        "studio.captions.cloud_config" => handle_captions_cloud_config(params),
         "studio.captions.export_srt" => handle_captions_export_srt(pid, params),
         "studio.captions.style_batch" => handle_captions_style_batch(pid, params, events),
         "studio.copyright.audit" => handle_copyright_audit(pid, params),
@@ -44,7 +56,7 @@ pub(super) fn dispatch(
         "studio.transcript.delete_ripple" => handle_transcript_delete_ripple(pid, params, events),
         _ => return None,
     };
-    Some(res.map_err(|err| ("studio_x4_error", err)))
+    Some(res.map_err(to_rpc_err))
 }
 
 fn handle_sfx_preview(pid: &str, params: &Value) -> Result<Value, String> {
@@ -68,6 +80,16 @@ fn handle_captions_probe() -> Result<Value, String> {
     serde_json::to_value(probe).map_err(|e| format!("serialize probe: {e}"))
 }
 
+/// Statut masqué, enregistrement ou suppression des clés cloud. La clé brute n'est jamais renvoyée.
+fn handle_captions_cloud_config(params: &Value) -> Result<Value, String> {
+    apply_cloud_config(&CloudSttConfigRequest {
+        provider: opt_str(params, "provider", "provider"),
+        api_key: opt_str(params, "apiKey", "api_key"),
+        account_id: opt_str(params, "accountId", "account_id"),
+        delete: params.get("delete").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
 fn handle_captions_generate(
     pid: &str,
     params: &Value,
@@ -89,15 +111,18 @@ fn handle_captions_generate(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let val = generate_auto_captions_with_options(
-        &project_id,
-        composition_id.as_deref(),
-        &language,
+    let val = generate_auto_captions_v2(&AutoCaptionsRequest {
+        project_id: project_id.clone(),
+        composition_id,
+        language,
         style,
         max_chars,
-        clip_id.as_deref(),
+        clip_id,
         sidecar_only,
-    )?;
+        engine: SttEnginePreference::parse(opt_str(params, "engine", "engine").as_deref())?,
+        privacy: SttPrivacyMode::parse(opt_str(params, "privacyMode", "privacy_mode").as_deref())?,
+        diarize: params.get("diarize").and_then(Value::as_bool).unwrap_or(false),
+    })?;
     if let Some(comp) = val.get("composition") {
         events.push(PushEvent::new(
             "studio.composition.updated",

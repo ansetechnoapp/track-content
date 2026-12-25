@@ -1,11 +1,14 @@
-//! Légendes automatiques 2-clics sur whisper-cli.exe local (Lot X4 — T15)
-//! et export SRT sidecar + word_timings.json (Lot MC1).
+//! Légendes automatiques 2-clics (Lot X4 — T15) : cascade cloud 0 € (`cloud_stt`, Lot FREE1),
+//! puis whisper-cli.exe local, et export SRT sidecar + word_timings.json (Lot MC1).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::cloud_stt::chunker::TempDirCleanup;
+use super::cloud_stt::keyring::CloudProviderProbe;
+use super::cloud_stt::{self, CloudSttOptions, SttEnginePreference, SttPrivacyMode};
 use super::composition::{AudioClipKind, Composition, CompositionTrack};
 use super::store::StudioStore;
 use super::text_audio::{TextPassage, TextRole, TextTreatment, TimingSource};
@@ -48,6 +51,10 @@ pub struct WhisperRuntimeProbe {
     pub model_path: Option<String>,
     pub vad_model_path: Option<String>,
     pub missing: Vec<String>,
+    pub cloud_ready: bool,
+    /// `gemini`, `groq`, `cloudflare`, `local` ou `none`.
+    pub recommended_engine: String,
+    pub cloud_providers: Vec<CloudProviderProbe>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,12 +115,83 @@ pub fn probe_whisper_runtime() -> WhisperRuntimeProbe {
             p.is_file().then_some(p)
         });
 
+    let cloud = cloud_stt::probe_cloud_stt();
+    let ready = bin_candidate.is_some() && model_candidate.is_some();
     WhisperRuntimeProbe {
-        ready: bin_candidate.is_some() && model_candidate.is_some(),
+        ready,
         binary_path: bin_candidate.map(|p| p.to_string_lossy().to_string()),
         model_path: model_candidate.map(|p| p.to_string_lossy().to_string()),
         vad_model_path: vad_candidate.map(|p| p.to_string_lossy().to_string()),
         missing,
+        cloud_ready: cloud.cloud_ready,
+        recommended_engine: cloud_stt::recommend_engine(&cloud.cloud_providers, ready),
+        cloud_providers: cloud.cloud_providers,
+    }
+}
+
+/// Longueur maximale d'une légende : deux lignes de `max_chars_per_line`.
+pub(crate) fn caption_char_budget(max_chars_per_line: usize) -> usize {
+    max_chars_per_line.clamp(16, 64) * 2
+}
+
+/// Nettoie un segment puis le découpe s'il est trop long, au prorata de ses mots.
+pub(crate) fn split_text_into_segments(
+    start_us: i64,
+    end_us: i64,
+    raw_text: &str,
+    max_chars_per_line: usize,
+    out: &mut Vec<CaptionSegment>,
+) {
+    let max_chars = caption_char_budget(max_chars_per_line);
+    let cleaned = raw_text
+        .replace("[BLANK_AUDIO]", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() || end_us <= start_us {
+        return;
+    }
+    if cleaned.chars().count() <= max_chars {
+        out.push(CaptionSegment { start_us, end_us, text: cleaned });
+        return;
+    }
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    let total_words = words.len().max(1);
+    let mut chunks: Vec<Vec<&str>> = Vec::new();
+    let mut cur = Vec::new();
+    let mut cur_len = 0usize;
+    for w in words {
+        let w_chars = w.chars().count();
+        if !cur.is_empty() && cur_len + 1 + w_chars > max_chars {
+            chunks.push(cur);
+            cur = vec![w];
+            cur_len = w_chars;
+        } else {
+            cur_len += if cur.is_empty() { w_chars } else { 1 + w_chars };
+            cur.push(w);
+        }
+    }
+    if !cur.is_empty() {
+        chunks.push(cur);
+    }
+    let total_dur = (end_us - start_us).max(400_000);
+    let mut cursor = start_us;
+    let chunk_count = chunks.len();
+    for (idx, ch) in chunks.into_iter().enumerate() {
+        let w_count = ch.len();
+        let seg_dur = if idx + 1 == chunk_count {
+            (end_us - cursor).max(400_000)
+        } else {
+            ((total_dur as f64 * (w_count as f64 / total_words as f64)).round() as i64)
+                .max(400_000)
+        };
+        let seg_end = (cursor + seg_dur).min(end_us.max(cursor + 400_000));
+        out.push(CaptionSegment {
+            start_us: cursor,
+            end_us: seg_end,
+            text: ch.join(" "),
+        });
+        cursor = seg_end;
     }
 }
 
@@ -127,7 +205,6 @@ pub fn parse_whisper_json_segments(
         .and_then(Value::as_array)
         .ok_or_else(|| "Champ 'transcription' absent du JSON Whisper.".to_string())?;
 
-    let max_chars = max_chars_per_line.clamp(16, 64) * 2;
     let mut out = Vec::new();
 
     for item in arr {
@@ -142,59 +219,13 @@ pub fn parse_whisper_json_segments(
             .and_then(Value::as_i64)
             .unwrap_or(0);
         let raw_text = item.get("text").and_then(Value::as_str).unwrap_or("");
-        let cleaned = raw_text
-            .replace("[BLANK_AUDIO]", "")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        if cleaned.is_empty() || to_ms <= from_ms {
-            continue;
-        }
-        let start_us = from_ms * 1_000;
-        let end_us = to_ms * 1_000;
-        if cleaned.chars().count() <= max_chars {
-            out.push(CaptionSegment { start_us, end_us, text: cleaned });
-        } else {
-            let words: Vec<&str> = cleaned.split_whitespace().collect();
-            let total_words = words.len().max(1);
-            let mut chunks: Vec<Vec<&str>> = Vec::new();
-            let mut cur = Vec::new();
-            let mut cur_len = 0usize;
-            for w in words {
-                let w_chars = w.chars().count();
-                if !cur.is_empty() && cur_len + 1 + w_chars > max_chars {
-                    chunks.push(cur);
-                    cur = vec![w];
-                    cur_len = w_chars;
-                } else {
-                    cur_len += if cur.is_empty() { w_chars } else { 1 + w_chars };
-                    cur.push(w);
-                }
-            }
-            if !cur.is_empty() {
-                chunks.push(cur);
-            }
-            let total_dur = (end_us - start_us).max(400_000);
-            let mut cursor = start_us;
-            let chunk_count = chunks.len();
-            for (idx, ch) in chunks.into_iter().enumerate() {
-                let w_count = ch.len();
-                let seg_dur = if idx + 1 == chunk_count {
-                    (end_us - cursor).max(400_000)
-                } else {
-                    ((total_dur as f64 * (w_count as f64 / total_words as f64)).round() as i64)
-                        .max(400_000)
-                };
-                let seg_end = (cursor + seg_dur).min(end_us.max(cursor + 400_000));
-                out.push(CaptionSegment {
-                    start_us: cursor,
-                    end_us: seg_end,
-                    text: ch.join(" "),
-                });
-                cursor = seg_end;
-            }
-        }
+        split_text_into_segments(
+            from_ms * 1_000,
+            to_ms * 1_000,
+            raw_text,
+            max_chars_per_line,
+            &mut out,
+        );
     }
     Ok(out)
 }
@@ -621,6 +652,21 @@ pub fn apply_caption_style_batch(
     Ok(updated)
 }
 
+/// Demande complète de génération de légendes.
+#[derive(Debug, Clone)]
+pub struct AutoCaptionsRequest {
+    pub project_id: String,
+    pub composition_id: Option<String>,
+    pub language: String,
+    pub style: CaptionStylePreset,
+    pub max_chars: usize,
+    pub clip_id: Option<String>,
+    pub sidecar_only: bool,
+    pub engine: SttEnginePreference,
+    pub privacy: SttPrivacyMode,
+    pub diarize: bool,
+}
+
 pub fn generate_auto_captions(
     project_id: &str,
     composition_id: Option<&str>,
@@ -640,6 +686,8 @@ pub fn generate_auto_captions(
     )
 }
 
+/// Signature d'origine : reste sur Whisper local. Un appelant qui ne choisit pas de moteur
+/// n'envoie jamais la voix à un service cloud.
 pub fn generate_auto_captions_with_options(
     project_id: &str,
     composition_id: Option<&str>,
@@ -649,21 +697,25 @@ pub fn generate_auto_captions_with_options(
     clip_id: Option<&str>,
     sidecar_only: bool,
 ) -> Result<Value, String> {
-    let probe = probe_whisper_runtime();
-    if !probe.ready {
-        return Err(format!("Whisper local indisponible: {}", probe.missing.join(", ")));
-    }
-    let bin_path = probe.binary_path.ok_or_else(|| "whisper-cli.exe introuvable".to_string())?;
-    let model_path = probe.model_path.ok_or_else(|| "Modèle ggml introuvable".to_string())?;
+    generate_auto_captions_v2(&AutoCaptionsRequest {
+        project_id: project_id.to_owned(),
+        composition_id: composition_id.map(str::to_owned),
+        language: language.to_owned(),
+        style,
+        max_chars,
+        clip_id: clip_id.map(str::to_owned),
+        sidecar_only,
+        engine: SttEnginePreference::Local,
+        privacy: SttPrivacyMode::Standard,
+        diarize: false,
+    })
+}
 
-    let mut store = StudioStore::open()?;
-    let comps = store.list_compositions(project_id)?;
-    let mut comp = if let Some(cid) = composition_id.map(str::trim).filter(|s| !s.is_empty()) {
-        comps.into_iter().find(|c| c.composition_id == cid).ok_or_else(|| format!("Composition introuvable: {cid}"))?
-    } else {
-        comps.into_iter().next().ok_or_else(|| format!("Aucune composition trouvée pour {project_id}"))?
-    };
-
+/// Fichier source et décalage timeline : clip demandé, sinon voix off, premier audio, première vidéo.
+fn resolve_caption_source(
+    comp: &Composition,
+    clip_id: Option<&str>,
+) -> Result<(String, i64), String> {
     let (asset_id, offset_us) = if let Some(cid) = clip_id.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(a) = comp.audio_clips.iter().find(|c| c.clip_id == cid) {
             (a.asset_id.clone(), a.start_us)
@@ -692,19 +744,24 @@ pub fn generate_auto_captions_with_options(
     if !std::path::Path::new(&source_path).is_file() {
         return Err(format!("Fichier source audio/vidéo introuvable: {source_path}"));
     }
+    Ok((source_path, offset_us))
+}
 
-    struct TempDirCleanup(PathBuf);
-    impl Drop for TempDirCleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+fn transcribe_with_local_whisper(
+    source_path: String,
+    language: &str,
+    max_chars: usize,
+) -> Result<Vec<CaptionSegment>, String> {
+    let probe = probe_whisper_runtime();
+    if !probe.ready {
+        return Err(format!("Whisper local indisponible: {}", probe.missing.join(", ")));
     }
+    let bin_path = probe.binary_path.ok_or_else(|| "whisper-cli.exe introuvable".to_string())?;
+    let model_path = probe.model_path.ok_or_else(|| "Modèle ggml introuvable".to_string())?;
 
-    let tmp_dir = std::env::temp_dir().join(format!("tc_whisper_{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("create tmp dir: {e}"))?;
-    let _cleanup = TempDirCleanup(tmp_dir.clone());
-    let wav_path = tmp_dir.join("input_16k.wav");
-    let out_base = tmp_dir.join("captions");
+    let tmp_dir = TempDirCleanup::create("tc_whisper")?;
+    let wav_path = tmp_dir.path().join("input_16k.wav");
+    let out_base = tmp_dir.path().join("captions");
 
     let ffmpeg_args = vec![
         "-y".to_string(),
@@ -738,45 +795,91 @@ pub fn generate_auto_captions_with_options(
 
     let output = cmd.output().map_err(|e| format!("whisper-cli.exe failed: {e}"))?;
     if !output.status.success() {
-        let _ = std::fs::remove_dir_all(&tmp_dir);
         return Err(format!("whisper-cli.exe exit {:?}", output.status.code()));
     }
+    let raw_json = std::fs::read_to_string(tmp_dir.path().join("captions.json"))
+        .map_err(|e| format!("read whisper json: {e}"))?;
+    parse_whisper_json_segments(&raw_json, max_chars)
+}
 
-    let json_path = tmp_dir.join("captions.json");
-    let raw_json = std::fs::read_to_string(&json_path).map_err(|e| format!("read whisper json: {e}"))?;
-    let _ = std::fs::remove_dir_all(&tmp_dir);
+/// Transcrit avec la cascade cloud 0 €, puis Whisper local en mode Auto. Un moteur cloud imposé
+/// ne bascule jamais : son erreur remonte telle quelle.
+fn transcribe_source(
+    req: &AutoCaptionsRequest,
+    source_path: String,
+) -> Result<(Vec<CaptionSegment>, &'static str, Vec<String>), String> {
+    let mut trace = Vec::new();
+    if req.engine != SttEnginePreference::Local {
+        let options = CloudSttOptions {
+            engine: req.engine,
+            privacy: req.privacy,
+            language: req.language.clone(),
+            max_chars: req.max_chars,
+            diarize: req.diarize,
+            vocabulary: cloud_stt::project_vocabulary(&req.project_id),
+        };
+        match cloud_stt::transcribe_with_cascade(Path::new(&source_path), &options) {
+            Ok(done) => {
+                return Ok((done.segments, done.provider.engine_id(), done.fallback_trace));
+            }
+            Err(failure) if req.engine != SttEnginePreference::Auto => return Err(failure.message),
+            Err(failure) => trace = failure.fallback_trace,
+        }
+    }
+    match transcribe_with_local_whisper(source_path, &req.language, req.max_chars) {
+        Ok(segments) => {
+            trace.push("local : réussi".to_string());
+            Ok((segments, "local", trace))
+        }
+        Err(error) if req.engine == SttEnginePreference::Auto => Err(format!(
+            "Aucun moteur de transcription disponible. Configurez une clé gratuite Gemini, Groq ou Cloudflare (editing-studio captions cloud-config), ou installez Whisper local. Détail : {} ; local : {error}",
+            trace.join(" ; ")
+        )),
+        Err(error) => Err(error),
+    }
+}
 
-    let segments = parse_whisper_json_segments(&raw_json, max_chars)?;
-    if sidecar_only {
+pub fn generate_auto_captions_v2(req: &AutoCaptionsRequest) -> Result<Value, String> {
+    cloud_stt::validate_engine_privacy(req.engine, req.privacy)?;
+    let project_id = req.project_id.as_str();
+    let mut store = StudioStore::open()?;
+    let comps = store.list_compositions(project_id)?;
+    let mut comp = if let Some(cid) = req.composition_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        comps.into_iter().find(|c| c.composition_id == cid).ok_or_else(|| format!("Composition introuvable: {cid}"))?
+    } else {
+        comps.into_iter().next().ok_or_else(|| format!("Aucune composition trouvée pour {project_id}"))?
+    };
+    let (source_path, offset_us) = resolve_caption_source(&comp, req.clip_id.as_deref())?;
+    let (segments, engine_used, fallback_trace) = transcribe_source(req, source_path)?;
+
+    let mut response = json!({
+        "ok": true,
+        "sidecarOnly": req.sidecar_only,
+        "language": req.language,
+        "style": req.style.as_str(),
+        "engineUsed": engine_used,
+        "privacyMode": req.privacy.as_str(),
+        "fallbackTrace": fallback_trace,
+    });
+    let saved = if req.sidecar_only {
         let count = record_sidecar_passages_into_composition(&mut comp, &segments, offset_us)?;
         let saved = store.save_composition(&comp)?;
         let srt_target = resolve_default_srt_path(project_id, &saved);
         let export = export_composition_srt_from_comp(&saved, &srt_target)?;
-        return Ok(json!({
-            "ok": true,
-            "sidecarOnly": true,
-            "captionCount": count,
-            "clipIds": [],
-            "srtPath": export.get("srtPath").cloned().unwrap_or(Value::Null),
-            "wordTimingsPath": export.get("wordTimingsPath").cloned().unwrap_or(Value::Null),
-            "language": language,
-            "style": style.as_str(),
-            "composition": saved,
-        }));
-    }
-
-    let clip_ids = insert_caption_segments_into_composition(&mut comp, &segments, style, offset_us)?;
-    let saved = store.save_composition(&comp)?;
-
-    Ok(json!({
-        "ok": true,
-        "sidecarOnly": false,
-        "captionCount": clip_ids.len(),
-        "clipIds": clip_ids,
-        "language": language,
-        "style": style.as_str(),
-        "composition": saved,
-    }))
+        response["captionCount"] = json!(count);
+        response["clipIds"] = json!([]);
+        response["srtPath"] = export["srtPath"].clone();
+        response["wordTimingsPath"] = export["wordTimingsPath"].clone();
+        saved
+    } else {
+        let clip_ids =
+            insert_caption_segments_into_composition(&mut comp, &segments, req.style, offset_us)?;
+        response["captionCount"] = json!(clip_ids.len());
+        response["clipIds"] = json!(clip_ids);
+        store.save_composition(&comp)?
+    };
+    response["composition"] = json!(saved);
+    Ok(response)
 }
 
 #[cfg(test)]

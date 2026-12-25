@@ -3,6 +3,7 @@
 pub mod auto_captions;
 pub mod catalog;
 mod catalog_sources;
+pub mod cloud_stt;
 pub mod copyright_audit;
 pub mod sfx_pack;
 pub mod transcript_edit;

@@ -1,7 +1,12 @@
 <script lang="ts">
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
-  import { studioX4, type CaptionStyle } from '../../lib/studio/studioX4.svelte';
+  import {
+    studioX4,
+    type CaptionEngine,
+    type CaptionPrivacyMode,
+    type CaptionStyle,
+  } from '../../lib/studio/studioX4.svelte';
 
   let subTab = $state<'auto' | 'transcript' | 'copyright'>('auto');
 
@@ -11,6 +16,56 @@
     { id: 'pill_accent', label: 'Pilule Accent' },
     { id: 'minimal_bottom', label: 'Minimal Bas' },
   ];
+
+  const engines: { id: CaptionEngine; label: string }[] = [
+    { id: 'auto', label: 'Auto (Cloud 0 € → Local)' },
+    { id: 'gemini', label: 'Gemini Transcribe 1' },
+    { id: 'groq', label: 'Groq Whisper Turbo' },
+    { id: 'cloudflare', label: 'Cloudflare AI' },
+    { id: 'local', label: 'Whisper local' },
+  ];
+
+  const privacyModes: { id: CaptionPrivacyMode; label: string }[] = [
+    { id: 'standard', label: 'Standard (Gemini → Groq → CF)' },
+    { id: 'private_zdr', label: 'Privé ZDR (Groq → CF → Local)' },
+  ];
+
+  const engineNames: Record<CaptionEngine | 'none', string> = {
+    auto: 'Auto',
+    gemini: 'Gemini',
+    groq: 'Groq',
+    cloudflare: 'Cloudflare',
+    local: 'Whisper local',
+    none: 'aucun',
+  };
+
+  let groqKey = $state('');
+  let cfAccountId = $state('');
+  let cfToken = $state('');
+
+  const probe = $derived(studioX4.whisperProbe);
+  const gemini = $derived(probe?.cloudProviders.find((p) => p.id === 'gemini'));
+  const cloudReady = $derived(
+    !!probe && probe.recommendedEngine !== 'local' && probe.recommendedEngine !== 'none',
+  );
+
+  async function saveGroq(): Promise<void> {
+    if (await studioX4.saveCloudSttConfig({ provider: 'groq', apiKey: groqKey.trim() })) {
+      groqKey = '';
+    }
+  }
+
+  async function saveCloudflare(): Promise<void> {
+    const saved = await studioX4.saveCloudSttConfig({
+      provider: 'cloudflare',
+      apiKey: cfToken.trim() || undefined,
+      accountId: cfAccountId.trim() || undefined,
+    });
+    if (saved) {
+      cfAccountId = '';
+      cfToken = '';
+    }
+  }
 
   $effect(() => {
     const _compKey = `${studio.activeComp?.composition_id ?? ''}:${studio.activeComp?.revision ?? 0}`;
@@ -50,14 +105,62 @@
   <div class="cp-body">
     {#if subTab === 'auto'}
       <div class="cp-status">
-        {#if studioX4.whisperProbe?.ready}
+        {#if !probe}
+          <span class="cp-hint">Vérification des moteurs…</span>
+        {:else if cloudReady}
+          <span class="cp-ok">Cloud 0 € prêt ({engineNames[probe.recommendedEngine]})</span>
+        {:else if probe.ready}
           <span class="cp-ok">Whisper local prêt</span>
+        {:else if probe.cloudReady}
+          <span class="cp-warn">Moteurs cloud en pause de quota. Réessayez plus tard.</span>
         {:else}
           <span class="cp-warn">
-            Whisper manquant : {studioX4.whisperProbe?.missing.join(', ') || 'non sondé'}
+            Aucun moteur prêt : ajoutez une clé gratuite ci-dessous ou installez {probe.missing.join(', ')}.
           </span>
         {/if}
+        {#if studioX4.lastEngineUsed}
+          <span class="cp-badge">Dernier moteur : {engineNames[studioX4.lastEngineUsed]}</span>
+        {/if}
       </div>
+
+      <div class="cp-row">
+        <label class="cp-label" for="cp-engine">Moteur</label>
+        <select id="cp-engine" class="cp-select" bind:value={studioX4.captionEngine}>
+          {#each engines as engine}
+            <option
+              value={engine.id}
+              disabled={engine.id === 'gemini' && studioX4.captionPrivacyMode === 'private_zdr'}
+            >
+              {engine.label}
+            </option>
+          {/each}
+        </select>
+      </div>
+
+      <div class="cp-row">
+        <label class="cp-label" for="cp-privacy">Confidentialité</label>
+        <select
+          id="cp-privacy"
+          class="cp-select"
+          bind:value={studioX4.captionPrivacyMode}
+          onchange={() => {
+            if (studioX4.captionPrivacyMode === 'private_zdr' && studioX4.captionEngine === 'gemini') {
+              studioX4.captionEngine = 'auto';
+            }
+          }}
+        >
+          {#each privacyModes as mode}
+            <option value={mode.id}>{mode.label}</option>
+          {/each}
+        </select>
+      </div>
+      {#if studioX4.captionEngine !== 'local'}
+        <p class="cp-hint">
+          {studioX4.captionPrivacyMode === 'private_zdr'
+            ? 'Groq : activez aussi « Zero Data Retention » dans les Data Controls de votre compte.'
+            : 'La voix est envoyée au moteur choisi. Google peut réutiliser les données de son offre gratuite.'}
+        </p>
+      {/if}
 
       <div class="cp-row">
         <label class="cp-label" for="cp-lang">Langue</label>
@@ -91,6 +194,89 @@
           </button>
         {/each}
       </div>
+
+      <details class="cp-keys">
+        <summary>Clés Cloud 0 € (Keyring Windows)</summary>
+        <div class="cp-keys-body">
+          {#each probe?.cloudProviders ?? [] as provider (provider.id)}
+            <div class="cp-key-status">
+              <span class={provider.configured ? 'cp-ok' : 'cp-label'}>
+                {provider.label} : {provider.configured ? (provider.maskedHint ?? 'configuré') : 'non configuré'}
+              </span>
+              {#if provider.configured}
+                <span class="cp-hint">{provider.quotaRemainingHint}</span>
+              {/if}
+            </div>
+          {/each}
+          <p class="cp-hint">
+            {gemini?.configured
+              ? 'Gemini réutilise la clé de Voice Studio.'
+              : 'La clé Gemini s’ajoute dans Voice Studio.'}
+          </p>
+
+          <input
+            type="password"
+            class="cp-seg-input"
+            autocomplete="off"
+            aria-label="Groq API Key"
+            placeholder="Groq API Key"
+            bind:value={groqKey}
+          />
+          <div class="cp-key-actions">
+            <button
+              type="button"
+              class="cp-btn-sec"
+              disabled={studioX4.cloudConfigSaving || !groqKey.trim()}
+              onclick={() => void saveGroq()}
+            >
+              Enregistrer Groq
+            </button>
+            <button
+              type="button"
+              class="cp-btn-sec"
+              disabled={studioX4.cloudConfigSaving}
+              onclick={() => void studioX4.saveCloudSttConfig({ provider: 'groq', delete: true })}
+            >
+              Effacer
+            </button>
+          </div>
+
+          <input
+            type="password"
+            class="cp-seg-input"
+            autocomplete="off"
+            aria-label="Cloudflare Account ID"
+            placeholder="Cloudflare Account ID"
+            bind:value={cfAccountId}
+          />
+          <input
+            type="password"
+            class="cp-seg-input"
+            autocomplete="off"
+            aria-label="Cloudflare API Token"
+            placeholder="Cloudflare API Token"
+            bind:value={cfToken}
+          />
+          <div class="cp-key-actions">
+            <button
+              type="button"
+              class="cp-btn-sec"
+              disabled={studioX4.cloudConfigSaving || !(cfAccountId.trim() || cfToken.trim())}
+              onclick={() => void saveCloudflare()}
+            >
+              Enregistrer Cloudflare
+            </button>
+            <button
+              type="button"
+              class="cp-btn-sec"
+              disabled={studioX4.cloudConfigSaving}
+              onclick={() => void studioX4.saveCloudSttConfig({ provider: 'cloudflare', delete: true })}
+            >
+              Effacer
+            </button>
+          </div>
+        </div>
+      </details>
 
       <div class="cp-actions">
         <button
@@ -247,6 +433,58 @@
   .cp-ok { color: var(--success); }
   .cp-warn { color: var(--warning); }
   .cp-error { color: var(--error); font-size: 11px; }
+  .cp-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .cp-hint {
+    margin: 0;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--text-muted);
+  }
+  .cp-badge {
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10px;
+  }
+  .cp-keys {
+    border: 1px solid var(--separator);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    font-size: 11px;
+  }
+  .cp-keys summary {
+    padding: 6px 8px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .cp-keys-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 2px 8px 8px;
+  }
+  .cp-key-status {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .cp-key-actions {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+  }
+  .cp-btn-sec:disabled,
+  .cp-btn-primary:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
   .cp-row {
     display: flex;
     align-items: center;
@@ -255,6 +493,7 @@
   }
   .cp-label { font-size: 11px; color: var(--text-secondary); }
   .cp-select {
+    min-width: 0;
     padding: 4px 8px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--separator);

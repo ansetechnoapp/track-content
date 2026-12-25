@@ -16,6 +16,16 @@
     "clipId": { "type": "string" },
     "trackId": { "type": "string" },
     "sidecarOnly": { "type": "boolean" },
-    "outputPath": { "type": "string" }
+    "outputPath": { "type": "string" },
+    "engine": {
+      "type": "string",
+      "enum": ["auto", "gemini", "groq", "cloudflare", "local"]
+    },
+    "privacyMode": { "type": "string", "enum": ["standard", "private_zdr"] },
+    "diarize": { "type": "boolean" },
+    "provider": { "type": "string", "enum": ["groq", "cloudflare"] },
+    "apiKey": { "type": "string", "minLength": 16, "maxLength": 200 },
+    "accountId": { "type": "string", "minLength": 16, "maxLength": 64 },
+    "delete": { "type": "boolean" }
   }
 }

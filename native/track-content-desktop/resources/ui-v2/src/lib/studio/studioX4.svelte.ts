@@ -2,12 +2,37 @@ import { bridge } from '../ipc';
 import { app } from '../state.svelte';
 import { studio } from '../studio.svelte';
 
+export type CaptionEngine = 'auto' | 'gemini' | 'groq' | 'cloudflare' | 'local';
+export type CaptionPrivacyMode = 'standard' | 'private_zdr';
+
+export interface CloudProviderProbe {
+  id: 'gemini' | 'groq' | 'cloudflare';
+  label: string;
+  configured: boolean;
+  source: 'keyring' | 'env_process' | 'env_user' | 'none';
+  maskedHint?: string | null;
+  zdrCompatible: boolean;
+  model: string;
+  quotaRemainingHint: string;
+  inCooldown: boolean;
+}
+
+export interface CloudSttConfigInput {
+  provider: 'groq' | 'cloudflare';
+  apiKey?: string;
+  accountId?: string;
+  delete?: boolean;
+}
+
 export interface WhisperRuntimeProbe {
   ready: boolean;
   binaryPath?: string | null;
   modelPath?: string | null;
   vadModelPath?: string | null;
   missing: string[];
+  cloudReady: boolean;
+  recommendedEngine: CaptionEngine | 'none';
+  cloudProviders: CloudProviderProbe[];
 }
 
 export interface TranscriptSegmentView {
@@ -45,6 +70,10 @@ class StudioX4Store {
   captionGenerating = $state(false);
   captionStyle = $state<CaptionStyle>('doc_clean');
   captionLanguage = $state<'fr' | 'en' | 'auto'>('fr');
+  captionEngine = $state<CaptionEngine>('auto');
+  captionPrivacyMode = $state<CaptionPrivacyMode>('standard');
+  lastEngineUsed = $state<CaptionEngine | null>(null);
+  cloudConfigSaving = $state(false);
   transcriptSegments = $state<TranscriptSegmentView[]>([]);
   copyrightReport = $state<CopyrightAuditReport | null>(null);
   copyrightLoading = $state(false);
@@ -84,20 +113,39 @@ class StudioX4Store {
     }
   }
 
+  /** Enregistre ou supprime une clé dans Windows Keyring, puis relit l'état masqué. */
+  async saveCloudSttConfig(input: CloudSttConfigInput): Promise<boolean> {
+    this.cloudConfigSaving = true;
+    this.error = null;
+    try {
+      await bridge.call('studio.captions.cloud_config', { ...input });
+      await this.probeWhisper();
+      return true;
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      return false;
+    } finally {
+      this.cloudConfigSaving = false;
+    }
+  }
+
   async generateCaptions(): Promise<void> {
     const pid = app.activeProject?.projectId;
     if (!pid) return;
     this.captionGenerating = true;
     this.error = null;
     try {
-      await bridge.call('studio.captions.generate', {
+      const res = await bridge.call<{ engineUsed?: CaptionEngine }>('studio.captions.generate', {
         projectId: pid,
         compositionId: studio.activeComp?.composition_id,
         language: this.captionLanguage,
         style: this.captionStyle,
         clipId: studio.selectedClipId ?? undefined,
+        engine: this.captionEngine,
+        privacyMode: this.captionPrivacyMode,
       });
-      await this.refreshTranscript();
+      this.lastEngineUsed = res.engineUsed ?? null;
+      await Promise.all([this.refreshTranscript(), this.probeWhisper()]);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {

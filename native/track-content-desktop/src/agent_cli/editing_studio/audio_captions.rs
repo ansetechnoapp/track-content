@@ -4,8 +4,11 @@ use std::path::PathBuf;
 
 use crate::agent_cli::print_json;
 use crate::editing_studio::auto_captions::{
-    CaptionStylePreset, apply_caption_style_batch, export_composition_srt,
-    generate_auto_captions_with_options, probe_whisper_runtime,
+    AutoCaptionsRequest, CaptionStylePreset, apply_caption_style_batch, export_composition_srt,
+    generate_auto_captions_v2, probe_whisper_runtime,
+};
+use crate::editing_studio::cloud_stt::{
+    CloudSttConfigRequest, SttEnginePreference, SttPrivacyMode, apply_cloud_config,
 };
 use crate::editing_studio::copyright_audit::run_copyright_audit;
 use crate::editing_studio::{Composition, StudioStore};
@@ -66,7 +69,7 @@ fn find_target_composition(
 
 pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
     let Some(sub) = args.first().map(String::as_str) else {
-        return Err("Usage: editing-studio captions <probe|generate|style-batch|export-srt> ...".to_string());
+        return Err("Usage: editing-studio captions <probe|generate|cloud-config|style-batch|export-srt> ...".to_string());
     };
     let rest = &args[1..];
     match sub {
@@ -75,7 +78,19 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
             print_json(&probe)?;
             Ok(())
         }
+        "cloud-config" => {
+            let res = apply_cloud_config(&CloudSttConfigRequest {
+                provider: take_flag(rest, "--provider"),
+                api_key: take_flag(rest, "--api-key"),
+                account_id: take_flag(rest, "--account-id"),
+                delete: has_flag(rest, "--delete"),
+            })?;
+            print_json(&res)?;
+            Ok(())
+        }
         "generate" => {
+            let engine = SttEnginePreference::parse(take_flag(rest, "--engine").as_deref())?;
+            let privacy = SttPrivacyMode::parse(take_flag(rest, "--privacy").as_deref())?;
             let project_id = resolve_project_id(rest)?;
             let composition_id = take_flag(rest, "--composition");
             let language = take_flag(rest, "--language").unwrap_or_else(|| "fr".to_string());
@@ -86,15 +101,18 @@ pub fn handle_captions_cli(args: &[String]) -> Result<(), String> {
             let store = StudioStore::open()?;
             let before = find_target_composition(&store, &project_id, composition_id.as_deref())?;
             let guard = begin_timeline_write(&project_id, &before, "Génération des légendes")?;
-            let res = generate_auto_captions_with_options(
-                &project_id,
-                Some(&before.composition_id),
-                &language,
+            let res = generate_auto_captions_v2(&AutoCaptionsRequest {
+                project_id: project_id.clone(),
+                composition_id: Some(before.composition_id.clone()),
+                language,
                 style,
                 max_chars,
-                clip_id.as_deref(),
+                clip_id,
                 sidecar_only,
-            )?;
+                engine,
+                privacy,
+                diarize: has_flag(rest, "--diarize"),
+            })?;
             if let Some(saved) = store.get_composition(&project_id, &before.composition_id)?
                 && saved.revision != before.revision
             {

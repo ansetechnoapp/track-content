@@ -314,9 +314,13 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
             "editing-studio captions probe", &["captions probe"], &["captions", "whisper", "probe"],
             Some("studio-captions-request.v1.schema.json"), R::Read, H::None, true, false, &[], &[], &[], "track-content-desktop --compact editing-studio captions probe"),
         cli("cli.editing_studio.captions.generate", AudioTts, Manage, "Générer Légendes Auto",
-            "Transcrit l'audio local via whisper-cli.exe et pose les légendes stylées ou exporte un SRT sidecar (--sidecar-only).",
-            "editing-studio captions generate [--language <fr|en|auto>] [--style <preset>] [--sidecar-only]", &["captions generate"], &["captions", "whisper", "generate", "srt", "sidecar"],
+            "Transcrit l'audio (cascade cloud 0 € Gemini, Groq, Cloudflare, puis whisper-cli.exe local) et pose les légendes stylées ou exporte un SRT sidecar (--sidecar-only). --engine local garde la voix sur la machine.",
+            "editing-studio captions generate [--language <fr|en|auto>] [--style <preset>] [--sidecar-only] [--engine <auto|gemini|groq|cloudflare|local>] [--privacy <standard|private_zdr>] [--diarize]", &["captions generate"], &["captions", "whisper", "generate", "srt", "sidecar"],
             Some("studio-captions-request.v1.schema.json"), R::Write, H::None, false, false, &[ActiveProject, CompositionLoaded], &["cli.editing_studio.captions.probe"], &["cli.editing_studio.captions.export_srt"], "track-content-desktop --compact editing-studio captions generate --language fr --sidecar-only"),
+        cli("cli.editing_studio.captions.cloud_config", AudioTts, Manage, "Configurer Transcription Cloud 0 €",
+            "Affiche le statut masqué et les quotas UTC des moteurs STT gratuits, ou enregistre/supprime une clé Groq ou Cloudflare dans Windows Keyring.",
+            "editing-studio captions cloud-config [--provider <groq|cloudflare>] [--api-key <key>] [--account-id <id>] [--delete]", &["captions cloud-config"], &["captions", "cloud", "stt", "groq", "cloudflare", "gemini", "keyring", "quota"],
+            Some("studio-captions-request.v1.schema.json"), R::Write, H::None, true, false, &[], &[], &["cli.editing_studio.captions.generate"], "track-content-desktop --compact editing-studio captions cloud-config"),
         cli("cli.editing_studio.captions.export_srt", AudioTts, Manage, "Exporter Sous-titres SRT + Word Timings",
             "Exporte les légendes ou passages synchronisés de la composition au format .srt natif YouTube et word_timings.json.",
             "editing-studio captions export-srt [--project <id>] [--composition <id>] [--output <path.srt>]", &["captions export-srt", "export srt"], &["captions", "srt", "subtitles", "sidecar", "word_timings", "youtube"],
@@ -426,6 +430,10 @@ pub fn cli_studio_ext_commands() -> Vec<CommandDescriptor> {
         (
             "cli.editing_studio.captions.export_srt",
             "studio.captions.export_srt",
+        ),
+        (
+            "cli.editing_studio.captions.cloud_config",
+            "studio.captions.cloud_config",
         ),
     ] {
         if let Some(command) = cmds.iter_mut().find(|command| command.id == command_id) {

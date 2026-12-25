@@ -8,6 +8,7 @@ Point d'entrée unique de la documentation technique dans `native/track-content-
 | Document | Rôle |
 | :--- | :--- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Cartographie complète des couches Rust (`src/services/` inclus), UI v2, CEF, Agent-First, Drive et Packaging. |
+| [free-cloud-architecture/MASTER-PLAN.md](free-cloud-architecture/MASTER-PLAN.md) | Plan directeur « Architecture Cloud Gratuite 0 € & Sans Carte Bancaire » (Cascade STT Gemini/Groq/Cloudflare, Coffre d'Actifs 116 Go+ HF/GitHub/B2 + Cache LRU, Index Edge D1 & garde-fou `BILLING_REQUIRED_BLOCKED` — Lots FREE-1 → FREE-3). |
 | [native-export-unified/MASTER-PLAN.md](native-export-unified/MASTER-PLAN.md) | Plan directeur « Export final unique `NativeUnified` » (FFmpeg + page de scène partagée avec l'aperçu, cache par segments — Lots EXP-1 → EXP-4). Résultats : [ALL-LOTS-FINAL-REPORT.md](native-export-unified/ALL-LOTS-FINAL-REPORT.md). |
 | [core-architecture-evolution/MASTER-PLAN.md](core-architecture-evolution/MASTER-PLAN.md) | Plan directeur « Core Architecture & Performance » (Option A : retrait Studio/CEF HyperFrames, CEF sobre façon Sidekick/Zen, Veille Tech Capability Lab, Cargo Workspace, Timeline `<canvas>` unifiée, Compositeur WebGL 2 & fin de PixiJS — Lots PERF-1A → PERF-4B). |
 | [niche-planner-evolution/MASTER-PLAN.md](niche-planner-evolution/MASTER-PLAN.md) | Plan directeur Forge de Niche Multi-Créateurs, Niche Skill Packs & Planificateur Actif sur Toile Futuriste (Lots F1–F4). |
