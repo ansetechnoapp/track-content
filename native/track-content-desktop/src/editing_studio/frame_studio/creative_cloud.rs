@@ -510,6 +510,12 @@ pub fn poof_probe(resolved: Option<(&str, &str)>) -> Value {
     })
 }
 
+/// Statut masqué courant de la clé Poof dans Windows Keyring / environnement (0 appel réseau).
+pub fn probe_poof_status() -> Value {
+    let poof = POOF_KEY.resolve();
+    poof_probe(poof.as_ref().map(|(key, source)| (key.as_str(), *source)))
+}
+
 /// Contrôle la demande sans rien écrire. Rend `true` si une clé doit être modifiée.
 pub fn check_config_request(req: &CreativeCloudConfigRequest) -> Result<bool, String> {
     match req.provider.as_deref().map(str::trim) {

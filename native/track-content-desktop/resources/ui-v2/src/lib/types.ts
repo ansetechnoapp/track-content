@@ -121,7 +121,12 @@ export interface WorkspaceBootstrapSummary {
   projectCount: number;
 }
 
-export type SettingsDashboardTab = 'overview' | 'google_drive' | 'appearance' | 'system';
+export type SettingsDashboardTab =
+  | 'overview'
+  | 'connections'
+  | 'google_drive'
+  | 'appearance'
+  | 'system';
 
 export interface DriveScopeConfig {
   export_editing_context: boolean;

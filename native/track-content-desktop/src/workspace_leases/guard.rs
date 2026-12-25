@@ -52,6 +52,7 @@ fn is_read_only(method: &str) -> bool {
         "export_cancel", "reveal",
     ];
     const READ_METHODS: &[&str] = &[
+        "connections.guide",
         "studio.bootstrap",
         "studio.motion.craft.catalog",
         "studio.motion.craft.list_live_scenes",

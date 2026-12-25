@@ -45,6 +45,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("captures-extract-request.v1.schema.json"),
     schema!("comparison-inspect-request.v1.schema.json"),
     schema!("comparison-request.v1.schema.json"),
+    schema!("connections-hub-request.v1.schema.json"),
     schema!("desktop-command.v1.schema.json"),
     schema!("dossier-create-preview.v1.schema.json"),
     schema!("dossier-response.v1.schema.json"),

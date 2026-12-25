@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { app } from '../../lib/state.svelte';
+  import { settingsStore } from '../../lib/settings.svelte';
+  import { connectionsHub } from '../../lib/connectionsHub.svelte';
   import {
     formatVaultBytes,
     studioVault,
@@ -171,6 +174,17 @@
     <details class="vp-keys">
       <summary>Clés & Paramètres Coffre 0 € (Keyring Windows)</summary>
       <div class="vp-keys-body">
+        <button
+          type="button"
+          class="vp-link"
+          onclick={() => {
+            connectionsHub.setFocusService('hf');
+            settingsStore.setTab('connections');
+            app.openScreen('settings');
+          }}
+        >
+          Tout gérer dans Paramètres →
+        </button>
         {#each status?.providers ?? [] as provider (provider.id)}
           <div class="vp-provider">
             <span class={provider.configured ? 'vp-ok' : 'vp-label'}>

@@ -519,6 +519,9 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                 workspace_data::handle_dossier_save_users(fid, &request.params)
             }
             // Domaines dédiés avec préfixe
+            m if m.starts_with("connections.") => {
+                super::connections::dispatch(m, &request.params)
+            }
             m if m.starts_with("motion.") => {
                 let pid = resolve_pid(&request.params);
                 motion::dispatch(m, &pid, &request.params, &context.motion_state, context)

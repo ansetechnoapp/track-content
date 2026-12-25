@@ -651,10 +651,59 @@ fn string_at(value: &Value, pointer: &str) -> String {
         .to_owned()
 }
 
-fn api_get(api_key: &str, path: &str) -> RadarResult<Value> {
-    let separator = if path.contains('?') { '&' } else { '?' };
-    let url = format!("https://www.googleapis.com/youtube/v3/{path}{separator}key={api_key}");
-    let response = http_client()?.get(&url).send().map_err(|error| {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum YouTubeAuth {
+    ApiKey(String),
+    OAuthBearer(String),
+}
+
+/// Sélectionne l'authentification YouTube effective (fonction pure).
+/// Si un jeton OAuth existait mais a échoué au rafraîchissement sans clé API de secours,
+/// remonte une erreur explicite invitant à reconnecter YouTube.
+pub fn select_youtube_auth(
+    oauth_present: bool,
+    refreshed_token: Option<String>,
+    api_key: Option<String>,
+) -> RadarResult<Option<YouTubeAuth>> {
+    if let Some(token) = refreshed_token.filter(|value| !value.trim().is_empty()) {
+        return Ok(Some(YouTubeAuth::OAuthBearer(token)));
+    }
+    if let Some(key) = api_key.filter(|value| !value.trim().is_empty()) {
+        return Ok(Some(YouTubeAuth::ApiKey(key)));
+    }
+    if oauth_present {
+        return Err(RadarError::new(
+            "youtube_oauth_expired",
+            "Session OAuth YouTube expirée ou révoquée : reconnectez YouTube dans Paramètres → Connexions & Clés API.",
+        ));
+    }
+    Ok(None)
+}
+
+/// Construit l'URL et l'éventuel en-tête Authorization pour YouTube Data API v3 (fonction pure).
+pub fn build_youtube_api_request_parts(auth: &YouTubeAuth, path: &str) -> (String, Option<String>) {
+    match auth {
+        YouTubeAuth::OAuthBearer(token) => (
+            format!("https://www.googleapis.com/youtube/v3/{path}"),
+            Some(format!("Bearer {token}")),
+        ),
+        YouTubeAuth::ApiKey(api_key) => {
+            let separator = if path.contains('?') { '&' } else { '?' };
+            (
+                format!("https://www.googleapis.com/youtube/v3/{path}{separator}key={api_key}"),
+                None,
+            )
+        }
+    }
+}
+
+fn api_get(auth: &YouTubeAuth, path: &str) -> RadarResult<Value> {
+    let (url, auth_header) = build_youtube_api_request_parts(auth, path);
+    let mut request = http_client()?.get(&url);
+    if let Some(header) = auth_header {
+        request = request.header("Authorization", header);
+    }
+    let response = request.send().map_err(|error| {
         RadarError::new(
             "network_error",
             format!("Appel YouTube Data v3 impossible : {}", error.without_url()),
@@ -695,7 +744,7 @@ fn api_get(api_key: &str, path: &str) -> RadarResult<Value> {
     })
 }
 
-pub fn fetch_video_details(api_key: &str, ids: &[String]) -> RadarResult<Vec<VideoDetail>> {
+pub fn fetch_video_details(auth: &YouTubeAuth, ids: &[String]) -> RadarResult<Vec<VideoDetail>> {
     let mut details = Vec::new();
     for chunk in ids.chunks(50) {
         if chunk.is_empty() {
@@ -703,7 +752,7 @@ pub fn fetch_video_details(api_key: &str, ids: &[String]) -> RadarResult<Vec<Vid
         }
         let joined = chunk.join(",");
         let value = api_get(
-            api_key,
+            auth,
             &format!("videos?part=contentDetails,statistics,snippet&id={joined}"),
         )?;
         let Some(items) = value.get("items").and_then(Value::as_array) else {
@@ -745,14 +794,14 @@ pub fn fetch_video_details(api_key: &str, ids: &[String]) -> RadarResult<Vec<Vid
     Ok(details)
 }
 
-pub fn fetch_channel_details(api_key: &str, ids: &[String]) -> RadarResult<Vec<ChannelDetail>> {
+pub fn fetch_channel_details(auth: &YouTubeAuth, ids: &[String]) -> RadarResult<Vec<ChannelDetail>> {
     let mut details = Vec::new();
     for chunk in ids.chunks(50) {
         if chunk.is_empty() {
             continue;
         }
         let joined = chunk.join(",");
-        let value = api_get(api_key, &format!("channels?part=statistics,snippet&id={joined}"))?;
+        let value = api_get(auth, &format!("channels?part=statistics,snippet&id={joined}"))?;
         let Some(items) = value.get("items").and_then(Value::as_array) else {
             continue;
         };
@@ -777,15 +826,15 @@ pub fn fetch_channel_details(api_key: &str, ids: &[String]) -> RadarResult<Vec<C
 }
 
 pub fn search_videos(
-    api_key: &str,
+    auth: &YouTubeAuth,
     query: &str,
     max_results: usize,
 ) -> RadarResult<Vec<SearchVideoRef>> {
-    search_videos_with_options(api_key, query, max_results, None, None)
+    search_videos_with_options(auth, query, max_results, None, None)
 }
 
 pub fn search_videos_with_options(
-    api_key: &str,
+    auth: &YouTubeAuth,
     query: &str,
     max_results: usize,
     relevance_language: Option<&str>,
@@ -809,7 +858,7 @@ pub fn search_videos_with_options(
         serializer.append_pair("publishedAfter", after);
     }
     let encoded = serializer.finish();
-    let value = api_get(api_key, &format!("search?{encoded}"))?;
+    let value = api_get(auth, &format!("search?{encoded}"))?;
     let mut videos = Vec::new();
     if let Some(items) = value.get("items").and_then(Value::as_array) {
         for item in items {

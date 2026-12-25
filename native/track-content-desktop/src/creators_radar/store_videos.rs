@@ -1,6 +1,6 @@
 use super::{
     CreatorRecord, CreatorVideoRecord, CreatorsRadarStore, RadarContext, RadarError, RadarResult,
-    database_error, keyring_store, now_ms, parse_sponsors, serialization_error, youtube,
+    database_error, now_ms, parse_sponsors, serialization_error, youtube,
 };
 use crate::creators_radar::SyncReport;
 use rusqlite::{OptionalExtension, Row, params};
@@ -116,9 +116,7 @@ impl CreatorsRadarStore {
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
 
-        let api_key = keyring_store::load_youtube_api_key(&context.account_id)
-            .ok()
-            .flatten();
+        let auth = self.resolve_youtube_auth(&context.account_id).ok().flatten();
         if resolved_title.is_none() || resolved_creator.is_none() {
             match youtube::fetch_oembed(&video_url) {
                 Ok(metadata) => {
@@ -129,13 +127,13 @@ impl CreatorsRadarStore {
                         resolved_creator = Some(metadata.author_name);
                     }
                 }
-                Err(error) if api_key.is_none() => return Err(error),
+                Err(error) if auth.is_none() => return Err(error),
                 Err(_) => {}
             }
         }
 
-        let detail = if let Some(api_key) = api_key.as_deref() {
-            youtube::fetch_video_details(api_key, std::slice::from_ref(&reference.video_id))?
+        let detail = if let Some(auth) = auth.as_ref() {
+            youtube::fetch_video_details(auth, std::slice::from_ref(&reference.video_id))?
                 .into_iter()
                 .next()
         } else {
@@ -551,11 +549,11 @@ impl CreatorsRadarStore {
             None => self.list_creators(Some(&context.channel_id))?,
         };
         let mut report = SyncReport::default();
-        let api_key = match keyring_store::load_youtube_api_key(&context.account_id) {
-            Ok(api_key) => api_key,
+        let auth = match self.resolve_youtube_auth(&context.account_id) {
+            Ok(auth) => auth,
             Err(error) => {
                 report.warnings.push(format!(
-                    "Lecture de la clé YouTube impossible; la synchronisation RSS continue : {}",
+                    "Lecture des identifiants YouTube impossible; la synchronisation RSS continue : {}",
                     error.message
                 ));
                 None
@@ -595,12 +593,12 @@ impl CreatorsRadarStore {
                 )),
             }
         }
-        if let Some(api_key) = api_key.as_deref().filter(|_| !synced_youtube_ids.is_empty()) {
+        if let Some(auth) = auth.as_ref().filter(|_| !synced_youtube_ids.is_empty()) {
             self.enrich_synced_creators(
                 &context,
                 &synced_creators,
                 &synced_youtube_ids,
-                api_key,
+                auth,
                 &mut report,
             )?;
         }
@@ -616,11 +614,11 @@ impl CreatorsRadarStore {
         context: &RadarContext,
         creators: &[CreatorRecord],
         synced_youtube_ids: &HashSet<String>,
-        api_key: &str,
+        auth: &youtube::YouTubeAuth,
         report: &mut SyncReport,
     ) -> RadarResult<()> {
         let ids = synced_youtube_ids.iter().cloned().collect::<Vec<_>>();
-        match youtube::fetch_channel_details(api_key, &ids) {
+        match youtube::fetch_channel_details(auth, &ids) {
             Ok(details) => {
                 for detail in details {
                     self.database
@@ -648,7 +646,7 @@ impl CreatorsRadarStore {
                 .push(format!("Enrichissement des chaînes indisponible : {}", error.message)),
         }
         let video_ids = self.youtube_video_ids(context, creators)?;
-        match youtube::fetch_video_details(api_key, &video_ids) {
+        match youtube::fetch_video_details(auth, &video_ids) {
             Ok(details) => {
                 for detail in details {
                     report.enriched_count += self.apply_video_detail(context, &detail)?;

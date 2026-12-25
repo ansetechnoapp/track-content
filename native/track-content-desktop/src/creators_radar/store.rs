@@ -1136,10 +1136,57 @@ impl CreatorsRadarStore {
 
     pub fn api_key_status(&self) -> RadarResult<Value> {
         let ctx = self.active_context(None)?;
+        let api_key_configured = keyring_store::has_youtube_api_key(&ctx.account_id);
+        let oauth_configured = keyring_store::has_youtube_oauth_token(&ctx.account_id);
+        let auth_mode = if oauth_configured {
+            "oauth"
+        } else if api_key_configured {
+            "api_key"
+        } else {
+            "none"
+        };
         Ok(serde_json::json!({
-            "apiKeyConfigured": keyring_store::has_youtube_api_key(&ctx.account_id),
+            "apiKeyConfigured": api_key_configured || oauth_configured,
+            "oauthConfigured": oauth_configured,
+            "authMode": auth_mode,
             "accountId": ctx.account_id,
         }))
+    }
+
+    pub(crate) fn resolve_youtube_auth(
+        &self,
+        account_id: &str,
+    ) -> RadarResult<Option<youtube::YouTubeAuth>> {
+        let api_key = keyring_store::load_youtube_api_key(account_id)?;
+        let Some(current) = keyring_store::load_youtube_oauth_token(account_id)? else {
+            return youtube::select_youtube_auth(false, None, api_key);
+        };
+        let now = now_ms();
+        if current.expires_at_ms > now + 60_000 && !current.access_token.is_empty() {
+            return youtube::select_youtube_auth(true, Some(current.access_token), api_key);
+        }
+        let mut refreshed_token = None;
+        if let Ok(cfg) = crate::google_drive::load_config(&self.database)
+            && !cfg.api_v3_client_id.trim().is_empty()
+            && let Ok(http) = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+        {
+            let secret = crate::google_drive::oauth::load_client_secret()
+                .ok()
+                .flatten();
+            if let Ok(refreshed) = crate::google_drive::oauth::refresh_access_token(
+                &http,
+                crate::google_drive::oauth::GOOGLE_TOKEN_ENDPOINT,
+                &cfg.api_v3_client_id,
+                secret.as_deref(),
+                &current,
+            ) {
+                let _ = keyring_store::save_youtube_oauth_token(account_id, &refreshed);
+                refreshed_token = Some(refreshed.access_token);
+            }
+        }
+        youtube::select_youtube_auth(true, refreshed_token, api_key)
     }
 
     pub fn save_api_key(&self, key: &str) -> RadarResult<Value> {

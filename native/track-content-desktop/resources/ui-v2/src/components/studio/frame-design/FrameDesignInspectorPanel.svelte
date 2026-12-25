@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { app } from '../../../lib/state.svelte';
+	import { settingsStore } from '../../../lib/settings.svelte';
+	import { connectionsHub } from '../../../lib/connectionsHub.svelte';
 	import { frameDesign } from '../../../lib/frameDesignStore.svelte';
 	import { CAMERA_PRESETS, SEMANTIC_PLACEMENTS } from './frameDesignHelpers';
 
@@ -156,6 +158,17 @@
 			<div class="fd-status">
 				Cloudflare : {cloudflare?.configured ? (cloudflare.maskedHint ?? 'configuré') : 'non configuré'}. Clés partagées avec Légendes → Clés Cloud 0 €.
 			</div>
+			<button
+				type="button"
+				class="fd-btn"
+				onclick={() => {
+					connectionsHub.setFocusService('poof');
+					settingsStore.setTab('connections');
+					app.openScreen('settings');
+				}}
+			>
+				Tout gérer dans Paramètres →
+			</button>
 			<input
 				class="fd-btn fd-field"
 				type="password"

@@ -87,6 +87,13 @@
       <button
         type="button"
         class="btn"
+        onclick={() => settingsStore.setTab('connections')}
+      >
+        Connexions & Clés API
+      </button>
+      <button
+        type="button"
+        class="btn"
         disabled={settingsStore.driveBusy}
         onclick={() => void settingsStore.syncNow()}
       >

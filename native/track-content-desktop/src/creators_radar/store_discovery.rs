@@ -1,6 +1,6 @@
 use super::{
     CreatorVideoRecord, CreatorsRadarStore, RadarError, RadarResult, database_error,
-    keyring_store, now_ms, serialization_error, youtube,
+    now_ms, serialization_error, youtube,
 };
 use rusqlite::params;
 use std::collections::{HashMap, HashSet};
@@ -69,14 +69,14 @@ impl CreatorsRadarStore {
             .filter(|d| *d > 0)
             .map(|days| now_ms() - i64::from(days) * 86_400_000);
         let published_after = cutoff_ms.and_then(format_rfc3339_utc);
-        let api_key = keyring_store::load_youtube_api_key(&context.account_id)?.ok_or_else(|| {
+        let auth = self.resolve_youtube_auth(&context.account_id)?.ok_or_else(|| {
             RadarError::new(
                 "youtube_api_key_missing",
-                "Ajoutez une clé gratuite YouTube Data API v3 dans le Keyring du compte actif avant de rechercher des outsiders.",
+                "Connectez YouTube via OAuth ou ajoutez une clé gratuite YouTube Data API v3 dans Paramètres → Connexions & Clés API.",
             )
         })?;
         let references = youtube::search_videos_with_options(
-            &api_key,
+            &auth,
             query,
             options.max_results.max(1),
             normalized_lang.as_deref(),
@@ -91,12 +91,12 @@ impl CreatorsRadarStore {
             .iter()
             .map(|reference| reference.youtube_video_id.clone())
             .collect::<Vec<_>>();
-        let details = youtube::fetch_video_details(&api_key, &ids)?;
+        let details = youtube::fetch_video_details(&auth, &ids)?;
         let channel_ids = references
             .iter()
             .map(|reference| reference.youtube_channel_id.clone())
             .collect::<Vec<_>>();
-        let channel_map = youtube::fetch_channel_details(&api_key, &channel_ids)?
+        let channel_map = youtube::fetch_channel_details(&auth, &channel_ids)?
             .into_iter()
             .map(|channel| (channel.youtube_channel_id.clone(), channel))
             .collect::<HashMap<_, _>>();

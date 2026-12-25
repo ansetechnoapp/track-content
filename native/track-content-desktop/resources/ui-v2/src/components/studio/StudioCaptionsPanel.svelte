@@ -1,6 +1,8 @@
 <script lang="ts">
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
+  import { settingsStore } from '../../lib/settings.svelte';
+  import { connectionsHub } from '../../lib/connectionsHub.svelte';
   import {
     studioX4,
     type CaptionEngine,
@@ -213,6 +215,17 @@
               ? 'Gemini réutilise la clé de Voice Studio.'
               : 'La clé Gemini s’ajoute dans Voice Studio.'}
           </p>
+          <button
+            type="button"
+            class="cp-btn-link"
+            onclick={() => {
+              connectionsHub.setFocusService('groq');
+              settingsStore.setTab('connections');
+              app.openScreen('settings');
+            }}
+          >
+            Tout gérer dans Paramètres →
+          </button>
 
           <input
             type="password"

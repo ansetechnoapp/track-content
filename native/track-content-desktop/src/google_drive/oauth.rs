@@ -24,7 +24,7 @@ pub const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 /// (`drive.file` hides files not originally created by this OAuth client).
 pub const GOOGLE_DRIVE_OAUTH_SCOPE: &str = "https://www.googleapis.com/auth/drive";
 
-const DEFAULT_OAUTH_TIMEOUT_SECS: u64 = 180;
+pub(crate) const DEFAULT_OAUTH_TIMEOUT_SECS: u64 = 180;
 const TOKEN_REFRESH_SKEW_MS: i64 = 60_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,28 +217,52 @@ pub fn generate_pkce_pair() -> (String, String) {
     (verifier, challenge)
 }
 
+pub(crate) fn build_pkce_authorize_url_for_scope(
+    auth_endpoint: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    scope: &str,
+    state: &str,
+    code_challenge: &str,
+    extra_params: &[(&str, &str)],
+) -> Result<String, String> {
+    if client_id.trim().is_empty() {
+        return Err("L’identifiant client OAuth (`client_id`) est requis.".to_owned());
+    }
+    let mut url =
+        Url::parse(auth_endpoint).map_err(|error| format!("URL OAuth invalide : {error}"))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs
+            .append_pair("client_id", client_id.trim())
+            .append_pair("redirect_uri", redirect_uri)
+            .append_pair("response_type", "code")
+            .append_pair("scope", scope)
+            .append_pair("state", state)
+            .append_pair("code_challenge", code_challenge)
+            .append_pair("code_challenge_method", "S256");
+        for (key, value) in extra_params {
+            pairs.append_pair(key, value);
+        }
+    }
+    Ok(url.into())
+}
+
 pub fn build_pkce_authorize_url(
     client_id: &str,
     redirect_uri: &str,
     state: &str,
     code_challenge: &str,
 ) -> Result<String, String> {
-    if client_id.trim().is_empty() {
-        return Err("L’identifiant client OAuth Google (`client_id`) est requis.".to_owned());
-    }
-    let mut url = Url::parse(GOOGLE_AUTH_ENDPOINT)
-        .map_err(|error| format!("URL OAuth Google invalide : {error}"))?;
-    url.query_pairs_mut()
-        .append_pair("client_id", client_id.trim())
-        .append_pair("redirect_uri", redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", GOOGLE_DRIVE_OAUTH_SCOPE)
-        .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent")
-        .append_pair("state", state)
-        .append_pair("code_challenge", code_challenge)
-        .append_pair("code_challenge_method", "S256");
-    Ok(url.into())
+    build_pkce_authorize_url_for_scope(
+        GOOGLE_AUTH_ENDPOINT,
+        client_id,
+        redirect_uri,
+        GOOGLE_DRIVE_OAUTH_SCOPE,
+        state,
+        code_challenge,
+        &[("access_type", "offline"), ("prompt", "consent")],
+    )
 }
 
 /// Runs the interactive OAuth 2.0 loopback flow: opens the default browser,
@@ -414,7 +438,7 @@ fn parse_token_http_response(
     })
 }
 
-fn wait_for_oauth_callback(
+pub(crate) fn wait_for_oauth_callback(
     listener: &TcpListener,
     expected_state: &str,
     timeout_secs: u64,
@@ -506,7 +530,7 @@ pub fn parse_callback_query(target: &str, expected_state: &str) -> Result<String
     Ok(code)
 }
 
-pub(crate) fn open_in_system_browser(url: &str) -> Result<(), String> {
+pub fn open_in_system_browser(url: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         crate::system_command::background_command("rundll32.exe")
@@ -527,7 +551,7 @@ pub(crate) fn open_in_system_browser(url: &str) -> Result<(), String> {
     }
 }
 
-fn current_unix_ms() -> i64 {
+pub(crate) fn current_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(i64::MAX as u128) as i64)

@@ -2,8 +2,10 @@
   import { onMount } from 'svelte';
   import { app } from '../../../lib/state.svelte';
   import { settingsStore } from '../../../lib/settings.svelte';
+  import { connectionsHub } from '../../../lib/connectionsHub.svelte';
   import type { SettingsDashboardTab } from '../../../lib/types';
   import SettingsOverviewTab from './SettingsOverviewTab.svelte';
+  import SettingsConnectionsTab from './SettingsConnectionsTab.svelte';
   import SettingsDriveTab from './SettingsDriveTab.svelte';
   import SettingsAppearanceTab from './SettingsAppearanceTab.svelte';
   import SettingsSystemTab from './SettingsSystemTab.svelte';
@@ -17,6 +19,7 @@
     void settingsStore.loadDriveStatus().finally(() => {
       driveChecking = false;
     });
+    void connectionsHub.refresh();
     if (!containerEl) return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -41,6 +44,11 @@
       id: 'overview',
       label: 'Vue d’ensemble',
       subtitle: 'État du poste & raccourcis',
+    },
+    {
+      id: 'connections',
+      label: 'Connexions & Clés API',
+      subtitle: 'OAuth navigateur, clés & guides',
     },
     {
       id: 'google_drive',
@@ -69,9 +77,6 @@
   const densityLabel = $derived(
     app.data?.settings.density === 'compact' ? 'Compact' : 'Standard',
   );
-  const intervalMin = $derived(
-    Math.max(1, Math.round(settingsStore.savedDriveConfig.auto_sync_interval_secs / 60)),
-  );
   const version = $derived(app.data?.app.version ?? '—');
 </script>
 
@@ -82,7 +87,7 @@
         <div class="eyebrow">CENTRE DE CONTRÔLE</div>
         <h1 class="title">Paramètres de l’espace de travail</h1>
         <p class="subtitle">
-          Synchronisation Google Drive, apparence du logiciel, disposition des panneaux et stockage local.
+          Connexions &amp; clés API, synchronisation Google Drive, apparence du logiciel, disposition des panneaux et stockage local.
         </p>
       </div>
       <div class="version-pill mono">Desktop v{version}</div>
@@ -124,23 +129,21 @@
       <button
         type="button"
         class="kpi-card"
-        class:active={settingsStore.activeTab === 'google_drive'}
-        onclick={() => settingsStore.setTab('google_drive')}
+        class:active={settingsStore.activeTab === 'connections'}
+        onclick={() => settingsStore.setTab('connections')}
       >
         <div class="kpi-top">
-          <span class="kpi-label">SYNCHRONISATION</span>
+          <span class="kpi-label">CONNEXIONS & CLÉS</span>
           <span
             class="dot"
-            class:ok={settingsStore.savedDriveConfig.auto_sync_enabled}
+            class:ok={connectionsHub.configuredCount > 0}
           ></span>
         </div>
         <div class="kpi-value">
-          {settingsStore.savedDriveConfig.auto_sync_enabled
-            ? `Toutes les ${intervalMin} min`
-            : 'Manuelle'}
+          {connectionsHub.configuredCount} / {connectionsHub.totalCount}
         </div>
         <div class="kpi-sub">
-          {settingsStore.driveProposals.length} {settingsStore.driveProposals.length <= 1 ? 'proposition Gemini' : 'propositions Gemini'}
+          OAuth navigateur, clés & guides ?
         </div>
       </button>
 
@@ -204,6 +207,10 @@
                         class:ok={!driveChecking && settingsStore.driveReady}
                         class:warn={!driveChecking && !settingsStore.driveReady}
                       ></span>
+                    {:else if sec.id === 'connections'}
+                      <span class="rail-count mono">
+                        {connectionsHub.configuredCount}/{connectionsHub.totalCount}
+                      </span>
                     {/if}
                   </div>
                   <div class="rail-sub">{sec.subtitle}</div>
@@ -228,6 +235,8 @@
         <main class="main-pane">
           {#if settingsStore.activeTab === 'overview'}
             <SettingsOverviewTab />
+          {:else if settingsStore.activeTab === 'connections'}
+            <SettingsConnectionsTab />
           {:else if settingsStore.activeTab === 'google_drive'}
             <SettingsDriveTab />
           {:else if settingsStore.activeTab === 'appearance'}
@@ -253,6 +262,8 @@
       <main class="main-pane compact">
         {#if settingsStore.activeTab === 'overview'}
           <SettingsOverviewTab />
+        {:else if settingsStore.activeTab === 'connections'}
+          <SettingsConnectionsTab />
         {:else if settingsStore.activeTab === 'google_drive'}
           <SettingsDriveTab />
         {:else if settingsStore.activeTab === 'appearance'}
@@ -470,6 +481,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .rail-count {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-muted);
   }
   .truncate {
     overflow: hidden;

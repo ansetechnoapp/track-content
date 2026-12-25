@@ -5,11 +5,16 @@
 //! `TrackContentDesktop`, avec une entrée `youtube-api-v3:{account_id}`.
 
 use super::{RadarError, RadarResult};
+use crate::google_drive::oauth::OAuthTokenSet;
 
 const KEYRING_SERVICE: &str = "TrackContentDesktop";
 
 pub(crate) fn entry_name(account_id: &str) -> String {
     format!("youtube-api-v3:{account_id}")
+}
+
+pub(crate) fn oauth_entry_name(account_id: &str) -> String {
+    format!("youtube-oauth:{account_id}")
 }
 
 /// Valide une clé API avant enregistrement (non vide, ASCII, sans espace).
@@ -104,5 +109,89 @@ pub fn delete_youtube_api_key(_account_id: &str) -> RadarResult<()> {
     Err(RadarError::new(
         "keyring_error",
         "La gestion des clés YouTube requiert Windows.",
+    ))
+}
+
+#[cfg(windows)]
+fn oauth_credential_entry(account_id: &str) -> RadarResult<keyring::Entry> {
+    keyring::Entry::new(KEYRING_SERVICE, &oauth_entry_name(account_id)).map_err(|error| {
+        RadarError::new(
+            "keyring_error",
+            format!("Gestionnaire d’informations d’identification Windows indisponible : {error}"),
+        )
+    })
+}
+
+pub fn has_youtube_oauth_token(account_id: &str) -> bool {
+    matches!(load_youtube_oauth_token(account_id), Ok(Some(_)))
+}
+
+#[cfg(windows)]
+pub fn load_youtube_oauth_token(account_id: &str) -> RadarResult<Option<OAuthTokenSet>> {
+    match oauth_credential_entry(account_id)?.get_password() {
+        Ok(value) if !value.trim().is_empty() => serde_json::from_str::<OAuthTokenSet>(&value)
+            .map(Some)
+            .map_err(|error| {
+                RadarError::new(
+                    "keyring_error",
+                    format!("Jeton OAuth YouTube corrompu dans le coffre Windows : {error}"),
+                )
+            }),
+        Ok(_) => Ok(None),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(RadarError::new(
+            "keyring_error",
+            format!("Lecture du jeton OAuth YouTube impossible depuis Windows : {error}"),
+        )),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn load_youtube_oauth_token(_account_id: &str) -> RadarResult<Option<OAuthTokenSet>> {
+    Ok(None)
+}
+
+#[cfg(windows)]
+pub fn save_youtube_oauth_token(account_id: &str, tokens: &OAuthTokenSet) -> RadarResult<()> {
+    let serialized = serde_json::to_string(tokens).map_err(|error| {
+        RadarError::new(
+            "serialization_error",
+            format!("Sérialisation du jeton OAuth YouTube impossible : {error}"),
+        )
+    })?;
+    oauth_credential_entry(account_id)?
+        .set_password(&serialized)
+        .map_err(|error| {
+            RadarError::new(
+                "keyring_error",
+                format!("Enregistrement du jeton OAuth YouTube impossible dans Windows : {error}"),
+            )
+        })
+}
+
+#[cfg(not(windows))]
+pub fn save_youtube_oauth_token(_account_id: &str, _tokens: &OAuthTokenSet) -> RadarResult<()> {
+    Err(RadarError::new(
+        "keyring_error",
+        "La gestion des jetons OAuth YouTube requiert Windows.",
+    ))
+}
+
+#[cfg(windows)]
+pub fn delete_youtube_oauth_token(account_id: &str) -> RadarResult<()> {
+    match oauth_credential_entry(account_id)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(RadarError::new(
+            "keyring_error",
+            format!("Suppression du jeton OAuth YouTube impossible dans Windows : {error}"),
+        )),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn delete_youtube_oauth_token(_account_id: &str) -> RadarResult<()> {
+    Err(RadarError::new(
+        "keyring_error",
+        "La gestion des jetons OAuth YouTube requiert Windows.",
     ))
 }

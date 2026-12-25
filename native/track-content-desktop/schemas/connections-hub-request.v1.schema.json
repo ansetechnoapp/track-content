@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/connections-hub-request.v1.schema.json",
+  "title": "Requête Centre Connexions & Clés API v1",
+  "description": "Paramètres stricts pour les 7 commandes CLI/RPC `connections.*` (guides whitelistés, Client ID OAuth publics non-secrets, flux OAuth navigateur et sondage Device Flow).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "service": {
+      "type": "string",
+      "enum": [
+        "google_drive",
+        "youtube",
+        "google_flow",
+        "gemini",
+        "groq",
+        "cloudflare",
+        "poof",
+        "hf",
+        "github",
+        "b2",
+        "pexels",
+        "pixabay"
+      ],
+      "description": "Identifiant canonique d'un des 12 services externes."
+    },
+    "provider": {
+      "type": "string",
+      "enum": ["google_drive", "youtube", "github", "hf"],
+      "description": "Fournisseur OAuth 2.0 compatible."
+    },
+    "clientId": {
+      "type": "string",
+      "minLength": 6,
+      "maxLength": 160,
+      "description": "Identifiant client OAuth public (non secret) pour GitHub ou Hugging Face."
+    },
+    "delete": {
+      "type": "boolean",
+      "description": "Supprime le Client ID OAuth public enregistré."
+    },
+    "sessionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Identifiant éphémère de session GitHub Device Flow retourné par oauth-start."
+    },
+    "target": {
+      "type": "string",
+      "enum": ["guide", "oauth_setup", "device"],
+      "description": "Page à ouvrir (défaut guide)."
+    }
+  }
+}

@@ -15,6 +15,8 @@ pub mod autopilot;
 pub mod capability_lab;
 #[path = "../../../src/channel_plan/mod.rs"]
 pub mod channel_plan;
+#[path = "../../../src/connections_hub/mod.rs"]
+pub mod connections_hub;
 #[path = "../../../src/creators_radar/mod.rs"]
 pub mod creators_radar;
 mod cross_crate;
