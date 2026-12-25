@@ -32,7 +32,8 @@ impl ScriptBridge {
         }
 
         let node = node_executable(&root, cfg!(debug_assertions))?;
-        let bundled_node = root.join("runtime/node.exe");
+        let runtime = runtime_dir(&root);
+        let bundled_node = runtime.join("node.exe");
         let data_dir = crate::desktop_data::local_root_os()
             .map(PathBuf::from)
             .ok_or_else(|| "Profil Desktop partagé indisponible (vérifiez USERPROFILE ou TRACK_CONTENT_DESKTOP_DATA_DIR); cette version cible Windows.".to_owned())?
@@ -58,7 +59,7 @@ impl ScriptBridge {
                 data_dir.parent().unwrap_or(&data_dir),
             )
             .env("TRACK_CONTENT_DESKTOP_EXECUTABLE", &executable)
-            .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", root.join("runtime"))
+            .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", &runtime)
             .env("TRACK_CONTENT_DESKTOP_RESOURCES_DIR", &resources_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -70,7 +71,7 @@ impl ScriptBridge {
             }
             command.env(
                 "HYPERFRAMES_BROWSER_PATH",
-                root.join("runtime/hyperframes/chrome/chrome-headless-shell.exe"),
+                runtime.join("hyperframes/chrome/chrome-headless-shell.exe"),
             );
             apply_bundled_ffmpeg_environment(&mut command, &root);
         }
@@ -422,8 +423,13 @@ pub(crate) fn external_process_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Runtime livré : à la racine du paquet, ou dans l'arbre de développement.
+fn runtime_dir(root: &Path) -> PathBuf {
+    crate::runtime_paths::resolve_runtime_dir(root).unwrap_or_else(|| root.join("runtime"))
+}
+
 pub(crate) fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
-    let bundled = root.join("runtime/node.exe");
+    let bundled = runtime_dir(root).join("node.exe");
     if bundled.is_file() {
         return Ok(bundled);
     }
@@ -440,7 +446,8 @@ pub(crate) fn runtime_search_path(
     root: &Path,
     existing: Option<OsString>,
 ) -> Result<OsString, String> {
-    let mut paths = vec![root.join("runtime"), root.join("runtime/python")];
+    let runtime = runtime_dir(root);
+    let mut paths = vec![runtime.clone(), runtime.join("python")];
     if let Some(existing) = existing {
         paths.extend(std::env::split_paths(&existing));
     }
@@ -449,7 +456,7 @@ pub(crate) fn runtime_search_path(
 }
 
 fn desktop_ffmpeg_path(root: &Path) -> PathBuf {
-    root.join("runtime/ffmpeg.exe")
+    runtime_dir(root).join("ffmpeg.exe")
 }
 
 fn apply_bundled_ffmpeg_environment(command: &mut Command, root: &Path) {
@@ -642,7 +649,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("track-content-ffmpeg-env-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("runtime")).unwrap();
-        let bundled_ffmpeg = root.join("runtime/ffmpeg.exe");
+        let bundled_ffmpeg = root.join("runtime").join("ffmpeg.exe");
         std::fs::write(&bundled_ffmpeg, "test").unwrap();
         let mut command = crate::system_command::background_command("node.exe");
         apply_bundled_ffmpeg_environment(&mut command, &root);

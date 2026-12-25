@@ -370,7 +370,7 @@ Le panneau Output du dock partagé est supprimé avec ses branches d’état et 
 
 ### Plafond de pistes de composition — 27 novembre 2026
 
-`MAX_COMPOSITION_TRACKS` passe de `32` à `512` dans `editing_studio/composition.rs`, et le validateur HyperFrames (`tools/studio-hyperframes-composition-render.mjs`) applique le même seuil via `MAX_COMPOSITION_TRACKS`. Le seuil reste un garde-fou anti-boucle, cohérent avec `MAX_CLIPS`, `MAX_COMPOSITION_SEQUENCES` et `MAX_COMPOSITION_DURATION_US`; il ne doit plus être recopié en dur dans un message. Toute erreur de saturation interpole la constante ou passe par `track_limit_reached_message()`.
+`MAX_COMPOSITION_TRACKS` passe de `32` à `512` dans `editing_studio/composition.rs`, et l’export natif applique le même seuil par `Composition::validate`. Le seuil reste un garde-fou anti-boucle, cohérent avec `MAX_CLIPS`, `MAX_COMPOSITION_SEQUENCES` et `MAX_COMPOSITION_DURATION_US`; il ne doit plus être recopié en dur dans un message. Toute erreur de saturation interpole la constante ou passe par `track_limit_reached_message()`.
 
 Le pooling de `template_macro.rs` calcule désormais l’intervalle réellement occupé par chaque piste de recette (`min(start)..max(start + durée)`, à l’échelle de la durée demandée) au lieu de la durée globale du manifeste : un gabarit qui ne touche une piste que tard recycle une piste occupée tôt par un autre gabarit. Les `track_ids` d’une même instance de gabarit restent distincts par rôle, car `isolate_template_component`, `extract_template_component` et `remove_template_component` en dépendent.
 

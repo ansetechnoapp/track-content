@@ -1,8 +1,12 @@
-import type {
-  ExtendedComposition,
-  KeyframeInterpolationValue,
-  UnifiedClipRef,
-} from './studioTypes';
+import type { ExtendedComposition, UnifiedClipRef } from './studioTypes';
+
+export {
+  evaluateAnimatedProperty,
+  evaluateCubicBezierProgress,
+  normalizeAnimationProperty,
+  normalizeKeyframeInterpolation,
+  type NormalizedKeyframeInterpolation,
+} from '../scene-engine/stageEval';
 
 export const MAX_UNDO_HISTORY = 30;
 export const MEDIA_WIDTH_STORAGE_KEY = 'tc_ui_v2_media_width_override';
@@ -105,135 +109,6 @@ export function computeAssetUsageCounts(comp: ExtendedComposition | null): Recor
   for (const im of comp.image_clips) counts[im.asset_id] = (counts[im.asset_id] ?? 0) + 1;
   for (const a of comp.audio_clips) counts[a.asset_id] = (counts[a.asset_id] ?? 0) + 1;
   return counts;
-}
-
-const ANIM_PROP_CANONICAL: Record<string, string> = {
-  positionx: 'position_x',
-  position_x: 'position_x',
-  positiony: 'position_y',
-  position_y: 'position_y',
-  scalex: 'scale_x',
-  scale_x: 'scale_x',
-  scaley: 'scale_y',
-  scale_y: 'scale_y',
-  rotationdegrees: 'rotation_degrees',
-  rotation_degrees: 'rotation_degrees',
-  opacity: 'opacity',
-};
-
-export function normalizeAnimationProperty(property: string): string {
-  const key = property.trim().toLowerCase().replace(/[\s-]+/g, '_');
-  return ANIM_PROP_CANONICAL[key] ?? ANIM_PROP_CANONICAL[key.replace(/_/g, '')] ?? key;
-}
-
-export interface NormalizedKeyframeInterpolation {
-  kind: 'Hold' | 'Linear' | 'CubicBezier';
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-}
-
-export function normalizeKeyframeInterpolation(
-  interp: KeyframeInterpolationValue | null | undefined,
-): NormalizedKeyframeInterpolation {
-  const defaults = { x1: 0.25, y1: 0.1, x2: 0.25, y2: 1.0 };
-  if (!interp) return { kind: 'Linear', ...defaults };
-  if (typeof interp === 'string') {
-    return interp.trim().toLowerCase() === 'hold'
-      ? { kind: 'Hold', ...defaults }
-      : { kind: 'Linear', ...defaults };
-  }
-  if ('kind' in interp) {
-    if (interp.kind === 'hold') return { kind: 'Hold', ...defaults };
-    if (interp.kind === 'cubic_bezier') {
-      return {
-        kind: 'CubicBezier',
-        x1: Number.isFinite(interp.x1) ? interp.x1 : defaults.x1,
-        y1: Number.isFinite(interp.y1) ? interp.y1 : defaults.y1,
-        x2: Number.isFinite(interp.x2) ? interp.x2 : defaults.x2,
-        y2: Number.isFinite(interp.y2) ? interp.y2 : defaults.y2,
-      };
-    }
-    return { kind: 'Linear', ...defaults };
-  }
-  if ('CubicBezier' in interp && interp.CubicBezier) {
-    const c = interp.CubicBezier;
-    return {
-      kind: 'CubicBezier',
-      x1: Number.isFinite(c.x1) ? c.x1 : defaults.x1,
-      y1: Number.isFinite(c.y1) ? c.y1 : defaults.y1,
-      x2: Number.isFinite(c.x2) ? c.x2 : defaults.x2,
-      y2: Number.isFinite(c.y2) ? c.y2 : defaults.y2,
-    };
-  }
-  return { kind: 'Linear', ...defaults };
-}
-
-function cubicBezierSample(t: number, p1: number, p2: number): number {
-  const inv = 1 - t;
-  return 3 * inv * inv * t * p1 + 3 * inv * t * t * p2 + t * t * t;
-}
-
-function bezierParameterForX(targetX: number, x1: number, x2: number): number {
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 24; i++) {
-    const mid = 0.5 * (lo + hi);
-    const x = cubicBezierSample(mid, x1, x2);
-    if (x < targetX) lo = mid;
-    else hi = mid;
-  }
-  return 0.5 * (lo + hi);
-}
-
-export function evaluateCubicBezierProgress(
-  progress: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  const clamped = Math.max(0, Math.min(1, progress));
-  const param = bezierParameterForX(clamped, Math.max(0, Math.min(1, x1)), Math.max(0, Math.min(1, x2)));
-  return cubicBezierSample(param, y1, y2);
-}
-
-/** Évalue une propriété animée à `localTimeUs` (parité `evaluate_property` dans `animation.rs`). */
-export function evaluateAnimatedProperty(
-  comp: ExtendedComposition | null,
-  clipId: string,
-  property: string,
-  localTimeUs: number,
-): number {
-  const targetProp = normalizeAnimationProperty(property);
-  const defaultVal =
-    targetProp === 'scale_x' || targetProp === 'scale_y' || targetProp === 'opacity' ? 1.0 : 0.0;
-  if (!comp?.keyframes) return defaultVal;
-  const keys = comp.keyframes
-    .filter((k) => k.clip_id === clipId && normalizeAnimationProperty(k.property) === targetProp)
-    .sort((a, b) => a.frame - b.frame);
-  if (keys.length === 0) return defaultVal;
-  const fps = comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30;
-  const currentFrame = Math.max(0, (localTimeUs / 1_000_000) * fps);
-  if (currentFrame <= keys[0].frame) return keys[0].value;
-  if (currentFrame >= keys[keys.length - 1].frame) return keys[keys.length - 1].value;
-  for (let i = 0; i < keys.length - 1; i++) {
-    const a = keys[i];
-    const b = keys[i + 1];
-    if (currentFrame >= a.frame && currentFrame <= b.frame) {
-      const interp = normalizeKeyframeInterpolation(a.interpolation);
-      if (interp.kind === 'Hold') return a.value;
-      const span = Math.max(1, b.frame - a.frame);
-      const t = (currentFrame - a.frame) / span;
-      const eased =
-        interp.kind === 'CubicBezier'
-          ? evaluateCubicBezierProgress(t, interp.x1, interp.y1, interp.x2, interp.y2)
-          : t;
-      return a.value + (b.value - a.value) * eased;
-    }
-  }
-  return keys[keys.length - 1].value;
 }
 
 /**

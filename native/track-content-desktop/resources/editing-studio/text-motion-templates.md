@@ -68,7 +68,7 @@ Une opération de modification s’écrit dans le lot typé `TextAudioEdit` :
 
 Dans le Studio, **Prévisualiser** joue une copie temporaire sans modifier la composition; **Appliquer au passage** est l’écriture durable, annulable dans l’historique. Par la CLI, `apply_motion_template` est une mutation durable soumise au contrôle de révision. La commande CLI `preview` rend une composition déjà enregistrée; pour valider le modèle avant toute écriture, ouvrir ses paramètres dans l’atelier et utiliser l’aperçu temporaire.
 
-La capacité de rendu des modèles v1 concerne les **clips texte stylés et leurs animations** dans l’aperçu Pixi du Studio. Le comportement de ces clips dans l’export HyperFrames doit être qualifié sur un rendu représentatif. Cela ne qualifie ni les MotionElements génériques ni le vrai texte 3D.
+La capacité de rendu des modèles v1 concerne les **clips texte stylés et leurs animations** dans l’aperçu du Studio. L’export `NativeUnified` rejoue le même moteur de scène; vérifier tout de même un rendu représentatif. Cela ne qualifie ni les MotionElements génériques ni le vrai texte 3D.
 
 ## Revue créative obligatoire
 

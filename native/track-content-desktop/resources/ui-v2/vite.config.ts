@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 function verifyMultiChunkBuild(): Plugin {
@@ -40,8 +40,47 @@ function verifyMultiChunkBuild(): Plugin {
   };
 }
 
+/**
+ * Second produit du même code source : le moteur de scène en un seul fichier, sans Svelte.
+ * L’export le charge dans `tc-osr-stage.html`, donc il dessine comme l’aperçu par construction.
+ */
+function buildSceneEngine(): Plugin {
+  let root = '.';
+  return {
+    name: 'track-content-build-scene-engine',
+    apply: 'build',
+    configResolved(config) {
+      root = config.root;
+    },
+    async closeBundle() {
+      const outDir = resolve(root, '../motion-runtimes');
+      await build({
+        configFile: false,
+        root,
+        publicDir: false,
+        logLevel: 'warn',
+        build: {
+          outDir,
+          emptyOutDir: false,
+          target: 'es2022',
+          sourcemap: false,
+          minify: 'esbuild',
+          lib: {
+            entry: resolve(root, 'src/lib/scene-engine/stageRuntime.ts'),
+            formats: ['iife'],
+            name: 'TrackContentSceneEngine',
+            fileName: () => 'tc-scene-engine.js',
+          },
+        },
+      });
+      const bytes = statSync(join(outDir, 'tc-scene-engine.js')).size;
+      console.log(`[ui-v2] moteur de scène partagé: ${bytes} octets dans resources/motion-runtimes/tc-scene-engine.js`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [svelte(), verifyMultiChunkBuild()],
+  plugins: [svelte(), verifyMultiChunkBuild(), buildSceneEngine()],
   base: './',
   build: {
     outDir: 'dist',

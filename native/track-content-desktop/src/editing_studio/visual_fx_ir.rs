@@ -785,33 +785,4 @@ mod tests {
             assert_eq!(ColorLutPreset::from_slug(preset.slug()).unwrap(), *preset);
         }
     }
-
-    #[test]
-    fn composition_renderer_supports_visual_fx_ir_v1_tokens() {
-        let compositor_ts = include_str!("../../resources/ui-v2/src/lib/studio/webgl2Compositor.ts");
-        assert!(compositor_ts.contains("WebGL2Compositor"));
-        let source = include_str!("visual_fx_ir.rs");
-        for token in [
-            "visual_fx_ir.v1",
-            "clip_transitions",
-            "clip_color_grades",
-            "adjustment_layers",
-            "cross_dissolve",
-            "dip_to_black",
-            "teal_orange",
-        ] {
-            assert!(
-                source.contains(token),
-                "visual_fx_ir.rs must contain token '{token}'"
-            );
-        }
-        assert!(
-            source.contains("ColorLutPreset"),
-            "visual_fx_ir.rs must define ColorLutPreset"
-        );
-        assert!(
-            compositor_ts.contains("renderFrame"),
-            "webgl2Compositor.ts must define renderFrame"
-        );
-    }
 }

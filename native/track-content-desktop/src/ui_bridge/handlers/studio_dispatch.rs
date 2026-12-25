@@ -434,9 +434,6 @@ pub(super) fn dispatch(
         "studio.text_audio.apply_recipe" => {
             studio_text_audio::handle_text_audio_apply_recipe(pid, params)
         }
-        "studio.text_audio.set_render_engine" => {
-            studio_text_audio::handle_text_audio_set_render_engine(pid, params)
-        }
         "studio.creative.catalog" => studio_text_audio::handle_creative_catalog(),
         "studio.capcut.status" => studio_text_audio::handle_capcut_status(pid, params),
         "studio.visuals.state" => studio_visuals::handle_visuals_state(pid, params),

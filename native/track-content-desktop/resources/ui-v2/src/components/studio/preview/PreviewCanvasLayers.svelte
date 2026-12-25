@@ -1,82 +1,59 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { bridge } from '../../../lib/ipc';
-  import { studio } from '../../../lib/studio.svelte';
+  import { buildGpuLayers, type GpuSource } from '../../../lib/scene-engine/gpuFrame';
+  import { computeVisualLayerStyle, fitModeForClip, type AdjustTransform } from '../../../lib/scene-engine/layerStyles';
+  import { stageContent } from '../../../lib/scene-engine/stageDom';
+  import type { StageFrame } from '../../../lib/scene-engine/stageFrame';
+  import { ensureStageCss } from '../../../lib/scene-engine/stageTheme';
+  import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
   import { studioProxies } from '../../../lib/studio/studioProxies.svelte';
   import { WebGL2Compositor } from '../../../lib/studio/webgl2Compositor';
-  import type { ExtendedComposition, TextTreatmentEntry } from '../../../lib/studio.svelte';
-  import type { VectorRigSpec } from '../../../lib/types';
-  import MotionStageAtmosphereOverlay from '../motion-workspace/MotionStageAtmosphereOverlay.svelte';
+  import type { CompositionClipMask } from '../../../lib/types';
   import PreviewGuidesOverlay from './PreviewGuidesOverlay.svelte';
-  import { boxStyleCss, buildTextTreatmentCss, fitModeForClip } from './previewHelpers';
   import { computeVideoTargetSec } from './previewMediaSync';
   import type { StageVisualLayer } from './previewStageModel';
-  import type { LiveTransformDraft, PreviewOverlayPrefs, SnapGuideLine } from './previewTransformHelpers';
-  import { renderVectorRigToSvgMarkup } from './previewVectorRig';
-
-  function assetCacheKey(path: string): string | number | undefined {
-    const match = comp?.assets?.find((a) => a.path === path);
-    return match?.sha256 ? match.sha256.slice(0, 12) : comp?.revision;
-  }
+  import type { PreviewOverlayPrefs, SnapGuideLine } from './previewTransformHelpers';
 
   let {
     comp,
+    frame,
     playheadUs,
     playing,
     isSuspendedByExpanded,
     stageScale,
-    stageFrameEl,
-    activeVisualLayers,
-    primaryVisual,
-    activeGraphics,
-    activeTexts,
-    activeQuizzes,
-    textTreatmentMap,
-    activeBgMode,
-    maxVignette,
+    adjust,
+    maskOverride = null,
+    videoRefs,
     previewQuality,
     anyLoading,
     firstError,
-    liveTransformDraft,
-    editingTextClipId,
-    liveVectorRigOverride,
     overlayPrefs,
     snapGuides,
     blurVideoEl = $bindable<HTMLVideoElement | null>(null),
     onRegisterVideoEl,
     onClipLoadState,
-    layerTransformStyle,
-    overlayKeyframeStyle,
     isVideoLayerMuted,
     sceneLayer,
   }: {
     comp: ExtendedComposition;
+    /** État de la scène à la tête de lecture, identique à celui que rejoue l’export. */
+    frame: StageFrame;
     playheadUs: number;
     playing: boolean;
     isSuspendedByExpanded: boolean;
     stageScale: number;
-    stageFrameEl: HTMLElement | null;
-    activeVisualLayers: StageVisualLayer[];
-    primaryVisual: StageVisualLayer | null;
-    activeGraphics: ExtendedComposition['graphic_clips'];
-    activeTexts: ExtendedComposition['text_clips'];
-    activeQuizzes: ExtendedComposition['quiz_clips'];
-    textTreatmentMap: Map<string, TextTreatmentEntry>;
-    activeBgMode: string;
-    maxVignette: number;
+    adjust: AdjustTransform;
+    maskOverride?: { clipId: string; mask: CompositionClipMask } | null;
+    videoRefs: Record<string, HTMLVideoElement>;
     previewQuality: 'full' | 'half' | 'quarter';
     anyLoading: boolean;
     firstError: string;
-    liveTransformDraft: LiveTransformDraft | null;
-    editingTextClipId: string | null;
-    liveVectorRigOverride: { clipId: string; rig: VectorRigSpec } | null;
     overlayPrefs: PreviewOverlayPrefs;
     snapGuides: SnapGuideLine[];
     blurVideoEl?: HTMLVideoElement | null;
     onRegisterVideoEl: (clipId: string, node: HTMLVideoElement | null) => void;
     onClipLoadState: (clipId: string, loading: boolean, error?: string | null) => void;
-    layerTransformStyle: (layer: StageVisualLayer) => string;
-    overlayKeyframeStyle: (clipId: string, startUs: number, trackId: string) => string;
     isVideoLayerMuted: (layer: StageVisualLayer) => boolean;
     /** Scène vivante, empilée ici parmi les médias pour respecter l'ordre réel des pistes. */
     sceneLayer?: Snippet;
@@ -84,133 +61,193 @@
 
   let webglCanvasEl: HTMLCanvasElement | undefined = $state();
   let webglCompositor: WebGL2Compositor | null = null;
+  /** Sans WebGL 2, l’aperçu retombe sur l’équivalent CSS au lieu d’un écran noir. */
+  let gpuFailed = $state(false);
+  /** Avance quand un média finit de se décoder : la tête de lecture, elle, n’a pas bougé. */
+  let mediaTick = $state(0);
+  let imageRefs: Record<string, HTMLImageElement> = {};
+
+  const useGpu = $derived(frame.gpu && !gpuFailed);
+  const checkerboard = $derived(overlayPrefs.alphaCheckerboard && frame.background.mode !== 'solid');
+  const QUALITY_RATIO = { full: 1, half: 0.5, quarter: 0.25 } as const;
+
+  ensureStageCss(document);
+
+  function assetCacheKey(path: string): string | number | undefined {
+    const match = comp.assets.find((a) => a.path === path);
+    return match?.sha256 ? match.sha256.slice(0, 12) : comp.revision;
+  }
+
+  function sourceOf(layer: StageVisualLayer): GpuSource | null {
+    if (layer.kind === 'video') {
+      const video = videoRefs[layer.clipId];
+      if (!video || video.readyState < 2 || video.videoWidth === 0) return null;
+      return { source: video, width: video.videoWidth, height: video.videoHeight, version: `${video.currentTime}#${mediaTick}` };
+    }
+    const image = imageRefs[layer.clipId];
+    if (!image?.complete || image.naturalWidth === 0) return null;
+    return { source: image, width: image.naturalWidth, height: image.naturalHeight, version: image.src };
+  }
 
   $effect(() => {
-    if (!webglCanvasEl) return;
-    const compInstance = new WebGL2Compositor(webglCanvasEl);
-    webglCompositor = compInstance;
-    return () => {
-      compInstance.dispose();
-      webglCompositor = null;
-    };
+    void mediaTick;
+    const canvas = webglCanvasEl;
+    if (!canvas || !useGpu || isSuspendedByExpanded) return;
+    webglCompositor ??= new WebGL2Compositor(canvas, {
+      onContextLost: () => (gpuFailed = true),
+      onContextRestored: () => (gpuFailed = false),
+    });
+    if (!webglCompositor.isAvailable()) {
+      gpuFailed = true;
+      return;
+    }
+    const layers = buildGpuLayers(comp, frame.media, playheadUs, { sourceOf, adjust, maskOverride });
+    // Un média encore en décodage : l’image précédente reste affichée jusqu’à son arrivée.
+    if (!layers) return;
+    const drawn = webglCompositor.renderFrame({
+      width: comp.width,
+      height: comp.height,
+      pixelRatio: QUALITY_RATIO[previewQuality],
+      layers,
+    });
+    if (!drawn) gpuFailed = true;
+  });
+
+  $effect(() => () => {
+    webglCompositor?.dispose();
+    webglCompositor = null;
   });
 
   function bindVideo(node: HTMLVideoElement, clipId: string) {
     onRegisterVideoEl(clipId, node);
+    return { destroy: () => onRegisterVideoEl(clipId, null) };
+  }
+
+  function bindImage(node: HTMLImageElement, clipId: string) {
+    imageRefs[clipId] = node;
     return {
-      destroy() {
-        onRegisterVideoEl(clipId, null);
+      destroy: () => {
+        if (imageRefs[clipId] === node) delete imageRefs[clipId];
       },
     };
   }
+
+  function layerStyle(layer: StageVisualLayer): string {
+    return useGpu ? 'opacity:0;' : computeVisualLayerStyle({ comp, layer, timeUs: playheadUs, adjust, maskOverride });
+  }
+
+  function primeVideo(el: HTMLVideoElement, layer: StageVisualLayer): void {
+    const clipRate = comp.video_playback_rates?.[layer.clipId] ?? 1.0;
+    try {
+      el.currentTime = computeVideoTargetSec(playheadUs, layer.startUs, layer.sourceInUs, clipRate);
+    } catch {
+      // métadonnées pas encore prêtes
+    }
+    if (playing && !isSuspendedByExpanded) void el.play().catch(() => undefined);
+  }
+
+  const missingMedia = (layer: StageVisualLayer) =>
+    `Média introuvable ou illisible : ${layer.path.split(/[\\/]/).pop() ?? layer.clipId}`;
 </script>
 
 <div class="stage-clip-mask">
-  <MotionStageAtmosphereOverlay layer="backdrop" {comp} {playheadUs} {stageFrameEl} />
-  {#if primaryVisual && activeBgMode === 'blur'}
-    {#if primaryVisual.kind === 'image'}
-      <img class="stage-layer-blur-bg" src={bridge.mediaUrl(primaryVisual.path, assetCacheKey(primaryVisual.path))} crossorigin="anonymous" alt="" />
-    {:else}
-      {@const resolvedBlurPath = studioProxies.resolvePlaybackPath(primaryVisual.path, studio.previewQuality)}
-      <video
-        bind:this={blurVideoEl}
-        class="stage-layer-blur-bg"
-        muted
-        playsinline
-        preload="auto"
-        crossorigin="anonymous"
-        src={bridge.mediaUrl(resolvedBlurPath, assetCacheKey(primaryVisual.path))}
-        onerror={() => {
-          if (resolvedBlurPath !== primaryVisual.path) {
-            studioProxies.markProxyFailed(resolvedBlurPath);
-          }
-        }}
-        onloadedmetadata={(e) => {
-          const el = e.currentTarget;
-          const clipRate = comp?.video_playback_rates?.[primaryVisual.clipId] ?? 1.0;
-          try {
-            el.currentTime = computeVideoTargetSec(playheadUs, primaryVisual.startUs, primaryVisual.sourceInUs, clipRate);
-          } catch {
-            // ignore
-          }
-          if (playing && !isSuspendedByExpanded) {
-            void el.play().catch(() => undefined);
-          }
-        }}
-      ></video>
-    {/if}
-  {/if}
+  <div class="stage-viewport-fit" style="transform:scale({stageScale});">
+    <div
+      class="stage-logical-root"
+      style="width:{comp.width}px;height:{comp.height}px;background:{checkerboard ? 'transparent' : frame.background.color};"
+    >
+      {#if frame.backdrop}
+        <div class={frame.backdrop.className} style={frame.backdrop.style} use:stageContent={frame.backdrop}></div>
+      {/if}
 
-  {#each activeVisualLayers as layer (layer.clipId)}
-    {#if layer.kind === 'image'}
-      <img
-        data-clip-id={layer.clipId}
-        class="stage-layer-media"
-        crossorigin="anonymous"
-        class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
-        style={layerTransformStyle(layer)}
-        src={bridge.mediaUrl(layer.path, assetCacheKey(layer.path))}
-        alt="Aperçu visuel"
-        onload={() => onClipLoadState(layer.clipId, false, null)}
-        onerror={() =>
-          onClipLoadState(
-            layer.clipId,
-            false,
-            `Média introuvable ou illisible : ${layer.path.split(/[\\/]/).pop() ?? layer.clipId}`,
-          )}
-      />
-    {:else}
-      {@const resolvedLayerPath = studioProxies.resolvePlaybackPath(layer.path, studio.previewQuality)}
-      <video
-        use:bindVideo={layer.clipId}
-        class="stage-layer-media"
-        class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
-        style={layerTransformStyle(layer)}
-        src={bridge.mediaUrl(resolvedLayerPath, assetCacheKey(layer.path))}
-        preload="auto"
-        crossorigin="anonymous"
-        muted={isVideoLayerMuted(layer)}
-        playsinline
-        onloadstart={() => onClipLoadState(layer.clipId, true)}
-        onwaiting={() => onClipLoadState(layer.clipId, true)}
-        oncanplay={(e) => {
-          onClipLoadState(layer.clipId, false, null);
-          if (playing && !isSuspendedByExpanded && e.currentTarget.paused) {
-            void e.currentTarget.play().catch(() => undefined);
-          }
-        }}
-        onloadedmetadata={(e) => {
-          const el = e.currentTarget;
-          const clipRate = comp?.video_playback_rates?.[layer.clipId] ?? 1.0;
-          try {
-            el.currentTime = computeVideoTargetSec(playheadUs, layer.startUs, layer.sourceInUs, clipRate);
-          } catch {
-            // ignore
-          }
-          if (playing && !isSuspendedByExpanded) {
-            void el.play().catch(() => undefined);
-          }
-        }}
-        onerror={() => {
-          if (resolvedLayerPath !== layer.path) {
-            studioProxies.markProxyFailed(resolvedLayerPath);
-            return;
-          }
-          onClipLoadState(
-            layer.clipId,
-            false,
-            `Média introuvable ou illisible : ${layer.path.split(/[\\/]/).pop() ?? layer.clipId}`,
-          );
-        }}
-      ></video>
-    {/if}
-  {/each}
+      {#if frame.primary && frame.background.mode === 'blur'}
+        {@const primary = frame.primary}
+        {#if primary.kind === 'image'}
+          <img class="tc-media-blur" src={bridge.mediaUrl(primary.path, assetCacheKey(primary.path))} crossorigin="anonymous" alt="" />
+        {:else}
+          {@const resolvedBlurPath = studioProxies.resolvePlaybackPath(primary.path, studio.previewQuality)}
+          <video
+            bind:this={blurVideoEl}
+            class="tc-media-blur"
+            muted
+            playsinline
+            preload="auto"
+            crossorigin="anonymous"
+            src={bridge.mediaUrl(resolvedBlurPath, assetCacheKey(primary.path))}
+            onerror={() => {
+              if (resolvedBlurPath !== primary.path) studioProxies.markProxyFailed(resolvedBlurPath);
+            }}
+            onloadedmetadata={(e) => primeVideo(e.currentTarget, primary)}
+          ></video>
+        {/if}
+      {/if}
 
-  {@render sceneLayer?.()}
+      {#each frame.media as layer (layer.clipId)}
+        {#if layer.kind === 'image'}
+          <img
+            use:bindImage={layer.clipId}
+            data-clip-id={layer.clipId}
+            class="tc-media"
+            crossorigin="anonymous"
+            class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
+            style={layerStyle(layer)}
+            src={bridge.mediaUrl(layer.path, assetCacheKey(layer.path))}
+            alt="Aperçu visuel"
+            onload={() => {
+              mediaTick += 1;
+              onClipLoadState(layer.clipId, false, null);
+            }}
+            onerror={() => onClipLoadState(layer.clipId, false, missingMedia(layer))}
+          />
+        {:else}
+          {@const resolvedLayerPath = studioProxies.resolvePlaybackPath(layer.path, studio.previewQuality)}
+          <video
+            use:bindVideo={layer.clipId}
+            class="tc-media"
+            class:cover={fitModeForClip(comp, layer.clipId) === 'cover'}
+            style={layerStyle(layer)}
+            src={bridge.mediaUrl(resolvedLayerPath, assetCacheKey(layer.path))}
+            preload="auto"
+            crossorigin="anonymous"
+            muted={isVideoLayerMuted(layer)}
+            playsinline
+            onloadstart={() => onClipLoadState(layer.clipId, true)}
+            onwaiting={() => onClipLoadState(layer.clipId, true)}
+            onloadeddata={() => (mediaTick += 1)}
+            onseeked={() => (mediaTick += 1)}
+            oncanplay={(e) => {
+              onClipLoadState(layer.clipId, false, null);
+              if (playing && !isSuspendedByExpanded && e.currentTarget.paused) {
+                void e.currentTarget.play().catch(() => undefined);
+              }
+            }}
+            onloadedmetadata={(e) => primeVideo(e.currentTarget, layer)}
+            onerror={() => {
+              if (resolvedLayerPath !== layer.path) {
+                studioProxies.markProxyFailed(resolvedLayerPath);
+                return;
+              }
+              onClipLoadState(layer.clipId, false, missingMedia(layer));
+            }}
+          ></video>
+        {/if}
+      {/each}
 
-  {#if maxVignette > 0}
-    <div class="stage-vignette-overlay" style="opacity:{maxVignette}"></div>
-  {/if}
+      <canvas
+        bind:this={webglCanvasEl}
+        width={comp.width}
+        height={comp.height}
+        class="stage-webgl-canvas"
+        style="z-index:{frame.canvasZ};display:{useGpu ? 'block' : 'none'};"
+      ></canvas>
+
+      {@render sceneLayer?.()}
+
+      {#each frame.nodes as node (node.key)}
+        <div class={node.className} data-clip-id={node.clipId} style={node.style} use:stageContent={node}></div>
+      {/each}
+    </div>
+  </div>
 
   {#if previewQuality !== 'full'}
     <div class="stage-quality-badge mono">
@@ -226,80 +263,6 @@
     <div class="stage-error-banner" role="alert">{firstError}</div>
   {/if}
 
-  {#each activeGraphics as g (g.clip_id)}
-    {@const gLeft = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft?.xPercent !== undefined ? liveTransformDraft.xPercent : g.x_percent}
-    {@const gTop = liveTransformDraft?.clipId === g.clip_id && liveTransformDraft?.yPercent !== undefined ? liveTransformDraft.yPercent : g.y_percent}
-    {@const gLocalUs = Math.max(0, playheadUs - g.start_us)}
-    {@const gProg = g.duration_us > 0 ? Math.min(1, gLocalUs / g.duration_us) : 0}
-    {@const gIntro = Math.min(1, gLocalUs / Math.min(500_000, Math.max(1, g.duration_us * 0.35)))}
-    {@const activeRig = liveVectorRigOverride?.clipId === g.clip_id ? liveVectorRigOverride?.rig : g.box_style?.vector_rig}
-    <div
-      data-clip-id={g.clip_id}
-      class="stage-graphic-overlay"
-      style="
-        left:{gLeft}%;
-        top:{gTop}%;
-        color:{g.color_hex};
-        {overlayKeyframeStyle(g.clip_id, g.start_us, g.track_id)}
-        {boxStyleCss(g.box_style, stageScale)}
-        {activeRig ? `width:${g.box_style?.width_percent ?? 28}%;height:${g.box_style?.height_percent ?? 28}%;background:transparent;border:none;` : ''}
-      "
-    >
-      {#if activeRig}
-        {@html renderVectorRigToSvgMarkup(activeRig, g.color_hex, gProg, gIntro)}
-      {/if}
-      {#if g.placeholder_label}
-        <span>{g.placeholder_label}</span>
-      {/if}
-    </div>
-  {/each}
-
-  {#each activeTexts as tx (tx.clip_id)}
-    {@const txLeft = liveTransformDraft?.clipId === tx.clip_id && liveTransformDraft?.xPercent !== undefined ? liveTransformDraft.xPercent : tx.x_percent}
-    {@const txTop = liveTransformDraft?.clipId === tx.clip_id && liveTransformDraft?.yPercent !== undefined ? liveTransformDraft.yPercent : tx.y_percent}
-    {@const txTreatment = textTreatmentMap.get(tx.clip_id)}
-    <div
-      data-clip-id={tx.clip_id}
-      class="stage-text-overlay"
-      class:plain={!tx.box_style && !txTreatment?.background}
-      style="
-        left:{txLeft}%;
-        top:{txTop}%;
-        color:{tx.color_hex};
-        font-size:{Math.max(10, Math.round(tx.font_size_px * stageScale))}px;
-        font-weight:{tx.bold ? 800 : 500};
-        text-align:{tx.alignment || 'center'};
-        {editingTextClipId === tx.clip_id ? 'visibility:hidden;' : ''}
-        {overlayKeyframeStyle(tx.clip_id, tx.start_us, tx.track_id)}
-        {(tx.box_style?.background_color_hex || txTreatment?.background) && !txTreatment?.shadow ? 'text-shadow:none;' : ''}
-        {boxStyleCss(tx.box_style, stageScale)}
-        {buildTextTreatmentCss(txTreatment, stageScale)}
-      "
-    >
-      {tx.text}
-    </div>
-  {/each}
-
-  {#each activeQuizzes as quiz (quiz.clip_id)}
-    <div
-      data-clip-id={quiz.clip_id}
-      class="stage-quiz-card"
-      style="
-        left:50%;
-        top:50%;
-        {overlayKeyframeStyle(quiz.clip_id, quiz.start_us, quiz.track_id)}
-        background:{quiz.background_color || '#121822'};
-        border-color:{quiz.accent_color || 'var(--accent)'};
-      "
-    >
-      <div style="font-size:10px; font-weight:700; color:{quiz.accent_color || 'var(--accent)'};">QUIZ</div>
-      <div style="font-size:13px; font-weight:700; color:#f0f2f7;">
-        {quiz.draft?.question || 'Question du quiz'}
-      </div>
-    </div>
-  {/each}
-
-  <MotionStageAtmosphereOverlay layer="lights" {comp} {playheadUs} {stageFrameEl} />
   <PreviewGuidesOverlay
     prefs={overlayPrefs}
     compWidth={comp.width}

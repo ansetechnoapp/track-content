@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease, verifyResourceLease } from "./resource-scheduler.mjs";
-import { resolveRuntime, resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
+import { resolveRuntime, resolveDesktopDataRoot } from "./desktop-runtime-paths.mjs";
 import { cleanupHyperFramesRender, createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, shouldCleanupHyperFramesRender } from "./hyperframes-render-service.mjs";
 import { assertMotionRequestFingerprint, buildMotionSequenceCompositionProps, motionSnapshotSha256, normalizeMotionSequenceRequest, validateMotionSequenceSnapshot } from "./motion-sequence-render-core.mjs";
 

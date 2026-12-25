@@ -954,7 +954,9 @@ fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
 }
 
 fn node_executable(root: &Path, allow_path_fallback: bool) -> Result<PathBuf, String> {
-    let bundled = root.join("runtime/node.exe");
+    let bundled = crate::runtime_paths::resolve_runtime_dir(root)
+        .unwrap_or_else(|| root.join("runtime"))
+        .join("node.exe");
     if bundled.is_file() {
         return Ok(bundled);
     }

@@ -15,11 +15,11 @@ pnpm run agent:scripts -- approve-run media.hub-migration-apply --project-id pro
 
 Le second parcours exige CapCut fermé et le verrou `capcut-write`. Il copie les médias, vérifie les hash SHA-256, sauvegarde et re-lie les seuls brouillons CapCut qui les référencent, met à jour les chemins des reçus et manifeste puis vérifie les destinations. En CLI directe, `pnpm run media:hub-migrate -- --project 00000016 --dry-run` reste un aperçu sans écriture; toute application passe par `media.hub-migration-apply`.
 
-> **Cible officielle : PixiJS 8 / WebGL 2 + WebCodecs**, selon le [contrat moteur et ses portes de migration](../../memory/agents/08-remotion-hyperframes.md). Le renderer spécialisé `video.pixi-storyboard-render` anime les storyboards d’images fixes avec PixiJS, puis WebCodecs H.264; la première sortie validée est celle du projet `00000013`. Le Studio conserve un choix explicite de moteur par composition : PixiJS est le défaut, HyperFrames 0.8.41 est une cible alternative intégrée au runner Studio. Les workflows HyperFrames des anciens outils restent historiques; leurs runners qui démarrent un navigateur autonome doivent être adaptés avant réutilisation. Le contexte navigateur suit [07 — collaboration et navigateur autorisé](../../memory/agents/07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé).
+> **Moteur du Studio : `NativeUnified`**, selon le [contrat moteur](../../memory/agents/08-remotion-hyperframes.md). Il n’y a plus de choix de moteur par composition : les anciennes valeurs `pixi_webcodecs` et `hyperframes` se chargent comme `native_unified`. `video.pixi-storyboard-render` et les runners Canvas restent des outils historiques isolés. Le contexte navigateur suit [07 — collaboration et navigateur autorisé](../../memory/agents/07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé).
 
 ### Moteur de Composition — Studio **Texte & audio**
 
-Le dispatcher natif choisit le moteur indiqué par `render_engine` dans le manifeste schéma 8 : `pixi_webcodecs` ou `hyperframes`. Il ne remplace jamais une cible par l’autre en cas d’erreur. L’adaptateur HyperFrames génère un projet local depuis la Composition, vérifie les assets par chemin et SHA-256, exécute `hyperframes check` puis `render`, mixe la voix, la musique, les effets et l’audio source vidéo avec FFmpeg local, et vérifie le MP4 H.264/AAC avec FFprobe. Les aperçus suivent le profil de coût (côté court maximal de 360/450/540 px), restent limités à 30 secondes et 120 instants. La vitesse vidéo variable et les compositions dépassant 48 clips audio, 128 éléments motion ou 4 000 clés sont refusées explicitement.
+L’export natif découpe la composition en segments : FFmpeg dessine les plans simples, la page de scène partagée avec l’aperçu peint les calques et les images composites, puis les segments H.264 sont réunis sans réencodage. L’audio est mixé une seule fois et normalisé à −14 LUFS / −1 dBTP. Les segments inchangés sont repris du cache `.cache/spans/`.
 
 Le runner, le dispatcher et les tests déterministes sont intégrés aux sources et à la liste de fichiers du paquet. Le 2 novembre 2026, un smoke synthétique avec le runtime installé a produit un MP4 H.264/AAC de 2 s, 60 images à 30 i/s et deux pistes audio; FFprobe et le décodage complet ont réussi. La revue visuelle du build natif, l’aperçu CEF de Studio et un export représentatif restent à qualifier. Voir [le contrat moteur](../../memory/agents/08-remotion-hyperframes.md) et [le parcours agent-first](../../native/track-content-desktop/docs/agent-first-cli.md#atelier-texte--audio).
 
@@ -264,7 +264,7 @@ Depuis le 18 novembre 2026, le module autonome **Quiz vidéo** n’existe plus :
 
 Le quiz se conçoit maintenant uniquement dans le **Studio de montage**. Le panneau gauche **Quiz** expose le gabarit groupé `quiz-scanner-dynamic` du manifeste `TemplateManifest` (catégorie `quiz`) ; le déposer crée un `QuizClip` dont le contenu est un `crate::quiz_video::Draft`, et l’Inspecteur édite le pays, le template, la question, les trois réponses, la bonne réponse, l’explication, le CTA et la durée, bornée de 5 à 15 secondes. Le rendu suit le montage lui-même — export de la timeline puis version ajoutée à **Bibliothèque → Rendus** — et non une action dédiée à un module quiz.
 
-Dans une composition du Studio, le markup et le timing HyperFrames du quiz viennent de `tools/studio-hyperframes-scene.mjs` (`quizVideoTiming`, `quizMarkup` et ses styles `.qvh-*` embarqués dans la scène) ; le moteur de rendu natif reste `native/track-content-desktop/src/editing_studio/composition-renderer.js`.
+Dans une composition du Studio, le quiz est dessiné par `native/track-content-desktop/resources/ui-v2/src/lib/scene-engine/quizAndPatterns.ts`, à l’aperçu comme à l’export.
 
 ## Extraire le style d’une vidéo de référence pour un gabarit motion
 
@@ -476,25 +476,13 @@ Leçons de la première production (à réutiliser) :
 
 ## HyperFrames dans Track Content Desktop
 
-Le module Desktop expose les commandes allowlistées `hyperframes.preflight` et `hyperframes.render`, avec les entrées fermées `projectId` et `quality` (`preview` ou `final`). Le rendu exige une approbation à usage unique, un bail partagé `heavy-render`, la composition locale et les dépendances embarquées. Il peut être approuvé dans la GUI, ou depuis la conversation avec `pnpm run agent:scripts -- approve-run hyperframes.render --project-id <projectId> --approval-text <autorisation> --input projectId=<projectId> --input quality=preview`; remplace `preview` par `final` si cette qualité est demandée. Cette seconde voie est explicitement autorisée dans l’entrée de registre et inscrit le texte d’approbation avec l’empreinte des paramètres. Le runner ne lance jamais `pnpm dlx`, ne télécharge pas Chrome et ne contacte aucun service cloud.
+Les scripts `hyperframes.preflight` et `hyperframes.render` sont supprimés : une vidéo du Studio s’exporte avec `NativeUnified`, et une scène HTML/GSAP se crée comme LiveScene. Le module Desktop garde la référence MP4/WebM/VTT et l’historique des anciens rendus.
 
 Les résultats du module utilisent les actions partagées Desktop : lecteur MP4/WebM intégré, lecture/copie des rapports limitée à 4 Mio avec SHA-256 et export par blocs sans écrasement, exécutés en arrière-plan. L’historique du module affiche toutes les opérations du projet actif; une durée sans horodatage mesuré reste inconnue.
 
 La GUI peut copier une requête agent v1 prête à planifier. Les contrats sont [`hyperframes-request.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-request.v1.schema.json) et [`hyperframes-response.v1.schema.json`](../../native/track-content-desktop/schemas/hyperframes-response.v1.schema.json); ils conservent la version, le `projectId` et la qualité choisie.
 
-La composition de référence livrée se trouve dans `native/track-content-desktop/resources/hyperframes-lab/`. Son manifeste de distribution requis est [`native/track-content-desktop/resources/runtime-requirements.json`](../../native/track-content-desktop/resources/runtime-requirements.json). L’installateur doit fournir HyperFrames `0.8.41`, Chrome Headless Shell et FFmpeg aux chemins indiqués par ce manifeste; en leur absence, le précontrôle renvoie les blocages sans commencer le rendu.
-
-Le runner n’active le MP4 direct que si un encodeur matériel H.264 passe un encodage réel et si FFmpeg fournit aussi `libx264`, utilisé par l’assemblage MP4 de HyperFrames `0.8.41`. Une build FFmpeg LGPL peut fournir QSV/NVENC/AMF sans `libx264`; dans ce cas, le rendu doit rester en WebM puis être transcodé en MP4 par le runner avec un encodeur H.264 logiciel disponible. Un test matériel réussi seul ne prouve donc pas que l’assemblage MP4 complet fonctionnera.
-
-Pour examiner les entrées déclarées ou préparer un contrôle depuis le gestionnaire d’agents :
-
-```powershell
-$projectId = "MY_PROJECT_ID"
-pnpm run hyperframes:desktop -- show hyperframes.preflight
-pnpm run hyperframes:desktop -- plan hyperframes.preflight --project-id $projectId --input projectId=$projectId --input quality=preview
-```
-
-Un plan CLI n’autorise pas le rendu. Une approbation explicite de l’utilisateur est transmise soit par la GUI native, soit par `approve-run` après accord dans la conversation; dans les deux cas, le reçu est lié au projet et aux paramètres. Les reçus MP4, WebM et JSON sont vérifiés puis enregistrés dans Opérations et résultats.
+La composition de démonstration se trouve dans `native/track-content-desktop/resources/hyperframes-lab/`. Les fichiers requis par l’export natif sont listés dans [`native/track-content-desktop/resources/runtime-requirements.json`](../../native/track-content-desktop/resources/runtime-requirements.json).
 
 ## Paroles et transcription dans Track Content Desktop
 

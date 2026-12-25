@@ -31,7 +31,7 @@ async function render() {
   await mkdir(TEST_DIRECTORY, { recursive: true });
   process.env.HYPERFRAMES_RENDER_WORKERS = "1";
   const { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, cleanupHyperFramesRender, shouldCleanupHyperFramesRender } = await import("./hyperframes-render-service.mjs");
-  const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
+  const { resolveRuntime } = await import("./desktop-runtime-paths.mjs");
   const runtime = resolveRuntime();
   const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH
     || path.join(path.dirname(runtime.ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");

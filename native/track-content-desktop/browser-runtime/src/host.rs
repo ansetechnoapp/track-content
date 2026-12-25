@@ -207,6 +207,9 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     if code >= 0 {
         return Ok(code);
     }
+    if let Some(capture) = crate::offscreen_capture::requested() {
+        return crate::offscreen_capture::run(capture, &main_args, sandbox_info);
+    }
     let path = std::env::args()
         .find_map(|a| a.strip_prefix("--track-browser-config=").map(str::to_owned))
         .ok_or("Configuration du composant absente.")?;

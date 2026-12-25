@@ -2,7 +2,6 @@
 param(
     [Parameter(Mandatory = $true)]
     [string] $PackageRoot,
-    [switch] $RenderHyperFrames,
     [switch] $KeepFailedProfile
 )
 
@@ -125,7 +124,6 @@ try {
 
     $env:TRACK_CONTENT_DESKTOP_RUNTIME_DIR = Join-Path $installRoot 'runtime'
     $env:TRACK_CONTENT_DESKTOP_RESOURCES_DIR = Join-Path $installRoot 'resources'
-    $env:HYPERFRAMES_BROWSER_PATH = Join-Path $installRoot 'runtime/hyperframes/chrome/chrome-headless-shell.exe'
     $env:TRACK_CONTENT_DESKTOP_FFMPEG_PATH = Join-Path $installRoot 'runtime/ffmpeg.exe'
     $env:HYPERFRAMES_NO_TELEMETRY = '1'
 
@@ -989,58 +987,6 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
 
     $agentInputs = Join-Path $installerProfileDataRoot 'agent-inputs'
     New-Item -ItemType Directory -Path $agentInputs -Force | Out-Null
-    $dynamicTextRequestPath = Join-Path $agentInputs 'dynamic-text-smoke.json'
-    $dynamicTextRequest = [ordered]@{
-        schema_version = 1
-        request_id = 'f9ebc0d4-4b7c-4ed9-95fc-345c814ff4b8'
-        project_id = 'package-smoke'
-        quality = 'preview'
-        draft = [ordered]@{
-            version = 1; templateId = 'clean-captions'; title = 'Titre de test'; text = 'Bonjour monde'
-            durationSeconds = 3
-            cues = @(
-                [ordered]@{ id = 'cue-0001'; text = 'Bonjour'; startUs = 0; durationUs = 1500000; role = 'important'; emphasis = $true },
-                [ordered]@{ id = 'cue-0002'; text = 'monde'; startUs = 1500000; durationUs = 1500000; role = 'cta'; emphasis = $true }
-            )
-            showProgress = $true; accentColor = '#c9f467'; backgroundColor = '#111827'; updatedAt = '2026-10-02T00:00:00.000Z'
-        }
-        template = [ordered]@{
-            id = 'clean-captions'; version = 1; name = 'Sous-titre propre'; description = 'Lecture stable.'; useCase = 'Voix off.'
-            safeZone = 'lower'; maxLines = 2; fontSize = 54; fontWeight = 700; letterSpacing = 0
-            primaryColor = '#ffffff'; accentColor = '#c9f467'; backgroundColor = '#111827'
-            enterEffect = 'fade-up'; activeEffect = 'highlight-word'; capcutEditable = $true; tags = @('sous-titre')
-        }
-    }
-    [IO.File]::WriteAllText($dynamicTextRequestPath, ($dynamicTextRequest | ConvertTo-Json -Depth 12 -Compress), [Text.UTF8Encoding]::new($false))
-    $dynamicTextScriptRequestPath = Join-Path $tempRoot 'dynamic-text-agent-request.json'
-    $dynamicTextScriptRequest = [ordered]@{
-        schema_version = 1; script_id = 'video.dynamic-text-preflight'; project_id = 'package-smoke'
-        inputs = @{ requestPath = $dynamicTextRequestPath }
-    }
-    [IO.File]::WriteAllText($dynamicTextScriptRequestPath, ($dynamicTextScriptRequest | ConvertTo-Json -Depth 8 -Compress), [Text.UTF8Encoding]::new($false))
-    $previousDynamicTextDataDir = [Environment]::GetEnvironmentVariable('TRACK_CONTENT_DESKTOP_DATA_DIR', 'Process')
-    try {
-        $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $installerProfileDataRoot
-        $dynamicTextPreflightText = & $launcher scripts run $dynamicTextScriptRequestPath 2>&1
-        $dynamicTextPreflightExitCode = $LASTEXITCODE
-    } finally {
-        if ($null -eq $previousDynamicTextDataDir) { Remove-Item Env:TRACK_CONTENT_DESKTOP_DATA_DIR -ErrorAction SilentlyContinue }
-        else { $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $previousDynamicTextDataDir }
-    }
-    if ($dynamicTextPreflightExitCode -ne 0) { throw "Le precontrole Texte dynamique du paquet installe a echoue : $($dynamicTextPreflightText -join ' ')" }
-    $dynamicTextRun = ($dynamicTextPreflightText -join "`n") | ConvertFrom-Json
-    if ($dynamicTextRun.schema_version -ne 1 -or $dynamicTextRun.run.status -ne 'completed') {
-        throw 'Le script agent de precontrole Texte dynamique ne termine pas avec succes.'
-    }
-    $dynamicTextStdout = @($dynamicTextRun.run.logs | Where-Object stream -eq 'stdout' | ForEach-Object message) -join "`n"
-    if ($dynamicTextStdout -notmatch 'track-content-dynamic-text-preflight-v1' -or
-        $dynamicTextStdout -notmatch '"ready":true' -or $dynamicTextStdout -notmatch '"width":540' -or
-        $dynamicTextStdout -notmatch '"height":960' -or
-        (Test-Path -LiteralPath (Join-Path $dataRoot 'artifacts/dynamic-text')) -or
-        (Test-Path -LiteralPath (Join-Path $installerProfileDataRoot 'artifacts/dynamic-text'))) {
-        throw 'Le precontrole Texte dynamique installe doit valider les dimensions portrait et ne creer aucun dossier de rendu.'
-    }
-
     $transitionRequest = Join-Path $tempRoot 'capcut-transition-plan.json'
     [IO.File]::WriteAllText($transitionRequest, '{"schema_version":1,"project_id":"package-smoke","action":"remove-all"}', [Text.UTF8Encoding]::new($false))
     $transitionPlanText = & $launcher capcut transitions-plan $transitionRequest 2>&1
@@ -1188,110 +1134,25 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "L'ajout empaquete de la piste Animation des captures a echoue sur le brouillon synthetique (code $capcutAppendExitCode) : $($capcutAppendOutput -join ' ')"
     }
 
-    $runner = Join-Path $installRoot 'tools/hyperframes-native-runner.mjs'
     $speechSeparationTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs'
     if (-not (Test-Path -LiteralPath $speechSeparationTest -PathType Leaf)) { throw 'Le test de separation Paroles sur copie est absent.' }
     & $node --disable-warning=ExperimentalWarning $speechSeparationTest
     if ($LASTEXITCODE -ne 0) { throw 'La separation Paroles sur copie synthetique a echoue dans le paquet installe.' }
 
-    $hyperFramesProjectDirectory = Join-Path $smokeProjectRoot '00000008'
-    $hyperFramesCompositionRoot = Join-Path $hyperFramesProjectDirectory 'production/hyperframes'
-    New-Item -ItemType Directory -Path (Join-Path $hyperFramesCompositionRoot 'vendor'),$installerProfileDataRoot -Force | Out-Null
-    $hyperFramesInfo = @(
-        '# Dossier de smoke HyperFrames',
-        '',
-        '- Titre exact du projet : `Packaged HyperFrames smoke`',
-        '- Identifiant Studio (`projectId`) : `package-smoke`',
-        '- Identifiant CapCut (`draftId`) : `PACKAGE-SMOKE-DRAFT`',
-        ''
-    ) -join "`n"
-    [IO.File]::WriteAllText((Join-Path $hyperFramesProjectDirectory 'Info.md'),$hyperFramesInfo,[Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $hyperFramesCompositionRoot 'index.html'),'<html><body><div class="clip" data-duration="2"></div></body></html>',[Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $hyperFramesCompositionRoot 'hyperframes.json'),'{"paths":{"assets":"assets"}}',[Text.UTF8Encoding]::new($false))
-    [IO.File]::WriteAllText((Join-Path $hyperFramesCompositionRoot 'vendor/gsap.min.js'),'/* isolated package smoke fixture */',[Text.UTF8Encoding]::new($false))
-    $hyperFramesDatabaseFixture = Join-Path $tempRoot 'hyperframes-preflight-database.mjs'
-    $hyperFramesDatabaseFixtureSource = @'
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-const database = new DatabaseSync(path.join(process.env.TRACK_CONTENT_DESKTOP_DATA_DIR, "track-content.db"));
-database.exec(`CREATE TABLE IF NOT EXISTS project_registry (
-  folder_id TEXT PRIMARY KEY, project_id TEXT NOT NULL UNIQUE, title TEXT NOT NULL, draft_id TEXT UNIQUE,
-  archived INTEGER NOT NULL, link_status TEXT NOT NULL, observed_capcut_title TEXT, link_issue TEXT,
-  source_fingerprint TEXT NOT NULL, updated_at_ms INTEGER NOT NULL
-)`);
-database.prepare(`INSERT OR REPLACE INTO project_registry
-  (folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
-  VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
-    "00000008", "package-smoke", "Packaged HyperFrames smoke", "PACKAGE-SMOKE-DRAFT", 0,
-    "verified", "Packaged HyperFrames smoke", "", "package-smoke-fixture-v1", Date.now(),
-  );
-database.close();
-'@
-    [IO.File]::WriteAllText($hyperFramesDatabaseFixture,$hyperFramesDatabaseFixtureSource,[Text.UTF8Encoding]::new($false))
-    $previousHyperFramesDataDir = [Environment]::GetEnvironmentVariable('TRACK_CONTENT_DESKTOP_DATA_DIR', 'Process')
-    try {
-        $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $installerProfileDataRoot
-        & $node $hyperFramesDatabaseFixture
-        if ($LASTEXITCODE -ne 0) { throw 'La fixture SQLite temporaire HyperFrames est invalide.' }
-        $preflightText = & $node $runner --action preflight --project-id package-smoke --quality preview
-        $hyperFramesPreflightExitCode = $LASTEXITCODE
-    } finally {
-        if ($null -eq $previousHyperFramesDataDir) { Remove-Item Env:TRACK_CONTENT_DESKTOP_DATA_DIR -ErrorAction SilentlyContinue }
-        else { $env:TRACK_CONTENT_DESKTOP_DATA_DIR = $previousHyperFramesDataDir }
+    Write-Output 'Test du paquet : moteur d export natif embarque.'
+    $sceneRuntimes = Join-Path $installRoot 'resources/motion-runtimes'
+    foreach ($sceneFile in @('tc-scene-engine.js', 'tc-osr-stage.html', 'tc-osr-overlay-worker.mjs', 'tc-browser-session.mjs')) {
+        $scenePath = Join-Path $sceneRuntimes $sceneFile
+        if (-not (Test-Path -LiteralPath $scenePath -PathType Leaf)) { throw "Le moteur d export natif est incomplet dans le paquet installe : $sceneFile" }
+        if ($sceneFile -like '*js') {
+            & $node --check $scenePath
+            if ($LASTEXITCODE -ne 0) { throw "Un fichier du moteur d export natif est invalide : $sceneFile" }
+        }
     }
-    if ($hyperFramesPreflightExitCode -ne 0) { throw 'Le runner HyperFrames installe a echoue pendant son precontrole.' }
-    $preflight = ($preflightText -join "`n") | ConvertFrom-Json
-    if (-not $preflight.ready -or $preflight.project.projectId -ne 'package-smoke' -or
-        $preflight.projectFolderId -ne '00000008' -or $preflight.compositionRoot -ne $hyperFramesCompositionRoot) {
-        throw "Precontrole HyperFrames installe bloque ou hors de la fixture project/ isolee : $($preflight.blockers -join ' ')"
-    }
-
-    $composition = Join-Path $installRoot 'resources/hyperframes-lab'
-    $hyperframesCli = Join-Path $installRoot 'runtime/hyperframes/node_modules/hyperframes/bin/hyperframes.mjs'
-    $hyperframesCliBundle = Join-Path $installRoot 'runtime/hyperframes/node_modules/hyperframes/dist/cli.js'
-    $hyperframesSource = Get-Content -LiteralPath $hyperframesCliBundle -Raw
-    if ($hyperframesSource -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1' -or
-        $hyperframesSource -notmatch 'TRACK_CONTENT_DESKTOP_OFFLINE_AUTO_CHECKS_PATCH_V1' -or
-        $hyperframesSource -notmatch 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1' -or
-        $hyperframesSource -notmatch 'TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1' -or
-        $hyperframesSource -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)' -or
-        $hyperframesSource -match 'mod\.checkSkillsForUpdate\(\)\.catch\(\(\) => null\)') {
-        throw "Le moteur HyperFrames installe n'est pas configure pour rester hors ligne et versionne avec Desktop."
-    }
-    $networkGuard = Join-Path $tempRoot 'block-network.mjs'
-    $networkLog = Join-Path $tempRoot 'network-attempts.log'
-    $networkGuardSource = @'
-import { appendFile } from "node:fs/promises";
-globalThis.fetch = async (input) => {
-  await appendFile(process.env.TRACK_CONTENT_DESKTOP_PACKAGE_NET_LOG, `${String(input)}\n`, "utf8");
-  throw new Error(`Network access blocked during package verification: ${String(input)}`);
-};
-'@
-    Set-Content -LiteralPath $networkGuard -Value $networkGuardSource -Encoding utf8
-    $env:TRACK_CONTENT_DESKTOP_PACKAGE_NET_LOG = $networkLog
-    $env:NODE_OPTIONS = '--import=' + ([Uri]::new($networkGuard).AbsoluteUri)
-    $checkStdout = Join-Path $tempRoot 'hyperframes-check.stdout.txt'
-    $checkStderr = Join-Path $tempRoot 'hyperframes-check.stderr.txt'
-    Push-Location $composition
-    try {
-        $checkProcess = Start-Process -FilePath $node -ArgumentList @('"' + $hyperframesCli + '"', 'check', '--no-browser-gpu') `
-            -WorkingDirectory $composition -Wait -PassThru -NoNewWindow `
-            -RedirectStandardOutput $checkStdout -RedirectStandardError $checkStderr
-        $checkOutput = @()
-        if (Test-Path -LiteralPath $checkStdout) { $checkOutput += Get-Content -LiteralPath $checkStdout -Encoding UTF8 }
-        if (Test-Path -LiteralPath $checkStderr) { $checkOutput += Get-Content -LiteralPath $checkStderr -Encoding UTF8 }
-        if ($checkProcess.ExitCode -ne 0) { throw "Le controle HyperFrames depuis le paquet temporaire a echoue (code $($checkProcess.ExitCode)) : $($checkOutput -join ' ')" }
-        if (Test-Path -LiteralPath $networkLog) { throw "Le moteur installe a tente un acces reseau : $((Get-Content -LiteralPath $networkLog) -join ', ')" }
-        if (($checkOutput -join "`n") -match 'Fetched .*Google Fonts') { throw 'Le bundle installe a tente de recuperer une police sur le reseau.' }
-        if (($checkOutput -join "`n") -notmatch 'Check passed') { throw "Le moteur installe ne valide pas la composition." }
-    } finally { Pop-Location }
-
-    if ($RenderHyperFrames) {
-        Write-Output 'Test du paquet : rendu HyperFrames reel et annulation.'
-        & $node --test (Join-Path $installRoot 'native/track-content-desktop/packaging/test-hyperframes-render.test.mjs')
-        if ($LASTEXITCODE -ne 0) { throw 'Le rendu HyperFrames depuis le runtime installe a echoue.' }
-        if (Test-Path -LiteralPath $networkLog) { throw "Le rendu installe a tente un acces reseau : $((Get-Content -LiteralPath $networkLog) -join ', ')" }
-    }
+    $exportFfmpeg = Join-Path $installRoot 'runtime/ffmpeg.exe'
+    $exportProbe = Join-Path $tempRoot 'native-export-probe.mp4'
+    & $exportFfmpeg -hide_banner -loglevel error -nostdin -y -f lavfi -i 'testsrc2=size=640x360:rate=30' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -frames:v 30 -shortest -c:v libopenh264 -pix_fmt yuv420p -c:a aac $exportProbe
+    if ($LASTEXITCODE -ne 0) { throw 'Le FFmpeg embarque ne peut pas encoder un segment de repli H.264/AAC.' }
 
     Write-Output 'Test du paquet : modeles Whisper et VAD embarques, chargement CPU hors depot.'
     $whisperRuntimeTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs'
@@ -1305,7 +1166,7 @@ globalThis.fetch = async (input) => {
     if ($LASTEXITCODE -ne 0) { throw 'Le script de desinstallation inclus dans le ZIP a echoue.' }
     if (Test-Path -LiteralPath $installRoot) { throw 'La desinstallation temporaire a laisse les fichiers applicatifs.' }
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) { throw 'La desinstallation a supprime les donnees Desktop temporaires.' }
-    Write-Output "Paquet natif verifie hors depot : USERPROFILE/stockage Desktop installateur sous tempRoot, installation par utilisateur, demarrages GUI avec override et fallback USERPROFILE temporaire, base locale, CLI 18/0, $($scriptIds.Count) scripts exposes sur $($entrypointAudit.registeredScripts) enregistres (4 ecritures CapCut non liees masquees), $($entrypointAudit.verifiedFiles) points d'entree haches, apercus D1/navigateur et import D1 applique/rejoue sur fixture avec base Desktop isolee, recherche medias et precontrole Texte dynamique HyperFrames/FFmpeg/Chromium, synchronisation vocale, Compilation CapCut, assemblage B-roll Studio et conversion des legendes CapCut allowlistees, refus du runner Dossiers direct sous project/ sans mutation sur fixture CapCut, append Comparaison execute depuis les services empaquetes, tests Compilation, B-roll Studio et legendes Pro charges depuis les services empaquetes, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthetiques, apercu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarques, precontrole HyperFrames pret et donnees conservees apres desinstallation."
+    Write-Output "Paquet natif verifie hors depot : USERPROFILE/stockage Desktop installateur sous tempRoot, installation par utilisateur, demarrages GUI avec override et fallback USERPROFILE temporaire, base locale, CLI 18/0, $($scriptIds.Count) scripts exposes sur $($entrypointAudit.registeredScripts) enregistres (4 ecritures CapCut non liees masquees), $($entrypointAudit.verifiedFiles) points d'entree haches, apercus D1/navigateur et import D1 applique/rejoue sur fixture avec base Desktop isolee, recherche medias, synchronisation vocale, Compilation CapCut, assemblage B-roll Studio et conversion des legendes CapCut allowlistees, refus du runner Dossiers direct sous project/ sans mutation sur fixture CapCut, append Comparaison execute depuis les services empaquetes, tests Compilation, B-roll Studio et legendes Pro charges depuis les services empaquetes, ajout Variation visuelle et Animation des captures sur de nouvelles pistes synthetiques, apercu Dossiers en lecture seule, audit/plan CapCut, services CapCut embarques, moteur d export natif present et donnees conservees apres desinstallation."
     $testCompleted = $true
 } catch {
     Write-Output "Echec du test du paquet : $($_.Exception.Message)"

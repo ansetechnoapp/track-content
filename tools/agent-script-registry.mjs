@@ -1,7 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveAgentScriptResources } from "./resource-scheduler.mjs";
-import { HYPERFRAMES_RENDER_RESOURCES } from "./hyperframes-render-resources.mjs";
 import { TEMPLATES_HUB_LOCK_NAME } from "./templates-hub-paths.mjs";
 import { MEDIA_MODES, MOTION_ENERGIES, NARRATIVE_ROLES } from "./template-taxonomy.mjs";
 
@@ -673,49 +672,6 @@ export const AGENT_SCRIPTS = Object.freeze([
     steps: [],
     outputs: ["Frame PNG calculée par le même renderFrame et les mêmes assets que l’animation", "Rapport JSON avec composition, frame, heure, assets et empreintes", "Image enregistrée sous production/design-frames/canvas-export/"],
     estimatedDurationSeconds: 15,
-    reversible: true,
-  },
-  {
-    id: "hyperframes.preflight",
-    name: "Précontrôle legacy HyperFrames · compositions existantes",
-    type: "task",
-    family: "Animation · HyperFrames",
-    description: "Précontrôle en lecture seule d’une composition HyperFrames historique déjà présente. Le moteur officiel pour les nouvelles compositions est Canvas 2D + WebCodecs; migration du runner natif encore à faire.",
-    agentRole: "précontrôle de rendu",
-    language: "node",
-    risk: "read",
-    command: { executable: process.execPath, args: ["tools/hyperframes-native-runner.mjs", "--action", "preflight", "--project-id", arg("projectId"), "--quality", arg("quality")] },
-    inputs: [
-      input("projectId", "Projet Desktop actif", "text", { required: true, hidden: true }),
-      input("quality", "Qualité à vérifier", "choice", { required: true, placeholder: "preview", choices: ["preview", "final"] }),
-    ],
-    steps: [],
-    outputs: ["État détaillé des dépendances embarquées", "Destination et espace requis", "Blocages du projet ou du runtime"],
-    estimatedDurationSeconds: 10,
-    reversible: true,
-  },
-  {
-    id: "hyperframes.render",
-    name: "Rendu legacy HyperFrames · compositions existantes",
-    type: "task",
-    family: "Animation · HyperFrames",
-    description: "Rend une composition HyperFrames historique existante. Le moteur officiel des nouvelles compositions est Canvas 2D + WebCodecs, sans Playwright; ce runner reste transitoire pendant la migration et ne doit pas servir à créer de nouvelles compositions.",
-    agentRole: "rendu historique en migration",
-    language: "node",
-    risk: "render",
-    desktopApprovalOnly: true,
-    conversationApprovalAllowed: true,
-    gracefulCancellation: true,
-    timeoutSeconds: 1800,
-    resources: HYPERFRAMES_RENDER_RESOURCES,
-    command: { executable: process.execPath, args: ["tools/hyperframes-native-runner.mjs", "--action", "render", "--project-id", arg("projectId"), "--quality", arg("quality")] },
-    inputs: [
-      input("projectId", "Projet Desktop actif", "text", { required: true, hidden: true }),
-      input("quality", "Qualité du rendu", "choice", { required: true, hidden: true, placeholder: "preview", choices: ["preview", "final"] }),
-    ],
-    steps: [],
-    outputs: ["MP4 H.264 vérifié; audio conservé lorsqu’il est déclaré", "Rapport de rendu et accélérations réellement retenues", "Reçus SHA-256 dans Opérations et résultats"],
-    estimatedDurationSeconds: 300,
     reversible: true,
   },
   {

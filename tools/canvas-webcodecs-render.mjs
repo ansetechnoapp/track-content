@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyResourceLease } from "./resource-scheduler.mjs";
-import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { resolveDesktopDataRoot, resolveRuntime } from "./desktop-runtime-paths.mjs";
 import { CANVAS_RENDER_CONTENT_SECURITY_POLICY, canvasRenderRequestAuthorized, canvasRenderSessionCookie, desktopCanvasContext, openDesktopCanvasPage } from "./canvas-desktop-browser.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";
 

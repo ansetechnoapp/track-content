@@ -306,7 +306,7 @@ impl Composition {
         changed
     }
 
-    /// Accepts the static layouts currently projected by both the native reader and Pixi.
+    /// Accepts the static layouts currently projected by both the native reader and the scene engine.
     pub fn validate_render_support(&self) -> Result<(), String> {
         for instance in &self.image_sequencers {
             if !matches!(

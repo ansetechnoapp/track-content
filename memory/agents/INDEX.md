@@ -15,7 +15,7 @@ Ce dossier rassemble les consignes transversales qui étaient développées dans
 | Mémoire et notes | [05-memoire-et-notes.md](./05-memoire-et-notes.md) | Lecture de mémoire, rapports, propriété des règles et notes éditoriales |
 | Application web | [06-application-web.md](./06-application-web.md) | React, Redux Toolkit, RTK Query et persistance |
 | Logiciel de bureau | [07-logiciel-de-bureau.md](./07-logiciel-de-bureau.md) | Interface unique UI v2 (WebView2 + Svelte 5), doctrine Agent-First, zéro code mort, outils autorisés, flux agents et mesures |
-| Moteur vidéo PixiJS/WebGL 2/WebCodecs; migration Canvas 2D et HyperFrames | [08-remotion-hyperframes.md](./08-remotion-hyperframes.md) | Rendu déterministe, qualification GPU, critères de parité et provenance historique |
+| Moteur vidéo unique `NativeUnified`; scènes LiveScene HTML/GSAP | [08-remotion-hyperframes.md](./08-remotion-hyperframes.md) | Rendu déterministe, qualification GPU, critères de parité et provenance historique |
 | Motion design | [11-motion-design.md](./11-motion-design.md) | Toute conception, animation, correction ou revue de scènes vidéo graphiques; méthode et bibliothèque du skill local |
 | Échelle créative agents (AE / Illustrator) | [12-echelle-creative-agents.md](./12-echelle-creative-agents.md) | Routage immédiat entre Niveau 1 Natif, Niveau 2 VectorRig/SVG, Niveau 3 CodeMotion (GSAP/Three) et Niveau 4 Externe, sans nouvelle vue Studio |
 | Pipeline Script → Vidéo | [13-pipeline-script-vers-video.md](./13-pipeline-script-vers-video.md) | Passage complet d'un long script vers une vidéo montée : actes, beats 2–6 s, routage skills, Flow CEF, règle Zéro image fixe, `script-visuals check` et rendu progressif 144p/240p/360p |

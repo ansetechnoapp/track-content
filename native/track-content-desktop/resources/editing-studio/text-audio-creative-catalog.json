@@ -6,7 +6,7 @@
       "direction_id": "dynamique",
       "title": "Dynamique",
       "summary": "Rythme rapide, entrées franches, accents saturés : pour les accroches, les listes percutantes et les transitions énergiques.",
-      "default_engine": "pixi_webcodecs",
+      "default_engine": "native_unified",
       "palette": ["#6C5CE7", "#FF6B6B", "#FFD93D", "#101014"],
       "typography": {
         "font_weight": 800,
@@ -25,7 +25,7 @@
       "direction_id": "epuree",
       "title": "Épurée",
       "summary": "Fond calme, typographie généreuse, révélations lentes : pour la lisibilité des sous-titres et la confiance pédagogique.",
-      "default_engine": "pixi_webcodecs",
+      "default_engine": "native_unified",
       "palette": ["#1B1B22", "#F5F5F7", "#7A7A8C", "#3D8BFD"],
       "typography": {
         "font_weight": 600,

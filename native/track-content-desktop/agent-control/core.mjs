@@ -15,6 +15,7 @@ const PROJECT_CONTEXT_POLICY = Object.freeze({
   studio_preview: 'explicit-project',
   studio_proposal_preview: 'explicit-project',
   studio_assemble_broll: 'explicit-project',
+  studio_render_control: 'explicit-project',
   canvas_renderer_acquire: 'explicit-project',
   canvas_renderer_authorize: 'explicit-project',
   canvas_renderer_quarantine: 'explicit-project',

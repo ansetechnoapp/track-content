@@ -7,7 +7,7 @@ import { access, copyFile, lstat, mkdir, readFile, realpath, stat, statfs } from
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { resolveDesktopDataRoot, resolveRuntime } from "./desktop-runtime-paths.mjs";
 import { createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));

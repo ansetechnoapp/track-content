@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { makePreflight, normalizeRequest, outputEstimate } from "../tools/dynamic-text-render-runner.mjs";
-import { resolveRuntime } from "../tools/hyperframes-native-runner.mjs";
+import { resolveRuntime } from "../tools/desktop-runtime-paths.mjs";
 
 function request() {
   return {

@@ -552,9 +552,3 @@ export const CREATIVE_COST_PROFILE_LABELS: Record<'light' | 'balanced' | 'cinema
   balanced: 'Équilibré',
   cinematic: 'Cinématique',
 };
-
-/** Libellés des moteurs de rendu (`CompositionRenderEngine::label()`). */
-export const RENDER_ENGINE_LABELS: Record<'pixi_webcodecs' | 'hyperframes', string> = {
-  pixi_webcodecs: 'Moteur natif Studio (WebGL 2)',
-  hyperframes: 'Moteur natif Studio',
-};

@@ -1,29 +1,17 @@
 import type { ExtendedComposition } from '../../../lib/studio.svelte';
 import type { GraphicClip, QuizClip, TextClip } from '../../../lib/types';
-import {
-  computeClipEffectsStyle,
-  computeSlowZoomScale,
-  fitModeForClip,
-  isClipTrackLocked,
-  renderCompositeFrameToPng,
-} from './previewHelpers';
-import { evaluateEffectiveClipTransform } from './previewVectorRig';
+import type { StageMedia } from '../../../lib/scene-engine/gpuFrame';
+import { fitModeForClip, trackZIndex } from '../../../lib/scene-engine/layerStyles';
+import { evaluateAnimatedProperty, evaluateEffectiveClipTransform } from '../../../lib/scene-engine/stageEval';
+import { isClipTrackLocked } from './previewHelpers';
 import {
   computeFittedMediaBaseSize,
   type ClipCanvasBox,
   type LiveTransformDraft,
 } from './previewTransformHelpers';
 
-export interface StageVisualLayer {
-  kind: 'video' | 'image';
-  clipId: string;
-  trackId: string;
-  trackIndex: number;
-  path: string;
-  startUs: number;
-  durationUs: number;
-  sourceInUs: number;
-}
+/** Média dessiné par la scène : même objet dans l’aperçu et à l’export. */
+export type StageVisualLayer = StageMedia;
 
 export function isActiveAtPlayhead(t: number, startUs: number, durationUs: number): boolean {
   if (durationUs <= 0) return false;
@@ -44,7 +32,6 @@ export function resolveDraftNumber(
 export function buildStageCanvasBoxes(opts: {
   comp: ExtendedComposition;
   playheadUs: number;
-  stageScale: number;
   stageFrameEl: HTMLElement | null;
   videoRefs: Record<string, HTMLVideoElement>;
   activeVisualLayers: StageVisualLayer[];
@@ -52,13 +39,10 @@ export function buildStageCanvasBoxes(opts: {
   activeTexts: TextClip[];
   activeQuizzes: QuizClip[];
   liveTransformDraft: LiveTransformDraft | null;
-  evaluateProperty: (clipId: string, property: string, localTimeUs: number) => number;
-  trackZIndex: (trackId: string) => number;
 }): ClipCanvasBox[] {
   const {
     comp,
     playheadUs,
-    stageScale,
     stageFrameEl,
     videoRefs,
     activeVisualLayers,
@@ -66,13 +50,12 @@ export function buildStageCanvasBoxes(opts: {
     activeTexts,
     activeQuizzes,
     liveTransformDraft,
-    evaluateProperty,
-    trackZIndex,
   } = opts;
+  const evaluateProperty = (id: string, prop: string, t: number) => evaluateAnimatedProperty(comp, id, prop, t);
   const boxes: ClipCanvasBox[] = [];
-  const safeScale = Math.max(0.01, stageScale);
 
   for (const layer of activeVisualLayers) {
+    if (layer.extended) continue;
     const localUs = Math.max(0, playheadUs - layer.startUs);
     const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, playheadUs, evaluateProperty);
     const sx = resolveDraftNumber(liveTransformDraft, layer.clipId, 'scaleX', eff.scaleX);
@@ -119,13 +102,13 @@ export function buildStageCanvasBoxes(opts: {
       posY: py,
       locked: isClipTrackLocked(comp, layer.clipId),
       startUs: layer.startUs,
-      zIndex: trackZIndex(layer.trackId),
+      zIndex: trackZIndex(comp, layer.trackId),
     });
   }
 
   /**
-   * Uses offsetWidth/offsetHeight (pre-transform CSS layout dimensions) so baseWidth/baseHeight
-   * remain strictly invariant under CSS rotation, scale, and viewport zoom.
+   * offsetWidth/offsetHeight sont déjà des pixels natifs : les calques vivent dans
+   * `.stage-logical-root`, dont l’échelle est portée par un parent.
    */
   const addOverlayBox = (
     clipId: string,
@@ -153,8 +136,8 @@ export function buildStageCanvasBoxes(opts: {
         ? liveTransformDraft.yPercent
         : yPct;
     const dom = stageFrameEl?.querySelector(`[data-clip-id="${clipId}"]`) as HTMLElement | null;
-    const bw = dom && dom.offsetWidth > 4 ? dom.offsetWidth / safeScale : defW;
-    const bh = dom && dom.offsetHeight > 4 ? dom.offsetHeight / safeScale : defH;
+    const bw = dom && kind !== 'quiz' && dom.offsetWidth > 4 ? dom.offsetWidth : defW;
+    const bh = dom && kind !== 'quiz' && dom.offsetHeight > 4 ? dom.offsetHeight : defH;
     boxes.push({
       clipId,
       kind,
@@ -173,7 +156,7 @@ export function buildStageCanvasBoxes(opts: {
       yPercent: curYPct,
       locked: isClipTrackLocked(comp, clipId),
       startUs,
-      zIndex: trackZIndex(trackId),
+      zIndex: trackZIndex(comp, trackId),
     });
   };
 
@@ -184,137 +167,10 @@ export function buildStageCanvasBoxes(opts: {
     addOverlayBox(tx.clip_id, tx.track_id, 'text', tx.start_us, tx.x_percent, tx.y_percent, 320, 80);
   }
   for (const q of activeQuizzes) {
-    addOverlayBox(q.clip_id, q.track_id, 'quiz', q.start_us, 50, 50, Math.round(comp.width * 0.6), 110);
+    // La planche du quiz mesure 1080 × 1920 avant d’être ajustée au format.
+    const fit = fitModeForClip(comp, q.clip_id) === 'cover' ? Math.max : Math.min;
+    const scale = fit(comp.width / 1080, comp.height / 1920);
+    addOverlayBox(q.clip_id, q.track_id, 'quiz', q.start_us, 50, 50, 1080 * scale, 1920 * scale);
   }
   return boxes.sort((a, b) => a.zIndex - b.zIndex);
-}
-
-export function captureStageFramePng(opts: {
-  comp: ExtendedComposition;
-  stageFrameEl: HTMLElement;
-  playheadUs: number;
-  previewQuality: 'full' | 'half' | 'quarter';
-  activeBgMode: string;
-  activeBgColor: string;
-  primaryVisual: StageVisualLayer | null;
-  blurVideoEl: HTMLVideoElement | null;
-  videoRefs: Record<string, HTMLVideoElement>;
-  activeVisualLayers: StageVisualLayer[];
-  activeGraphics: GraphicClip[];
-  activeTexts: TextClip[];
-  activeQuizzes: QuizClip[];
-  maxVignette: number;
-  evaluateProperty: (clipId: string, property: string, localTimeUs: number) => number;
-}): string | null {
-  const {
-    comp,
-    stageFrameEl,
-    playheadUs,
-    previewQuality,
-    activeBgMode,
-    activeBgColor,
-    primaryVisual,
-    blurVideoEl,
-    videoRefs,
-    activeVisualLayers,
-    activeGraphics,
-    activeTexts,
-    activeQuizzes,
-    maxVignette,
-    evaluateProperty,
-  } = opts;
-
-  const solid =
-    activeBgMode === 'solidcolor' || activeBgMode === 'solid_color' ? activeBgColor : null;
-  const blurBgEl =
-    activeBgMode === 'blur' && primaryVisual
-      ? primaryVisual.kind === 'video'
-        ? blurVideoEl
-        : (stageFrameEl.querySelector('img.stage-layer-blur-bg') as HTMLImageElement | null)
-      : null;
-
-  const fps = (comp.fps_num || 30) / Math.max(1, comp.fps_den || 1);
-  const playheadFrame = Math.max(0, Math.round((playheadUs / 1_000_000) * fps));
-  return renderCompositeFrameToPng({
-    comp,
-    previewQuality,
-    solidColor: solid,
-    blurBgElement: blurBgEl,
-    stageWorld: comp.stage_world ?? null,
-    stageLights: comp.stage_lights ?? [],
-    playheadFrame,
-    visualLayers: activeVisualLayers.map((layer) => {
-      const localUs = Math.max(0, playheadUs - layer.startUs);
-      const eff = evaluateEffectiveClipTransform(comp, layer.clipId, localUs, playheadUs, evaluateProperty);
-      const fx = computeClipEffectsStyle(comp, layer.clipId);
-      const vars = comp.clip_visual_variations?.[layer.clipId];
-      const cropScale = vars?.reframe_crop ? 1.04 : 1.0;
-      const slowZoom = computeSlowZoomScale(comp, layer.clipId, localUs, layer.durationUs);
-      const el =
-        layer.kind === 'video'
-          ? (videoRefs[layer.clipId] ?? null)
-          : (stageFrameEl.querySelector(`img[data-clip-id="${layer.clipId}"]`) as HTMLImageElement | null);
-      return {
-        clipId: layer.clipId,
-        kind: layer.kind,
-        element: el,
-        fitMode: fitModeForClip(comp, layer.clipId),
-        posX: (eff.posX / Math.max(1, comp.width)) * 100,
-        posY: (eff.posY / Math.max(1, comp.height)) * 100,
-        scaleX: eff.scaleX * cropScale * slowZoom,
-        scaleY: eff.scaleY * cropScale * slowZoom,
-        rotationDeg: eff.rotationDeg,
-        opacity: eff.opacity,
-        flipX: Boolean(vars?.flip_horizontal),
-        filter: fx.filter,
-        mixBlendMode: fx.mixBlendMode,
-      };
-    }),
-    graphicLayers: activeGraphics.map((g) => {
-      const localUs = Math.max(0, playheadUs - g.start_us);
-      const eff = evaluateEffectiveClipTransform(comp, g.clip_id, localUs, playheadUs, evaluateProperty);
-      return {
-        clipId: g.clip_id,
-        label: g.placeholder_label || '',
-        xPercent: g.x_percent,
-        yPercent: g.y_percent,
-        colorHex: g.color_hex,
-        style: g.box_style,
-        posX: (eff.posX / Math.max(1, comp.width)) * 100,
-        posY: (eff.posY / Math.max(1, comp.height)) * 100,
-        scaleX: eff.scaleX,
-        scaleY: eff.scaleY,
-        rotationDeg: eff.rotationDeg,
-        opacity: eff.opacity,
-      };
-    }),
-    textLayers: activeTexts.map((tx) => {
-      const localUs = Math.max(0, playheadUs - tx.start_us);
-      const eff = evaluateEffectiveClipTransform(comp, tx.clip_id, localUs, playheadUs, evaluateProperty);
-      return {
-        clipId: tx.clip_id,
-        text: tx.text,
-        xPercent: tx.x_percent,
-        yPercent: tx.y_percent,
-        fontSizePx: tx.font_size_px,
-        bold: tx.bold,
-        colorHex: tx.color_hex,
-        align: tx.alignment,
-        style: tx.box_style,
-        posX: (eff.posX / Math.max(1, comp.width)) * 100,
-        posY: (eff.posY / Math.max(1, comp.height)) * 100,
-        scaleX: eff.scaleX,
-        scaleY: eff.scaleY,
-        rotationDeg: eff.rotationDeg,
-        opacity: eff.opacity,
-      };
-    }),
-    quizLayers: activeQuizzes.map((q) => ({
-      clipId: q.clip_id,
-      question: q.draft?.question || 'Question du quiz',
-      backgroundColor: q.background_color,
-      accentColor: q.accent_color,
-    })),
-    vignetteIntensity: maxVignette,
-  });
 }

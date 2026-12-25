@@ -5,7 +5,8 @@ use tc_core::agent_runtime_contract::{
     STUDIO_PREVIEW_AUTO_DURATION_US, STUDIO_PREVIEW_AUTO_THRESHOLD_US, STUDIO_PREVIEW_MAX_RANGE_US,
     STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
 };
-use crate::editing_studio::{Composition, CompositionRenderEngine};
+use crate::editing_studio::Composition;
+pub(super) use crate::editing_studio::native_export::preview_size as preview_encoded_dimensions_with_limit;
 
 const MAX_RENDER_SECONDS: f64 = 3_600.0;
 const MAX_RENDER_FRAMES: u128 = 216_000;
@@ -50,29 +51,6 @@ pub(super) fn validate_render_limits_for_duration(
     is_preview: bool,
     rendered_duration_us: Option<i64>,
 ) -> Result<(), String> {
-    if composition.render_engine == CompositionRenderEngine::Hyperframes
-        && composition
-            .video_clips
-            .iter()
-            .any(|clip| (composition.video_playback_rate(&clip.clip_id) - 1.0).abs() > f64::EPSILON)
-    {
-        return Err(
-            "HyperFrames ne prend pas encore en charge la vitesse variable des clips vidéo.".into(),
-        );
-    }
-    if composition.render_engine == CompositionRenderEngine::Hyperframes
-        && composition.audio_clips.len() > 48
-    {
-        return Err("HyperFrames accepte au plus 48 clips audio sources par rendu.".into());
-    }
-    if !is_preview
-        && composition.render_engine == CompositionRenderEngine::PixiWebcodecs
-        && !composition.text_audio.motion_elements.is_empty()
-    {
-        return Err(
-            "L’export final avec motion design reste bloqué jusqu’à la validation visuelle du parcours PixiJS/WebGL 2/WebCodecs.".into(),
-        );
-    }
     let width = composition.width;
     let height = composition.height;
     let minimum_side = if is_preview { 2 } else { 360 };
@@ -159,49 +137,9 @@ pub(super) fn validate_render_limits_for_duration(
     Ok(())
 }
 
-/// Règle jumelle de `tools/render-dimensions.mjs` : mise à l’échelle uniforme,
-/// sans agrandissement, petit côté plafonné par le profil (360/450/540 px), grand côté à 3840 px,
-/// sortie paire. Refuse les sources extrêmes si l’arrondi demanderait un
-/// agrandissement pour atteindre le minimum encodable de 2 px.
 #[cfg(test)]
 pub(super) fn preview_encoded_dimensions(width: u32, height: u32) -> Result<(u32, u32), String> {
     preview_encoded_dimensions_with_limit(width, height, 360)
-}
-
-pub(super) fn preview_encoded_dimensions_with_limit(
-    width: u32,
-    height: u32,
-    max_short_side_px: u32,
-) -> Result<(u32, u32), String> {
-    if width < 2 || height < 2 || width > 8192 || height > 8192 {
-        return Err("La source de l’aperçu doit mesurer entre 2 et 8192 px par côté.".into());
-    }
-    let short_side = f64::from(width.min(height));
-    let long_side = f64::from(width.max(height));
-    let scale = (f64::from(max_short_side_px) / short_side)
-        .min(3840.0 / long_side)
-        .min(1.0);
-    let scaled_width = f64::from(width) * scale;
-    let scaled_height = f64::from(height) * scale;
-    if scaled_width < 2.0 || scaled_height < 2.0 {
-        return Err(
-            "L’aperçu ne peut pas respecter le ratio source tout en gardant au moins 2 px par côté.".into(),
-        );
-    }
-    let even_nearest_without_upscale = |scaled: f64, source: u32| {
-        let nearest = (scaled / 2.0).round() * 2.0;
-        (nearest as u32).min((source / 2) * 2)
-    };
-    let encoded = (
-        even_nearest_without_upscale(scaled_width, width),
-        even_nearest_without_upscale(scaled_height, height),
-    );
-    if encoded.0 < 2 || encoded.1 < 2 || encoded.0 > 3840 || encoded.1 > 3840 {
-        return Err(
-            "L’aperçu ne peut pas respecter le ratio source dans les dimensions encodables.".into(),
-        );
-    }
-    Ok(encoded)
 }
 
 pub(super) fn resolve_preview_range(

@@ -340,29 +340,4 @@ mod tests {
         assert!((d2.rot_deg - 2.0).abs() < 1e-6);
         assert_eq!(d2.origin_y_pct, rig.pelvis[1]);
     }
-
-    #[test]
-    fn stage_puppet_parity_between_pixi_and_hyperframes() {
-        let root = crate::workspace_root();
-        let bridge = std::fs::read_to_string(
-            root.join("resources/motion-runtimes/native-scene-bridge.js"),
-        )
-        .expect("native-scene-bridge.js");
-        assert!(bridge.contains("__tcSeek"));
-        let hf = std::fs::read_to_string(
-            root.join("../../tools/studio-hyperframes-scene.mjs"),
-        )
-        .expect("studio-hyperframes-scene.mjs");
-
-        for token in ["head_tilt", "breathing", "subtle_nod", "lean_in", "body_rig"] {
-            assert!(
-                hf.contains(token),
-                "studio-hyperframes-scene.mjs missing '{token}'"
-            );
-            assert!(
-                hf.contains(token),
-                "studio-hyperframes-scene.mjs missing '{token}'"
-            );
-        }
-    }
 }

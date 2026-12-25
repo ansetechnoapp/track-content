@@ -380,7 +380,7 @@ mod tests {
         CreativeProposal {
             proposal_id: proposal_id.into(),
             label: label.into(),
-            engine: CompositionRenderEngine::PixiWebcodecs,
+            engine: CompositionRenderEngine::NativeUnified,
             intention: "Titres rythmés pour capter l’attention dès l’ouverture.".into(),
             explanation: "Ajoute un titre synchronisé au premier passage.".into(),
             base_revision,
@@ -560,10 +560,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_proposal_to_switches_engine_and_stays_atomic() {
+    fn apply_proposal_to_stays_atomic() {
         let mut composition = Composition::blank("project", "Application");
         let mut proposal = sample_proposal("prop-a", "A — Cinématique", 0);
-        proposal.engine = CompositionRenderEngine::Hyperframes;
         proposal.operations = vec![
             ProposalOperation::AddTextClip {
                 clip: sample_text_clip("title-ok"),
@@ -577,14 +576,14 @@ mod tests {
         assert!(composition.text_clips.is_empty());
         assert_eq!(
             composition.render_engine,
-            CompositionRenderEngine::PixiWebcodecs
+            CompositionRenderEngine::NativeUnified
         );
 
         proposal.operations.remove(1);
         apply_proposal_to(&mut composition, &proposal).unwrap();
         assert_eq!(
             composition.render_engine,
-            CompositionRenderEngine::Hyperframes
+            CompositionRenderEngine::NativeUnified
         );
         assert!(
             composition

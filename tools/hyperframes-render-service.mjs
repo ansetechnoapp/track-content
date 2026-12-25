@@ -220,7 +220,7 @@ async function resolvePackagedRuntime() {
     || process.env.TRACK_CONTENT_DESKTOP_RESOURCES_DIR
     || process.env.TRACK_CONTENT_DESKTOP_DATA_DIR);
   if (!desktopRuntime) return null;
-  const { resolveRuntime } = await import("./hyperframes-native-runner.mjs");
+  const { resolveRuntime } = await import("./desktop-runtime-paths.mjs");
   const runtime = resolveRuntime();
   const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
   if (manifest.version !== HYPERFRAMES_VERSION) {

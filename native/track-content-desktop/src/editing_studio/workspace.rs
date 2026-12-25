@@ -44,6 +44,19 @@ pub fn import_request_cancellable(
     cancelled: &AtomicBool,
 ) -> Result<Version, String> {
     let sha = super::media::hash_file_cancellable(&path, cancelled)?;
+    import_hashed_request(project_id, render_id, name, expected_previous_version_id, path, sha, cancelled)
+}
+
+/// Même importation pour un fichier dont l'appelant connaît déjà l'empreinte ; elle est revérifiée.
+pub fn import_hashed_request(
+    project_id: String,
+    render_id: Option<String>,
+    name: Option<String>,
+    expected_previous_version_id: Option<String>,
+    path: PathBuf,
+    sha: String,
+    cancelled: &AtomicBool,
+) -> Result<Version, String> {
     let request = super::PresentRequest {
         schema_version: super::SCHEMA_VERSION,
         request_id: uuid::Uuid::new_v4().to_string(),

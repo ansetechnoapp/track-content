@@ -27,6 +27,8 @@ pub struct ToolGovernanceAuditReport {
     pub governed_count: usize,
     pub unclassified_files: Vec<String>,
     pub broken_parent_links: Vec<String>,
+    /// Entrées déclarées dont le fichier n’existe plus.
+    pub missing_files: Vec<String>,
 }
 
 pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
@@ -61,12 +63,6 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         rationale: "Worker Gemini TTS demo CEF",
     },
     GovernedToolEntry {
-        rel_path: "tools/studio-composition-render.mjs",
-        class: ToolGovernanceClass::EncapsulatedWorker,
-        parent_command_id: Some("cli.editing_studio.timeline.preview"),
-        rationale: "Moteur de rendu composition MP4",
-    },
-    GovernedToolEntry {
         rel_path: "tools/studio-render.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
@@ -84,7 +80,58 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         parent_command_id: None,
         rationale: "Worker FFmpeg/pHash appele par scene-media-runner.mjs",
     },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-scene-engine.js",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Moteur de scene partage apercu/export, genere par le build UI v2",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-osr-stage.html",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Page hote des calques et images composites de l export natif",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-osr-overlay-worker.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Repli Edge isole du rendu hors ecran de l export natif",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-browser-session.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Session Edge isolee partagee par les rendus LiveScene et export",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/studio-motion-craft-render.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Cuisson LiveScene appelee par motion_craft.rs",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/live-scene-runtime.js",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Runtime LiveScene insere dans la page Motion Craft",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/motion-craft-stage.html",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Gabarit de page LiveScene insere par motion_craft.rs",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Pont de scenes HTML embarque dans le binaire Studio",
+    },
 ];
+
+/// Moteurs de scène livrés avec l’application : chaque fichier de ce dossier doit être déclaré.
+const MOTION_RUNTIMES_DIR: &str = "native/track-content-desktop/resources/motion-runtimes";
 
 pub fn audit_governed_tools(repo_root: &Path) -> Result<ToolGovernanceAuditReport, String> {
     let tools_dir = repo_root.join("tools");
@@ -93,6 +140,11 @@ pub fn audit_governed_tools(repo_root: &Path) -> Result<ToolGovernanceAuditRepor
     }
 
     let mut broken_parent_links = Vec::new();
+    let missing_files = GOVERNED_TOOLS
+        .iter()
+        .filter(|entry| !repo_root.join(entry.rel_path).is_file())
+        .map(|entry| entry.rel_path.to_owned())
+        .collect();
     let governed_set: HashSet<&str> = GOVERNED_TOOLS.iter().map(|e| e.rel_path).collect();
     for entry in GOVERNED_TOOLS {
         if let Some(parent_id) = entry.parent_command_id
@@ -143,12 +195,25 @@ pub fn audit_governed_tools(repo_root: &Path) -> Result<ToolGovernanceAuditRepor
         }
         unclassified_files.push(rel);
     }
+    for item in fs::read_dir(repo_root.join(MOTION_RUNTIMES_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|item| item.path().is_file())
+    {
+        total_tools_scanned += 1;
+        let rel = format!("{MOTION_RUNTIMES_DIR}/{}", item.file_name().to_string_lossy());
+        if !governed_set.contains(rel.as_str()) {
+            unclassified_files.push(rel);
+        }
+    }
 
     Ok(ToolGovernanceAuditReport {
         total_tools_scanned,
         governed_count: GOVERNED_TOOLS.len(),
         unclassified_files,
         broken_parent_links,
+        missing_files,
     })
 }
 
@@ -164,6 +229,27 @@ mod tests {
         fs::write(tools.join("rogue_unindexed_tool.py"), "print('hi')\n").unwrap();
         let report = audit_governed_tools(&tmp).expect("audit should run");
         assert_eq!(report.unclassified_files, vec!["tools/rogue_unindexed_tool.py"]);
+        assert_eq!(report.missing_files.len(), GOVERNED_TOOLS.len());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn an_undeclared_scene_runtime_is_reported() {
+        let tmp = std::env::temp_dir().join(format!("tc_gov_runtime_{}", std::process::id()));
+        fs::create_dir_all(tmp.join("tools")).unwrap();
+        fs::create_dir_all(tmp.join(MOTION_RUNTIMES_DIR)).unwrap();
+        fs::write(tmp.join(MOTION_RUNTIMES_DIR).join("tc-osr-stage.html"), "").unwrap();
+        fs::write(tmp.join(MOTION_RUNTIMES_DIR).join("tc-nouveau.mjs"), "").unwrap();
+        let report = audit_governed_tools(&tmp).expect("audit should run");
+        assert_eq!(
+            report.unclassified_files,
+            vec![format!("{MOTION_RUNTIMES_DIR}/tc-nouveau.mjs")]
+        );
+        assert!(
+            !report
+                .missing_files
+                .contains(&format!("{MOTION_RUNTIMES_DIR}/tc-osr-stage.html"))
+        );
         let _ = fs::remove_dir_all(&tmp);
     }
 }

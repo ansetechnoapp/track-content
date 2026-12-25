@@ -639,7 +639,7 @@ if (studioFixture === "composition" || studioFixture === "creative" || studioFix
       proposals: proposalLabels.map((label, index) => ({
         proposal_id: `creative-fixture-${String.fromCharCode(97 + index)}`,
         label,
-        engine: index === 2 ? "hyperframes" : "pixi_webcodecs",
+        engine: "native_unified",
         intention: ["Entrée vive, accents courts et checklist rythmée.", "Lecture claire avec peu d’éléments à l’écran.", "Mise en scène plus profonde pour souligner le résultat."][index],
         explanation: "Variante synthétique pour contrôler l’affichage des propositions dans le diagnostic visuel.",
         base_revision: 1,

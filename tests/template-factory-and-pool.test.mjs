@@ -12,7 +12,6 @@ import {
   syncAllLocalBoards,
   uploadBoardToPool,
 } from "../tools/cdn-storage-pool.mjs";
-import { makeSceneHtml } from "../tools/studio-hyperframes-scene.mjs";
 import {
   canonicalRulesJson,
   ensureTemplateSkill,
@@ -278,85 +277,6 @@ test("linked skill digest matches Rust framing and recursively canonical rules J
   assert.equal("skillSha256" in manifest, false);
   assert.equal(validLinkedSkillVersion({ version: 1 }, "{\"version\":1}"), "1");
   assert.equal(validLinkedSkillVersion({ version: 1 }, "{\"version\":1.0}"), null);
-});
-
-test("HyperFrames makeSceneHtml embeds VectorRig and HtmlWidget layers cleanly without XSS or NaN", () => {
-  const html = makeSceneHtml({
-    compositionId: "fable-vector-html-check",
-    width: 1080,
-    height: 1920,
-    fps: 30,
-    durationSeconds: 4,
-    range: { startUs: 0, endUs: 4_000_000 },
-    costProfile: "balanced",
-    layers: [
-      {
-        clipId: "rig-layer",
-        kind: "text",
-        visible: true,
-        trackIndex: 0,
-        order: 0,
-        startUs: 0,
-        endUs: 4_000_000,
-        text: "REC",
-        color: "#c6ff33",
-        fontSize: 20,
-        alignment: "left",
-        xPercent: 50,
-        yPercent: 50,
-        animations: [],
-        decorations: [],
-        tokens: [],
-        effects: [],
-        boxStyle: {
-          widthPercent: 100,
-          heightPercent: 100,
-          backgroundColor: "#0a0c10",
-          vectorRig: {
-            version: 1,
-            elements: [
-              { kind: "split_backdrop", split_percent: 50, orientation: "horizontal", left_color: "accent", right_color: "surface" },
-              { kind: "grid", x: 10, y: 10, w: 80, h: 80, cols: 4, rows: 4, fill: "#1f2633", active_fill: "accent", wave_speed: 2.0 },
-            ],
-          },
-        },
-      },
-      {
-        clipId: "widget-layer",
-        kind: "text",
-        visible: true,
-        trackIndex: 1,
-        order: 0,
-        startUs: 200_000,
-        endUs: 4_000_000,
-        text: "VIBE CODING",
-        color: "#c6ff33",
-        fontSize: 36,
-        alignment: "center",
-        xPercent: 50,
-        yPercent: 55,
-        animations: [],
-        decorations: [],
-        tokens: [],
-        effects: [],
-        boxStyle: {
-          widthPercent: 78,
-          heightPercent: 46,
-          backgroundColor: "#11141c",
-          htmlWidget: {
-            badgeLabel: "HTML",
-            htmlTemplate: "<div class=\"card\">VIBE CODING</div>",
-            cssTemplate: ".card{color:#c6ff33;font-weight:900}",
-          },
-        },
-      },
-    ],
-  }, () => "http://127.0.0.1:1/asset/x");
-
-  assert.match(html, /vectorRig/u);
-  assert.match(html, /split_backdrop/u);
-  assert.match(html, /VIBE CODING/u);
-  assert.doesNotMatch(html, /NaN|Infinity/u);
 });
 
 test("template taxonomy exposes and normalizes the fixed vocabularies", () => {

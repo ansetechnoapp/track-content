@@ -183,8 +183,7 @@ pub fn capabilities() -> Result<(), String> {
                 .map(|engine| crate::editing_studio::engine_capabilities(*engine))
                 .collect::<Vec<_>>(),
             "qualification": {
-                "pixi_webcodecs": "Legacy alias mapped to the unified native Studio engine (WebGL 2 / HTML / GSAP / FFmpeg).",
-                "hyperframes": "Legacy alias mapped to the unified native Studio engine (HTML/CSS/GSAP/Three.js + FFmpeg headless runner; HyperFrames Studio CEF surface removed)."
+                "native_unified": "Single native Studio engine: FFmpeg master encoder, WebGL 2 and HTML/SVG composites. Older engine names are accepted on read and saved as native_unified."
             }
         },
         "operation_catalogue": catalogue(),

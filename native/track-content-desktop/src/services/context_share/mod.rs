@@ -822,7 +822,7 @@ fn write_staged_bundle(
                         "pts":pts,
                         "timestamp_us":timestamp_us,
                         "time_base":{"num":time_base_num,"den":time_base_den},
-                        "source":"editing-studio.pixi-preview"
+                        "source":"editing-studio.preview"
                     }),
                 )
             }

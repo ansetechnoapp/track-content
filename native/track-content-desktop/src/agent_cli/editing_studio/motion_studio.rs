@@ -1,15 +1,18 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, print_json, read_json};
 use crate::agent_registry::catalog_live_scenes::live_scene_cards;
 use crate::agent_runtime::contract::validate_id;
+use crate::editing_studio::native_export::{
+    AudioMode, NativeRenderRequest, execute_native_unified_render, extract_target_frames,
+};
 use crate::editing_studio::write_guard::commit_agent_write;
 use crate::editing_studio::{
     CodeMotionSpec, Composition, CompositionAspectRatio, CompositionClipEffectKind,
@@ -265,19 +268,6 @@ pub fn preview_frames(request_path: &str) -> Result<(), String> {
     validate_id(&request.project_id, "project_id")?;
 
     let desktop_root = crate::desktop_data::root()?;
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("Impossible de localiser l’exécutable Desktop : {error}"))?;
-    let distribution_root = crate::script_bridge::distribution_root(&executable)?;
-    let runner = distribution_root.join("tools/studio-hyperframes-composition-render.mjs");
-    if !runner.is_file() {
-        return Err(format!("Runner de rendu natif absent : {}", runner.display()));
-    }
-    let runtime_dir = resolve_runtime_dir(&distribution_root)?;
-    let node_exe = runtime_dir.join("node.exe");
-    if !node_exe.is_file() {
-        return Err(format!("Runtime node.exe absent : {}", node_exe.display()));
-    }
-
     let (composition, preview_start_us, preview_end_us, frame_times_us) =
         build_preview_composition(&request)?;
 
@@ -291,97 +281,22 @@ pub fn preview_frames(request_path: &str) -> Result<(), String> {
     fs::create_dir_all(&preview_dir)
         .map_err(|error| format!("Impossible de préparer le dossier de preview : {error}"))?;
 
-    let manifest_path = preview_dir.join("manifest.json");
-    let raw_path = preview_dir.join("preview.h264");
-    let output_path = preview_dir.join("preview.mp4");
-    let report_path = preview_dir.join("report.json");
-
-    let manifest_bytes = serde_json::to_vec_pretty(&composition)
-        .map_err(|error| format!("Sérialisation du manifeste de preview impossible : {error}"))?;
-    fs::write(&manifest_path, manifest_bytes)
-        .map_err(|error| format!("Écriture du manifeste de preview impossible : {error}"))?;
-
-    let frame_times_json = serde_json::to_string(&frame_times_us)
-        .map_err(|error| format!("Sérialisation des instants de preview impossible : {error}"))?;
-
-    let output = crate::system_command::background_command(&node_exe)
-        .current_dir(&distribution_root)
-        .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", &runtime_dir)
-        .args([
-            runner.to_string_lossy().as_ref(),
-            "--manifest",
-            manifest_path.to_string_lossy().as_ref(),
-            "--raw",
-            raw_path.to_string_lossy().as_ref(),
-            "--output",
-            output_path.to_string_lossy().as_ref(),
-            "--report",
-            report_path.to_string_lossy().as_ref(),
-            "--run-id",
-            &run_id,
-            "--preview-start-us",
-            &preview_start_us.to_string(),
-            "--preview-end-us",
-            &preview_end_us.to_string(),
-            "--preview-frame-times-us",
-            &frame_times_json,
-        ])
-        .output()
-        .map_err(|error| format!("Lancement du rendu preview-frames impossible : {error}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let _ = fs::remove_dir_all(&temp_comp_dir);
-        return Err(format!(
-            "Le rendu preview-frames a échoué (code {:?}) : {}{}",
-            output.status.code(),
-            stderr.trim(),
-            if stdout.trim().is_empty() {
-                String::new()
-            } else {
-                format!("\n{}", stdout.trim())
-            }
-        ));
-    }
-
-    let report_bytes = fs::read(&report_path)
-        .map_err(|error| format!("Rapport preview-frames illisible : {error}"))?;
-    let report: Value = serde_json::from_slice(&report_bytes)
-        .map_err(|error| format!("JSON preview-frames invalide : {error}"))?;
-
     let staging_frames_dir = resolve_staging_frames_dir(&request.project_id, &desktop_root, &run_id)?;
-    fs::create_dir_all(&staging_frames_dir)
-        .map_err(|error| format!("Impossible de créer le dossier de frames : {error}"))?;
-
-    let mut frames = Vec::new();
-    for (idx, frame) in report["targetFrames"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        let source_path = frame["path"]
-            .as_str()
-            .map(PathBuf::from)
-            .ok_or("Une frame rendue ne contient pas son chemin.")?;
-        let dest_name = format!("frame-{:03}.png", idx + 1);
-        let dest_path = staging_frames_dir.join(dest_name);
-        fs::copy(&source_path, &dest_path)
-            .map_err(|error| format!("Copie de frame impossible : {error}"))?;
-        let bytes = fs::read(&dest_path)
-            .map_err(|error| format!("Lecture de frame impossible : {error}"))?;
-        let sha = format!("{:x}", Sha256::digest(&bytes));
-        frames.push(RenderedPreviewFrame {
-            time_us: frame["timeUs"].as_i64().unwrap_or(0),
-            frame_index: frame["frameIndex"].as_u64().unwrap_or(idx as u64) as usize,
-            path: dest_path.to_string_lossy().into_owned(),
-            size_bytes: bytes.len() as u64,
-            sha256: sha,
-        });
-    }
-
-    let _ = fs::remove_dir_all(&temp_comp_dir);
+    let rendered = render_preview_frames(
+        &composition,
+        (preview_start_us, preview_end_us),
+        &frame_times_us,
+        &temp_comp_dir,
+        &preview_dir.join("preview.mp4"),
+        &staging_frames_dir,
+    );
+    // Un aperçu isolé a son propre dossier de composition ; celui d'un vrai montage est conservé.
+    let _ = fs::remove_dir_all(if request.composition_id.as_deref() == Some(&composition.composition_id) {
+        &preview_dir
+    } else {
+        &temp_comp_dir
+    });
+    let frames = rendered?;
 
     print_json(&json!({
         "schema_version": SCHEMA_VERSION,
@@ -396,18 +311,36 @@ pub fn preview_frames(request_path: &str) -> Result<(), String> {
     }))
 }
 
-fn resolve_runtime_dir(distribution_root: &Path) -> Result<PathBuf, String> {
-    for candidate in [
-        distribution_root.join("runtime"),
-        distribution_root.join("native/track-content-desktop/runtime"),
-    ] {
-        if candidate.join("node.exe").is_file() {
-            return candidate
-                .canonicalize()
-                .map_err(|error| format!("Impossible de résoudre le runtime Desktop : {error}"));
-        }
-    }
-    Err("Le dossier runtime local (node.exe + ffmpeg) est introuvable.".into())
+/// Rend la plage avec le moteur d'export, puis en extrait les images demandées.
+fn render_preview_frames(
+    composition: &Composition,
+    range_us: (i64, i64),
+    frame_times_us: &[i64],
+    composition_root: &Path,
+    video: &Path,
+    frames_dir: &Path,
+) -> Result<Vec<RenderedPreviewFrame>, String> {
+    let request = NativeRenderRequest {
+        composition,
+        range_us: Some(range_us),
+        output: video,
+        composition_root,
+        output_size: None,
+        audio: AudioMode::Silent,
+    };
+    let outcome =
+        execute_native_unified_render(&request, &AtomicBool::new(false), &mut |_| Ok(()))?;
+    let frames = extract_target_frames(composition, &outcome, video, frame_times_us, frames_dir)?;
+    Ok(frames
+        .into_iter()
+        .map(|frame| RenderedPreviewFrame {
+            time_us: frame.time_us,
+            frame_index: frame.frame_index as usize,
+            path: frame.path.to_string_lossy().into_owned(),
+            size_bytes: frame.size_bytes,
+            sha256: frame.sha256,
+        })
+        .collect())
 }
 
 fn resolve_staging_frames_dir(
@@ -439,7 +372,7 @@ fn build_preview_composition(
     {
         let store = StudioStore::open()?;
         let mut loaded = super::timeline::find_composition(&store, &request.project_id, composition_id)?;
-        loaded.render_engine = CompositionRenderEngine::Hyperframes;
+        loaded.render_engine = CompositionRenderEngine::NativeUnified;
         loaded
     } else {
         let mut style = request.box_style.clone().unwrap_or_default();
@@ -492,7 +425,7 @@ fn build_preview_composition(
         comp.height = height;
         comp.fps_num = fps_num;
         comp.fps_den = fps_den;
-        comp.render_engine = CompositionRenderEngine::Hyperframes;
+        comp.render_engine = CompositionRenderEngine::NativeUnified;
         let track_id = comp.tracks[0].track_id.clone();
         comp.graphic_clips.push(GraphicClip {
             clip_id: "motion-preview-clip".into(),

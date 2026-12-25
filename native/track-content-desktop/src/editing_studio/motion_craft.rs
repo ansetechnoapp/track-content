@@ -1152,14 +1152,10 @@ fn build_motion_craft_scene_with_mode(
 fn resolve_runtime_and_renderer() -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let executable = std::env::current_exe()
         .map_err(|e| format!("Impossible de localiser l'exécutable Desktop : {e}"))?;
-    let dist_root = crate::script_bridge::distribution_root(&executable)?;
+    let dist_root = crate::runtime_paths::distribution_root(&executable)?;
 
-    let runtime_dir = [
-        dist_root.join("runtime"),
-        dist_root.join("native/track-content-desktop/runtime"),
-    ]
-    .into_iter()
-    .find(|d| d.join("node.exe").is_file())
+    let runtime_dir = crate::runtime_paths::resolve_runtime_dir(&dist_root)
+        .filter(|directory| directory.join("node.exe").is_file())
     .ok_or_else(|| "Dossier runtime local (node.exe + ffmpeg.exe) introuvable.".to_owned())?;
 
     let renderer = [
@@ -2373,6 +2369,22 @@ fn embed_saved_recipe(
     Ok(updated)
 }
 
+/// Contrôle léger, sans navigateur : drapeau levé, recette jamais cuite, ou MP4 absent ou vide.
+fn live_scene_mp4_is_stale(
+    comp: &Composition,
+    clip: &super::composition::VideoClip,
+    recipe: &MotionCraftClipRecipe,
+) -> bool {
+    recipe.mp4_dirty
+        || recipe.cache_key.is_empty()
+        || !comp
+            .assets
+            .iter()
+            .find(|asset| asset.asset_id == clip.asset_id)
+            .and_then(|asset| std::fs::metadata(&asset.path).ok())
+            .is_some_and(|file| file.is_file() && file.len() > 0)
+}
+
 /// Liste tous les clips LiveScene d'une composition (pour rendu live permanent 60 fps dans UI v2,
 /// même lorsqu'aucun clip n'est sélectionné ou pendant la lecture).
 pub fn list_composition_live_scenes(
@@ -2393,7 +2405,7 @@ pub fn list_composition_live_scenes(
                 "component": rec.component,
                 "linkedSfxClipIds": rec.linked_sfx_clip_ids,
                 "updatedAtMs": rec.updated_at_ms,
-                "mp4Dirty": rec.mp4_dirty,
+                "mp4Dirty": live_scene_mp4_is_stale(&comp, vclip, &rec),
             }));
         }
     }
@@ -3133,6 +3145,44 @@ mod tests {
             ["b"]
         );
         drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_live_scene_is_stale_until_its_mp4_really_exists() {
+        let dir = std::env::temp_dir().join(format!("tc-ls-stale-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("scene.mp4");
+        let mut comp: Composition = Composition::blank("projet", "Scènes");
+        let clip: super::super::composition::VideoClip = serde_json::from_value(json!({
+            "clip_id": "scene", "asset_id": "scene", "track_id": comp.tracks[0].track_id,
+            "start_us": 0, "source_in_us": 0, "duration_us": 2_000_000
+        }))
+        .unwrap();
+        let mut recipe: MotionCraftClipRecipe = serde_json::from_value(json!({
+            "component": "clean_typo_punch", "durationSec": 2.0, "fps": 30, "aspectRatio": "16:9",
+            "width": 1920, "height": 1080, "params": {}, "cacheKey": "abc"
+        }))
+        .unwrap();
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "média absent du montage");
+        let path = mp4.to_string_lossy();
+        comp.assets.push(
+            serde_json::from_value(json!({
+                "asset_id": "scene", "kind": "video", "name": "scene", "path": path,
+                "sha256": "0".repeat(64), "duration_us": 2_000_000
+            }))
+            .unwrap(),
+        );
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "fichier absent du disque");
+        fs::write(&mp4, b"").unwrap();
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "fichier vide");
+        fs::write(&mp4, b"mp4").unwrap();
+        assert!(!live_scene_mp4_is_stale(&comp, &clip, &recipe));
+        recipe.mp4_dirty = true;
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "retouche non cuite");
+        recipe.mp4_dirty = false;
+        recipe.cache_key.clear();
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "recette jamais cuite");
         let _ = fs::remove_dir_all(&dir);
     }
 }

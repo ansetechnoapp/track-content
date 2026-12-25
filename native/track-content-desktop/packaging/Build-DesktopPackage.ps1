@@ -92,12 +92,13 @@ foreach ($cefFile in $cefFiles) {
 }
 $cefManifestPath = Join-Path $cefRuntimeRoot 'runtime.json'
 $cefManifest = Get-Content -LiteralPath $cefManifestPath -Raw | ConvertFrom-Json
-if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 9 -or
+if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 10 -or
+    $cefManifest.offscreen_capture -ne $true -or
     $cefManifest.cef -ne $cefVersion -or $cefManifest.chromium -ne '154.0.8037.98' -or
     $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap' -or
     $cefManifest.proprietary_codecs -ne $true -or $cefManifest.ffmpeg_branding -ne 'Chrome' -or
     ([string]$cefManifest.cef_distribution) -notlike 'cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal*') {
-    throw "Manifeste CEF incompatible : protocole 9, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
+    throw "Manifeste CEF incompatible : protocole 10, capture hors ecran, runtime schema 2 et codecs H.264/AAC requis dans $cefManifestPath."
 }
 foreach ($cefName in @('track-content-browser.exe', 'track-content-browser.dll', 'libcef.dll')) {
     $expectedHash = [string]$cefManifest.files.$cefName
@@ -121,8 +122,6 @@ $bun = Require-File 'bun.exe'
 $ffmpeg = Require-File 'ffmpeg.exe'
 $ffprobe = Require-File 'ffprobe.exe'
 $python = Require-File 'python/python.exe'
-$hyperframesPackage = Require-File 'hyperframes/node_modules/hyperframes/package.json'
-$chromium = Require-File 'hyperframes/chrome/chrome-headless-shell.exe'
 $nodeVersion = (& $node --version | Out-String).Trim().TrimStart('v')
 if ($LASTEXITCODE -ne 0 -or [version]$nodeVersion -lt [version]'22.13') { throw "Node 22.13 ou plus recent est requis; version runtime : $nodeVersion" }
 $bunVersion = (& $bun --version | Out-String).Trim()
@@ -131,10 +130,6 @@ $pythonCheck = & $python -c 'import vtracer, PIL, numpy, onnxruntime, flatbuffer
 if ($LASTEXITCODE -ne 0 -or ($pythonCheck -join "`n") -notmatch '\b\d+\.\d+\.\d+\b') { throw "Le runtime Python doit importer VTracer, Pillow, NumPy et ONNX Runtime : $($pythonCheck -join ' ')" }
 $ffmpegEncoders = & $ffmpeg -hide_banner -encoders 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0 -or $ffmpegEncoders -notmatch 'libopenh264|libx264') { throw 'FFmpeg doit exposer au moins un encodeur H.264 pris en charge (libopenh264 ou libx264).' }
-$hyperframes = Get-Content -LiteralPath $hyperframesPackage -Raw | ConvertFrom-Json
-if ($hyperframes.version -ne '0.8.41') { throw "HyperFrames 0.8.41 est requis; runtime : $($hyperframes.version)" }
-if (-not (Test-Path -LiteralPath $chromium -PathType Leaf)) { throw 'Chrome Headless Shell est absent.' }
-
 $os = Get-CimInstance Win32_OperatingSystem
 $freeMemoryMiB = [math]::Floor($os.FreePhysicalMemory / 1024)
  $minimumFreeMemoryMiB = 8192
@@ -150,8 +145,7 @@ $recursiveCopyRoots = @(
     [IO.Path]::GetFullPath((Join-Path $repoRoot 'tools')),
     [IO.Path]::GetFullPath((Join-Path $repoRoot 'app/domain')),
     [IO.Path]::GetFullPath((Join-Path $desktopRoot 'resources')),
-    [IO.Path]::GetFullPath((Join-Path $runtime 'python')),
-    [IO.Path]::GetFullPath((Join-Path $runtime 'hyperframes'))
+    [IO.Path]::GetFullPath((Join-Path $runtime 'python'))
 )
 function Test-PathWithinCopySource([string] $Candidate, [string] $Source) {
     $candidateFull = [IO.Path]::GetFullPath($Candidate)
@@ -278,8 +272,7 @@ try {
         'tests/native-tts-runner.test.mjs',
         'tests/speech-native-runner.test.mjs',
         'tests/native-script-bridge-policy.test.mjs',
-        'tests/resource-scheduler-inheritance.test.mjs',
-        'tests/hyperframes-process-lifecycle.test.mjs'
+        'tests/resource-scheduler-inheritance.test.mjs'
     )
     New-Item -ItemType Directory -Path (Join-Path $stage 'tests') -Force | Out-Null
     foreach ($relativeTest in $runtimeValidationTests) {
@@ -312,10 +305,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $runtime 'runtime-provenance.json') -Destination $runtimeDestination
     $resourceDestination = Join-Path $stage 'resources'
     Copy-Tree (Join-Path $desktopRoot 'resources') $resourceDestination
-    # Legacy external hyperframes-runtime removed in PERF-4 (absorbed natively via resources/motion-runtimes/native-scene-bridge.js).
-        $hyperframesCli -match 'mod\.checkForUpdate\(\)\.catch\(\(\) => null\)') {
-        throw 'HyperFrames doit embarquer ses correctifs hors ligne, le delai GPU adapte a Windows et le masquage de la console de previsualisation.'
-    }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'packaging/Install-TrackContentDesktop.ps1') -Destination $stage
@@ -336,14 +325,6 @@ try {
         if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) { throw "Dependance Node absente apres pnpm install : $($module.path)" }
         $moduleInfo = Get-Content -LiteralPath $modulePath -Raw | ConvertFrom-Json
         if ($moduleInfo.version -notmatch $module.expected) { throw "Version incompatible pour $($module.path) : $($moduleInfo.version)" }
-    }
-    $stagedHyperframesPackage = Join-Path $runtimeDestination 'hyperframes/node_modules/hyperframes/package.json'
-    if (-not (Test-Path -LiteralPath $stagedHyperframesPackage -PathType Leaf)) {
-        throw 'Dependance HyperFrames absente apres copie du runtime : runtime/hyperframes/node_modules/hyperframes/package.json'
-    }
-    $stagedHyperframes = Get-Content -LiteralPath $stagedHyperframesPackage -Raw | ConvertFrom-Json
-    if ($stagedHyperframes.version -ne '0.8.41') {
-        throw "HyperFrames 0.8.41 est requis dans le runtime copie; version : $($stagedHyperframes.version)"
     }
     foreach ($legacyPath in @('node_modules/remotion', 'node_modules/@remotion')) {
         if (Test-Path -LiteralPath (Join-Path $stage $legacyPath)) { throw "Le paquet contient encore la dependance Remotion supprimee : $legacyPath" }
@@ -423,25 +404,27 @@ try {
         'native/track-content-desktop/schemas/agent-cli-error.v1.schema.json',
         'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json',
         'tools/agent-script-registry.mjs',
-        'tools/studio-composition-render.mjs',
-        'tools/studio-hyperframes-composition-render.mjs',
-        'tools/studio-hyperframes-scene.mjs',
-        'tools/studio-hyperframes-image-sequencer.mjs',
-        'tools/studio-hyperframes-audio.mjs',
-        'tools/studio-composition-render-browser.mjs',
-        'tools/studio-composition-render-client.js',
-        'tools/studio-composition-render-page.html',
         'tools/canvas-desktop-browser.mjs',
-        'tools/hyperframes-native-runner.mjs',
-        'tools/hyperframes-project.mjs',
+        'tools/desktop-runtime-paths.mjs',
+        'tools/canonical-paths.mjs',
         'tools/render-dimensions.mjs',
         'tools/render-duration.mjs',
         'tools/desktop-data-root.mjs',
-        'tools/hyperframes-render-resources.mjs',
         'tools/resource-scheduler.mjs',
         'tools/local-process.mjs',
         'native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js',
-        'native/track-content-desktop/src/editing_studio/creative-motion-renderer.js',
+        'resources/motion-runtimes/tc-scene-engine.js',
+        'resources/motion-runtimes/tc-osr-stage.html',
+        'resources/motion-runtimes/tc-osr-overlay-worker.mjs',
+        'resources/motion-runtimes/tc-browser-session.mjs',
+        'native/track-content-desktop/resources/motion-runtimes/tc-scene-engine.js',
+        'native/track-content-desktop/resources/motion-runtimes/tc-osr-stage.html',
+        'native/track-content-desktop/resources/motion-runtimes/tc-osr-overlay-worker.mjs',
+        'native/track-content-desktop/resources/motion-runtimes/tc-browser-session.mjs',
+        'native/track-content-desktop/resources/motion-runtimes/studio-motion-craft-render.mjs',
+        'native/track-content-desktop/resources/motion-runtimes/live-scene-runtime.js',
+        'native/track-content-desktop/resources/motion-runtimes/motion-craft-stage.html',
+        'native/track-content-desktop/resources/motion-runtimes/gsap-3.14.2/gsap.min.js',
         'native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json',
         'tools/project-dossier-manager.mjs',
         'tools/project-dossier-desktop-runner.mjs',
@@ -466,13 +449,9 @@ try {
         'tools/capcut_split.py', 'tools/capcut_adapters.py', 'tools/tts-voice-catalog.mjs',
         'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs',
         'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs',
-        'native/track-content-desktop/packaging/test-hyperframes-render.test.mjs',
         'native/track-content-desktop/packaging/test-runtime-package.ps1',
         'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs',
-        'models/models-provenance.json',
-        'runtime/hyperframes/node_modules/hyperframes/package.json',
-        'runtime/hyperframes/node_modules/hyperframes/dist/cli.js',
-        'runtime/hyperframes/chrome/chrome-headless-shell.exe'
+        'models/models-provenance.json'
     )
     $entrypointListText = & $node (Join-Path $desktopRoot 'packaging/agent-script-package-audit.mjs') --paths
     if ($LASTEXITCODE -ne 0) { throw 'Agent script entrypoint audit failed.' }

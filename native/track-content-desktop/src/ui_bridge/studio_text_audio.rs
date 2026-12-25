@@ -181,13 +181,9 @@ fn creative_catalog_json() -> Value {
             .iter()
             .map(|engine| {
                 let capabilities = engine_capabilities(*engine);
-                let label = match engine.as_str() {
-                    "pixi_webcodecs" | "hyperframes" => "Moteur natif Studio",
-                    _ => engine.label(),
-                };
                 json!({
                     "id": engine.as_str(),
-                    "label": label,
+                    "label": engine.label(),
                     "previewAvailable": capabilities.preview_available,
                     "renderAvailable": capabilities.render_available,
                     "motionExportAvailable": capabilities.motion_export_available,
@@ -380,40 +376,6 @@ pub fn handle_text_audio_apply_recipe(
     Ok(response)
 }
 
-pub fn parse_render_engine(value: &str) -> Result<CompositionRenderEngine, String> {
-    CompositionRenderEngine::ALL
-        .into_iter()
-        .find(|engine| engine.as_str() == value)
-        .ok_or_else(|| format!("Moteur de rendu inconnu : {value}"))
-}
-
-pub fn handle_text_audio_set_render_engine(
-    project_id: &str,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let composition_id = required_str(params, "compositionId")?;
-    let raw_engine = required_str(params, "engine")?;
-    let engine = parse_render_engine(raw_engine)
-        .map_err(|message| ("invalid_params", message))?;
-    let capabilities = engine_capabilities(engine);
-    if !capabilities.preview_available {
-        return Err((
-            "render_engine_unavailable",
-            format!(
-                "Le moteur « {} » n’est pas branché à l’aperçu local du Studio.",
-                engine.label()
-            ),
-        ));
-    }
-    let mut response = mutate_composition(project_id, composition_id, |composition| {
-        composition.render_engine = engine;
-        composition.validate()?;
-        Ok(())
-    })?;
-    attach_state(&mut response);
-    Ok(response)
-}
-
 pub fn handle_creative_catalog() -> Result<Value, (&'static str, String)> {
     Ok(creative_catalog_json())
 }
@@ -546,17 +508,8 @@ mod tests {
         let engines = state["creativeCatalog"]["engines"]
             .as_array()
             .expect("moteurs");
-        assert!(engines.iter().any(|engine| engine["id"] == "pixi_webcodecs"));
+        assert!(engines.iter().any(|engine| engine["id"] == "native_unified"));
         assert_eq!(state["creativeCatalog"]["proposalsAvailable"], false);
-    }
-
-    #[test]
-    fn render_engine_parser_accepts_known_ids_only() {
-        assert_eq!(
-            parse_render_engine("hyperframes").unwrap(),
-            CompositionRenderEngine::Hyperframes
-        );
-        assert!(parse_render_engine("PixiWebcodecs").is_err());
     }
 
     #[test]

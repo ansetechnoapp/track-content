@@ -26,7 +26,7 @@ Skills : `.agents/skills/tc-domain-*` (`source: track-content-desktop`) est gén
 | Mémoire opérationnelle et notes éditoriales | [05-memoire-et-notes.md](memory/agents/05-memoire-et-notes.md) |
 | Architecture React et Redux de l’application web | [06-application-web.md](memory/agents/06-application-web.md) |
 | Logiciel natif de bureau, interface unique UI v2 (WebView2 + Svelte 5) et doctrine Agent-First | [07-logiciel-de-bureau.md](memory/agents/07-logiciel-de-bureau.md) |
-| Moteur vidéo PixiJS/WebGL 2/WebCodecs — migration Canvas 2D et HyperFrames, Remotion interdit | [08-remotion-hyperframes.md](memory/agents/08-remotion-hyperframes.md) |
+| Moteur vidéo unique `NativeUnified` (page de scène partagée + FFmpeg) et scènes LiveScene HTML/GSAP — PixiJS et HyperFrames CLI retirés, Remotion interdit | [08-remotion-hyperframes.md](memory/agents/08-remotion-hyperframes.md) |
 | Motion design — méthode de conception, chorégraphie, exemples et critique visuelle obligatoires | [11-motion-design.md](memory/agents/11-motion-design.md) |
 | Échelle créative agents (équivalent AE / Illustrator 80/20, routage et CLI `editing-studio motion`) | [12-echelle-creative-agents.md](memory/agents/12-echelle-creative-agents.md) |
 | Pipeline complet Script → Vidéo (6 portes, beats 2–6 s, zéro image fixe, check bloquant et rendu progressif) | [13-pipeline-script-vers-video.md](memory/agents/13-pipeline-script-vers-video.md) |

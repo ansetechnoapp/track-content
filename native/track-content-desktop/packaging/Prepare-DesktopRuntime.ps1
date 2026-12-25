@@ -19,7 +19,7 @@ $staging = "$runtimeFull.staging-$buildId"
 $buildCache = Join-Path $cacheFull "build-$buildId"
 $downloadCache = Join-Path $cacheFull 'downloads'
 
-# Versions pinned from the official Python/Chrome release feeds and PyPI JSON API.
+# Versions pinned from the official Python release feed and PyPI JSON API.
 $pythonVersion = '3.14.8'
 $pythonUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-embed-amd64.zip"
 $pythonSha256 = 'a93abe456ab01bd96d7a085b3cdb6566b3063f4241360d114142fbdb07f0a310'
@@ -31,10 +31,6 @@ $onnxRuntimeVersion = '1.31.1'
 $flatbuffersVersion = '25.12.19'
 $packagingVersion = '26.3'
 $protobufVersion = '7.36.2'
-$hyperframesVersion = '0.8.41'
-$chromeVersion = '154.0.8037.92'
-$chromeUrl = "https://storage.googleapis.com/chrome-for-testing-public/$chromeVersion/win64/chrome-headless-shell-win64.zip"
-$chromeExpectedBytes = 120822223
 $nodeExpectedVersion = '22.23.3'
 $bunExpectedVersion = '1.3.5'
 $pnpmExpectedVersion = '10.25.0'
@@ -120,11 +116,9 @@ if ($pnpmExitCode -ne 0 -or $pnpmVersion -ne $pnpmExpectedVersion) { throw "pnpm
 $ffmpegPath = Resolve-CommandFile $ffmpegCommand.Source
 $ffprobePath = Resolve-CommandFile $ffprobeCommand.Source
 $pythonArchive = Join-Path $downloadCache "python-$pythonVersion-embed-amd64.zip"
-$chromeArchive = Join-Path $downloadCache "chrome-headless-shell-$chromeVersion-win64.zip"
 Get-Download $pythonUrl $pythonArchive $pythonExpectedBytes
 $pythonActualHash = (Get-FileHash -LiteralPath $pythonArchive -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($pythonActualHash -ne $pythonSha256) { throw "Empreinte SHA-256 Python officielle incorrecte : $pythonActualHash" }
-Get-Download $chromeUrl $chromeArchive $chromeExpectedBytes
 $wheelVtracer = Get-PyPiWheel 'vtracer' $vtracerVersion "vtracer-$vtracerVersion-cp314-cp314-win_amd64.whl"
 $wheelPillow = Get-PyPiWheel 'pillow' $pillowVersion "pillow-$pillowVersion-cp314-cp314-win_amd64.whl"
 $visualRuntimeWheelSpecs = @(
@@ -140,7 +134,6 @@ $visualRuntimeWheels = foreach ($spec in $visualRuntimeWheelSpecs) {
 
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $staging 'python/Lib/site-packages') -Force | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $staging 'hyperframes/chrome') -Force | Out-Null
 Copy-Item -LiteralPath $node.Source -Destination (Join-Path $staging 'node.exe')
 Copy-Item -LiteralPath $bun.Source -Destination (Join-Path $staging 'bun.exe')
 Copy-Item -LiteralPath $ffmpegPath -Destination (Join-Path $staging 'ffmpeg.exe')
@@ -159,16 +152,6 @@ $pythonPth = Join-Path $staging 'python/python314._pth'
 if (-not (Test-Path -LiteralPath $pythonPth -PathType Leaf)) { throw 'Archive Python embeddable inattendue : python314._pth absent.' }
 @('python314.zip', '.', 'Lib\site-packages', 'import site') | Set-Content -LiteralPath $pythonPth -Encoding ascii
 
-$chromeExtract = Join-Path $buildCache "chrome-extract-$buildId"
-Expand-Archive -LiteralPath $chromeArchive -DestinationPath $chromeExtract -Force
-$chromeSource = Join-Path $chromeExtract 'chrome-headless-shell-win64'
-if (-not (Test-Path -LiteralPath (Join-Path $chromeSource 'chrome-headless-shell.exe') -PathType Leaf)) {
-    throw 'Archive Chrome for Testing inattendue : Chrome Headless Shell absent.'
-}
-Copy-Item -Path (Join-Path $chromeSource '*') -Destination (Join-Path $staging 'hyperframes/chrome') -Recurse -Force
-
-# Legacy external hyperframes-runtime staging removed in PERF-4 (absorbed natively via resources/motion-runtimes/native-scene-bridge.js).
-
 $python = Join-Path $staging 'python/python.exe'
 $priorErrorActionPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
@@ -179,9 +162,6 @@ try {
     $pythonExitCode = $LASTEXITCODE
 } finally { $ErrorActionPreference = $priorErrorActionPreference }
 if ($pythonExitCode -ne 0 -or ($pythonOutput -join "`n") -notmatch '\b314\b') { throw "Python embarque ou moteur ONNX local invalide : $($pythonOutput -join ' ')" }
-$chrome = Join-Path $staging 'hyperframes/chrome/chrome-headless-shell.exe'
-$chromeReportedVersion = (& $chrome --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $chromeReportedVersion -notmatch [regex]::Escape($chromeVersion)) { throw "Version Chrome Headless Shell inattendue : $chromeReportedVersion" }
 $ffmpeg = Join-Path $staging 'ffmpeg.exe'
 $ffmpegVersionLine = (& $ffmpeg -version 2>&1 | Select-Object -First 1)
 $ffmpegEncoders = (& $ffmpeg -hide_banner -encoders 2>&1 | Out-String)
@@ -197,8 +177,6 @@ $provenance = [ordered]@{
     ffmpeg = [ordered]@{ version = [string]$ffmpegVersionLine; sha256 = (Get-FileHash -LiteralPath $ffmpeg -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local WinGet FFmpeg package'; encoders = @('libopenh264', 'h264_mf', 'h264_qsv', 'mpeg4') }
     ffprobe = [ordered]@{ sha256 = (Get-FileHash -LiteralPath $ffprobe -Algorithm SHA256).Hash.ToLowerInvariant(); source = 'local WinGet FFmpeg package' }
     python = [ordered]@{ version = $pythonVersion; archive = $pythonUrl; sha256 = $pythonActualHash; wheels = @($wheelVtracer, $wheelPillow) + @($visualRuntimeWheels | ForEach-Object { $_.wheel }) }
-    hyperframes = [ordered]@{ version = $hyperframesVersion; resolvedBy = "pnpm $pnpmVersion"; nodeLinker = 'hoisted'; installScripts = 'disabled'; offlineFontPatch = 'TRACK_CONTENT_DESKTOP_OFFLINE_FONTS_PATCH_V1'; gpuEncoderProbePatch = 'TRACK_CONTENT_DESKTOP_GPU_PROBE_TIMEOUT_PATCH_V1'; hiddenPreviewPatch = 'TRACK_CONTENT_DESKTOP_HIDDEN_PREVIEW_PATCH_V1' }
-    chromium = [ordered]@{ version = $chromeVersion; archive = $chromeUrl; sha256 = (Get-FileHash -LiteralPath $chromeArchive -Algorithm SHA256).Hash.ToLowerInvariant(); executable = 'hyperframes/chrome/chrome-headless-shell.exe' }
 }
 $provenance | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $staging 'runtime-provenance.json') -Encoding utf8
 
@@ -216,6 +194,6 @@ try {
     throw
 }
 Write-Output "Runtime autonome prepare : $runtimeFull"
-Write-Output "Node $nodeVersion * Bun $bunVersion * Python $pythonVersion * HyperFrames $hyperframesVersion * Chrome $chromeVersion"
+Write-Output "Node $nodeVersion * Bun $bunVersion * Python $pythonVersion"
 $provenancePath = Join-Path $runtimeFull 'runtime-provenance.json'
 Write-Output "Provenance : $provenancePath"

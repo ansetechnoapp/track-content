@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { createServer as createHttpServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolveDesktopDataRoot, resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { resolveDesktopDataRoot, resolveRuntime } from "./desktop-runtime-paths.mjs";
 import { createHyperFramesMotionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));

@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { registerResourceProcess, verifyResourceLease } from "./resource-scheduler.mjs";
-import { resolveRuntime, resolveDesktopDataRoot } from "./hyperframes-native-runner.mjs";
+import { resolveRuntime, resolveDesktopDataRoot } from "./desktop-runtime-paths.mjs";
 import { terminateProcessTree } from "./local-process.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));

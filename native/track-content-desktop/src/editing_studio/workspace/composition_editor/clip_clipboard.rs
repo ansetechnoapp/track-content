@@ -6,7 +6,7 @@ use std::process::Command;
 
 #[cfg(test)]
 use crate::editing_studio::{
-    AnimationProperty, CompositionRenderEngine, KeyframeInterpolation, TextClipBoxStyle,
+    AnimationProperty, KeyframeInterpolation, TextClipBoxStyle,
     TimelineEdit, frame_to_us, max_keyframe_frame, us_to_frame,
 };
 
@@ -1923,11 +1923,7 @@ fn apply_copied_attributes(
                 }
                 changed = true;
             }
-            let transferable_rate = attributes.playback_rate.is_some_and(|rate| {
-                rate == 1.0 || composition.render_engine != CompositionRenderEngine::Hyperframes
-            });
-            if transferable_rate
-                && let Some(rate) = attributes.playback_rate
+            if let Some(rate) = attributes.playback_rate
                 && rate != composition.video_playback_rate(clip_id)
             {
                 validate_video_playback_rate(rate)?;

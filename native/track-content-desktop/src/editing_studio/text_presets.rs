@@ -103,7 +103,7 @@ pub fn build_preset_clip_and_treatment(
                 color_hex: "#00C1CD".into(),
                 padding_x_px: 20.0,
                 padding_y_px: 10.0,
-                // 256 px est le rayon maximal accepté par la validation : Pixi le réduit
+                // 256 px est le rayon maximal accepté par la validation : le CSS le réduit
                 // à la moitié du petit côté, ce qui donne la pilule CapCut.
                 radius_px: 256.0,
             });

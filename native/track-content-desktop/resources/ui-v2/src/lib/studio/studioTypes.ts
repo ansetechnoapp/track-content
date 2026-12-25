@@ -68,9 +68,53 @@ export type ExtendedComposition = Composition & {
   clip_visual_variations?: Record<string, ClipVariationsState>;
   text_audio?: {
     treatments?: TextTreatmentEntry[];
-    animations?: Array<{ animation_id: string; clip_id: string; recipe?: string | null }>;
+    animations?: Array<{
+      animation_id: string;
+      clip_id: string;
+      target?: 'block' | 'group' | 'token';
+      target_id?: string | null;
+      recipe?: string | null;
+      keys?: Array<{ property: string; frame: number; value: number; interpolation?: string }>;
+    }>;
+    decorations?: Array<{
+      clip_id: string;
+      kind: string;
+      token_ids?: string[];
+      color_hex: string;
+      thickness_px: number;
+      offset_px?: number;
+    }>;
+    passages?: Array<{
+      passage_id: string;
+      start_us: number;
+      end_us: number;
+      linked_clip_ids?: string[];
+      source_clip_ids?: string[];
+      tokens?: Array<{ token_id: string; text: string; start_us: number; end_us: number; group_id?: string | null }>;
+    }>;
+    motion_elements?: MotionElementEntry[];
+    creative?: { cost_profile?: string };
   };
 };
+
+/** Élément créatif (`creative_system.rs::MotionElement`) tel que l’aperçu le dessine. */
+export interface MotionElementEntry {
+  element_id: string;
+  label: string;
+  anchor: {
+    kind: string;
+    clip_id?: string | null;
+    passage_id?: string | null;
+    token_id?: string | null;
+    start_us?: number | null;
+    end_us?: number | null;
+    offset_us?: number;
+  };
+  style: Record<string, unknown> & { kind: string };
+  x_percent: number;
+  y_percent: number;
+  keys?: Array<{ property: string; frame: number; value: number; interpolation?: string }>;
+}
 
 export type ShareTarget =
   | { kind: 'range'; startUs: number; endUs: number; trackIds: string[] | null }

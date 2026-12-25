@@ -594,46 +594,26 @@ pub struct EngineCapabilities {
 }
 
 pub fn engine_capabilities(engine: CompositionRenderEngine) -> EngineCapabilities {
-    let (element_kinds, rendered_element_kinds, features): (
-        &[MotionElementKind],
-        &[MotionElementKind],
-        &[&str],
-    ) = match engine {
-        CompositionRenderEngine::PixiWebcodecs => (
-            MotionElementKind::ALL.as_slice(),
-            MotionElementKind::ALL.as_slice(),
-            &[
-                "text_treatments",
-                "text_decorations",
-                "keyframe_animations",
-                "motion_elements",
-                "audio_sync",
-                "webgl2_rendering",
-                "webcodecs_encode",
-            ],
-        ),
-        CompositionRenderEngine::Hyperframes => (
-            MotionElementKind::ALL.as_slice(),
-            MotionElementKind::ALL.as_slice(),
-            &[
-                "text_treatments",
-                "text_decorations",
-                "keyframe_animations",
-                "motion_elements",
-                "audio_sync",
-                "html_components",
-                "css_3d_typography",
-                "deterministic_capture",
-            ],
-        ),
+    let features: &[&str] = match engine {
+        CompositionRenderEngine::NativeUnified => &[
+            "text_treatments",
+            "text_decorations",
+            "keyframe_animations",
+            "motion_elements",
+            "audio_sync",
+            "html_components",
+            "webgl2_rendering",
+            "deterministic_capture",
+            "native_h264_encode",
+        ],
     };
     EngineCapabilities {
         engine,
         preview_available: true,
         render_available: true,
-        motion_export_available: engine == CompositionRenderEngine::Hyperframes,
-        element_kinds: element_kinds.to_vec(),
-        rendered_element_kinds: rendered_element_kinds.to_vec(),
+        motion_export_available: true,
+        element_kinds: MotionElementKind::ALL.to_vec(),
+        rendered_element_kinds: MotionElementKind::ALL.to_vec(),
         features: features
             .iter()
             .map(|feature| (*feature).to_owned())
@@ -1124,17 +1104,11 @@ mod tests {
             let capabilities = engine_capabilities(engine);
             assert!(capabilities.preview_available);
             assert!(capabilities.render_available);
-            assert_eq!(
-                capabilities.motion_export_available,
-                engine == CompositionRenderEngine::Hyperframes
-            );
+            assert!(capabilities.motion_export_available);
             let serialized = serde_json::to_value(&capabilities).expect("capabilities JSON");
             assert_eq!(serialized["render_available"], true);
             assert_eq!(serialized["preview_available"], true);
-            assert_eq!(
-                serialized["motion_export_available"],
-                engine == CompositionRenderEngine::Hyperframes
-            );
+            assert_eq!(serialized["motion_export_available"], true);
             assert_eq!(
                 capabilities.element_kinds.len(),
                 MotionElementKind::ALL.len()
@@ -1152,15 +1126,15 @@ mod tests {
             assert!(engine_supports_feature(engine, "audio_sync"));
         }
         assert!(engine_supports_feature(
-            CompositionRenderEngine::Hyperframes,
+            CompositionRenderEngine::NativeUnified,
             "html_components"
         ));
         assert!(engine_supports_feature(
-            CompositionRenderEngine::PixiWebcodecs,
+            CompositionRenderEngine::NativeUnified,
             "webgl2_rendering"
         ));
         assert!(!engine_supports_feature(
-            CompositionRenderEngine::PixiWebcodecs,
+            CompositionRenderEngine::NativeUnified,
             "unknown_future_feature"
         ));
     }

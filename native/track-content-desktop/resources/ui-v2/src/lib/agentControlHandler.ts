@@ -25,7 +25,7 @@ const COMPOSITION_PANEL_TABS: Record<string, (typeof COMPOSITION_TABS)[number]> 
   skills: 'Skills',
   library: COMPOSITION_LIBRARY_TAB,
 };
-const SKILL_SECTIONS = ['video_montage', 'text_motion', 'audio'] as const;
+const SKILL_SECTIONS = ['video_montage', 'text_motion', 'audio', 'visual_research', 'workflow_delivery'] as const;
 
 export function normalizeWorkPanelTab(tab: string | undefined): string {
   const raw = (tab ?? '').trim();

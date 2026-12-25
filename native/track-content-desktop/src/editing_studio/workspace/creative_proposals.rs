@@ -1163,7 +1163,7 @@ mod tests {
         crate::editing_studio::CreativeProposal {
             proposal_id: proposal_id.into(),
             label: label.into(),
-            engine: CompositionRenderEngine::PixiWebcodecs,
+            engine: CompositionRenderEngine::NativeUnified,
             intention: "Intention de test".into(),
             explanation: "Explication de test".into(),
             base_revision: revision,
@@ -1615,7 +1615,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_proposal_accepts_hyperframes_without_silent_fallback() {
+    fn apply_proposal_keeps_the_native_engine() {
         let root =
             std::env::temp_dir().join(format!("track-content-proposals-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1624,14 +1624,14 @@ mod tests {
             .save_composition(&Composition::blank("studio-fixture", "Montage"))
             .unwrap();
         let mut set = active_set("set-unsupported", &composition, "title");
-        set.proposals[0].engine = CompositionRenderEngine::Hyperframes;
+        set.proposals[0].engine = CompositionRenderEngine::NativeUnified;
         store.register_proposal_set(&set).unwrap();
 
         let applied = store.apply_proposal("set-unsupported", "prop-a").unwrap();
 
         assert_eq!(
             applied.composition.render_engine,
-            CompositionRenderEngine::Hyperframes
+            CompositionRenderEngine::NativeUnified
         );
         assert_eq!(applied.composition.text_clips.len(), 1);
         assert_eq!(

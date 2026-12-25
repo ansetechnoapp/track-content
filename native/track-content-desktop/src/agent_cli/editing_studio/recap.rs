@@ -260,7 +260,7 @@ fn prepare_plan(composition: &Composition, request: &RecapRequest) -> Result<Rec
     }
     let estimated_composition = json!({
         "name": recap_composition_name(request.config.style),
-        "render_engine": "hyperframes",
+        "render_engine": "native_unified",
         "width": composition.width,
         "height": composition.height,
         "fps_num": composition.fps_num.max(1),

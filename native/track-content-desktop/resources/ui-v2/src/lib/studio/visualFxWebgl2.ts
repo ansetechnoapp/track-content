@@ -1,4 +1,4 @@
-import type { ExtendedComposition } from '../studio.svelte';
+import type { ExtendedComposition } from './studioTypes';
 
 export interface ColorGradeSpec {
   lut_preset?: string | null;
@@ -23,12 +23,20 @@ export interface TransitionVisualState {
   dipOpacity: number;
 }
 
+/**
+ * Passe « calque » : cadrage, étalonnage et masque d’un média vers une texture prémultipliée.
+ * L’équation d’étalonnage est reproduite telle quelle par `span_compiler.rs::apply_grade`.
+ */
 export const VISUAL_FX_WEBGL2_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
-in vec2 v_uv;
+in vec2 v_box;
 out vec4 outColor;
 
 uniform sampler2D u_tex;
+uniform vec4 u_mediaRect;
+uniform vec4 u_vignetteRect;
+uniform vec2 u_boxPx;
+uniform float u_opacity;
 uniform float u_exposure;
 uniform float u_contrast;
 uniform float u_saturation;
@@ -38,14 +46,14 @@ uniform float u_shadows;
 uniform float u_vignette;
 uniform float u_fade;
 uniform float u_intensity;
-uniform int u_transitionKind;
-uniform float u_progress;
+uniform int u_maskShape;
+uniform vec4 u_maskRect;
+uniform float u_maskRadius;
+uniform float u_maskFeather;
+uniform bool u_maskInvert;
 
-void main() {
-  vec4 texel = texture(u_tex, v_uv);
-  vec3 col = texel.rgb;
-
-  col *= pow(2.0, u_exposure);
+vec3 grade(vec3 source, vec2 uv) {
+  vec3 col = source * pow(2.0, u_exposure);
   col = (col - 0.5) * (1.0 + u_contrast) + 0.5;
   col.r += u_temperature * 0.08;
   col.b -= u_temperature * 0.08;
@@ -59,151 +67,94 @@ void main() {
   col += shMask * u_shadows * 0.15;
 
   col = mix(col, vec3(0.12) + col * 0.85, clamp(u_fade, 0.0, 1.0));
+  col = clamp(col, 0.0, 1.0);
 
-  float dist = distance(v_uv, vec2(0.5));
-  float vig = smoothstep(0.35, 0.85, dist) * clamp(u_vignette, 0.0, 1.0);
+  float vig = smoothstep(0.35, 0.85, distance(uv, vec2(0.5))) * clamp(u_vignette, 0.0, 1.0);
   col *= (1.0 - vig * 0.65);
-
-  vec3 graded = mix(texel.rgb, clamp(col, 0.0, 1.0), clamp(u_intensity, 0.0, 1.0));
-  float alpha = texel.a;
-  if (u_transitionKind == 1) {
-    alpha *= clamp(u_progress, 0.0, 1.0);
-  }
-  outColor = vec4(graded, alpha);
+  return mix(source, col, clamp(u_intensity, 0.0, 1.0));
 }
-`;
 
-const VERTEX_SHADER = `#version 300 es
-in vec2 a_pos;
-out vec2 v_uv;
+float maskAlpha(vec2 p) {
+  if (u_maskShape == 0) return 1.0;
+  vec2 q = p - u_maskRect.xy;
+  float d;
+  if (u_maskShape == 3) {
+    d = (length(q / max(u_maskRect.zw, vec2(0.5))) - 1.0) * min(u_maskRect.z, u_maskRect.w);
+  } else {
+    float r = u_maskShape == 2 ? min(u_maskRadius, min(u_maskRect.z, u_maskRect.w)) : 0.0;
+    vec2 e = abs(q) - u_maskRect.zw + r;
+    d = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0) - r;
+  }
+  float edge = max(0.5, u_maskFeather);
+  float a = 1.0 - smoothstep(-edge, edge, d);
+  return u_maskInvert ? 1.0 - a : a;
+}
+
 void main() {
-  v_uv = a_pos * 0.5 + 0.5;
-  gl_Position = vec4(a_pos, 0.0, 1.0);
+  vec2 uv = (v_box - u_mediaRect.xy) / u_mediaRect.zw;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+    outColor = vec4(0.0);
+    return;
+  }
+  vec4 texel = texture(u_tex, uv);
+  vec3 col = texel.a > 0.0 ? texel.rgb / texel.a : vec3(0.0);
+  col = grade(col, (v_box - u_vignetteRect.xy) / u_vignetteRect.zw);
+  float alpha = texel.a * u_opacity * maskAlpha(v_box * u_boxPx);
+  outColor = vec4(col * alpha, alpha);
 }
 `;
 
-export function isWebgl2Available(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const canvas = document.createElement('canvas');
-    return Boolean(canvas.getContext('webgl2'));
-  } catch {
-    return false;
-  }
+/** Transitions à deux textures : le plan sortant et le plan entrant, tous deux plein cadre. */
+export const TRANSITION_KINDS = [
+  'cross_dissolve',
+  'dip_to_black',
+  'dip_to_white',
+  'slide_left',
+  'slide_right',
+  'wipe_left',
+  'wipe_right',
+  'zoom_in',
+  'blur_dissolve',
+] as const;
+
+export const TRANSITION_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+uniform sampler2D u_texA;
+uniform sampler2D u_texB;
+uniform int u_transitionKind;
+uniform float u_progress;
+
+vec4 at(sampler2D tex, vec2 uv) {
+  bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+  return inside ? texture(tex, uv) : vec4(0.0);
 }
 
-export class VisualFxWebgl2Renderer {
-  private gl: WebGL2RenderingContext | null = null;
-  private program: WebGLProgram | null = null;
-  private texture: WebGLTexture | null = null;
-  private vao: WebGLVertexArrayObject | null = null;
-  private contextLost = false;
-
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.canvas.addEventListener('webglcontextlost', this.onContextLost);
-    this.init();
-  }
-
-  private onContextLost = (e: Event) => {
-    e.preventDefault();
-    this.contextLost = true;
-    this.program = null;
-  };
-
-  private init(): void {
-    const gl = this.canvas.getContext('webgl2');
-    if (!gl) return;
-    this.gl = gl;
-
-    const vs = this.compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
-    const fs = this.compileShader(gl, gl.FRAGMENT_SHADER, VISUAL_FX_WEBGL2_FRAGMENT_SHADER);
-    if (!vs || !fs) return;
-
-    const prog = gl.createProgram();
-    if (!prog) return;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      gl.deleteProgram(prog);
-      return;
-    }
-    this.program = prog;
-
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, 'a_pos');
-    gl.enableVertexAttribArray(loc);
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    this.vao = vao;
-    this.texture = gl.createTexture();
-  }
-
-  private compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
-    const shader = gl.createShader(type);
-    if (!shader) return null;
-    gl.shaderSource(shader, src);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      gl.deleteShader(shader);
-      return null;
-    }
-    return shader;
-  }
-
-  renderFrame(
-    source: TexImageSource,
-    grade: ColorGradeSpec | null,
-    transition?: { kindIndex: number; progress: number } | null
-  ): boolean {
-    if (this.contextLost || !this.gl || !this.program || !this.texture || !this.vao) {
-      return false;
-    }
-    const gl = this.gl;
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.useProgram(this.program);
-    gl.bindVertexArray(this.vao);
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-
-    const g = grade ?? {};
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_exposure'), g.exposure ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_contrast'), g.contrast ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_saturation'), g.saturation ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_temperature'), g.temperature ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_highlights'), g.highlights ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_shadows'), g.shadows ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_vignette'), g.vignette ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_fade'), g.fade ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_intensity'), g.intensity ?? 1);
-    gl.uniform1i(gl.getUniformLocation(this.program, 'u_transitionKind'), transition?.kindIndex ?? 0);
-    gl.uniform1f(gl.getUniformLocation(this.program, 'u_progress'), transition?.progress ?? 1);
-
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return true;
-  }
-
-  dispose(): void {
-    this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
-    if (!this.gl) return;
-    if (this.program) this.gl.deleteProgram(this.program);
-    if (this.texture) this.gl.deleteTexture(this.texture);
-    if (this.vao) this.gl.deleteVertexArray(this.vao);
-    this.program = null;
-    this.texture = null;
-    this.vao = null;
-    this.gl = null;
+void main() {
+  float p = clamp(u_progress, 0.0, 1.0);
+  if (u_transitionKind == 1 || u_transitionKind == 2) {
+    vec4 dip = vec4(vec3(u_transitionKind == 2 ? 1.0 : 0.0), 1.0);
+    outColor = p < 0.5 ? mix(at(u_texA, v_uv), dip, p * 2.0) : mix(dip, at(u_texB, v_uv), p * 2.0 - 1.0);
+  } else if (u_transitionKind == 3) {
+    float x = v_uv.x + p;
+    outColor = x < 1.0 ? at(u_texA, vec2(x, v_uv.y)) : at(u_texB, vec2(x - 1.0, v_uv.y));
+  } else if (u_transitionKind == 4) {
+    float x = v_uv.x - p;
+    outColor = x >= 0.0 ? at(u_texA, vec2(x, v_uv.y)) : at(u_texB, vec2(x + 1.0, v_uv.y));
+  } else if (u_transitionKind == 5) {
+    outColor = v_uv.x >= 1.0 - p ? at(u_texB, v_uv) : at(u_texA, v_uv);
+  } else if (u_transitionKind == 6) {
+    outColor = v_uv.x < p ? at(u_texB, v_uv) : at(u_texA, v_uv);
+  } else if (u_transitionKind == 7) {
+    vec4 a = at(u_texA, (v_uv - 0.5) / (1.0 + 0.2 * p) + 0.5);
+    vec4 b = at(u_texB, (v_uv - 0.5) / (0.85 + 0.15 * p) + 0.5);
+    outColor = mix(a, b, p);
+  } else {
+    outColor = mix(at(u_texA, v_uv), at(u_texB, v_uv), p);
   }
 }
+`;
 
 export function evaluateEffectiveGradeAtTime(
   comp: ExtendedComposition | null,
@@ -271,37 +222,65 @@ export function evaluateEffectiveGradeAtTime(
     if (!acc.lut_preset && g.lut_preset) acc.lut_preset = g.lut_preset;
   }
 
+  // Mêmes bornes que `ColorGradeSpec::sanitized` : la LUT de l’export doit rester identique.
+  for (const key of ['exposure', 'contrast', 'saturation', 'temperature', 'highlights', 'shadows'] as const) {
+    acc[key] = Math.max(-1, Math.min(1, acc[key]));
+  }
+  acc.vignette = Math.max(0, Math.min(1, acc.vignette));
+  acc.fade = Math.max(0, Math.min(1, acc.fade));
   return acc;
 }
 
+export interface ActiveTransition {
+  fromClipId: string;
+  toClipId: string;
+  kind: string;
+  progress: number;
+}
+
+interface TransitionEntry {
+  from_clip_id: string;
+  to_clip_id: string;
+  kind: string;
+  duration_us?: number;
+}
+
+export function clipTransitions(comp: ExtendedComposition): TransitionEntry[] {
+  return (comp as ExtendedComposition & { clip_transitions?: TransitionEntry[] }).clip_transitions ?? [];
+}
+
+/** Transitions en cours à `timeUs` : la fenêtre est centrée sur la coupe. */
+export function activeTransitionsAt(comp: ExtendedComposition, timeUs: number): ActiveTransition[] {
+  const clips = [...comp.video_clips, ...comp.image_clips];
+  const active: ActiveTransition[] = [];
+  for (const tr of clipTransitions(comp)) {
+    const from = clips.find((clip) => clip.clip_id === tr.from_clip_id);
+    const to = clips.find((clip) => clip.clip_id === tr.to_clip_id);
+    if (!from || !to) continue;
+    const duration = Math.max(200_000, tr.duration_us ?? 500_000);
+    const start = from.start_us + from.duration_us - duration / 2;
+    if (timeUs < start || timeUs >= start + duration) continue;
+    active.push({
+      fromClipId: tr.from_clip_id,
+      toClipId: tr.to_clip_id,
+      kind: tr.kind,
+      progress: Math.max(0, Math.min(1, (timeUs - start) / duration)),
+    });
+  }
+  return active;
+}
+
+/** Équivalent CSS d’une transition, utilisé seulement quand WebGL 2 est indisponible. */
 export function evaluateTransitionVisualAtTime(
   comp: ExtendedComposition | null,
   clipId: string,
   timeUs: number
 ): TransitionVisualState | null {
   if (!comp) return null;
-  const rawComp = comp as unknown as Record<string, unknown>;
-  const transitions = (rawComp.clip_transitions ?? rawComp.clipTransitions ?? []) as Array<{
-    from_clip_id?: string;
-    to_clip_id?: string;
-    kind?: string;
-    duration_us?: number;
-  }>;
-
-  for (const tr of transitions) {
-    if (tr.from_clip_id !== clipId && tr.to_clip_id !== clipId) continue;
-    const allClips = [...(comp.video_clips ?? []), ...(comp.image_clips ?? [])];
-    const fromClip = allClips.find((c) => c.clip_id === tr.from_clip_id);
-    const toClip = allClips.find((c) => c.clip_id === tr.to_clip_id);
-    if (!fromClip || !toClip) continue;
-
-    const cutUs = fromClip.start_us + fromClip.duration_us;
-    const dur = Math.max(200_000, tr.duration_us ?? 500_000);
-    const half = dur / 2;
-    if (timeUs < cutUs - half || timeUs > cutUs + half) continue;
-
-    const p = Math.max(0, Math.min(1, (timeUs - (cutUs - half)) / dur));
-    const isIncoming = tr.to_clip_id === clipId;
+  for (const tr of activeTransitionsAt(comp, timeUs)) {
+    if (tr.fromClipId !== clipId && tr.toClipId !== clipId) continue;
+    const p = tr.progress;
+    const isIncoming = tr.toClipId === clipId;
     const state: TransitionVisualState = {
       opacityMul: 1,
       translateXPct: 0,
@@ -314,7 +293,8 @@ export function evaluateTransitionVisualAtTime(
 
     switch (tr.kind) {
       case 'cross_dissolve':
-        state.opacityMul = isIncoming ? p : 1 - p;
+        // Le plan entrant est posé au-dessus : lui seul change d’opacité.
+        state.opacityMul = isIncoming ? p : 1;
         break;
       case 'dip_to_black':
         state.dipColor = '#000000';
@@ -335,13 +315,16 @@ export function evaluateTransitionVisualAtTime(
       case 'wipe_left':
         state.clipPath = isIncoming ? `inset(0 0 0 ${(1 - p) * 100}%)` : 'none';
         break;
+      case 'wipe_right':
+        state.clipPath = isIncoming ? `inset(0 ${(1 - p) * 100}% 0 0)` : 'none';
+        break;
       case 'zoom_in':
         state.scaleMul = isIncoming ? 0.85 + 0.15 * p : 1 + 0.2 * p;
-        state.opacityMul = isIncoming ? p : 1 - p;
+        state.opacityMul = isIncoming ? p : 1;
         break;
       case 'blur_dissolve':
         state.blurPx = (1 - Math.abs(p * 2 - 1)) * 12;
-        state.opacityMul = isIncoming ? p : 1 - p;
+        state.opacityMul = isIncoming ? p : 1;
         break;
     }
     return state;

@@ -1,4 +1,4 @@
-// Real CEF OSR render smoke. The Desktop data profile and synthetic media are
+// Real Studio export (NativeUnified) and CEF OSR render smoke. The Desktop data profile and synthetic media are
 // disposable; canonical project files are read only.
 // Usage: node tests/canvas-osr-render-smoke.mjs <absolute-exe> <new-work-dir>
 import { spawn, spawnSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import { access, appendFile, copyFile, cp, mkdir, readFile, readdir, realpath, r
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findExecutable, native, selectSession, submit } from '../agent-control/core.mjs';
-import { connectPage, targets } from '../agent-control/cdp.mjs';
+import { targets } from '../agent-control/cdp.mjs';
 import { desktopCanvasContext, openDesktopCanvasPage } from '../../../tools/canvas-desktop-browser.mjs';
 import { projectServicesReady } from '../../../tools/project-services.mjs';
 import { grantCefRuntimeSandboxReadAccess } from '../packaging/cef-runtime-sandbox-acl.mjs';
@@ -372,12 +372,15 @@ async function safeCanvasRendererTargets() {
   }
 }
 
-async function readReportStatus(file) {
-  try { return JSON.parse(await readFile(file, 'utf8')).status ?? null; }
-  catch (error) {
-    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
-    throw error;
+/** Reçu public d'un export complet, retrouvé par son run_id dans le profil jetable. */
+async function findExportReceipt(directory, runId) {
+  for (const entry of await readdir(directory, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.render.json')) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const value = JSON.parse(await readFile(file, 'utf8'));
+    if (value.runId === runId) return { file, value };
   }
+  return undefined;
 }
 
 function runLocal(executablePath, args, timeout = 120_000) {
@@ -626,7 +629,7 @@ async function smokeGenericCanvasWebCodecs(projectId, audioSource) {
   const rawPath = path.join(output, 'generic-canvas-webcodecs.h264');
   const mp4Path = path.join(output, 'generic-canvas-webcodecs.mp4');
   const runId = `canvas-smoke-${randomUUID()}`;
-  const context = await desktopCanvasContext(projectId, 'cef_osr', runId);
+  const context = await desktopCanvasContext(projectId, runId);
   if (!context.canvasRendererTargetId) throw new Error('CanvasRenderer target is absent for the generic WebCodecs smoke.');
   const token = randomBytes(24).toString('hex');
   const action = 'render';
@@ -649,7 +652,11 @@ async function smokeGenericCanvasWebCodecs(projectId, audioSource) {
   };
   const run = async () => {
     try {
-      if (document.visibilityState !== 'visible' || typeof VideoEncoder !== 'function') throw new Error('OSR page is hidden or WebCodecs is unavailable');
+      // CEF réveille la cible au début du chargement : laisser arriver ce signal avant d'encoder.
+      const wakeDeadline = performance.now() + 10000;
+      while (document.visibilityState !== 'visible' && performance.now() < wakeDeadline) await new Promise((resolve) => setTimeout(resolve, 20));
+      if (document.visibilityState !== 'visible') throw new Error('OSR page is still hidden 10 s after loading');
+      if (typeof VideoEncoder !== 'function') throw new Error('WebCodecs is unavailable');
       const config = { codec: 'avc1.42001E', width: 360, height: 640, bitrate: 900000, framerate: 30, avc: { format: 'annexb' } };
       const support = await VideoEncoder.isConfigSupported(config);
       if (!support.supported) throw new Error('CEF does not support the requested H.264 encoder configuration');
@@ -793,7 +800,7 @@ async function smokeGenericCanvasWebCodecs(projectId, audioSource) {
     duration_seconds: Number(probeResult.format?.duration),
     desktop_minimized_after_encode: stillMinimized.minimized === true,
     tools_targets_unchanged: JSON.stringify(stableToolsTargets(report.tools_targets_before)) === JSON.stringify(stableToolsTargets(toolsAfter))
-      && stateAfter.screen === 'editing-studio',
+      && stateAfter.screen === 'editing_studio',
   };
   report.generic_canvas_webcodecs = result;
   check('le rendu générique Canvas/WebCodecs encode 240 images dans OSR sans Tools',
@@ -876,8 +883,23 @@ async function initializeIsolatedRegistry() {
     synchronization_error: page.synchronization?.error || null,
     canonical_root_read_only: canonicalRoot,
   };
+  linkIsolatedProject(databasePath, project);
   report.project = { folder_id: project.folder_id, project_id: project.project_id, title: project.title, source_files_opened: false };
   return project;
+}
+
+/** Sans les services projet, `projects list` n'écrit aucune liaison : l'inscrire dans la base jetable. */
+function linkIsolatedProject(databasePath, project) {
+  const database = new DatabaseSync(databasePath);
+  try {
+    const now = Date.now();
+    database.prepare("INSERT OR IGNORE INTO projects(project_id,title,current_revision,source,created_at_ms,updated_at_ms) VALUES(?,?,1,'native',?,?)")
+      .run(project.project_id, project.title, now, now);
+    database.prepare("INSERT OR IGNORE INTO project_revisions(project_id,revision,title,content_json,source,created_at_ms) VALUES(?,1,?,?,'native',?)")
+      .run(project.project_id, project.title, JSON.stringify({ media: [] }), now);
+    database.prepare("INSERT OR IGNORE INTO project_registry(folder_id,project_id,title,draft_id,archived,link_status,observed_capcut_title,link_issue,source_fingerprint,updated_at_ms) VALUES(?,?,?,NULL,0,'missing',NULL,NULL,?,?)")
+      .run(project.folder_id, project.project_id, project.title, '0'.repeat(64), now);
+  } finally { database.close(); }
 }
 
 async function launchProbe() {
@@ -913,7 +935,9 @@ async function launchDesktop() {
     return owned ? await selectSession(executable, owned.session_id) : undefined;
   }, 45_000);
   sessionId = session.session_id;
-  check('Desktop est la session isolée active sur Accueil', session.state.screen === 'home', { screen: session.state.screen, process_id: appPid });
+  // Le logiciel rouvre sur le Studio; Accueil reste possible sur un profil sans projet.
+  check('Desktop est la session isolée active sur son écran d’ouverture',
+    ['editing_studio', 'home'].includes(session.state.screen), { screen: session.state.screen, process_id: appPid });
   const stableSession = await waitForStableSessionHeartbeat();
   await stageProgress('session_heartbeat_stable', {
     session_id: sessionId,
@@ -929,6 +953,7 @@ async function launchDesktop() {
   });
 }
 
+const SYNTHETIC_SECONDS = 8;
 async function createSyntheticVideo() {
   await mkdir(inputDirectory, { recursive: true });
   await access(ffmpeg);
@@ -947,7 +972,7 @@ async function createSyntheticVideo() {
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30',
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
-    '-t', '8', ...videoEncoder, '-pix_fmt', 'yuv420p',
+    '-t', String(SYNTHETIC_SECONDS), ...videoEncoder, '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '96k', '-shortest', source,
   ]);
   const probe = JSON.parse(runLocal(ffprobe, ['-v', 'error', '-count_frames', '-show_streams', '-show_format', '-of', 'json', source]));
@@ -1047,7 +1072,7 @@ async function runSmoke() {
   };
   const motionRequestPath = path.join(inputDirectory, 'motion-element-add.json');
   await writeFile(motionRequestPath, JSON.stringify({
-    schema_version: 2,
+    schema_version: 4,
     project_id: project.project_id,
     composition_id: composition.composition_id,
     expected_revision: composition.revision,
@@ -1069,7 +1094,6 @@ async function runSmoke() {
   report.composition = {
     composition_id: composition.composition_id,
     revision: composition.revision,
-    duration_us: composition.duration_us,
     synthetic_media: true,
     motion_element_ids: savedMotionElements.map((element) => element.element_id),
   };
@@ -1077,236 +1101,76 @@ async function runSmoke() {
   await submit(executable, { command: { action: 'studio_reveal', project_id: project.project_id, view: 'timeline' } }, { sessionId, agentId: 'canvas-osr-smoke' });
   await until('chargement de la timeline synthétique', async () => {
     const state = await sessionState();
-    return state.screen === 'editing-studio'
-      && state.studio?.project_id === project.project_id
+    return state.screen === 'editing_studio'
+      && state.project_id === project.project_id
       && state.timeline?.composition_id === composition.composition_id
-      && state.timeline?.revision === composition.revision ? state : undefined;
+      && state.timeline?.loaded === true && !state.timeline.dirty ? state : undefined;
   }, 30_000);
 
   report.tools_targets_before = await safeToolsTargets();
   const stateBeforePreview = await sessionState();
   check('le rendu Studio reste hors de la surface Outils',
-    stateBeforePreview.screen === 'editing-studio'
+    stateBeforePreview.screen === 'editing_studio'
       && stateBeforePreview.browser_surface !== 'tools',
     { screen: stateBeforePreview.screen, browser_surface: stateBeforePreview.browser_surface, targets: report.tools_targets_before });
-  // Two samples prove the motion changes while avoiding a separate full MP4
-  // decode for every frame in this integration fixture.
-  const previewFrameTimesUs = [0, 1_000_000];
-  await stageProgress('studio_osr_render_started', {
+  await stageProgress('studio_native_export_started', {
     project_id: project.project_id,
     composition_id: composition.composition_id,
     motion_element_count: savedMotionElements.length,
-    frame_count: previewFrameTimesUs.length,
-    render_mode: 'cef_osr',
   });
-  const preview = await submit(executable, { command: {
-    action: 'studio_preview',
+  const started = await submit(executable, { command: {
+    action: 'studio_render_control',
     project_id: project.project_id,
-    composition_id: composition.composition_id,
-    expected_revision: composition.revision,
-    start_us: 0,
-    end_us: 8_000_000,
-    frame_times_us: previewFrameTimesUs,
+    operation: { action: 'start_full_export', composition_id: composition.composition_id, expected_revision: composition.revision },
   } }, { sessionId, agentId: 'canvas-osr-smoke' });
-  const renderReceipt = preview.result?.value;
-  if (renderReceipt?.disposition !== 'preview_started' || typeof renderReceipt.report_path !== 'string') {
-    throw new Error(`Desktop n’a pas démarré le preview : ${JSON.stringify(preview.result)}`);
+  if (started.status !== 'completed' || started.result?.ok !== true) {
+    throw new Error(`Desktop n’a pas démarré l’export : ${JSON.stringify(started)}`);
   }
-  await stageProgress('studio_osr_render_accepted', { run_id: renderReceipt.run_id || renderReceipt.runId, report_path: renderReceipt.report_path, pid: appPid });
-  const rendererState = await until('démarrage à la demande de CanvasRenderer pour le preview Studio', async () => {
-    const state = await sessionState();
-    return state.browser_workspaces?.canvas_renderer_target_id ? state : undefined;
-  }, 60_000);
-  const rendererTargetId = rendererState.browser_workspaces.canvas_renderer_target_id;
-  await stageProgress('canvas_renderer_started_on_demand', { target_id: rendererTargetId, project_id: project.project_id });
-  check('CanvasRenderer démarre à la demande avec une cible CEF dédiée', Boolean(rendererTargetId), {
-    canvas_renderer_target_id: rendererTargetId,
-  });
-  const verifiedRuntimeState = await until('validation de contenu du runtime CEF par Desktop', async () => {
-    const state = await sessionState();
-    const runtime = state.browser_profiles?.runtime;
-    if (runtime?.runtime_identity_validation === 'failed') return { state, runtime, failed: true };
-    return runtime?.runtime_identity_validation === 'verified' ? { state, runtime } : undefined;
-  }, 180_000);
-  if (verifiedRuntimeState.failed) throw new Error(`Desktop a rejeté l’identité CEF : ${JSON.stringify(verifiedRuntimeState.runtime.runtime_identity)}`);
-  const desktopRuntimeIdentity = verifiedRuntimeState.runtime.runtime_identity;
-  const desktopRuntimeHashes = desktopRuntimeIdentity?.files || {};
-  const desktopManifestHashes = report.runtime_sandbox_acl.manifest_binary_hashes;
-  const runtimeHashesMatch = Object.entries(desktopManifestHashes).every(([name, hash]) =>
-    hash.matches && desktopRuntimeHashes[name] === hash.expected);
-  report.runtime_sandbox_acl.desktop_runtime_validation = {
-    status: verifiedRuntimeState.runtime.runtime_identity_validation,
-    identity: desktopRuntimeIdentity,
-    manifest_hashes_match: runtimeHashesMatch,
-  };
-  check('Desktop a validé les mêmes hashes CEF avant le rendu', runtimeHashesMatch,
-    report.runtime_sandbox_acl.desktop_runtime_validation);
-  await stageProgress('desktop_runtime_identity_verified', report.runtime_sandbox_acl.desktop_runtime_validation);
-  const minimizeRequestedAt = new Date().toISOString();
+  const minimizeRequestedAt = Date.now();
   await probeCommand('minimize');
   const minimized = await probeCommand('minimized');
-  const minimizedAt = new Date().toISOString();
-  report.minimized_before_render_completion = minimized.minimized === true;
-  check('Desktop est réduit avant le précontrôle et la première image OSR', minimized.minimized === true, {
-    ...minimized,
-    requested_at: minimizeRequestedAt,
-    minimized_at: minimizedAt,
-  });
+  check('Desktop est réduit pendant l’export', minimized.minimized === true, minimized);
 
-  const finalReportPath = path.resolve(renderReceipt.report_path);
-  const dataRelative = path.relative(data, finalReportPath);
-  if (!dataRelative || dataRelative === '..' || dataRelative.startsWith(`..${path.sep}`) || path.isAbsolute(dataRelative)) {
-    throw new Error('Le rapport du preview est sorti du profil Desktop jetable.');
-  }
-  const previewRunId = renderReceipt.run_id || renderReceipt.runId;
-  if (typeof previewRunId !== 'string' || !previewRunId) throw new Error('Le reçu du preview ne contient pas run_id.');
-  const renderManifestPath = path.join(path.dirname(finalReportPath), `.${previewRunId}.manifest.json`);
-  const renderManifestRead = await until('écriture du manifeste exact transmis au renderer OSR', async () => {
-    try {
-      const bytes = await readFile(renderManifestPath);
-      try { return { bytes, value: JSON.parse(bytes.toString('utf8')) }; }
-      catch (error) { if (error instanceof SyntaxError) return undefined; throw error; }
-    } catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
-  }, 120_000);
-  const manifestMotionElements = renderManifestRead.value.text_audio?.motion_elements || [];
-  const manifestMotion = manifestMotionElements.find((element) => element.element_id === motionElement.element_id);
-  const renderManifestEvidence = {
-    relative_path: path.relative(data, renderManifestPath),
-    sha256: createHash('sha256').update(renderManifestRead.bytes).digest('hex'),
-    project_id: renderManifestRead.value.project_id,
-    composition_id: renderManifestRead.value.composition_id,
-    revision: renderManifestRead.value.revision,
-    motion_element_ids: manifestMotionElements.map((element) => element.element_id),
-    expected_motion_element: manifestMotion || null,
-  };
-  report.proofs.studio_osr.render_manifest = renderManifestEvidence;
-  check('le manifeste exact du rendu OSR contient l’élément motion attendu',
-    renderManifestEvidence.project_id === project.project_id
-      && renderManifestEvidence.composition_id === composition.composition_id
-      && renderManifestEvidence.revision === composition.revision
-      && Boolean(manifestMotion)
-      && manifestMotion.style?.kind === 'accent'
-      && manifestMotion.keys?.length === 2,
-    renderManifestEvidence);
-  const readRenderDebugEvents = async () => {
-    try {
-      return (await readFile(report.render_debug_log, 'utf8')).split(/\r?\n/u)
-        .filter(Boolean).map((line) => JSON.parse(line));
-    } catch (error) {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    }
-  };
-  const preflight = await until('précontrôle CEF OSR accepté', async () => {
-    const events = await readRenderDebugEvents();
-    const failureEvent = events.find((event) => ['studio_render_error', 'osr_open_failed'].includes(event.stage));
-    if (failureEvent) return { failureEvent };
-    const acceptedEvent = events.find((event) => event.stage === 'studio_render_preflight_accepted');
-    if (!acceptedEvent) return undefined;
-    const firstFrame = events.find((event) => event.stage === 'studio_render_frame_progress');
-    return { acceptedEvent, firstFrame };
-  }, 30 * 60_000);
-  if (preflight.failureEvent) {
-    throw new Error(`Le précontrôle CEF OSR a échoué : ${JSON.stringify(preflight.failureEvent)}`);
-  }
-  if (preflight.firstFrame) {
-    throw new Error('Le smoke a manqué la fenêtre de précontrôle avant la première image; la réduction n’a pas été validée.');
-  }
-
-  const firstFrameAfterMinimize = await until('première image CEF après réduction Desktop', async () => {
-    const events = await readRenderDebugEvents();
-    const failureEvent = events.find((event) => ['studio_render_error', 'osr_open_failed'].includes(event.stage));
-    if (failureEvent) return { failureEvent };
-    const frameEvent = events.find((event) => event.stage === 'studio_render_frame_progress');
-    return frameEvent ? { frameEvent } : undefined;
-  }, 30 * 60_000);
-  if (firstFrameAfterMinimize.failureEvent) {
-    throw new Error(`Le rendu CEF a échoué après la réduction : ${JSON.stringify(firstFrameAfterMinimize.failureEvent)}`);
-  }
-  const firstFrameAfterMinimizeMs = Date.parse(firstFrameAfterMinimize.frameEvent.at);
-  if (firstFrameAfterMinimizeMs < Date.parse(minimizedAt)) {
-    throw new Error('La première image CEF a été encodée avant la réduction Desktop.');
-  }
-  const reportStatusDuringRender = await readReportStatus(finalReportPath);
-  report.minimized_render_state = {
-    preflight_at: preflight.acceptedEvent.at,
-    minimize_requested_at: minimizeRequestedAt,
-    minimized_at: minimizedAt,
-    first_frame_after_minimize: firstFrameAfterMinimize.frameEvent,
-    report_status: reportStatusDuringRender,
-  };
-  check('le moteur CEF encode une image pendant que Desktop est réduit',
-    app.exitCode === null
-      && reportStatusDuringRender !== 'completed'
-      && firstFrameAfterMinimizeMs >= Date.parse(minimizedAt),
-    report.minimized_render_state);
-  const finalOutcome = await until('fin du preview MP4', async () => {
-    try {
-      const value = JSON.parse(await readFile(finalReportPath, 'utf8'));
-      if (value.status === 'completed') return { report: value };
-      if (['error', 'failed', 'cancelled'].includes(value.status)) return { error: value };
-      return undefined;
-    } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
-    const state = await sessionState();
-    const renderStatus = state.studio?.render_status;
-    if (renderStatus?.error) return { error: { status: 'error', error: renderStatus.error, message: renderStatus.message } };
-    return undefined;
+  const exportStatus = async () => (await sessionState()).studio?.composition_render;
+  const exportStarted = await until('prise en charge de l’export', async () => {
+    const status = await exportStatus();
+    return status?.runId ? status : undefined;
+  }, 30_000);
+  const finished = await until('fin de l’export complet', async () => {
+    const status = await exportStatus();
+    return status?.runId === exportStarted.runId && !status.running ? status : undefined;
   }, 600_000);
-  if (finalOutcome.error) {
-    report.studio_preview_failure = finalOutcome.error;
-    throw new Error(`Le preview Studio s’est terminé en ${finalOutcome.error.status} : ${finalOutcome.error.error || 'erreur sans détail'}`);
+  if (finished.error || !finished.completedVersionId) {
+    report.studio_export_failure = finished;
+    throw new Error(`L’export Studio a échoué : ${finished.error || finished.message}`);
   }
-  const finalReport = finalOutcome.report;
-  await stageProgress('studio_osr_render_completed', {
-    run_id: finalReport.runId,
-    mode: finalReport.renderMode,
-    frame_count: finalReport.frameCount,
-    duration_seconds: finalReport.durationSeconds,
-  });
-  report.preview = {
+  const receipt = await findExportReceipt(data, finished.runId);
+  if (!receipt) throw new Error(`Aucun reçu d’export pour ${finished.runId} dans le profil jetable.`);
+  const finalReport = receipt.value;
+  report.export = {
     status: finalReport.status,
     run_id: finalReport.runId,
-    render_mode: finalReport.renderMode,
-    render_surface: finalReport.renderSurface,
-    render_target_id: finalReport.renderTargetId,
-    renderer_host_target_id: finalReport.rendererHostTargetId,
-    renderer_visibility_state: finalReport.rendererVisibilityState,
-    frame_count: finalReport.frameCount,
-    duration_seconds: finalReport.durationSeconds,
-    resolution: finalReport.resolution,
+    elapsed_ms: Date.now() - minimizeRequestedAt,
+    completed_version_id: finished.completedVersionId,
+    engine: finalReport.engine,
+    native: finalReport.native,
     frame_rate: finalReport.frameRate,
-    audio_tracks: finalReport.audioTracks?.length,
-    ffprobe_version: finalReport.ffprobeVersion,
   };
-  check('le reçu confirme OSR sans fallback Outils', finalReport.renderMode === 'cef_osr'
-    && finalReport.renderSurface === 'canvas_renderer_cef'
-    && finalReport.renderTargetId && finalReport.rendererHostTargetId
-    && finalReport.renderTargetId !== finalReport.rendererHostTargetId
-    && finalReport.rendererVisibilityState === 'visible', report.preview);
-  const offscreenAtRest = await until('remise au repos native de la cible OSR après libération du bail', async () => {
-    const inventory = await targets(executable, 'canvas_renderer');
-    const target = inventory.targets.find((item) => item.url === 'about:blank#track-content-offscreen-renderer-v1'
-      && item.id !== rendererTargetId);
-    if (!target) return undefined;
-    const page = await connectPage(executable, 'canvas_renderer', target.id, inventory);
-    try {
-      const result = await page.send('Runtime.evaluate', {
-        expression: '({href:location.href,readyState:document.readyState,visibilityState:document.visibilityState})',
-        returnByValue: true,
-      });
-      return result.result?.value;
-    } finally { page.close(); }
-  }, 15_000);
-  report.canvas_renderer_after_release = offscreenAtRest;
-  check('la libération native remet la cible OSR au slot vide caché',
-    offscreenAtRest?.href === 'about:blank#track-content-offscreen-renderer-v1'
-      && offscreenAtRest.readyState === 'complete'
-      && offscreenAtRest.visibilityState === 'hidden', offscreenAtRest);
-  check('Desktop est resté sur Editing Studio', (await sessionState()).screen === 'editing-studio', await sessionState());
+  await stageProgress('studio_native_export_completed', report.export);
+  check('le reçu désigne le moteur natif, la composition et la révision demandées',
+    finalReport.status === 'completed'
+      && finalReport.engine?.id === 'native_unified'
+      && finalReport.projectId === project.project_id
+      && finalReport.compositionId === composition.composition_id
+      && finalReport.compositionRevision === composition.revision
+      && finalReport.native.spans.classB + finalReport.native.spans.classC >= 1,
+    report.export);
+  check('Desktop est resté sur Editing Studio', (await sessionState()).screen === 'editing_studio', (await sessionState()).screen);
+  check('l’export natif n’occupe pas CanvasRenderer', (await safeCanvasRendererTargets()).length === 0,
+    await safeCanvasRendererTargets());
   report.tools_targets_after = await safeToolsTargets();
   check('la surface Outils garde le même target, la même route et le même outil',
-    JSON.stringify(stableToolsTargets(report.tools_targets_before)) === JSON.stringify(stableToolsTargets(report.tools_targets_after))
-      && (await sessionState()).screen === 'editing-studio',
+    JSON.stringify(stableToolsTargets(report.tools_targets_before)) === JSON.stringify(stableToolsTargets(report.tools_targets_after)),
     { before: report.tools_targets_before, after: report.tools_targets_after });
 
   const mp4 = path.resolve(finalReport.renderedVideo?.path || '');
@@ -1327,15 +1191,14 @@ async function runSmoke() {
   const expectedFps = finalReport.frameRate.numerator / finalReport.frameRate.denominator;
   check('FFprobe confirme durée, dimensions, cadence, nombre d’images et audio AAC',
     video?.codec_name === 'h264'
-      && Number(video.width) === finalReport.resolution.width
-      && Number(video.height) === finalReport.resolution.height
+      && Number(video.width) === finalReport.native.width
+      && Number(video.height) === finalReport.native.height
       && Math.abs(Number(video.avg_frame_rate.split('/')[0]) / Number(video.avg_frame_rate.split('/')[1]) - expectedFps) < 0.001
-      && Number(video.nb_read_frames || video.nb_frames) === finalReport.frameCount
-      && Math.abs(Number(externalProbe.format?.duration) - finalReport.durationSeconds) <= 0.05
+      && Number(video.nb_read_frames || video.nb_frames) === finalReport.native.frames
+      && finalReport.native.frames === 240
+      && Math.abs(Number(externalProbe.format?.duration) - SYNTHETIC_SECONDS) <= 0.05
       && audio?.codec_name === 'aac' && Number(audio.sample_rate) === 48000 && Number(audio.channels) === 2,
     report.ffprobe);
-  check('les deux images ciblées du preview ont été exportées', finalReport.targetFrames?.length === 2
-    && finalReport.targetFrames.every((frame) => Number(frame.sizeBytes) > 0), finalReport.targetFrames?.map(({ frameIndex, sizeBytes }) => ({ frameIndex, sizeBytes })));
   runLocal(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-xerror', '-i', mp4, '-f', 'null', '-']);
   report.full_decode = 'ffmpeg exited 0 with -xerror';
   check('le MP4 se décode entièrement avec FFmpeg', true, report.full_decode);
@@ -1350,13 +1213,13 @@ async function runSmoke() {
     source_after_reveal: sourceAfterReveal,
     rendered_after_reveal: renderedAfterReveal,
   };
-  check('le pixel du rendu OSR confirme le changement motion entre 0 s et 1 s',
+  check('le pixel de l’export confirme le changement motion entre 0 s et 1 s',
     renderedAfterReveal.green_pixel_count >= 16
       && renderedAfterReveal.green_pixel_count >= renderedAtStart.green_pixel_count + 12
       && renderedAfterReveal.green_pixel_count >= sourceAfterReveal.green_pixel_count + 12,
     report.proofs.studio_osr.motion_pixels);
   report.proofs.studio_osr.status = 'passed';
-  report.proofs.studio_osr.preview = report.preview;
+  report.proofs.studio_osr.export = report.export;
   report.proofs.studio_osr.ffprobe = report.ffprobe;
   report.proofs.studio_osr.motion_element_id = motionElement.element_id;
   await stageProgress('generic_canvas_webcodecs_render_started', { project_id: project.project_id, pid: appPid });
@@ -1375,8 +1238,9 @@ async function runSmoke() {
     screen: stateAfterRestore.screen,
     canvas_renderer_target_id: stateAfterRestore.browser_workspaces?.canvas_renderer_target_id || null,
   };
+  const rendererTargetId = report.generic_canvas_webcodecs.renderer_host_target_id;
   check('la restauration conserve la session Studio et la cible CanvasRenderer',
-    stateAfterRestore.screen === 'editing-studio'
+    stateAfterRestore.screen === 'editing_studio'
       && stateAfterRestore.browser_workspaces?.canvas_renderer_target_id === rendererTargetId,
     report.restored_after_render);
   report.completed_at = new Date().toISOString();

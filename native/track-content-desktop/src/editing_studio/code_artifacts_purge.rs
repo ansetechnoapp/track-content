@@ -494,6 +494,17 @@ fn resolve_allowed_target(
                 .ok_or("Cache motion absent.")?,
             suffix,
         )
+    } else if let Some(suffix) = relative.strip_prefix("compositions/") {
+        if !suffix.contains("/.cache/spans/") {
+            return Err("Seuls les segments d’export d’un montage peuvent être purgés.".to_owned());
+        }
+        (
+            roots
+                .compositions_directory
+                .as_ref()
+                .ok_or("Dossier des montages absent.")?,
+            suffix,
+        )
     } else {
         return Err("La purge est hors des emplacements projet autorisés.".to_owned());
     };
@@ -798,6 +809,7 @@ mod tests {
             media_directory: Some(media_directory),
             work_directory: Some(work_directory),
             motion_cache_directory: Some(motion_cache_directory),
+            compositions_directory: None,
             lifecycle_index_path: production_directory.join("lifecycle-index.json"),
         }
     }

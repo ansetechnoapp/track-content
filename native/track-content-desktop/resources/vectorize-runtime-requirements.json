@@ -16,7 +16,7 @@
     "tools/vectorize-service.mjs",
     "tools/vectorize-render-job.mjs",
     "tools/hyperframes-render-service.mjs",
-    "tools/hyperframes-native-runner.mjs",
+    "tools/desktop-runtime-paths.mjs",
     "app/domain/vectorization-hyperframes/component.ts",
     "app/domain/vectorization-hyperframes/animation.ts",
     "app/domain/vectorization-hyperframes/markup.ts",

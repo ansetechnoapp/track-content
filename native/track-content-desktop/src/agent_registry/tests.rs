@@ -799,6 +799,11 @@ fn zero_isolated_tools_contract() {
         "Broken parent links: {:?}",
         report.broken_parent_links
     );
+    assert!(
+        report.missing_files.is_empty(),
+        "Governed tools without a file: {:?}",
+        report.missing_files
+    );
 
     let reg = super::registry();
     for module in crate::tool_catalog::MODULES {

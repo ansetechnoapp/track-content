@@ -1,4 +1,4 @@
-//! Baking of a bare `Composition` into a cached MP4 through the Studio runners.
+//! Baking of a bare `Composition` into a cached MP4 through the native Studio engine.
 //!
 //! The playback motion cache and the timeline teaser need the same guarantees: a
 //! content-addressed key, a manifest and outputs confined to the composition folder, one
@@ -6,28 +6,24 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::Stdio,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant, SystemTime},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::editing_studio::{
-    Composition, CompositionRenderEngine, native_motion_scene::RenderEngineKind,
+use super::native_export::{
+    AudioMode, ExportStep, NativeRenderRequest, engine_fingerprint, execute_native_unified_render,
 };
+use crate::editing_studio::Composition;
 
-pub const ACTIVE_UNIFIED_ENGINE: RenderEngineKind = RenderEngineKind::NativeUnified;
-
-const MAX_REPORTED_STDERR_BYTES: u64 = 64 * 1024;
+const RECEIPT_FORMAT: &str = "track-content-studio-native-render";
 const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
+const LOCK_HEARTBEAT_EVERY: Duration = Duration::from_secs(15);
 
 /// French wording shared by the callers of this machinery. `noun` names the render inside
 /// a sentence, `store` names the folder or file the user would recognise.
@@ -35,8 +31,11 @@ const STALE_JOB_LOCK_AFTER: Duration = Duration::from_secs(60 * 60);
 pub struct BakeVocabulary {
     pub noun: &'static str,
     pub store: &'static str,
+    /// Whether the baked file carries the composition's sound.
+    pub audio: AudioMode,
 }
 
+#[derive(Clone)]
 pub struct BakeJob {
     key: String,
     composition: Composition,
@@ -44,41 +43,12 @@ pub struct BakeJob {
     render_end_us: i64,
     manifest_bytes: Vec<u8>,
     manifest_sha256: String,
-    desktop_root: PathBuf,
-    distribution_root: PathBuf,
+    composition_root: PathBuf,
     manifest_path: PathBuf,
-    raw_path: PathBuf,
     output_path: PathBuf,
     report_path: PathBuf,
     lock_path: PathBuf,
-    render_engine: CompositionRenderEngine,
-    node: PathBuf,
-    runner: PathBuf,
     vocabulary: &'static BakeVocabulary,
-}
-
-impl Clone for BakeJob {
-    fn clone(&self) -> Self {
-        Self {
-            key: self.key.clone(),
-            composition: self.composition.clone(),
-            render_start_us: self.render_start_us,
-            render_end_us: self.render_end_us,
-            manifest_bytes: self.manifest_bytes.clone(),
-            manifest_sha256: self.manifest_sha256.clone(),
-            desktop_root: self.desktop_root.clone(),
-            distribution_root: self.distribution_root.clone(),
-            manifest_path: self.manifest_path.clone(),
-            raw_path: self.raw_path.clone(),
-            output_path: self.output_path.clone(),
-            report_path: self.report_path.clone(),
-            lock_path: self.lock_path.clone(),
-            render_engine: self.render_engine,
-            node: self.node.clone(),
-            runner: self.runner.clone(),
-            vocabulary: self.vocabulary,
-        }
-    }
 }
 
 struct CacheJobLock {
@@ -170,82 +140,12 @@ impl BakeJob {
             ));
         }
 
-        let executable = std::env::current_exe()
-            .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
-        let distribution_root = crate::runtime_paths::distribution_root(&executable)?;
-        let (runner_relative, engine_sources): (&str, &[&str]) = match normalized.render_engine {
-            CompositionRenderEngine::Hyperframes => (
-                "tools/studio-hyperframes-composition-render.mjs",
-                &[
-                    "tools/studio-hyperframes-composition-render.mjs",
-                    "tools/hyperframes-native-runner.mjs",
-                    "tools/canonical-paths.mjs",
-                    "tools/studio-hyperframes-scene.mjs",
-                    "tools/studio-code-motion.mjs",
-                    "native/track-content-desktop/resources/motion-runtimes/html-css-1/runtime.js",
-                    "native/track-content-desktop/resources/motion-runtimes/motion-timeline-1/runtime.js",
-                    "native/track-content-desktop/resources/motion-runtimes/gsap-3.14.2/gsap.min.js",
-                    "native/track-content-desktop/resources/motion-runtimes/three-0.180.0/three.module.min.js",
-                    "tools/studio-hyperframes-image-sequencer.mjs",
-                    "tools/studio-hyperframes-audio.mjs",
-                    "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
-                ],
-            ),
-            CompositionRenderEngine::PixiWebcodecs => (
-                "tools/studio-composition-render.mjs",
-                &[
-                    "tools/studio-composition-render.mjs",
-                    "tools/studio-composition-render-browser.mjs",
-                    "tools/studio-composition-render-client.js",
-                    "tools/canonical-paths.mjs",
-                    "tools/studio-composition-render-page.html",
-                    "tools/canvas-desktop-browser.mjs",
-                    "tools/render-dimensions.mjs",
-                    "tools/render-duration.mjs",
-                    "native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js",
-                    "native/track-content-desktop/resources/ui-v2/src/lib/studio/webgl2Compositor.ts",
-                    "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
-                ],
-            ),
-        };
-        let runner = distribution_root.join(runner_relative);
-        if !runner.is_file() {
-            return Err(format!(
-                "Le runner {} est absent : {}.",
-                render_engine_label(normalized.render_engine),
-                runner.display()
-            ));
-        }
-        let bundled_node = distribution_root.join("runtime/node.exe");
-        let node = if bundled_node.is_file() {
-            bundled_node
-        } else if cfg!(debug_assertions) {
-            PathBuf::from("node")
-        } else {
-            return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".to_owned());
-        };
-
         let mut hasher = Sha256::new();
         hasher.update(version_tag.as_bytes());
-        hasher.update(format!("{:?}", normalized.render_engine).as_bytes());
+        hasher.update(engine_fingerprint()?.as_bytes());
         hasher.update(&manifest_bytes);
         hasher.update(render_start_us.to_le_bytes());
         hasher.update(render_end_us.to_le_bytes());
-        for relative in engine_sources {
-            if cancel.load(Ordering::Acquire) {
-                return Err(format!("Rendu {} annulé.", vocabulary.noun));
-            }
-            let path = distribution_root.join(relative);
-            let bytes = fs::read(&path).map_err(|error| {
-                format!(
-                    "Impossible de vérifier la version du moteur {} ({relative}) : {error}",
-                    vocabulary.noun
-                )
-            })?;
-            hasher.update(relative.as_bytes());
-            hasher.update((bytes.len() as u64).to_le_bytes());
-            hasher.update(&bytes);
-        }
         for asset in &normalized.assets {
             if cancel.load(Ordering::Acquire) {
                 return Err(format!("Rendu {} annulé.", vocabulary.noun));
@@ -277,16 +177,11 @@ impl BakeJob {
             render_end_us,
             manifest_bytes,
             manifest_sha256,
-            desktop_root,
-            distribution_root,
+            composition_root,
             manifest_path: stem.with_extension("manifest.json"),
-            raw_path: stem.with_extension("h264"),
             output_path: stem.with_extension("mp4"),
             report_path: stem.with_extension("report.json"),
             lock_path: stem.with_extension("lock"),
-            render_engine: normalized.render_engine,
-            node,
-            runner,
             vocabulary,
         })
     }
@@ -334,7 +229,7 @@ impl BakeJob {
 
         // All paths are derived from the validated content key and remain in the
         // composition's private cache folder.
-        for path in [&self.raw_path, &self.output_path, &self.report_path] {
+        for path in [&self.output_path, &self.report_path] {
             if path.exists() {
                 fs::remove_file(path).map_err(|error| {
                     format!(
@@ -371,8 +266,7 @@ impl BakeJob {
         self.verify_manifest_assets(cancel)?;
         if !self.is_valid()? {
             return Err(format!(
-                "Le runner {} s’est terminé sans produire un {} vérifié.",
-                render_engine_label(self.render_engine),
+                "Le moteur du Studio s’est terminé sans produire un {} vérifié.",
                 self.vocabulary.store
             ));
         }
@@ -464,184 +358,45 @@ impl BakeJob {
         cancel: &AtomicBool,
         lock: &CacheJobLock,
     ) -> Result<(), String> {
-        let run_id = uuid::Uuid::new_v4().to_string();
-        let scheduler_dir = crate::worktree_runtime::resource_scheduler_dir()?;
-        let mut command = crate::system_command::background_command(&self.node);
-        command
-            .current_dir(&self.distribution_root)
-            .arg(&self.runner)
-            .args(["--manifest"])
-            .arg(&self.manifest_path)
-            .args(["--raw"])
-            .arg(&self.raw_path)
-            .args(["--output"])
-            .arg(&self.output_path)
-            .args(["--report"])
-            .arg(&self.report_path)
-            .args(["--run-id", &run_id])
-            .arg("--motion-cache-range-start-us")
-            .arg(self.render_start_us.to_string())
-            .arg("--motion-cache-range-end-us")
-            .arg(self.render_end_us.to_string())
-            .env("TRACK_CONTENT_DESKTOP_DATA_DIR", &self.desktop_root)
-            .env("TRACK_RESOURCE_SCHEDULER_DIR", scheduler_dir)
-            .env(
-                "TRACK_WORKTREE_IS_PRIMARY",
-                if crate::worktree_runtime::is_primary_worktree() {
-                    "1"
-                } else {
-                    "0"
-                },
-            )
-            .env_remove("TRACK_CONTENT_RESOURCE_LEASE")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if self.render_engine == CompositionRenderEngine::PixiWebcodecs {
-            command.arg("--motion-cache");
-        }
-        if let Some(worktree_id) = crate::worktree_runtime::worktree_id() {
-            command.env("TRACK_WORKTREE_ID", worktree_id);
-        }
-        if let Some(runtime_dir) = self.node.parent().filter(|_| self.node.is_file()) {
-            let existing_path = std::env::var_os("PATH").unwrap_or_default();
-            let mut paths = vec![runtime_dir.to_path_buf()];
-            paths.extend(std::env::split_paths(&existing_path));
-            if let Ok(path) = std::env::join_paths(paths) {
-                command.env("PATH", path);
-            }
-        }
-        let mut child = command.spawn().map_err(|error| {
-            format!(
-                "Impossible de lancer le runner {} : {error}",
-                render_engine_label(self.render_engine)
-            )
-        })?;
-        let mut stdin = child.stdin.take();
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| format!("Le runner {} n’a pas ouvert stdout.", self.vocabulary.noun))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| format!("Le runner {} n’a pas ouvert stderr.", self.vocabulary.noun))?;
-        let yielded_messages: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-        let stdout_messages = Arc::clone(&yielded_messages);
-        let stdout_reader = thread::spawn(move || {
-            let mut last_error = None;
-            for line in BufReader::new(stdout)
-                .lines()
-                .map_while(Result::ok)
-                .take(20_000)
-            {
-                let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let event = value
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                match event {
-                    "progress" | "waiting" | "resource" => {
-                        let message = value
-                            .get("progress")
-                            .and_then(Value::as_str)
-                            .or_else(|| value.get("message").and_then(Value::as_str));
-                        if let Some(message) = message {
-                            stdout_messages
-                                .lock()
-                                .unwrap_or_else(|entry| entry.into_inner())
-                                .push(message.to_owned());
-                        }
-                    }
-                    "error" => {
-                        last_error = value
-                            .get("message")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                    }
-                    _ => {}
-                }
-            }
-            last_error
-        });
-        let stderr_reader = thread::spawn(move || {
-            let mut output = Vec::new();
-            let _ = stderr
-                .take(MAX_REPORTED_STDERR_BYTES)
-                .read_to_end(&mut output);
-            String::from_utf8_lossy(&output).trim().to_owned()
-        });
-        let mut cancel_sent = false;
-        let mut cancel_at = None;
         let mut last_heartbeat = Instant::now();
-        let status = loop {
-            if cancel.load(Ordering::Acquire) && !cancel_sent {
-                if let Some(stdin) = stdin.as_mut() {
-                    let _ = stdin.write_all(b"{\"type\":\"cancel\"}\n");
-                    let _ = stdin.flush();
-                }
-                cancel_sent = true;
-                cancel_at = Some(Instant::now());
+        let mut tick = |step: Option<ExportStep>| {
+            if let Some(step) = step {
+                progress(step.message);
             }
-            for message in drain(&yielded_messages) {
-                progress(message);
+            if last_heartbeat.elapsed() >= LOCK_HEARTBEAT_EVERY {
+                lock.heartbeat()?;
+                last_heartbeat = Instant::now();
             }
-            if cancel_at.is_some_and(|started| started.elapsed() >= Duration::from_secs(10)) {
-                let _ = child.kill();
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if last_heartbeat.elapsed() >= Duration::from_secs(15) {
-                        if let Err(error) = lock.heartbeat() {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            drop(stdin);
-                            let _ = stdout_reader.join();
-                            let _ = stderr_reader.join();
-                            return Err(error);
-                        }
-                        last_heartbeat = Instant::now();
-                    }
-                    thread::sleep(Duration::from_millis(40));
-                }
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    drop(stdin);
-                    let _ = stdout_reader.join();
-                    let _ = stderr_reader.join();
-                    return Err(format!(
-                        "Impossible d’attendre le runner {} : {error}",
-                        self.vocabulary.noun
-                    ));
-                }
-            }
+            Ok(())
         };
-        drop(stdin);
-        for message in drain(&yielded_messages) {
-            progress(message);
-        }
-        let reported_error = stdout_reader.join().ok().flatten();
-        let stderr = stderr_reader.join().unwrap_or_default();
-        if cancel_sent {
+        let request = NativeRenderRequest {
+            composition: &self.composition,
+            range_us: Some((self.render_start_us, self.render_end_us)),
+            output: &self.output_path,
+            composition_root: &self.composition_root,
+            output_size: None,
+            audio: self.vocabulary.audio,
+        };
+        let outcome = execute_native_unified_render(&request, cancel, &mut tick);
+        if cancel.load(Ordering::Acquire) {
             return Err(format!("Rendu {} annulé.", self.vocabulary.noun));
         }
-        if status.success() {
-            return Ok(());
-        }
-        Err(reported_error
-            .filter(|message| !message.trim().is_empty())
-            .or_else(|| (!stderr.is_empty()).then_some(stderr))
-            .unwrap_or_else(|| {
-                format!(
-                    "Le runner {} s’est terminé avec le code {}.",
-                    render_engine_label(self.render_engine),
-                    status
-                )
-            }))
+        let outcome = outcome?;
+        let receipt = json!({
+            "format": RECEIPT_FORMAT,
+            "status": "completed",
+            "compositionId": self.composition.composition_id,
+            "manifestSha256": self.manifest_sha256,
+            "requestedRange": { "startUs": self.render_start_us, "endUs": self.render_end_us },
+            "renderedVideo": { "sizeBytes": outcome.size_bytes, "sha256": outcome.sha256 },
+            "native": outcome.receipt(),
+        });
+        fs::write(&self.report_path, receipt.to_string()).map_err(|error| {
+            format!(
+                "Impossible d’écrire le reçu du {} : {error}",
+                self.vocabulary.store
+            )
+        })
     }
 
     fn is_valid(&self) -> Result<bool, String> {
@@ -663,11 +418,7 @@ impl BakeJob {
         let Some(report) = parse_cache_receipt(&report_bytes) else {
             return Ok(false);
         };
-        let expected_format = match self.render_engine {
-            CompositionRenderEngine::Hyperframes => "track-content-studio-hyperframes-render",
-            CompositionRenderEngine::PixiWebcodecs => "track-content-studio-pixi-render",
-        };
-        let valid_receipt = report.get("format").and_then(Value::as_str) == Some(expected_format)
+        let valid_receipt = report.get("format").and_then(Value::as_str) == Some(RECEIPT_FORMAT)
             && report.get("status").and_then(Value::as_str) == Some("completed")
             && report.get("compositionId").and_then(Value::as_str)
                 == Some(self.composition.composition_id.as_str())
@@ -703,17 +454,6 @@ impl BakeJob {
     }
 }
 
-fn drain(messages: &Arc<std::sync::Mutex<Vec<String>>>) -> Vec<String> {
-    std::mem::take(&mut *messages.lock().unwrap_or_else(|entry| entry.into_inner()))
-}
-
-pub fn render_engine_label(engine: CompositionRenderEngine) -> &'static str {
-    match (ACTIVE_UNIFIED_ENGINE, engine) {
-        (RenderEngineKind::NativeUnified, CompositionRenderEngine::Hyperframes) => "HyperFrames",
-        (RenderEngineKind::NativeUnified, CompositionRenderEngine::PixiWebcodecs) => "PixiJS",
-    }
-}
-
 pub fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
     (bytes.len() <= 1024 * 1024)
         .then(|| serde_json::from_slice(bytes).ok())
@@ -722,9 +462,9 @@ pub fn parse_cache_receipt(bytes: &[u8]) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf, sync::Arc};
+    use std::{fs, path::PathBuf};
 
-    use super::{CacheJobLock, drain, parse_cache_receipt};
+    use super::{CacheJobLock, parse_cache_receipt};
 
     fn test_lock_path() -> PathBuf {
         std::env::temp_dir()
@@ -761,12 +501,5 @@ mod tests {
 
         assert!(path.exists());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn queued_runner_messages_are_handed_over_once() {
-        let messages = Arc::new(std::sync::Mutex::new(vec!["HyperFrames 42 %".to_owned()]));
-        assert_eq!(drain(&messages).len(), 1);
-        assert!(drain(&messages).is_empty());
     }
 }

@@ -11,6 +11,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { after, before } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// Les drapeaux livrés, pas une copie : l’essai vérifie le module qu’utilisent les rendus.
+import * as isolation from '../resources/motion-runtimes/tc-browser-session.mjs';
 
 const DESKTOP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIMES_DIR = path.join(DESKTOP_DIR, 'resources', 'motion-runtimes');
@@ -44,18 +46,6 @@ const TOKENS = {
 const readRuntime = (name) => fs.readFileSync(path.join(RUNTIMES_DIR, name), 'utf8');
 const escapeScript = (source) => source.replaceAll('</', '<\\/');
 
-/** Reprend dans le moteur ses vraies fonctions d'isolation : l'essai vérifie les drapeaux livrés, pas une copie. */
-function loadIsolation() {
-  const source = fs.readFileSync(RENDERER, 'utf8').replaceAll('\r\n', '\n');
-  const names = ['seedIsolatedProfilePreferences', 'buildIsolatedBrowserArgs'];
-  const bodies = names.map((name) => {
-    const found = source.match(new RegExp(`\\nfunction ${name}\\([\\s\\S]*?\\n}\\n`));
-    assert.ok(found, `fonction ${name} introuvable dans le moteur`);
-    return found[0];
-  });
-  return new Function('fs', 'path', `${bodies.join('')}\nreturn { ${names.join(', ')} };`)(fs, path);
-}
-const isolation = loadIsolation();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildSceneHtml({ component, params = {}, sceneOverrides = { elements: {}, added: [] }, durationSec = 4 }) {

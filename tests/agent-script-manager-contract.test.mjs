@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 import test from "node:test";
 import { agentScriptNeedsHumanApproval, handleAgentScripts, preferCachedRun, startAgentScript } from "../tools/agent-script-runner.mjs";
 import { getAgentScript, listAgentScripts, resolveAgentCommand } from "../tools/agent-script-registry.mjs";
-import { HYPERFRAMES_RENDER_RESOURCES } from "../tools/hyperframes-render-resources.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -223,25 +222,6 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
     }),
     (error) => error.status === 403 && /confirmation récente liée au script, au projet et aux paramètres/.test(error.message),
   );
-});
-
-test("HyperFrames has a closed preflight and a Desktop-approved bundled render", async () => {
-  const preflight = getAgentScript("hyperframes.preflight");
-  const render = getAgentScript("hyperframes.render");
-  assert.ok(preflight && render);
-  assert.equal(preflight.risk, "read");
-  assert.equal(agentScriptNeedsHumanApproval(preflight.id), false);
-  assert.equal(render.risk, "render");
-  assert.equal(render.desktopApprovalOnly, true);
-  assert.equal(render.gracefulCancellation, true);
-  assert.equal(agentScriptNeedsHumanApproval(render.id), true);
-  assert.deepEqual(render.resources, HYPERFRAMES_RENDER_RESOURCES);
-  const command = resolveAgentCommand(render, { projectId: "project-1", quality: "final" });
-  assert.deepEqual(command.args, ["tools/hyperframes-native-runner.mjs", "--action", "render", "--project-id", "project-1", "--quality", "final"]);
-  const runner = await source("tools/hyperframes-native-runner.mjs");
-  assert.doesNotMatch(runner, /pnpm\s+dlx/u);
-  assert.match(runner, /TRACK_AGENT_CANCEL_FILE/u);
-  assert.match(runner, /agent-progress/u);
 });
 
 test("Motion WebM runner observes Desktop cancellation and requests HyperFrames cleanup", async () => {

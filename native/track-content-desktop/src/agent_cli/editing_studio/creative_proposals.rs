@@ -67,8 +67,7 @@ pub fn catalogue() -> Result<serde_json::Value, String> {
             {"action":"text_audio_edit","parameters":{"edit":"TextAudioEdit"},"effect":"Opération texte & audio typée du catalogue existant (script, passages, traitements, animations, audio)."}
         ],
         "engines": {
-            "pixi_webcodecs": crate::editing_studio::engine_capabilities(crate::editing_studio::CompositionRenderEngine::PixiWebcodecs),
-            "hyperframes": crate::editing_studio::engine_capabilities(crate::editing_studio::CompositionRenderEngine::Hyperframes)
+            "native_unified": crate::editing_studio::engine_capabilities(crate::editing_studio::CompositionRenderEngine::NativeUnified)
         },
         "previews": {
             "resolution": {"policy":"max_short_side","max_short_side_px":540},

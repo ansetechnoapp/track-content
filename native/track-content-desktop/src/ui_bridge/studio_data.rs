@@ -195,10 +195,9 @@ pub fn handle_composition_update_meta(
             }
         }
         if let Some(engine) = params.get("renderEngine").and_then(Value::as_str) {
-            composition.render_engine = match engine.trim() {
-                "hyperframes" => crate::editing_studio::CompositionRenderEngine::Hyperframes,
-                _ => crate::editing_studio::CompositionRenderEngine::PixiWebcodecs,
-            };
+            composition.render_engine =
+                crate::editing_studio::CompositionRenderEngine::parse(engine)
+                    .ok_or_else(|| format!("Moteur de rendu inconnu : {engine}"))?;
         }
         composition.validate()
     })?;

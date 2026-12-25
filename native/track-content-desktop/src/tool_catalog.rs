@@ -358,30 +358,18 @@ pub const MODULES: &[ToolModule] = &[
         "hyperframes",
         "HyperFrames",
         "Animation",
-        "Rendre une composition HyperFrames locale et récupérer le MP4 et le rapport.",
+        "Lire la démo HyperFrames de référence et consulter les anciens rendus du projet.",
         "/tools?tool=hyperframes",
         "app/components/hyperframes-workspace.tsx",
         true,
         [
-            "Composition locale du dossier canonique project/<id>/production/hyperframes",
             "Projet natif actif",
-            "Qualité preview ou final",
-            "Sortie MP4/WebM avec audio déclaré et rapport vérifiés dans Desktop"
+            "Référence MP4, WebM ou sous-titres"
         ],
         [
-            "projectId existe dans SQLite Desktop",
-            "Identité et titre exacts correspondent à project/<id>/Info.md",
-            "index.html, hyperframes.json et vendor/gsap.min.js existent dans le dossier production du projet",
-            "HyperFrames 0.8.41 et Chrome Headless Shell livrés",
-            "FFmpeg et encodeur logiciel H.264 présents",
-            "Espace Desktop et bail heavy-render suffisants",
-            "Aucun téléchargement de dépendance au lancement"
+            "projectId existe dans SQLite Desktop"
         ],
         [
-            "Choisir l’aperçu ou le rendu standard",
-            "Précontrôler sans rendre",
-            "Démarrer le rendu après confirmation Desktop",
-            "Suivre l’exécution et son annulation",
             "Lire la démo de référence indépendante du projet",
             "Prévisualiser les MP4/WebM du projet actif dans le lecteur partagé Desktop",
             "Consulter et copier les rapports avec contrôle SHA-256",
@@ -395,10 +383,10 @@ pub const MODULES: &[ToolModule] = &[
         ],
         [
             "Historique par projectId avec reçu SHA-256",
-            "Erreurs de dépendance, rendu et enregistrement visibles"
+            "Erreurs de lecture et d’enregistrement visibles"
         ],
-        "HyperFrames 0.8.41, Chrome Headless Shell, FFmpeg et GSAP local",
-        "Adaptateur natif partiel : composition locale versionnée; formulaires UI v2 allowlistés de précontrôle et de rendu preview/standard, approbation Desktop et bail RAM/CPU, suivi par phase et annulation; MP4/WebM/rapport Desktop vérifiés par SHA-256 et inscrits dans SQLite. Le module expose le lecteur partagé Desktop, consultation/copie UTF-8 bornée et export vérifié en arrière-plan; historique complet du projet avec durée inconnue explicitée. Rendu réel et annulation active du moteur installé validés dans r33, sans fetch; référence MP4/WebM/VTT embarquée avec exports GUI/CLI immuables et lecteur partagé. Un rendu réel depuis l’interface installée et la validation visuelle du lecteur restent à exécuter"
+        "Ressources de référence embarquées",
+        "Adaptateur natif partiel : le rendu HyperFrames externe est retiré; toute vidéo du Studio est exportée par le moteur NativeUnified et les scènes HTML/GSAP passent par LiveScene. Le module garde la référence MP4/WebM/VTT embarquée, ses exports GUI/CLI immuables, le lecteur partagé Desktop et l’historique des anciens rendus vérifiés par SHA-256"
     ),
     module!(
         "vectorize",
@@ -734,7 +722,7 @@ pub fn available_script_ids(module_id: &str) -> &'static [&'static str] {
             "video.overlay-preview",
         ],
         "dynamic-text" => &["video.dynamic-text-preflight", "video.dynamic-text-render"],
-        "hyperframes" => &["hyperframes.preflight", "hyperframes.render"],
+        "hyperframes" => &[],
         "media" => &["capcut.draft-inspect"],
         "audio" => &[
             "audacity.health",
@@ -1004,16 +992,11 @@ mod tests {
         }
         assert_eq!(
             available_script_ids("hyperframes"),
-            &["hyperframes.preflight", "hyperframes.render"]
+            &[] as &[&str]
         );
         let hyperframes = find_module("hyperframes").unwrap();
         assert_eq!(execution_status("hyperframes"), "native_adapter_partial");
-        assert!(hyperframes.native_status.contains("formulaires UI v2"));
-        assert!(
-            hyperframes
-                .native_status
-                .contains("Un rendu réel depuis l’interface installée")
-        );
+        assert!(hyperframes.native_status.contains("NativeUnified"));
     }
 
 
@@ -1071,8 +1054,6 @@ mod tests {
             "project.dossier-create",
             "project.full-preflight",
             "capcut.draft-inspect",
-            "hyperframes.preflight",
-            "hyperframes.render",
             "vectorize.preflight",
             "vectorize.run",
             "vectorize.export",

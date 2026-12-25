@@ -3,7 +3,7 @@
   import { audioEngine } from '../../lib/audioEngine';
   import { bridge } from '../../lib/ipc';
   import { app } from '../../lib/state.svelte';
-  import { formatTimecode, studio, type TextTreatmentEntry } from '../../lib/studio.svelte';
+  import { formatTimecode, studio } from '../../lib/studio.svelte';
   import AsyncView from '../AsyncView.svelte';
   import MotionStageAtmosphereOverlay from './motion-workspace/MotionStageAtmosphereOverlay.svelte';
   import PreviewHeaderBar from './preview/PreviewHeaderBar.svelte';
@@ -19,17 +19,17 @@
   import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
   import type { CompositionClipMask, VectorRigSpec } from '../../lib/types';
   import PreviewTransportBar from './preview/PreviewTransportBar.svelte';
-  import { buildAudioPlaybackSpecs, computeClipEffectsStyle } from './preview/previewHelpers';
+  import { buildAudioPlaybackSpecs } from './preview/previewHelpers';
+  import { trackZIndex as sceneTrackZIndex } from '../../lib/scene-engine/layerStyles';
+  import { describeStage } from '../../lib/scene-engine/stageFrame';
   import {
-    computeOverlayLayerStyle,
-    computeVisualLayerStyle,
     isVideoLayerMuted as isVideoLayerMutedHelper,
+    previewAdjust,
     syncPreviewVideoElements,
   } from './preview/previewMediaSync';
   import { previewLive } from './preview/previewLiveState.svelte';
   import {
     buildStageCanvasBoxes,
-    captureStageFramePng,
     isActiveAtPlayhead,
     type StageVisualLayer,
   } from './preview/previewStageModel';
@@ -290,16 +290,8 @@
     panToolActive || (motionWorkspaceMode && activeCanvasTool === 'hand'),
   );
 
-  const trackCount = $derived(comp?.tracks.length ?? 0);
-  const trackIndexMap = $derived.by(() => {
-    const m = new Map<string, number>();
-    (comp?.tracks ?? []).forEach((tr, idx) => m.set(tr.track_id, idx));
-    return m;
-  });
-
   function trackZIndex(trackId: string): number {
-    const idx = trackIndexMap.get(trackId) ?? 0;
-    return Math.max(1, trackCount - idx + 2);
+    return comp ? sceneTrackZIndex(comp, trackId) : 1;
   }
 
   const visibleTrackIds = $derived(
@@ -311,53 +303,30 @@
   const disabledIds = $derived(new Set(comp?.disabled_clip_ids ?? []));
   const mutedSourceIds = $derived(new Set(comp?.source_audio_muted_clip_ids ?? []));
 
-  const activeVisualLayers = $derived.by<StageVisualLayer[]>(() => {
-    if (!comp) return [];
-    const t = studio.playheadUs;
-    const layers: StageVisualLayer[] = [];
+  const stageAdjust = $derived(previewAdjust(liveTransformDraft, liveCamera25d));
 
-    for (const v of comp.video_clips) {
-      if (disabledIds.has(v.clip_id) || !visibleTrackIds.has(v.track_id)) continue;
-      if (soloTrackIds.size > 0 && !soloTrackIds.has(v.track_id)) continue;
-      if (isActiveAtPlayhead(t, v.start_us, v.duration_us)) {
-        const asset = comp.assets.find((a) => a.asset_id === v.asset_id);
-        if (asset?.path) {
-          layers.push({
-            kind: 'video',
-            clipId: v.clip_id,
-            trackId: v.track_id,
-            trackIndex: trackIndexMap.get(v.track_id) ?? 0,
-            path: asset.path,
-            startUs: v.start_us,
-            durationUs: v.duration_us,
-            sourceInUs: v.source_in_us,
-          });
-        }
-      }
-    }
-    for (const im of comp.image_clips) {
-      if (disabledIds.has(im.clip_id) || !visibleTrackIds.has(im.track_id)) continue;
-      if (soloTrackIds.size > 0 && !soloTrackIds.has(im.track_id)) continue;
-      if (isActiveAtPlayhead(t, im.start_us, im.duration_us)) {
-        const asset = comp.assets.find((a) => a.asset_id === im.asset_id);
-        if (asset?.path) {
-          layers.push({
-            kind: 'image',
-            clipId: im.clip_id,
-            trackId: im.track_id,
-            trackIndex: trackIndexMap.get(im.track_id) ?? 0,
-            path: asset.path,
-            startUs: im.start_us,
-            durationUs: im.duration_us,
-            sourceInUs: 0,
-          });
-        }
-      }
-    }
-    return layers.sort((a, b) => b.trackIndex - a.trackIndex);
-  });
+  function stageAssetUrl(assetId: string): string {
+    const asset = comp?.assets.find((entry) => entry.asset_id === assetId);
+    return asset?.path ? bridge.mediaUrl(asset.path, asset.sha256 ? asset.sha256.slice(0, 12) : comp?.revision) : '';
+  }
 
-  const primaryVisual = $derived(activeVisualLayers[activeVisualLayers.length - 1] ?? null);
+  /** Ce que la scène montre à la tête de lecture : la même description sert au rendu final. */
+  const stageFrame = $derived(
+    comp
+      ? describeStage(comp, studio.playheadUs, {
+          assetUrl: stageAssetUrl,
+          soloTrackIds,
+          adjust: stageAdjust,
+          maskOverride: liveMaskOverride,
+          rigOverride: liveVectorRigOverride,
+          anchorOverride: (id) => (liveTransformDraft?.clipId === id ? liveTransformDraft : null),
+          hiddenClipId: editingTextClipId,
+        })
+      : null,
+  );
+  const activeVisualLayers = $derived<StageVisualLayer[]>(stageFrame?.media ?? []);
+  const primaryVisual = $derived(stageFrame?.primary ?? null);
+  const activeNodeIds = $derived(new Set((stageFrame?.nodes ?? []).map((node) => node.clipId)));
 
   const activeLiveSceneUnderPlayhead = $derived.by(() => {
     if (!comp || isSuspendedByExpanded || wireframeMode) return null;
@@ -437,102 +406,19 @@
     };
   });
 
-  const activeGraphics = $derived.by(() => {
-    if (!comp) return [];
-    const t = studio.playheadUs;
-    return comp.graphic_clips
-      .filter((g) => {
-        if (disabledIds.has(g.clip_id) || !visibleTrackIds.has(g.track_id)) return false;
-        if (soloTrackIds.size > 0 && !soloTrackIds.has(g.track_id)) return false;
-        if (!isActiveAtPlayhead(t, g.start_us, g.duration_us)) return false;
-        return studio.evaluateProperty(g.clip_id, 'Opacity', Math.max(0, t - g.start_us)) > 0.005;
-      })
-      .sort((a, b) => (trackIndexMap.get(b.track_id) ?? 0) - (trackIndexMap.get(a.track_id) ?? 0));
-  });
-
-  const activeTexts = $derived.by(() => {
-    if (!comp) return [];
-    const t = studio.playheadUs;
-    return comp.text_clips
-      .filter((tx) => {
-        if (disabledIds.has(tx.clip_id) || !visibleTrackIds.has(tx.track_id)) return false;
-        if (soloTrackIds.size > 0 && !soloTrackIds.has(tx.track_id)) return false;
-        if (!isActiveAtPlayhead(t, tx.start_us, tx.duration_us)) return false;
-        return studio.evaluateProperty(tx.clip_id, 'Opacity', Math.max(0, t - tx.start_us)) > 0.005;
-      })
-      .sort((a, b) => (trackIndexMap.get(b.track_id) ?? 0) - (trackIndexMap.get(a.track_id) ?? 0));
-  });
-
-  const activeQuizzes = $derived.by(() => {
-    if (!comp) return [];
-    const t = studio.playheadUs;
-    return comp.quiz_clips.filter(
-      (q) =>
-        !disabledIds.has(q.clip_id) &&
-        (soloTrackIds.size === 0 || soloTrackIds.has(q.track_id)) &&
-        visibleTrackIds.has(q.track_id) &&
-        isActiveAtPlayhead(t, q.start_us, q.duration_us),
-    );
-  });
-
-  const activeBgMode = $derived.by(() => {
-    if (!comp || !primaryVisual) return 'none';
-    return String(comp.canvas_background_modes?.[primaryVisual.clipId] ?? 'none').toLowerCase();
-  });
-
-  const activeBgColor = $derived.by(() => {
-    if (!comp || !primaryVisual) return '#0d0f14';
-    return comp.canvas_background_colors?.[primaryVisual.clipId] ?? '#0d0f14';
-  });
+  const activeGraphics = $derived((comp?.graphic_clips ?? []).filter((clip) => activeNodeIds.has(clip.clip_id)));
+  const activeTexts = $derived((comp?.text_clips ?? []).filter((clip) => activeNodeIds.has(clip.clip_id)));
+  const activeQuizzes = $derived((comp?.quiz_clips ?? []).filter((clip) => activeNodeIds.has(clip.clip_id)));
 
   function isVideoLayerMuted(layer: StageVisualLayer): boolean {
     return isVideoLayerMutedHelper(comp, layer, studio.montageSoloMuted, mutedTrackIds, mutedSourceIds);
   }
-
-  function layerTransformStyle(layer: StageVisualLayer): string {
-    return computeVisualLayerStyle({
-      comp,
-      layer,
-      playheadUs: studio.playheadUs,
-      stageScale,
-      liveTransformDraft,
-      liveCamera25d,
-      liveMaskOverride,
-      evaluateProperty: (id, prop, t) => studio.evaluateProperty(id, prop, t),
-      trackZIndex,
-    });
-  }
-
-  function overlayKeyframeStyle(clipId: string, startUs: number, trackId: string): string {
-    return computeOverlayLayerStyle({
-      comp,
-      clipId,
-      startUs,
-      trackId,
-      playheadUs: studio.playheadUs,
-      stageScale,
-      liveTransformDraft,
-      liveCamera25d,
-      liveMaskOverride,
-      evaluateProperty: (id, prop, t) => studio.evaluateProperty(id, prop, t),
-      trackZIndex,
-    });
-  }
-
-  const textTreatmentMap = $derived.by(() => {
-    const map = new Map<string, TextTreatmentEntry>();
-    for (const entry of comp?.text_audio?.treatments ?? []) {
-      map.set(entry.clip_id, entry);
-    }
-    return map;
-  });
 
   const canvasBoxes = $derived.by(() => {
     if (!comp || !interactiveCanvas) return [];
     return buildStageCanvasBoxes({
       comp,
       playheadUs: studio.playheadUs,
-      stageScale,
       stageFrameEl,
       videoRefs,
       activeVisualLayers,
@@ -540,8 +426,6 @@
       activeTexts,
       activeQuizzes,
       liveTransformDraft,
-      evaluateProperty: (id, prop, t) => studio.evaluateProperty(id, prop, t),
-      trackZIndex,
     });
   });
 
@@ -582,15 +466,6 @@
     if (!existing || existing.text === text) return;
     await studio.mutate('studio.composition.update_clip', { clipId, text });
   }
-
-  const maxVignette = $derived.by(() => {
-    let m = 0;
-    for (const layer of activeVisualLayers) {
-      const v = computeClipEffectsStyle(comp, layer.clipId).vignetteIntensity;
-      if (v > m) m = v;
-    }
-    return m;
-  });
 
   const anyLoading = $derived(activeVisualLayers.some((l) => loadingClips[l.clipId]));
   const firstError = $derived.by(() => {
@@ -709,39 +584,20 @@
     }
   }
 
+  /** Photographie la scène affichée, sans ses poignées : il n’existe pas de second dessin à tenir à jour. */
   async function captureFramePngBase64(): Promise<string | null> {
     if (!comp || !stageFrameEl) return null;
-    if (activeLiveMotionCraft && motionCraftLive.isSceneDirty(activeLiveMotionCraft.clipId)) {
-      // Le MP4 de cette scène est périmé : on photographie l'aperçu affiché, sans ses poignées.
-      hideOverlaysForSnapshot = true;
-      try {
-        await tick();
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        return await captureDesktopPreviewPng();
-      } catch (err) {
-        app.notify('error', err instanceof Error ? err.message : 'Capture de l’aperçu impossible.');
-        return null;
-      } finally {
-        hideOverlaysForSnapshot = false;
-      }
+    hideOverlaysForSnapshot = true;
+    try {
+      await tick();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return await captureDesktopPreviewPng();
+    } catch (err) {
+      app.notify('error', err instanceof Error ? err.message : 'Capture de l’aperçu impossible.');
+      return null;
+    } finally {
+      hideOverlaysForSnapshot = false;
     }
-    return captureStageFramePng({
-      comp,
-      stageFrameEl,
-      playheadUs: studio.playheadUs,
-      previewQuality: studio.previewQuality,
-      activeBgMode,
-      activeBgColor,
-      primaryVisual,
-      blurVideoEl,
-      videoRefs,
-      activeVisualLayers,
-      activeGraphics,
-      activeTexts,
-      activeQuizzes,
-      maxVignette,
-      evaluateProperty: (id, prop, t) => studio.evaluateProperty(id, prop, t),
-    });
   }
 
   async function handleSnapshot() {
@@ -843,7 +699,7 @@
         class:is-interactive={interactiveCanvas}
         class:is-tool-draw={isDrawToolActive}
         class:is-wireframe={wireframeMode}
-        class:alpha-checkerboard={overlayPrefs.alphaCheckerboard && activeBgMode !== 'solid_color' && activeBgMode !== 'solidcolor'}
+        class:alpha-checkerboard={overlayPrefs.alphaCheckerboard && stageFrame?.background.mode !== 'solid'}
         onpointerdown={(e) => {
           if (isDrawToolActive && onCanvasToolPointerDown && e.button === 0 && !e.altKey && stageFrameEl) {
             const rect = stageFrameEl.getBoundingClientRect();
@@ -865,42 +721,32 @@
           if (!expandedMode) studio.expandedPreviewOpen = true;
         }}
         style={ratioClass === 'custom'
-          ? `width:min(100cqw, calc(100cqh * ${Math.max(1, comp.width)} / ${Math.max(1, comp.height)})); height:auto; aspect-ratio:${Math.max(1, comp.width)}/${Math.max(1, comp.height)}; background:${activeBgMode === 'solidcolor' || activeBgMode === 'solid_color' ? activeBgColor : ''};`
-          : activeBgMode === 'solidcolor' || activeBgMode === 'solid_color'
-            ? `background:${activeBgColor};`
-            : ''}
+          ? `width:min(100cqw, calc(100cqh * ${Math.max(1, comp.width)} / ${Math.max(1, comp.height)})); height:auto; aspect-ratio:${Math.max(1, comp.width)}/${Math.max(1, comp.height)};`
+          : ''}
       >
-        <PreviewCanvasLayers
-          {comp}
-          playheadUs={studio.playheadUs}
-          playing={studio.playing}
-          {isSuspendedByExpanded}
-          {stageScale}
-          {stageFrameEl}
-          {activeVisualLayers}
-          {primaryVisual}
-          {activeGraphics}
-          {activeTexts}
-          {activeQuizzes}
-          {textTreatmentMap}
-          {activeBgMode}
-          {maxVignette}
-          previewQuality={studio.previewQuality}
-          {anyLoading}
-          {firstError}
-          {liveTransformDraft}
-          {editingTextClipId}
-          {liveVectorRigOverride}
-          {overlayPrefs}
-          {snapGuides}
-          bind:blurVideoEl
-          onRegisterVideoEl={handleRegisterVideoEl}
-          onClipLoadState={handleClipLoadState}
-          {layerTransformStyle}
-          {overlayKeyframeStyle}
-          {isVideoLayerMuted}
-          sceneLayer={sceneLayerMounted ? sceneLayer : undefined}
-        />
+        {#if stageFrame}
+          <PreviewCanvasLayers
+            {comp}
+            frame={stageFrame}
+            playheadUs={studio.playheadUs}
+            playing={studio.playing}
+            {isSuspendedByExpanded}
+            {stageScale}
+            adjust={stageAdjust}
+            maskOverride={liveMaskOverride}
+            {videoRefs}
+            previewQuality={studio.previewQuality}
+            {anyLoading}
+            {firstError}
+            {overlayPrefs}
+            {snapGuides}
+            bind:blurVideoEl
+            onRegisterVideoEl={handleRegisterVideoEl}
+            onClipLoadState={handleClipLoadState}
+            {isVideoLayerMuted}
+            sceneLayer={sceneLayerMounted ? sceneLayer : undefined}
+          />
+        {/if}
 
         {#if wireframeMode && interactiveCanvas}
           <div class="stage-wireframe-layer">
@@ -1005,7 +851,7 @@
     playheadUs={studio.playheadUs}
     playing={studio.playing}
     compWidth={comp?.width ?? 1920}
-    {stageScale}
+    stageScale={1}
     zIndex={activeLiveMotionCraft?.zIndex ?? 1}
     interactive={activeLiveMotionCraft?.interactive ?? false}
     trackLocked={activeLiveMotionCraft?.trackLocked ?? false}

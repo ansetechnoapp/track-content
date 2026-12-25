@@ -319,7 +319,7 @@ impl AudioMixPlan {
                 continue;
             };
 
-            let mut gain = clip.gain * envelope_gain(&clip.envelope, time_us);
+            let mut gain = self.clip_level(clip, time_us);
             if clip.fade_in_us > 0 {
                 gain *= (local_us as f32 / clip.fade_in_us as f32).clamp(0.0, 1.0);
             }
@@ -330,14 +330,6 @@ impl AudioMixPlan {
                     .saturating_sub(time_us);
                 gain *= (remaining_us as f32 / clip.fade_out_us as f32).clamp(0.0, 1.0);
             }
-            // Le sous-éffacement n'existe que si le clip le déclare : aucun
-            // niveau n'est imposé par la seule lecture du type de média.
-            if let Some(ducking) = &clip.ducking {
-                gain *= duck_gain(ducking, &self.clips, time_us);
-            }
-            // Le fader du bus sémantique multiplie le clip, donc sa contribution
-            // au bus et à la somme : la console fait partie du mix mesuré.
-            gain *= bus_gain(&self.buses, clip.kind);
             let left = sample_pair[0] * gain;
             let right = sample_pair[1] * gain;
             frame.master.0 += left;
@@ -351,6 +343,23 @@ impl AudioMixPlan {
             (frame.master.1 * self.buses.master).clamp(-1.0, 1.0),
         );
         frame
+    }
+
+    /// Niveau d'un clip à un instant du montage, hors fondus et hors Master. L'export maître
+    /// échantillonne cette même règle : ce qu'on entend dans l'éditeur est ce qui est publié.
+    pub fn clip_level(&self, clip: &AudioClipMix, time_us: i64) -> f32 {
+        // Le sous-éffacement n'existe que si le clip le déclare : aucun niveau n'est imposé par
+        // la seule lecture du type de média.
+        let ducking = clip
+            .ducking
+            .as_ref()
+            .map_or(1.0, |ducking| duck_gain(ducking, &self.clips, time_us));
+        // Le fader du bus sémantique multiplie le clip, donc sa contribution au bus et à la
+        // somme : la console fait partie du mix mesuré.
+        clip.gain
+            * envelope_gain(&clip.envelope, time_us)
+            * ducking
+            * bus_gain(&self.buses, clip.kind)
     }
 }
 

@@ -787,6 +787,15 @@ export interface TextClipBoxStyle {
   procedural_flag_pattern?: string | null;
   procedural_pattern?: string | null;
   vector_rig?: VectorRigSpec | null;
+  html_widget?: { html_template?: string; css_template?: string } | null;
+  code_motion?: CodeMotionSpec | null;
+}
+
+/** Animation HTML/JS gelée (`code_motion.rs`), jouée dans une iframe isolée. */
+export interface CodeMotionSpec {
+  engine: string;
+  entrySource: string;
+  deterministicSeed?: number;
 }
 
 export interface TextClip {

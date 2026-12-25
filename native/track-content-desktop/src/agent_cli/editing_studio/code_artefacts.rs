@@ -381,6 +381,7 @@ mod tests {
             media_directory: Some(media_directory),
             work_directory: Some(work_directory),
             motion_cache_directory: Some(motion_cache_directory),
+            compositions_directory: None,
             lifecycle_index_path: production_directory.join("lifecycle-index.json"),
         }
     }

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withResourceLease } from "./resource-scheduler.mjs";
-import { resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { resolveRuntime } from "./desktop-runtime-paths.mjs";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PROFILE_IDS = new Set(["illustration-couleur", "personnage-plat", "logo", "noir-et-blanc"]);

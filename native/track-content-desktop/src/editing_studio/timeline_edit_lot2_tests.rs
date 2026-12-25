@@ -51,7 +51,7 @@ fn render_engine_edit_roundtrips_and_validates() {
     composition.apply_timeline_edit(&edit).unwrap();
     assert_eq!(
         composition.render_engine,
-        CompositionRenderEngine::Hyperframes
+        CompositionRenderEngine::NativeUnified
     );
 
     let edit: TimelineEdit =
@@ -60,7 +60,7 @@ fn render_engine_edit_roundtrips_and_validates() {
     composition.apply_timeline_edit(&edit).unwrap();
     assert_eq!(
         composition.render_engine,
-        CompositionRenderEngine::PixiWebcodecs
+        CompositionRenderEngine::NativeUnified
     );
 
     assert!(

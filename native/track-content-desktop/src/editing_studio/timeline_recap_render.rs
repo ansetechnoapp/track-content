@@ -2,7 +2,7 @@
 //!
 //! A teaser is compiled into a detached `Composition` that only exists to be baked: it
 //! carries one image clip per rush, the keyframes of the chosen style, and the sound
-//! effects synthesised for it. The HyperFrames runner then produces the MP4 that is
+//! effects synthesised for it. The native export engine then produces the MP4 that is
 //! inserted on the real timeline.
 
 use std::{
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::composition::inspect_composition_asset_media;
 use super::composition_bake::{BakeJob, BakeVocabulary};
+use super::native_export::AudioMode;
 use super::{
     AnimationProperty, AudioClip, AudioClipKind, Composition, CompositionAsset,
     CompositionAssetKind, CompositionKeyframe, CompositionRenderEngine, CompositionTrack,
@@ -30,6 +31,7 @@ const RECAP_CACHE_DIR: &str = "teaser";
 static RECAP_VOCABULARY: BakeVocabulary = BakeVocabulary {
     noun: "teaser",
     store: "teaser",
+    audio: AudioMode::Direct,
 };
 
 /// Alternating punch-in of the Flash Zapping style, in scale units.
@@ -694,7 +696,7 @@ pub fn build_recap_composition(
     let mut composition =
         Composition::blank(&workspace.project_id, &recap_composition_name(config.style));
     composition.composition_id = workspace.teaser_composition_id.clone();
-    composition.render_engine = CompositionRenderEngine::Hyperframes;
+    composition.render_engine = CompositionRenderEngine::NativeUnified;
     composition.width = source.width;
     composition.height = source.height;
     composition.aspect_ratio = source.aspect_ratio;
@@ -1018,7 +1020,7 @@ pub fn render_recap(
         &sfx,
         overlay.as_ref(),
     )?;
-    progress("Composition du teaser prête, rendu HyperFrames…".to_owned());
+    progress("Composition du teaser prête, rendu…".to_owned());
     let manifest_bytes = serde_json::to_vec(&composition)
         .map_err(|error| format!("Impossible de préparer le manifeste du teaser : {error}"))?;
     let (render_start_us, render_end_us) = align_recap_range(&composition, storyboard.total_us)?;
@@ -1433,7 +1435,7 @@ mod tests {
     }
 
     #[test]
-    fn composed_teaser_is_a_valid_hyperframes_document() {
+    fn composed_teaser_is_a_valid_document() {
         let workspace = fixture_workspace();
         let frames = planned(4, 750_000);
         let source = source_composition();
@@ -1459,7 +1461,7 @@ mod tests {
 
         assert_eq!(
             composition.render_engine,
-            CompositionRenderEngine::Hyperframes
+            CompositionRenderEngine::NativeUnified
         );
         assert_eq!(composition.composition_id, workspace.teaser_composition_id);
         assert_eq!(composition.project_id, workspace.project_id);

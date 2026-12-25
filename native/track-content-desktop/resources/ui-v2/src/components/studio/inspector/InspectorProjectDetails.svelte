@@ -99,10 +99,6 @@
   <div class="flat-row"><span class="k">Médias utilisés</span><span class="v mono">{usedMediaCount}</span></div>
   <div class="flat-row"><span class="k">Durée totale</span><span class="v mono">{totalDuration}</span></div>
   <div class="flat-row">
-    <span class="k">Moteur rendu</span>
-    <span class="v" title="Moteur natif Studio (WebGL 2)">Studio natif (WebGL 2)</span>
-  </div>
-  <div class="flat-row">
     <span class="k">Proxy vidéo</span>
     <span class="v proxy-badge mono">{proxyBadgeText}</span>
   </div>

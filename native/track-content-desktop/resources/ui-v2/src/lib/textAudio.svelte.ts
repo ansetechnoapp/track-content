@@ -723,26 +723,6 @@ export class TextAudioStore {
     ]);
   }
 
-  async setRenderEngine(engine: string): Promise<void> {
-    const composition = this.composition;
-    if (!composition) return;
-    this.busy = true;
-    try {
-      const res = await bridge.call<TextAudioResponse>('studio.text_audio.set_render_engine', {
-        projectId: app.activeProject.projectId,
-        compositionId: composition.composition_id,
-        engine,
-      });
-      if (res.composition) studio.replaceComposition(res.composition);
-      this.applyResponse(res);
-      app.notify('success', 'Moteur de rendu mis à jour.');
-    } catch (err) {
-      app.notify('error', err instanceof Error ? err.message : 'Moteur indisponible.');
-    } finally {
-      this.busy = false;
-    }
-  }
-
   async addReview(): Promise<void> {
     if (!this.canAddReview) return;
     const record = {

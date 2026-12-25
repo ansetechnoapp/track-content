@@ -2,7 +2,7 @@
 //!
 //! Permet d'ajouter des milliers de géométries animées (grilles CSS, barres de progression,
 //! pipelines de nœuds, viseurs caméra, mascottes waveform, fonds split-screen) en JSON pur,
-//! interprétées de manière déterministe par Rust (`egui`), PixiJS et HyperFrames sans recompiler.
+//! interprétées de manière déterministe par Rust et par la page de scène partagée sans recompiler.
 
 use serde::{Deserialize, Serialize};
 

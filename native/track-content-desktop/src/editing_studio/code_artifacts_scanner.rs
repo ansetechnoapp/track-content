@@ -43,6 +43,9 @@ pub struct ProjectArtifactRoots {
     pub media_directory: Option<PathBuf>,
     pub work_directory: Option<PathBuf>,
     pub motion_cache_directory: Option<PathBuf>,
+    /// `editing-studio/<projet>/compositions` du profil Desktop : chaque montage y garde les
+    /// segments déjà exportés dans `.cache/spans`.
+    pub compositions_directory: Option<PathBuf>,
     pub lifecycle_index_path: PathBuf,
 }
 
@@ -61,6 +64,7 @@ enum ArtifactArea {
     MediaStaging,
     Work,
     MotionCache,
+    SpanCache,
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +145,10 @@ impl ProjectArtifactRoots {
         let work_directory = safe_optional_child_directory(&repository_root, "work")?;
         let motion_cache_directory =
             safe_optional_nested_directory(&repository_root, &[".cache", "motion"])?;
+        let compositions_directory = safe_optional_nested_directory(
+            &crate::desktop_data::root()?,
+            &["editing-studio", &resolved_project_id, "compositions"],
+        )?;
         let lifecycle_index_path = project_directory
             .join("production")
             .join("lifecycle-index.json");
@@ -154,6 +162,7 @@ impl ProjectArtifactRoots {
             media_directory,
             work_directory,
             motion_cache_directory,
+            compositions_directory,
             lifecycle_index_path,
         })
     }
@@ -208,6 +217,18 @@ impl ProjectArtifactRoots {
                     ".cache/motion/{}",
                     slash_path(path.strip_prefix(root).map_err(|_| {
                         "L’artefact sort du cache motion autorisé.".to_owned()
+                    })?)
+                )
+            }
+            ArtifactArea::SpanCache => {
+                let root = self
+                    .compositions_directory
+                    .as_ref()
+                    .ok_or("Le dossier des montages est absent.")?;
+                format!(
+                    "compositions/{}",
+                    slash_path(path.strip_prefix(root).map_err(|_| {
+                        "L’artefact sort du dossier des montages autorisé.".to_owned()
                     })?)
                 )
             }
@@ -306,6 +327,10 @@ pub fn scan_project_code_artifacts_at(
             &mut candidates,
             &mut warnings,
         )?;
+    }
+
+    if let Some(directory) = &roots.compositions_directory {
+        collect_orphan_spans(directory, roots, &mut candidates, &mut warnings)?;
     }
 
     let render_active = local_render_active || !render_state.lock_files.is_empty();
@@ -595,6 +620,42 @@ fn collect_work_artifacts(
     Ok(())
 }
 
+/// Segments d'export qui ne servent plus au dernier MP4 complet de leur montage. Les autres ne
+/// sont pas listés : un artefact absent du scan ne peut pas être purgé.
+fn collect_orphan_spans(
+    compositions_directory: &Path,
+    roots: &ProjectArtifactRoots,
+    candidates: &mut Vec<ArtifactCandidate>,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    for composition in read_directory(compositions_directory, warnings)? {
+        let Some(spans) =
+            safe_optional_nested_directory(&composition.path(), &[".cache", "spans"])?
+        else {
+            continue;
+        };
+        let active = super::native_export::span_cache::active_keys(&spans);
+        for entry in read_directory(&spans, warnings)? {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            let Some((key, "mp4" | "m4a")) = name.split_once('.') else {
+                continue;
+            };
+            if is_file && !active.contains(key) {
+                let path = spans.join(&name);
+                candidates.push(ArtifactCandidate {
+                    relative_path: roots.relative_path(&path, ArtifactArea::SpanCache)?,
+                    path,
+                    area: ArtifactArea::SpanCache,
+                    is_directory: false,
+                    protected: false,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn collect_motion_cache_artifacts(
     root: &Path,
     roots: &ProjectArtifactRoots,
@@ -833,7 +894,9 @@ fn classify_location(candidate: &ArtifactCandidate, is_code: bool) -> ArtifactLi
         || production_staging
     {
         ArtifactLifecycleStatus::IntermediateStaging
-    } else if candidate.area == ArtifactArea::MotionCache || production_preview {
+    } else if matches!(candidate.area, ArtifactArea::MotionCache | ArtifactArea::SpanCache)
+        || production_preview
+    {
         ArtifactLifecycleStatus::OrphanUnreferenced
     } else {
         ArtifactLifecycleStatus::ProtectedProjectFile {
@@ -1878,8 +1941,37 @@ mod tests {
             media_directory: Some(media_directory),
             work_directory: Some(work_directory),
             motion_cache_directory: Some(motion_cache_directory),
+            compositions_directory: None,
             lifecycle_index_path: root.join("project/00000016/production/lifecycle-index.json"),
         }
+    }
+
+    #[test]
+    fn only_spans_unused_by_the_last_complete_export_can_be_purged() {
+        let temp = TempRoot::new();
+        let mut roots = fixture_roots(&temp.0);
+        let compositions = temp.0.join("compositions");
+        let spans = compositions.join("montage-a/.cache/spans");
+        fs::create_dir_all(&spans).unwrap();
+        fs::create_dir_all(compositions.join("montage-sans-cache")).unwrap();
+        for name in ["utile.mp4", "ancien.mp4", "ancien.receipt.json", "son.m4a"] {
+            fs::write(spans.join(name), b"segment").unwrap();
+        }
+        fs::write(spans.join("active.json"), br#"{"keys":["utile","son"]}"#).unwrap();
+        // Même forme que le chemin obtenu en production : canonique.
+        roots.compositions_directory = Some(compositions.canonicalize().unwrap());
+        let render_state = RenderLockState {
+            verified: true,
+            ..RenderLockState::default()
+        };
+        let snapshot =
+            scan_project_code_artifacts_at(&roots, "", &[], true, false, render_state).unwrap();
+        let listed: Vec<_> = snapshot
+            .artifacts
+            .iter()
+            .map(|artifact| (artifact.relative_project_path.as_str(), artifact.purgeable))
+            .collect();
+        assert_eq!(listed, [("compositions/montage-a/.cache/spans/ancien.mp4", true)]);
     }
 
     #[test]

@@ -63,7 +63,9 @@
 
   $effect(() => {
     const id = clipId;
-    if (id) void motionCraftLive.loadClip(id, localTimeSec);
+    void studio.activeComp?.revision;
+    // La tête de lecture ne doit pas relancer ce chargement à chaque image.
+    if (id) untrack(() => void motionCraftLive.loadClip(id, localTimeSec));
   });
 
   function postToSlot(index: number, msg: Record<string, unknown>): void {

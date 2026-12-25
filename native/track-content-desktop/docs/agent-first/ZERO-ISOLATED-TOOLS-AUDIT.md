@@ -86,9 +86,6 @@ Statut : **CONFORME (orphans_remaining: 0)**
 | tools/gimp-image-treatment.test.mjs | PACKAGING_OR_TEST_ONLY | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/handoff-export.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/http-response-lifecycle.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/hyperframes-native-runner.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/hyperframes-project.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/hyperframes-render-resources.mjs | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
 | tools/hyperframes-render-service.mjs | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
 | tools/ina-speech-segmenter.py | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/local-process.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
@@ -155,22 +152,10 @@ Statut : **CONFORME (orphans_remaining: 0)**
 | tools/speech-segment-operations.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/stream-multipart-video.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/studio-broll-assemble.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/studio-code-motion.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/studio-composition-render-browser.mjs | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
-| tools/studio-composition-render-client.js | PACKAGING_OR_TEST_ONLY | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
-| tools/studio-composition-render.mjs | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
-| tools/studio-composition-render.test.mjs | PACKAGING_OR_TEST_ONLY | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
-| tools/studio-hyperframes-audio.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/studio-hyperframes-composition-render.mjs | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
-| tools/studio-hyperframes-composition-render.test.mjs | PACKAGING_OR_TEST_ONLY | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
-| tools/studio-hyperframes-image-sequencer.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/studio-hyperframes-scene.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/studio-prepare.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/studio-render.mjs | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.timeline.preview | Gouverne par tool_governance.rs |
 | tools/studio-review-publish.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/studio-review-publish.test.mjs | PACKAGING_OR_TEST_ONLY | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/studio-video-variations.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| tools/studio-video-variations.test.mjs | PACKAGING_OR_TEST_ONLY | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/subject-mask-onnx.py | ENCAPSULATED_INTERNAL_WORKER | cli.editing_studio.subject_mask.extract | Gouverne par tool_governance.rs |
 | tools/svg_to_json.py | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/svg-asset-prepare.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |

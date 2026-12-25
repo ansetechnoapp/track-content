@@ -38,6 +38,7 @@ pub mod motion_craft_unpack;
 pub mod motion_template_builder;
 #[path = "../../crates/tc-studio/src/editing_studio/native_motion_scene.rs"]
 pub mod native_motion_scene;
+pub mod native_export;
 pub mod native_playback;
 pub use native_playback::{AudioMeterReadout, NativePlaybackEngine};
 pub mod passage_sync;

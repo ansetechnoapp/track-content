@@ -8,6 +8,7 @@ mod native_commands;
 mod native_metrics;
 mod native_viewport;
 mod native_window_guard;
+mod offscreen_capture;
 mod offscreen_renderer;
 mod orphan_watchdog;
 mod page_targets;

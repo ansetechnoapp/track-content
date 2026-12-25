@@ -55,8 +55,8 @@
     },
     "engine": {
       "type": "string",
-      "enum": ["auto", "pixi", "hyperframes"],
-      "default": "auto"
+      "enum": ["native_unified", "auto", "pixi", "hyperframes"],
+      "default": "native_unified"
     }
   }
 }

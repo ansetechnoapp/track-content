@@ -22,7 +22,9 @@ fn run_legacy_bun(title: &str, preview: bool) -> Result<Value, String> {
     native_create::validate_title(title)?;
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
     let root = crate::script_bridge::distribution_root(&executable)?;
-    let bundled = root.join("runtime/bun.exe");
+    let runtime = crate::runtime_paths::resolve_runtime_dir(&root)
+        .unwrap_or_else(|| root.join("runtime"));
+    let bundled = runtime.join("bun.exe");
     let bun = if bundled.is_file() {
         bundled
     } else if cfg!(debug_assertions) {
@@ -41,8 +43,8 @@ fn run_legacy_bun(title: &str, preview: bool) -> Result<Value, String> {
             "TRACK_CONTENT_DESKTOP_DATA_DIR",
             crate::desktop_data::root()?,
         )
-        .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", root.join("runtime"));
-    if root.join("runtime/node.exe").is_file() {
+        .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", &runtime);
+    if runtime.join("node.exe").is_file() {
         command.env(
             "PATH",
             crate::script_bridge::runtime_search_path(&root, std::env::var_os("PATH"))?,

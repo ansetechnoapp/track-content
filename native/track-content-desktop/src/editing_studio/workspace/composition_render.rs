@@ -2,9 +2,8 @@ mod limits;
 mod scope;
 
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -20,6 +19,10 @@ use serde_json::{Value, json};
 use super::Workspace;
 #[cfg(test)]
 use tc_core::agent_runtime_contract::STUDIO_PREVIEW_RANGE_UNSPECIFIED_US;
+use crate::editing_studio::native_export::{
+    AudioMode, CompletedRender, ExportStep, NATIVE_ENGINE_VERSION, NativeRenderRequest, completed_report,
+    execute_native_unified_render, extract_target_frames,
+};
 use crate::editing_studio::{Composition, CompositionRenderEngine, Version};
 #[cfg(test)]
 use limits::preview_encoded_dimensions;
@@ -98,7 +101,7 @@ enum RenderWorkerEvent {
         engine: CompositionRenderEngine,
         version: String,
     },
-    Progress(String),
+    Progress(ExportStep),
     Finished(Result<RenderWorkerResult, String>),
     Finalized {
         result: Result<RenderWorkerResult, String>,
@@ -421,7 +424,6 @@ impl CompositionRenderState {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let job = RenderWorkerJob {
-            desktop,
             composition_root,
             output_dir,
             paths,
@@ -595,9 +597,10 @@ impl CompositionRenderState {
                     self.set_status_message(format!("Rendu {} {version}…", engine.label()));
                     ctx.request_repaint();
                 }
-                Some(Ok(RenderWorkerEvent::Progress(message))) => {
-                    if let Some(status) = self.status.as_mut() {
-                        status.progress = status.progress.max(0.97);
+                Some(Ok(RenderWorkerEvent::Progress(ExportStep { message, done }))) => {
+                    if let (Some(status), Some(done)) = (self.status.as_mut(), done) {
+                        // Le reste revient au son, à l’assemblage et au contrôle du fichier.
+                        status.progress = status.progress.max(done * 0.97);
                     }
                     self.set_status_message(message);
                     ctx.request_repaint();
@@ -1068,7 +1071,6 @@ struct WorkerPaths {
 }
 
 struct RenderWorkerJob {
-    desktop: PathBuf,
     composition_root: PathBuf,
     output_dir: PathBuf,
     paths: WorkerPaths,
@@ -1131,62 +1133,7 @@ fn supervise_render(
                 format!("Impossible d’enregistrer le manifeste temporaire du rendu : {error}")
             })?;
 
-        #[cfg(not(windows))]
-        {
-            let engine = job.composition.render_engine;
-            let _ = &commands;
-            let _ = &events;
-            Err(match engine {
-                CompositionRenderEngine::PixiWebcodecs => "Le rendu PixiJS/WebGL 2/WebCodecs du Studio est disponible dans l’application Desktop Windows.",
-                CompositionRenderEngine::Hyperframes => "Le rendu HyperFrames du Studio est disponible dans l’application Desktop Windows.",
-            }.into())
-        }
-
-        #[cfg(windows)]
-        {
-            let executable = std::env::current_exe().map_err(|error| {
-                format!("Impossible de localiser l’application Desktop : {error}")
-            })?;
-            let root = crate::runtime_paths::distribution_root(&executable)?;
-            let runner_name = match job.composition.render_engine {
-                CompositionRenderEngine::PixiWebcodecs => "tools/studio-composition-render.mjs",
-                CompositionRenderEngine::Hyperframes => {
-                    "tools/studio-hyperframes-composition-render.mjs"
-                }
-            };
-            let runner = root.join(runner_name);
-            if !runner.is_file() {
-                return Err(format!(
-                    "Le moteur de rendu du Studio est absent : {}.",
-                    runner.display()
-                ));
-            }
-            let bundled_node = root.join("runtime/node.exe");
-            let node = if bundled_node.is_file() {
-                bundled_node
-            } else if cfg!(debug_assertions) {
-                PathBuf::from("node")
-            } else {
-                return Err("Le runtime Node.js embarqué du Studio est absent du paquet.".into());
-            };
-
-            supervise_render_process(
-                &node,
-                &runner,
-                &root,
-                &job.desktop,
-                &executable,
-                &job.paths,
-                &job.run_id,
-                &job.composition.project_id,
-                &job.composition.name,
-                job.composition.render_engine,
-                job.preview_spec.as_ref(),
-                &job.cancelled,
-                commands,
-                &events,
-            )
-        }
+        render_natively(&job, &commands, &events)
     })();
     let _ = events.send(RenderWorkerEvent::Finished(result));
 }
@@ -1382,414 +1329,106 @@ fn append_cleanup_errors(primary: String, cleanup_errors: Vec<String>) -> String
     }
 }
 
-fn add_preview_session_env(command: &mut Command, preview_spec: Option<&PreviewSpec>) {
-    if let Some(preview) = preview_spec {
-        command.env(
-            "TRACK_CONTENT_DESKTOP_SESSION_ID",
-            &preview.desktop_session_id,
-        );
-    }
-}
-
-fn add_preview_args(command: &mut Command, preview: &PreviewSpec) -> Result<(), String> {
-    let frame_times = serde_json::to_string(&preview.frame_times_us)
-        .map_err(|error| format!("Instants de preview illisibles : {error}"))?;
-    let start_us = preview.start_us.to_string();
-    let end_us = preview.end_us.to_string();
-    let source_duration_us = preview.source_duration_us.to_string();
-    command.args([
-        "--preview-start-us",
-        &start_us,
-        "--preview-end-us",
-        &end_us,
-        "--preview-source-duration-us",
-        &source_duration_us,
-        "--preview-frame-times-us",
-        &frame_times,
-    ]);
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn supervise_render_process(
-    node: &Path,
-    runner: &Path,
-    root: &Path,
-    desktop: &Path,
-    executable: &Path,
-    paths: &WorkerPaths,
-    run_id: &str,
-    project_id: &str,
-    name: &str,
-    expected_engine: CompositionRenderEngine,
-    preview_spec: Option<&PreviewSpec>,
-    cancelled: &AtomicBool,
-    commands: Receiver<Value>,
+/// Rend le montage avec le moteur du Studio, écrit son reçu, puis publie un export complet.
+fn render_natively(
+    job: &RenderWorkerJob,
+    commands: &Receiver<Value>,
     events: &Sender<RenderWorkerEvent>,
 ) -> Result<RenderWorkerResult, String> {
-    let mut command = crate::system_command::background_command(node);
-    command
-        .arg(runner)
-        .args([
-            "--manifest",
-            paths
-                .manifest
-                .to_str()
-                .ok_or("Le chemin du manifeste n’est pas encodable.")?,
-        ])
-        .args([
-            "--raw",
-            paths
-                .raw
-                .to_str()
-                .ok_or("Le chemin du flux temporaire n’est pas encodable.")?,
-        ])
-        .args([
-            "--output",
-            paths
-                .output
-                .to_str()
-                .ok_or("Le chemin du MP4 n’est pas encodable.")?,
-        ])
-        .args([
-            "--report",
-            paths
-                .report
-                .to_str()
-                .ok_or("Le chemin du reçu n’est pas encodable.")?,
-        ])
-        .args(["--run-id", run_id])
-        .current_dir(root)
-        .env("TRACK_CONTENT_DESKTOP_DATA_DIR", desktop)
-        .env("TRACK_CONTENT_DESKTOP_RUNTIME_DIR", root.join("runtime"))
-        .env("TRACK_CONTENT_DESKTOP_EXECUTABLE", executable)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    add_preview_session_env(&mut command, preview_spec);
-    if let Some(preview) = preview_spec {
-        add_preview_args(&mut command, preview)?;
+    let composition = &job.composition;
+    let _ = events.send(RenderWorkerEvent::Ready {
+        engine: composition.render_engine,
+        version: NATIVE_ENGINE_VERSION.to_owned(),
+    });
+    let preview = job.preview_spec.as_ref();
+    let range_us = preview.map(|preview| (preview.start_us, preview.end_us));
+    let output_size = preview
+        .map(|_| {
+            let limit = composition.text_audio.creative.cost_profile.preview_short_side_px();
+            preview_encoded_dimensions_with_limit(composition.width, composition.height, limit)
+        })
+        .transpose()?;
+    let mut tick = |step: Option<ExportStep>| {
+        if let Some(step) = step {
+            let _ = events.send(RenderWorkerEvent::Progress(step));
+        }
+        if cancel_requested(commands) {
+            job.cancelled.store(true, Ordering::Release);
+        }
+        Ok(())
+    };
+    let request = NativeRenderRequest {
+        composition,
+        range_us,
+        output: &job.paths.output,
+        composition_root: &job.composition_root,
+        output_size,
+        audio: if preview.is_some() { AudioMode::Direct } else { AudioMode::Master },
+    };
+    let outcome = execute_native_unified_render(&request, &job.cancelled, &mut tick)?;
+    let target_frames = match preview {
+        Some(preview) => extract_target_frames(
+            composition,
+            &outcome,
+            &job.paths.output,
+            &preview.frame_times_us,
+            &job.output_dir.join("frames"),
+        )?,
+        None => Vec::new(),
+    };
+    let mut report = completed_report(&CompletedRender {
+        run_id: &job.run_id,
+        composition,
+        requested_range_us: range_us.unwrap_or((outcome.start_us, outcome.end_us)),
+        video: &job.paths.output,
+        outcome: &outcome,
+        target_frames: &target_frames,
+    });
+    if let Some(preview) = preview {
+        report["desktopSessionId"] = json!(preview.desktop_session_id);
     }
-    if root.join("runtime/node.exe").is_file() {
-        let path = crate::runtime_paths::runtime_search_path(root, std::env::var_os("PATH"))?;
-        command.env("PATH", path);
-    }
-    if cancelled.load(Ordering::Acquire) {
+    let bytes = serde_json::to_vec_pretty(&report)
+        .map_err(|error| format!("Reçu du rendu illisible : {error}"))?;
+    std::fs::write(&job.paths.report, bytes)
+        .map_err(|error| format!("Impossible d’écrire le reçu du rendu : {error}"))?;
+    if job.cancelled.load(Ordering::Acquire) {
         return Err("Rendu annulé.".into());
     }
-    let mut child = command.spawn().map_err(|error| {
-        format!("Impossible de démarrer le superviseur Node.js du rendu : {error}")
-    })?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or("L’entrée du superviseur du rendu est inaccessible.")?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("La sortie du superviseur du rendu est inaccessible.")?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or("Les diagnostics du superviseur du rendu sont inaccessibles.")?;
-    let (line_sender, line_receiver) = mpsc::channel::<String>();
-    let stdout_thread = match thread::Builder::new()
-        .name("studio-render-supervisor-output".into())
-        .spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                match line {
-                    Ok(line) => {
-                        if line_sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }) {
-        Ok(thread) => thread,
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "Impossible de lire les événements du rendu : {error}"
-            ));
-        }
-    };
-    let stderr_thread = match thread::Builder::new()
-        .name("studio-render-supervisor-diagnostics".into())
-        .spawn(move || {
-            let mut reader = BufReader::new(stderr);
-            let mut buffer = [0u8; 4096];
-            let mut tail = Vec::with_capacity(64 * 1024);
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        tail.extend_from_slice(&buffer[..read]);
-                        if tail.len() > 64 * 1024 {
-                            let excess = tail.len() - 64 * 1024;
-                            tail.drain(..excess);
-                        }
-                    }
-                }
-            }
-            String::from_utf8_lossy(&tail).trim().to_owned()
-        }) {
-        Ok(thread) => thread,
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            let _ = stdout_thread.join();
-            return Err(format!(
-                "Impossible de lire les diagnostics du rendu : {error}"
-            ));
-        }
-    };
-
-    let mut ready_seen = false;
-    let mut complete_seen = false;
-    let mut runner_error = None;
-    let mut command_disconnected = false;
-    let mut cancel_sent = false;
-    let child_status = loop {
-        if cancelled.load(Ordering::Acquire) && !cancel_sent {
-            let _ = writeln!(stdin, "{{\"type\":\"cancel\"}}");
-            let _ = stdin.flush();
-            cancel_sent = true;
-        } else if !command_disconnected {
-            loop {
-                match commands.try_recv() {
-                    Ok(value) => {
-                        if value.get("type").and_then(Value::as_str) == Some("cancel") {
-                            cancelled.store(true, Ordering::Release);
-                            cancel_sent = true;
-                        }
-                        if serde_json::to_writer(&mut stdin, &value).is_err()
-                            || stdin.write_all(b"\n").is_err()
-                        {
-                            runner_error.get_or_insert_with(|| {
-                                "Le superviseur du rendu a fermé son entrée.".to_owned()
-                            });
-                            break;
-                        }
-                        let _ = stdin.flush();
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        command_disconnected = true;
-                        let _ = writeln!(stdin, "{{\"type\":\"cancel\"}}");
-                        let _ = stdin.flush();
-                        break;
-                    }
-                }
-            }
-        }
-        while let Ok(line) = line_receiver.try_recv() {
-            match serde_json::from_str::<Value>(&line) {
-                Ok(message) => {
-                    let kind = message
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let message_run_id = message.get("runId").and_then(Value::as_str);
-                    if message_run_id.is_some_and(|value| value != run_id) {
-                        runner_error =
-                            Some("Le superviseur a renvoyé un autre identifiant de rendu.".into());
-                        continue;
-                    }
-                    match kind {
-                        "ready" => {
-                            let engine_id = message
-                                .get("engine")
-                                .and_then(|engine| engine.get("id"))
-                                .and_then(Value::as_str);
-                            let engine_version = message
-                                .get("engine")
-                                .and_then(|engine| engine.get("version"))
-                                .and_then(Value::as_str);
-                            let expected_version = match expected_engine {
-                                CompositionRenderEngine::PixiWebcodecs => "8.19.0",
-                                CompositionRenderEngine::Hyperframes => "0.8.41",
-                            };
-                            if engine_id != Some(expected_engine.as_str())
-                                || engine_version != Some(expected_version)
-                            {
-                                runner_error = Some(format!(
-                                    "Le superviseur a annoncé un moteur inattendu : {:?} {:?}.",
-                                    engine_id, engine_version
-                                ));
-                                continue;
-                            }
-                            ready_seen = true;
-                            let _ = events.send(RenderWorkerEvent::Ready {
-                                engine: expected_engine,
-                                version: expected_version.to_owned(),
-                            });
-                        }
-                        "progress" | "resource" | "waiting" => {
-                            if let Some(message) = message
-                                .get("progress")
-                                .or_else(|| message.get("message"))
-                                .and_then(Value::as_str)
-                            {
-                                let _ =
-                                    events.send(RenderWorkerEvent::Progress(message.to_owned()));
-                            }
-                        }
-                        "complete" => {
-                            complete_seen = message
-                                .get("output")
-                                .and_then(Value::as_str)
-                                .is_some_and(|path| PathBuf::from(path) == paths.output);
-                            if !complete_seen {
-                                runner_error = Some(
-                                    "Le superviseur a confirmé un chemin MP4 inattendu.".into(),
-                                );
-                            }
-                        }
-                        "error" => {
-                            runner_error = Some(
-                                message
-                                    .get("message")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("Le rendu a échoué.")
-                                    .to_owned(),
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-                Err(_) => {
-                    runner_error =
-                        Some("Le superviseur du rendu a envoyé un événement illisible.".into())
-                }
-            }
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                break status;
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(60)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "Impossible de suivre le superviseur du rendu : {error}"
-                ));
-            }
-        }
-    };
-    drop(stdin);
-    let _ = stdout_thread.join();
-    let stderr_tail = stderr_thread.join().unwrap_or_default();
-    while let Ok(line) = line_receiver.try_recv() {
-        if let Ok(message) = serde_json::from_str::<Value>(&line) {
-            if message.get("type").and_then(Value::as_str) == Some("complete")
-                && message
-                    .get("output")
-                    .and_then(Value::as_str)
-                    .is_some_and(|path| PathBuf::from(path) == paths.output)
-            {
-                complete_seen = true;
-            }
-            if message.get("type").and_then(Value::as_str) == Some("error") {
-                runner_error = message
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or(runner_error);
-            }
-        }
-    }
-    if cancelled.load(Ordering::Acquire) {
-        return Err("Rendu annulé.".into());
-    }
-    if !child_status.success() {
-        return Err(runner_error.unwrap_or_else(|| {
-            if stderr_tail.is_empty() {
-                "Le superviseur du rendu s’est terminé en erreur.".into()
-            } else {
-                format!(
-                    "Le superviseur du rendu : {}",
-                    stderr_tail
-                        .chars()
-                        .rev()
-                        .take(1200)
-                        .collect::<String>()
-                        .chars()
-                        .rev()
-                        .collect::<String>()
-                )
-            }
-        }));
-    }
-    if !ready_seen || !complete_seen {
-        return Err(runner_error
-            .unwrap_or_else(|| "Le superviseur n’a pas terminé la vérification du MP4.".into()));
-    }
-    if cancelled.load(Ordering::Acquire) {
-        return Err("Rendu annulé.".into());
-    }
-    let report: Value = serde_json::from_slice(
-        &std::fs::read(&paths.report)
-            .map_err(|error| format!("Reçu du rendu inaccessible : {error}"))?,
-    )
-    .map_err(|error| format!("Reçu du rendu illisible : {error}"))?;
-    let rendered_composition: Composition =
-        serde_json::from_slice(&std::fs::read(&paths.manifest).map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?;
-    let expected_engine_version = match rendered_composition.render_engine {
-        CompositionRenderEngine::PixiWebcodecs => "8.19.0",
-        CompositionRenderEngine::Hyperframes => "0.8.41",
-    };
-    let report_engine_version = report["engine"]["version"].as_str().unwrap_or_default();
-    let report_output = report["renderedVideo"]["path"].as_str().map(PathBuf::from);
-    if report["status"] != "completed"
-        || report["runId"] != run_id
-        || report["projectId"] != project_id
-        || report["compositionId"] != rendered_composition.composition_id
-        || report["compositionRevision"].as_u64() != Some(rendered_composition.revision)
-        || report["engine"]["id"] != rendered_composition.render_engine.as_str()
-        || !report_engine_version.contains(expected_engine_version)
-        || report_output.as_deref() != Some(paths.output.as_path())
-        || !report["renderedVideo"]["sha256"]
-            .as_str()
-            .is_some_and(|hash| {
-                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-    {
-        return Err("Le reçu ne correspond pas au moteur, au projet, à la composition ou à la révision demandée.".into());
-    }
-    if let Some(preview) = preview_spec {
-        if report["requestedRange"]["startUs"].as_i64() != Some(preview.start_us)
-            || report["requestedRange"]["endUs"].as_i64() != Some(preview.end_us)
-        {
-            return Err("Le reçu du preview ne correspond pas à la plage demandée.".into());
-        }
+    if preview.is_some() {
         return Ok(RenderWorkerResult::Preview);
     }
-    let cancelled = std::sync::atomic::AtomicBool::new(false);
-    let version = super::import_request_cancellable(
-        project_id.to_owned(),
+    // Le MP4 est complet : sa publication n'est plus interrompue à mi-chemin.
+    let version = super::import_hashed_request(
+        composition.project_id.clone(),
         None,
-        Some(name.to_owned()),
+        Some(composition.name.clone()),
         None,
-        paths.output.clone(),
-        &cancelled,
+        job.paths.output.clone(),
+        outcome.sha256.clone(),
+        &AtomicBool::new(false),
     )?;
     Ok(RenderWorkerResult::Published(version))
+}
+
+/// Vrai si le Studio demande l'arrêt, ou s'il a disparu sans attendre le résultat.
+fn cancel_requested(commands: &Receiver<Value>) -> bool {
+    loop {
+        match commands.try_recv() {
+            Ok(command) if command["type"] == "cancel" => return true,
+            Ok(_) => {}
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => return true,
+        }
+    }
 }
 
 #[cfg(test)]
 mod preview_freshness_tests {
     use super::{
-        Composition, CompositionRenderEngine, PreviewSpec, STUDIO_PREVIEW_RANGE_UNSPECIFIED_US,
-        add_preview_args, add_preview_session_env, preview_encoded_dimensions,
-        preview_encoded_dimensions_with_limit, preview_snapshot_is_current, resolve_preview_range,
+        Composition, PreviewSpec, STUDIO_PREVIEW_RANGE_UNSPECIFIED_US, cancel_requested,
+        preview_encoded_dimensions, preview_encoded_dimensions_with_limit, preview_snapshot_is_current, resolve_preview_range,
         validate_preview_range, validate_render_limits, validate_render_limits_for_duration,
     };
-    use std::ffi::OsStr;
 
     fn composition_with_text_duration(duration_us: i64) -> Composition {
         let mut composition = Composition::blank("project-a", "Preview range");
@@ -1901,7 +1540,7 @@ mod preview_freshness_tests {
     }
 
     #[test]
-    fn render_limits_allow_hyperframes_and_keep_unqualified_pixi_motion_blocked() {
+    fn render_limits_accept_creative_motion_and_bound_each_mode() {
         let mut composition = Composition::blank("project", "Moteur créatif");
         composition
             .text_clips
@@ -1919,13 +1558,9 @@ mod preview_freshness_tests {
                 bold: true,
                 box_style: None,
             });
-        composition.render_engine = CompositionRenderEngine::Hyperframes;
         assert!(validate_render_limits(&composition, true).is_ok());
         assert!(validate_render_limits(&composition, false).is_ok());
 
-        composition.render_engine = CompositionRenderEngine::PixiWebcodecs;
-        composition.width = 240;
-        composition.height = 426;
         composition
             .text_clips
             .push(crate::editing_studio::TextClip {
@@ -1969,11 +1604,7 @@ mod preview_freshness_tests {
                 note: String::new(),
             });
         assert!(validate_render_limits(&composition, true).is_ok());
-        assert!(
-            validate_render_limits(&composition, false)
-                .unwrap_err()
-                .contains("export final avec motion design")
-        );
+        assert!(validate_render_limits(&composition, false).is_ok());
         composition.text_audio.motion_elements.clear();
         assert!(validate_render_limits(&composition, true).is_ok());
         composition.width = 1081;
@@ -2194,47 +1825,15 @@ mod preview_freshness_tests {
     }
 
     #[test]
-    fn targeted_preview_passes_its_desktop_session_to_the_renderer() {
-        let preview = PreviewSpec {
-            desktop_session_id: "desktop-session-exact".into(),
-            start_us: 0,
-            end_us: 1_000_000,
-            source_duration_us: 1_000_000,
-            frame_times_us: Vec::new(),
-            track_ids: None,
-        };
-        let mut command = crate::system_command::background_command("node");
-        add_preview_session_env(&mut command, Some(&preview));
-
-        assert!(command.get_envs().any(|(key, value)| {
-            key == OsStr::new("TRACK_CONTENT_DESKTOP_SESSION_ID")
-                && value == Some(OsStr::new("desktop-session-exact"))
-        }));
-    }
-
-    #[test]
-    fn targeted_preview_passes_source_duration_to_the_renderer() {
-        let preview = PreviewSpec {
-            desktop_session_id: "desktop-session-exact".into(),
-            start_us: 3_000_000,
-            end_us: 5_000_000,
-            source_duration_us: 5_000_000,
-            frame_times_us: Vec::new(),
-            track_ids: Some(vec!["selected-track".into()]),
-        };
-        let mut command = crate::system_command::background_command("node");
-        add_preview_args(&mut command, &preview).unwrap();
-        let args = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            args.windows(2)
-                .find(|pair| pair[0] == "--preview-source-duration-us")
-                .map(|pair| pair[1].as_str()),
-            Some("5000000")
-        );
+    fn a_render_stops_on_request_or_when_the_studio_disappears() {
+        let (sender, commands) = std::sync::mpsc::channel();
+        assert!(!cancel_requested(&commands));
+        sender.send(serde_json::json!({"type": "autre"})).unwrap();
+        assert!(!cancel_requested(&commands));
+        sender.send(serde_json::json!({"type": "cancel"})).unwrap();
+        assert!(cancel_requested(&commands));
+        drop(sender);
+        assert!(cancel_requested(&commands));
     }
 
     #[test]
@@ -2518,7 +2117,7 @@ mod work_area_preview_scope_tests {
     use crate::editing_studio::{
         AccentShape, AnimationProperty, AudioClip, AudioClipKind, CanvasBackgroundMode,
         CompositionClipEffect, CompositionClipEffectKind, CompositionKeyframe,
-        CompositionRenderEngine, CompositionTrack, KeyframeInterpolation, MediaFitMode,
+        CompositionTrack, KeyframeInterpolation, MediaFitMode,
         MotionAnchor, MotionAnchorKind, MotionElement, MotionElementStyle, TextAlignment,
         TextAnimation, TextAnimationTarget, TextClip, VideoClip,
         image_sequencer::{ImageSequencerInstance, SequencerSlot},
@@ -2886,9 +2485,8 @@ mod work_area_preview_scope_tests {
     }
 
     #[test]
-    fn scoped_preview_ignores_excluded_hyperframes_limits_but_full_render_keeps_them() {
+    fn scoped_preview_drops_excluded_tracks_while_the_full_render_accepts_them_all() {
         let mut composition = Composition::blank("project", "Périmètre");
-        composition.render_engine = CompositionRenderEngine::Hyperframes;
         let selected_track_id = composition.tracks[0].track_id.clone();
         let excluded_track_id = "excluded-track".to_owned();
         composition.tracks.push(CompositionTrack {
@@ -2957,15 +2555,7 @@ mod work_area_preview_scope_tests {
         };
         assert!(validate_preview_range(&composition, &preview).is_ok());
 
-        let variable_speed_error =
-            validate_render_limits_for_duration(&composition, false, None).unwrap_err();
-        assert!(variable_speed_error.contains("vitesse variable"));
-
-        composition
-            .video_playback_rates
-            .insert("excluded-variable-video".into(), 1.0);
-        let audio_limit_error =
-            validate_render_limits_for_duration(&composition, false, None).unwrap_err();
-        assert!(audio_limit_error.contains("48 clips audio"));
+        // Vitesse variable et grand nombre de sons : l'export complet les rend sans les refuser.
+        assert!(validate_render_limits_for_duration(&composition, false, None).is_ok());
     }
 }

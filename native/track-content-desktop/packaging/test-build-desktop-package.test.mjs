@@ -99,24 +99,25 @@ test("PowerShell package entrypoint validates the lease before staging or Cargo"
   assert.ok(script.indexOf("Test-PathWithinCopySource") < script.indexOf("New-Item -ItemType Directory -Path $outputFull"));
 });
 
-test("the package validates HyperFrames in its bundled runtime, not the root pnpm modules", async () => {
-  const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
-  assert.match(buildScript, /Join-Path \$runtimeDestination 'hyperframes\/node_modules\/hyperframes\/package\.json'/u);
-  assert.match(buildScript, /'runtime\/hyperframes\/node_modules\/hyperframes\/package\.json'/u);
-  assert.doesNotMatch(buildScript, /\{ path = 'node_modules\/hyperframes\/package\.json'; expected/u);
+test("the packaging scripts are valid PowerShell and stay pure ASCII", { skip: process.platform !== "win32" }, async () => {
+  for (const name of ["Build-DesktopPackage.ps1", "Prepare-DesktopRuntime.ps1", "test-runtime-package.ps1", "Invoke-MaintenanceGate.ps1"]) {
+    const file = path.join(root, "native", "track-content-desktop", "packaging", name);
+    const bytes = await readFile(file);
+    assert.equal(bytes.findIndex((byte) => byte > 127), -1, `${name} contient un octet non-ASCII`);
+    const parsed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "$errors = $null; [void][Management.Automation.Language.Parser]::ParseFile($env:TC_SCRIPT, [ref]$null, [ref]$errors); $errors | ForEach-Object { $_.Message }; exit $errors.Count"],
+      { encoding: "utf8", windowsHide: true, env: { ...process.env, TC_SCRIPT: file } });
+    assert.equal(parsed.status, 0, `${name} : ${parsed.stdout}${parsed.stderr}`);
+  }
 });
 
-test("the installed Studio package includes the explicit HyperFrames composition adapter and helpers", async () => {
+test("every repository file the package marks as critical exists in the sources", async () => {
   const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
-  for (const relativePath of [
-    "tools/studio-hyperframes-composition-render.mjs",
-    "tools/studio-hyperframes-scene.mjs",
-    "tools/studio-hyperframes-image-sequencer.mjs",
-    "tools/studio-hyperframes-audio.mjs",
-    "native/track-content-desktop/src/editing_studio/creative-motion-renderer.js",
-    "native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json",
-  ]) {
-    assert.ok(buildScript.includes(`'${relativePath}'`), `package whitelist must include ${relativePath}`);
+  const block = buildScript.slice(buildScript.indexOf("$criticalFiles = @("), buildScript.indexOf("$entrypointListText ="));
+  const listed = [...block.matchAll(/'((?:tools|native\/track-content-desktop)\/[^']+)'/gu)].map((match) => match[1]);
+  assert.ok(listed.length > 40);
+  for (const relativePath of listed.filter((entry) => !entry.endsWith(".exe") && !entry.endsWith(".onnx"))) {
+    await assert.doesNotReject(readFile(path.join(root, relativePath)), `fichier critique absent des sources : ${relativePath}`);
   }
 });
 

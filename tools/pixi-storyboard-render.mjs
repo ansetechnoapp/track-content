@@ -10,7 +10,7 @@ import { findExecutable, native } from "../native/track-content-desktop/agent-co
 import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease } from "./resource-scheduler.mjs";
 import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";
-import { resolveRuntime } from "./hyperframes-native-runner.mjs";
+import { resolveRuntime } from "./desktop-runtime-paths.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const REQUIRED_RESOURCES = { profile: "render", memoryMiB: 2048, cpuThreads: 2, locks: ["heavy-render"] };

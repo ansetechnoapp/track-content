@@ -80,14 +80,72 @@ pub fn external_process_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Dossier du runtime livré (Node, FFmpeg, CEF) : installation empaquetée, sinon arbre de développement.
+pub fn resolve_runtime_dir(distribution_root: &Path) -> Option<PathBuf> {
+    ["runtime", "native/track-content-desktop/runtime"]
+        .into_iter()
+        .map(|relative| distribution_root.join(relative))
+        .find(|directory| directory.is_dir())
+}
+
+/// Dossier de la page et du moteur de scène : installation empaquetée, sinon arbre de développement.
+pub fn resolve_motion_runtimes_dir(distribution_root: &Path) -> Option<PathBuf> {
+    [
+        "resources/motion-runtimes",
+        "native/track-content-desktop/resources/motion-runtimes",
+    ]
+    .into_iter()
+    .map(|relative| distribution_root.join(relative))
+    .find(|directory| directory.is_dir())
+}
+
 pub fn runtime_search_path(
     root: &Path,
     existing: Option<OsString>,
 ) -> Result<OsString, String> {
-    let mut paths = vec![root.join("runtime"), root.join("runtime/python")];
+    let runtime = resolve_runtime_dir(root).unwrap_or_else(|| root.join("runtime"));
+    let mut paths = vec![runtime.clone(), runtime.join("python")];
     if let Some(existing) = existing {
         paths.extend(std::env::split_paths(&existing));
     }
     std::env::join_paths(paths)
         .map_err(|error| format!("Impossible de préparer le PATH du runtime Desktop : {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolve_motion_runtimes_dir, resolve_runtime_dir, runtime_search_path};
+
+    #[test]
+    fn motion_runtimes_prefer_the_package_then_the_development_tree() {
+        let root = std::env::temp_dir().join(format!("tc-motion-dir-{}", std::process::id()));
+        let packaged = root.join("resources/motion-runtimes");
+        let development = root.join("native/track-content-desktop/resources/motion-runtimes");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(resolve_motion_runtimes_dir(&root), None);
+
+        std::fs::create_dir_all(&development).expect("arbre de développement");
+        assert_eq!(resolve_motion_runtimes_dir(&root), Some(development));
+
+        std::fs::create_dir_all(&packaged).expect("installation empaquetée");
+        assert_eq!(resolve_motion_runtimes_dir(&root), Some(packaged));
+        std::fs::remove_dir_all(&root).expect("nettoyage");
+    }
+
+    #[test]
+    fn runtime_dir_prefers_the_package_then_the_development_tree() {
+        let root = std::env::temp_dir().join(format!("tc-runtime-dir-{}", std::process::id()));
+        let development = root.join("native/track-content-desktop/runtime");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(resolve_runtime_dir(&root), None);
+
+        std::fs::create_dir_all(&development).unwrap();
+        assert_eq!(resolve_runtime_dir(&root), Some(development.clone()));
+        let search = runtime_search_path(&root, None).unwrap();
+        assert_eq!(std::env::split_paths(&search).next(), Some(development));
+
+        std::fs::create_dir_all(root.join("runtime")).unwrap();
+        assert_eq!(resolve_runtime_dir(&root), Some(root.join("runtime")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

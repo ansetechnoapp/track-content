@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::composition::{AudioClipKind, Composition};
 use super::motion_craft::ensure_dirty_live_scenes_baked_for_composition;
+use super::native_export::encoder_probe::probe_best_h264_encoder;
 use super::store::StudioStore;
 
 const ANALYSIS_SAMPLE_RATE: u32 = 16_000;
@@ -77,38 +78,12 @@ fn round2(v: f64) -> f64 {
 }
 
 fn resolve_ffmpeg_exe() -> Result<PathBuf, String> {
-    if let Ok(exe) = std::env::current_exe()
-        && let Ok(dist_root) = crate::script_bridge::distribution_root(&exe)
-    {
-        for cand in [
-            dist_root.join("runtime/ffmpeg.exe"),
-            dist_root.join("native/track-content-desktop/runtime/ffmpeg.exe"),
-        ] {
-            if cand.is_file() {
-                return Ok(cand);
-            }
-        }
-    }
-    Ok(PathBuf::from("ffmpeg"))
-}
-
-fn detect_h264_codec(ffmpeg_exe: &Path) -> &'static str {
-    let out = crate::system_command::background_command(ffmpeg_exe)
-        .args(["-hide_banner", "-encoders"])
-        .output();
-    if let Ok(o) = out {
-        let combined = format!(
-            "{}\n{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        );
-        for codec in ["libopenh264", "h264_mf", "libx264"] {
-            if combined.contains(codec) {
-                return codec;
-            }
-        }
-    }
-    "libopenh264"
+    let bundled = std::env::current_exe()
+        .ok()
+        .and_then(|exe| crate::runtime_paths::distribution_root(&exe).ok())
+        .and_then(|root| crate::runtime_paths::resolve_runtime_dir(&root))
+        .map(|runtime| runtime.join("ffmpeg.exe"));
+    Ok(bundled.filter(|path| path.is_file()).unwrap_or_else(|| PathBuf::from("ffmpeg")))
 }
 
 fn decode_wav_slice_mono_16k(path: &Path, slice_in_sec: f64, slice_dur_sec: f64) -> Option<Vec<f32>> {
@@ -642,7 +617,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         });
     }
 
-    let codec = detect_h264_codec(&ffmpeg_exe);
+    let encoder = probe_best_h264_encoder(&ffmpeg_exe);
     let mut ff_args: Vec<String> = vec![
         "-y".to_owned(), "-hide_banner".to_owned(), "-loglevel".to_owned(), "error".to_owned(),
         "-f".to_owned(), "lavfi".to_owned(), "-i".to_owned(),
@@ -702,10 +677,10 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
     } else {
         ff_args.push("-an".to_owned());
     }
+    ff_args.extend(["-t".to_owned(), format!("{win_dur:.4}")]);
+    ff_args.extend(encoder.output_args(req.fps, 1));
     ff_args.extend([
-        "-t".to_owned(), format!("{win_dur:.4}"),
-        "-c:v".to_owned(), codec.to_owned(), "-b:v".to_owned(), "4M".to_owned(),
-        "-pix_fmt".to_owned(), "yuv420p".to_owned(), "-movflags".to_owned(), "+faststart".to_owned(),
+        "-movflags".to_owned(), "+faststart".to_owned(),
         output_path.to_string_lossy().to_string(),
     ]);
 
@@ -735,7 +710,7 @@ pub fn run_fast_preview(req: &FastPreviewRequest) -> Result<Value, String> {
         "width": req.width,
         "height": req.height,
         "fps": req.fps,
-        "codec": codec,
+        "codec": encoder.codec,
         "autoBakedLiveScenes": auto_baked_scenes,
         "videoClipCount": visuals.len(),
         "audioClipCount": audios.len(),

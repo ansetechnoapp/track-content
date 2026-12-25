@@ -3,8 +3,7 @@
 //! Ce module reste en service pour les compositions et gabarits existants.
 //!
 //! Contrat déclaratif unique pour les animations riches rendues hors Rust
-//! (`CodeMotionSpec`), afin de ne pas ajouter de motif ad hoc aux moteurs
-//! egui/PixiJS/HyperFrames.
+//! (`CodeMotionSpec`), afin de ne pas ajouter de motif ad hoc au moteur de scène.
 //!
 //! Le code fourni par un template est une source locale, bornée, sans accès
 //! réseau ni horloge implicite : les runtimes ne peuvent évaluer la scène que

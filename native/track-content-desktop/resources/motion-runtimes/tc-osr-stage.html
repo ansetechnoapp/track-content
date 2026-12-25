@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Track Content — scène d’export</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  *, *::before, *::after { box-sizing: border-box; }
+  #tc-marker { position: absolute; left: 0; display: none; height: 8px; width: 320px; z-index: 2147483647; }
+</style>
+</head>
+<body>
+<canvas id="tc-marker" width="80" height="1"></canvas>
+<script src="tc-scene-engine.js"></script>
+<script>
+/*
+ * Page hôte de l’export. Le moteur de scène expose `__tcDrive` et `__tcRenderSpanFrame`.
+ *
+ * Deux pilotes s’en servent :
+ *  - Edge isolé, par CDP : `__tcStep()` peint un palier, puis le pilote capture la page ;
+ *  - le composant CEF, par peinture hors écran : la page écrit sous l’image une bande de contrôle
+ *    qui numérote le palier, car une peinture reçue ne dit pas à quelle image elle correspond.
+ */
+(function () {
+  'use strict';
+  const marker = document.getElementById('tc-marker');
+  let sequence = 0;
+
+  function writeMarker(start, duration, done) {
+    const words = [[sequence & 0xffffff, 24], [start & 0xffffff, 24], [(duration & 0x7fffff) | (done ? 0x800000 : 0), 24]];
+    let check = 0;
+    for (const [value] of words) check ^= (value & 255) ^ ((value >> 8) & 255) ^ ((value >> 16) & 255);
+    words.push([(check ^ 0xa5) & 255, 8]);
+    const pixels = new ImageData(80, 1);
+    let x = 0;
+    for (const [value, bits] of words) {
+      for (let bit = bits - 1; bit >= 0; bit -= 1) {
+        const level = (value >> bit) & 1 ? 255 : 0;
+        pixels.data.set([level, level, level, 255], x * 4);
+        x += 1;
+      }
+    }
+    marker.getContext('2d').putImageData(pixels, 0, 0);
+  }
+
+  window.__tcLoad = async function (jobUrl) {
+    await window.__tcDrive.load(jobUrl);
+    return true;
+  };
+
+  window.__tcStep = async function () {
+    const run = await window.__tcDrive.next();
+    sequence += 1;
+    if (marker.style.display === 'block') writeMarker(run.start, run.duration, run.done);
+    return run;
+  };
+
+  /* Pilotage par peinture : l’hôte lit la bande, puis demande le palier suivant. */
+  window.__tcOsrStart = async function (jobUrl, height, firstSequence) {
+    try {
+      marker.style.cssText = 'display:block;top:' + height + 'px;image-rendering:pixelated';
+      sequence = firstSequence;
+      window.__tcDrive.waitForCommit = false;
+      await window.__tcLoad(jobUrl);
+      await window.__tcOsrNext();
+    } catch (error) {
+      console.error('TC_OSR_ERROR ' + (error && error.message ? error.message : String(error)));
+    }
+  };
+  window.__tcOsrNext = async function () {
+    try {
+      await window.__tcStep();
+    } catch (error) {
+      console.error('TC_OSR_ERROR ' + (error && error.message ? error.message : String(error)));
+    }
+  };
+}());
+</script>
+</body>
+</html>

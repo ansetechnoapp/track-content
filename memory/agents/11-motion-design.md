@@ -16,7 +16,7 @@ Pour le mouvement des interfaces du logiciel lui-même, suivre plutôt le [skill
 | Recherche créative et références observées avant une nouvelle direction | [Vidéo — Recherche créative avant conception](./03-video-capcut-medias.md#recherche-créative-avant-conception), puis [Direction artistique §2](../../.agents/skills/motion-design/references/direction-artistique.md#2-rechercher-et-extraire-des-références-utiles) |
 | Contrat d’animation composée et couverture de chaque seconde | [Vidéo — Animation composée seconde par seconde](./03-video-capcut-medias.md#animation-composée-seconde-par-seconde) |
 | Exigences de finition et passes obligatoires avant livraison | [Vidéo — Finition des petits détails](./03-video-capcut-medias.md#finition-des-petits-détails) |
-| Moteur et migrations | [PixiJS/WebGL 2/WebCodecs](./08-remotion-hyperframes.md) |
+| Moteur et migrations | [`NativeUnified` et LiveScene](./08-remotion-hyperframes.md) |
 | Lancement, paramètres et précontrôles des outils | [Guide des commandes vidéo](../../tools/video-production/README.md) et `tools/agent-script-registry.mjs` |
 | Identité et documents du dossier de production | [project/AGENTS.md](../../project/AGENTS.md) |
 

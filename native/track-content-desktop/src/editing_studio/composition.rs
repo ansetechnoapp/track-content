@@ -20,7 +20,7 @@ pub fn track_limit_reached_message() -> String {
 const MAX_COMPOSITION_SEQUENCES: usize = 1_000;
 pub const DEFAULT_TRACK_ID: &str = "track-1";
 
-/// Primitives vectorielles de motion design peintes par les moteurs natif, PixiJS et HyperFrames.
+/// Primitives vectorielles de motion design peintes à l'identique par l'aperçu et l'export.
 pub const SUPPORTED_PROCEDURAL_MOTION_PATTERNS: &[&str] = &[
     "paper_grain_backdrop",
     "angled_neon_badge",
@@ -119,12 +119,18 @@ fn track_visible_by_default() -> bool {
     true
 }
 
+/// Moteur unique du Studio. Les anciens noms enregistrés sont acceptés en lecture seulement.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
-#[serde(rename_all = "snake_case")]
 pub enum CompositionRenderEngine {
     #[default]
-    PixiWebcodecs,
-    Hyperframes,
+    #[serde(
+        rename = "native_unified",
+        alias = "pixi_webcodecs",
+        alias = "pixi",
+        alias = "hyperframes",
+        alias = ""
+    )]
+    NativeUnified,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -211,27 +217,26 @@ pub enum CanvasBackgroundMode {
 }
 
 impl CompositionRenderEngine {
-    pub const ALL: [Self; 2] = [Self::PixiWebcodecs, Self::Hyperframes];
+    pub const ALL: [Self; 1] = [Self::NativeUnified];
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::PixiWebcodecs => "pixi_webcodecs",
-            Self::Hyperframes => "hyperframes",
+            Self::NativeUnified => "native_unified",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::PixiWebcodecs => "PixiJS / WebGL 2 / WebCodecs",
-            Self::Hyperframes => "HyperFrames",
+            Self::NativeUnified => "Moteur natif Studio",
         }
     }
 
-    #[cfg(test)]
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|engine| engine.as_str() == value)
+        matches!(
+            value.trim(),
+            "native_unified" | "pixi_webcodecs" | "pixi" | "hyperframes" | ""
+        )
+        .then_some(Self::NativeUnified)
     }
 }
 
@@ -374,7 +379,7 @@ impl CompositionClipEffectKind {
     }
 }
 
-/// Compositing blend mode supported identically by PixiJS WebGL and HyperFrames CSS.
+/// Compositing blend mode painted identically by the preview and the export.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum CompositionBlendMode {
@@ -546,12 +551,12 @@ pub struct TextClipBoxStyle {
     pub padding_y_px: Option<f32>,
     /// Optional native CSS-style flag primitive used by exploded quiz layers.
     pub procedural_flag_pattern: Option<String>,
-    /// Motif procédural de motion design optionnel, rendu à l’identique par les trois moteurs.
+    /// Motif procédural de motion design optionnel, rendu à l’identique dans l’aperçu et l’export.
     pub procedural_pattern: Option<String>,
-    /// DSL vectoriel déclaratif optionnel (`VectorRig v1`) rendu sans recompilation par les trois moteurs.
+    /// DSL vectoriel déclaratif optionnel (`VectorRig v1`) rendu sans recompilation dans l’aperçu et l’export.
     #[serde(default)]
     pub vector_rig: Option<super::vector_rig::VectorRigSpec>,
-    /// Widget HTML/CSS paramétré optionnel pour les scènes riches HyperFrames.
+    /// Widget HTML/CSS paramétré optionnel pour les scènes riches.
     #[serde(default)]
     pub html_widget: Option<super::vector_rig::HtmlWidgetSpec>,
     /// Animation riche déclarative (`CodeMotionSpec`) rendue hors Rust par le moteur déterministe.
@@ -3402,16 +3407,6 @@ mod tests {
     use crate::editing_studio::{CodeMotionEngine, CodeMotionSpec, TextClipBoxStyle};
 
     #[test]
-    fn stage_worlds_and_lights_parity_between_pixi_and_hyperframes() {
-        let bridge = include_str!("../../resources/motion-runtimes/native-scene-bridge.js");
-        let hf = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
-        assert!(bridge.contains("__tcSeek"), "native-scene-bridge.js missing __tcSeek");
-        for token in ["stage_world", "stage_lights", "doc_old_paper", "tech_neon"] {
-            assert!(hf.contains(token), "studio-hyperframes-scene.mjs missing {token}");
-        }
-    }
-
-    #[test]
     fn clip_box_style_rejects_an_invalid_code_motion_spec() {
         let style = TextClipBoxStyle {
             code_motion: Some(CodeMotionSpec {
@@ -3760,7 +3755,7 @@ mod tests {
     }
 
     #[test]
-    fn schema7_composition_migrates_to_current_with_pixi_default_engine() {
+    fn schema7_composition_migrates_to_current_with_the_native_engine() {
         let composition = Composition::blank("project", "Migration moteur");
         let mut value = serde_json::to_value(&composition).unwrap();
         value["schema_version"] = serde_json::json!(7);
@@ -3768,7 +3763,7 @@ mod tests {
         let mut restored: Composition = serde_json::from_value(value).unwrap();
         assert_eq!(
             restored.render_engine,
-            super::CompositionRenderEngine::PixiWebcodecs
+            super::CompositionRenderEngine::NativeUnified
         );
         restored.migrate_legacy_schema().unwrap();
         assert_eq!(restored.schema_version, super::COMPOSITION_SCHEMA_VERSION);
@@ -3818,24 +3813,18 @@ mod tests {
     }
 
     #[test]
-    fn render_engine_round_trips_and_accepts_hyperframes() {
-        let mut composition = Composition::blank("project", "Moteur HyperFrames");
-        composition.render_engine = super::CompositionRenderEngine::Hyperframes;
-        assert!(composition.validate().is_ok());
-        let encoded = serde_json::to_string(&composition).unwrap();
-        let decoded: Composition = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(
-            decoded.render_engine,
-            super::CompositionRenderEngine::Hyperframes
-        );
-        assert_eq!(
-            super::CompositionRenderEngine::parse("hyperframes"),
-            Some(super::CompositionRenderEngine::Hyperframes)
-        );
-        assert_eq!(
-            super::CompositionRenderEngine::parse("pixi_webcodecs"),
-            Some(super::CompositionRenderEngine::PixiWebcodecs)
-        );
+    fn legacy_render_engine_names_are_read_and_saved_as_native_unified() {
+        let composition = Composition::blank("project", "Moteur natif");
+        for legacy in ["native_unified", "pixi_webcodecs", "pixi", "hyperframes", ""] {
+            let mut value = serde_json::to_value(&composition).unwrap();
+            value["render_engine"] = serde_json::json!(legacy);
+            let decoded: Composition = serde_json::from_value(value).unwrap();
+            assert_eq!(serde_json::to_value(&decoded).unwrap()["render_engine"], "native_unified");
+            assert_eq!(
+                super::CompositionRenderEngine::parse(legacy),
+                Some(super::CompositionRenderEngine::NativeUnified)
+            );
+        }
         assert_eq!(super::CompositionRenderEngine::parse("canvas2d"), None);
     }
 
@@ -3976,46 +3965,5 @@ mod tests {
             Some(&super::CompositionBlendMode::Screen)
         );
         assert_eq!(decoded.transform_groups.len(), 1);
-    }
-
-    #[test]
-    fn pixijs_and_hyperframes_share_supported_procedural_motion_patterns() {
-        let compositor = include_str!("../../resources/ui-v2/src/lib/studio/webgl2Compositor.ts");
-        let hyperframes = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
-        assert!(compositor.contains("WebGL2Compositor"), "webgl2Compositor.ts missing WebGL2Compositor");
-        for pattern in [
-            "paper_grain_backdrop",
-            "angled_neon_badge",
-            "terminal_window",
-            "typewriter_code",
-        ] {
-            assert!(
-                hyperframes.contains(pattern),
-                "studio-hyperframes-scene.mjs must support procedural pattern {pattern}"
-            );
-        }
-    }
-
-    #[test]
-    fn pixijs_and_hyperframes_share_kinetic_headline_visual_tokens() {
-        let compositor = include_str!("../../resources/ui-v2/src/lib/studio/webgl2Compositor.ts");
-        let hyperframes = include_str!("../../../../tools/studio-hyperframes-scene.mjs");
-        assert!(compositor.contains("renderFrame"), "webgl2Compositor.ts missing renderFrame");
-        for token in [
-            "(-2.2 * Math.PI) / 180",
-            "#0a0c10",
-            "#ffd166",
-            "#ffffff",
-            "size * 1.5",
-        ] {
-            assert!(
-                hyperframes.contains(token),
-                "studio-hyperframes-scene.mjs missing kinetic_headline token {token}"
-            );
-            assert!(
-                hyperframes.contains(token),
-                "studio-hyperframes-scene.mjs missing kinetic_headline token {token}"
-            );
-        }
     }
 }

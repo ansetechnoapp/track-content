@@ -11,7 +11,7 @@ import { bindSpeechJobOwner, speechJobBelongsTo } from "../tools/speech-job-owne
 const read = (file) => import("node:fs/promises").then(({ readFile }) => readFile(new URL(`../${file}`, import.meta.url), "utf8"));
 
 test("les paramètres de script restent liés au projectId canonique de la route", () => {
-  const body = { scriptId: "hyperframes.preflight", inputs: { projectId: "project-a", quality: "preview" } };
+  const body = { scriptId: "video.dynamic-text-preflight", inputs: { projectId: "project-a", quality: "preview" } };
   assert.equal(bindAgentScriptInputsToProject(body, "project-a"), body);
   assert.throws(
     () => bindAgentScriptInputsToProject({ ...body, inputs: { ...body.inputs, projectId: "project-b" } }, "project-a"),

@@ -320,8 +320,8 @@ pub fn plan_recap_shots(
 }
 
 /// Disposable folder holding the extracted frames, the synthesized effects, the
-/// generated clip and its render report. It sits under the Desktop profile because the
-/// HyperFrames runner only reads media inside its own composition root.
+/// generated clip and its render report. It sits under the Desktop profile so that the
+/// renderer only reads media inside its own composition root.
 #[derive(Clone, Debug)]
 pub struct RecapWorkspace {
     pub project_id: String,

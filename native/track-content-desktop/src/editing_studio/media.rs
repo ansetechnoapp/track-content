@@ -297,23 +297,64 @@ fn probe_frame_pts(
     time_base_den: u32,
     cancelled: &AtomicBool,
 ) -> Result<(Vec<FramePoint>, i64), String> {
+    // Sans image réordonnée ni écartée, un paquet est une image : dix minutes de vidéo s'indexent
+    // en une seconde. Les autres fichiers sont décodés, seule façon sûre d'obtenir leur ordre.
+    let packets = read_packet_index(path, cancelled)?;
+    if packets_are_frames(&packets) {
+        return parse_frame_pts(&packets, time_base_num, time_base_den, cancelled);
+    }
+    let frames = decode_frame_index(path, cancelled)?;
+    parse_frame_pts(&frames, time_base_num, time_base_den, cancelled)
+}
+
+fn index_arguments(path: &Path, section: &str, entries: &str) -> Vec<String> {
     let mut args = [
         "-v",
         "error",
         "-select_streams",
         "v:0",
-        "-show_frames",
+        section,
         "-show_entries",
-        "frame=best_effort_timestamp:frame_side_data=",
-        "-of",
-        "csv=p=0",
+        entries,
     ]
     .map(str::to_owned)
     .to_vec();
+    args.extend(["-of".to_owned(), "csv=p=0".to_owned()]);
     args.push(path.to_string_lossy().into_owned());
+    args
+}
+
+/// Simple lecture du conteneur : elle n'attend pas le bail des travaux lourds, pour qu'un autre
+/// rendu en cours ne fasse pas échouer l'importation d'un export déjà terminé.
+fn read_packet_index(path: &Path, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
+    let entries = "packet=pts,flags:packet_side_data=";
+    let mut command = crate::system_command::background_command("ffprobe");
+    command
+        .args(index_arguments(path, "-show_packets", entries))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = crate::worker::run_media_command_cancellable(
+        &mut command,
+        MAX_FFPROBE_INDEX_BYTES,
+        64 * 1024,
+        FFPROBE_FRAME_INDEX_TIMEOUT,
+        Some(cancelled),
+    )?;
+    if !output.status.success() {
+        return Err(format!(
+            "Indexation FFprobe interrompue : {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn decode_frame_index(path: &Path, cancelled: &AtomicBool) -> Result<Vec<u8>, String> {
+    let entries = "frame=best_effort_timestamp:frame_side_data=";
     let output = crate::worker::run_scheduled_media_command_cancellable_with_timeout(
         "ffprobe",
-        &args,
+        &index_arguments(path, "-show_frames", entries),
         MAX_FFPROBE_INDEX_BYTES,
         FFPROBE_FRAME_INDEX_TIMEOUT,
         cancelled,
@@ -324,7 +365,22 @@ fn probe_frame_pts(
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    parse_frame_pts(&output.stdout, time_base_num, time_base_den, cancelled)
+    Ok(output.stdout)
+}
+
+/// Vrai si chaque ligne `pts,indicateurs` suit la précédente et qu'aucun paquet n'est à écarter (`D`).
+fn packets_are_frames(csv: &[u8]) -> bool {
+    let mut previous = None;
+    for line in String::from_utf8_lossy(csv).lines() {
+        let mut fields = line.trim().split(',');
+        let pts = fields.next().and_then(|value| value.parse::<i64>().ok());
+        let kept = fields.next().is_some_and(|flags| !flags.contains('D'));
+        if pts.is_none() || !kept || pts <= previous {
+            return false;
+        }
+        previous = pts;
+    }
+    previous.is_some()
 }
 
 fn parse_frame_pts(
@@ -585,14 +641,21 @@ pub fn present_media_cancellable(
     if !source.is_file() {
         return Err("La source doit être un fichier vidéo.".into());
     }
-    let source_hash = hash_file_cancellable(&source, cancelled)?;
+    // Un fichier modifié pendant l'inspection est refusé plus loin : `add_presented_version`
+    // compare l'empreinte de sa copie à celle-ci.
+    let (source_hash, inspected) = std::thread::scope(|scope| {
+        let hash = scope.spawn(|| hash_file_cancellable(&source, cancelled));
+        let inspected = inspect_media_cancellable(&source, cancelled);
+        let hash = hash
+            .join()
+            .unwrap_or_else(|_| Err("Le calcul d’empreinte du média s’est interrompu.".into()));
+        (hash, inspected)
+    });
+    let source_hash = source_hash?;
     if !source_hash.eq_ignore_ascii_case(&request.sha256) {
         return Err("L’empreinte SHA-256 de la source ne correspond pas.".into());
     }
-    let (info, _index) = inspect_media_cancellable(&source, cancelled)?;
-    if !hash_file_cancellable(&source, cancelled)?.eq_ignore_ascii_case(&source_hash) {
-        return Err("Le fichier vidéo a changé pendant son inspection.".into());
-    }
+    let (info, _index) = inspected?;
     if cancelled.load(Ordering::Acquire) {
         return Err("La présentation du média a été annulée avant son enregistrement.".into());
     }
@@ -703,8 +766,26 @@ mod tests {
 
     use super::{
         FrameIndex, FramePoint, hash_file_cancellable, inspect_media_header_cancellable,
-        parse_frame_pts,
+        packets_are_frames, parse_frame_pts,
     };
+
+    #[test]
+    fn packets_index_a_video_only_when_none_is_reordered_or_discarded() {
+        assert!(packets_are_frames(b"0,K__\r\n512,___\r\n1024,___\r\n"));
+        assert!(
+            !packets_are_frames(b"0,K__\n1536,___\n512,___\n1024,___\n"),
+            "images B"
+        );
+        assert!(
+            !packets_are_frames(b"-512,KD_\n0,___\n512,___\n"),
+            "image écartée"
+        );
+        assert!(
+            !packets_are_frames(b"0,K__\nN/A,___\n"),
+            "horodatage absent"
+        );
+        assert!(!packets_are_frames(b""));
+    }
 
     #[test]
     fn nearest_frame_uses_decoded_timestamps_and_prefers_earlier_ties() {

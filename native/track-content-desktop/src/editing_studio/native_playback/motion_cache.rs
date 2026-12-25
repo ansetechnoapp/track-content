@@ -11,6 +11,7 @@ use std::{
 use serde_json::Value;
 
 use super::super::composition_bake::{BakeJob, BakeVocabulary};
+use super::super::native_export::AudioMode;
 use crate::editing_studio::{Composition, TextClipBoxStyle};
 
 const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v7";
@@ -18,9 +19,11 @@ const MOTION_ENGINE_VERSION: &str = "track-content-motion-cache-v7";
 static MOTION_VOCABULARY: BakeVocabulary = BakeVocabulary {
     noun: "motion",
     store: "cache motion",
+    // The live mixer plays the sound: the cached file only carries images.
+    audio: AudioMode::Silent,
 };
 
-/// A content-addressed motion bake; the shared runner machinery lives in `composition_bake`.
+/// A content-addressed motion bake; the shared bake machinery lives in `composition_bake`.
 #[derive(Clone)]
 pub struct MotionCacheEntry {
     job: BakeJob,
@@ -325,6 +328,8 @@ fn native_overlay_cache_manifest(
         clip.cta_text = "".to_owned();
         clip.customized = false;
     }
+    // Disabled clips keep their timing for the anchors, but are never painted.
+    normalized.disabled_clip_ids.extend(native_only_clip_ids);
 
     let mut manifest: Value = serde_json::to_value(&normalized)
         .map_err(|error| format!("Impossible de préparer le manifeste motion : {error}"))?;
@@ -570,7 +575,7 @@ mod tests {
             "CodeMotion seulement",
         );
         composition.composition_id = format!("code-motion-{token}");
-        composition.render_engine = crate::editing_studio::CompositionRenderEngine::Hyperframes;
+        composition.render_engine = crate::editing_studio::CompositionRenderEngine::NativeUnified;
         let mut clip = code_motion_text_clip(&composition);
         clip.start_us = 0;
         clip.duration_us = 3_500_000;
