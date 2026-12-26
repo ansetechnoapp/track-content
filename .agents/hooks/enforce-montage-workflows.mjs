@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Antigravity PreToolUse hook for Track Content montage workflows.
- * Emits strict protojson ({} or { decision: "deny", reason: "..." }) and fails open
- * on malformed stdin. Never blocks read-only search commands.
+ * PreToolUse hook (Antigravity and Claude Code) for Track Content montage workflows.
+ * Answers {} or a denial with its reason, and fails open on malformed stdin.
+ * Never blocks read-only search commands.
  */
-import fs from "node:fs";
+import { NO_DECISION, denyResponse, readToolCall, respond } from "./lib/hook-io.mjs";
 
 const MEDIA_EXT_PATTERN = "(?:mp4|mov|webm|mkv|avi|wav|mp3|m4a|flac|png|jpg|jpeg|webp)";
 const PROJECT_PRODUCTION_MEDIA_RE = new RegExp(
@@ -72,11 +72,6 @@ const ENCAPSULATED_WORKERS = [
 
 const DESKTOP_SQLITE_RE = /TrackContent[\\/]Desktop[\\/][^"'\s]*\.(?:db|sqlite|sqlite3)\b/i;
 const DB_CLIENT_RE = /\b(?:sqlite3|python|python3|py|node)\b/i;
-
-function deny(reason) {
-  process.stdout.write(JSON.stringify({ decision: "deny", reason }));
-  process.exit(0);
-}
 
 function isPureSearchCommand(cmd) {
   const trimmed = cmd.trim();
@@ -151,21 +146,8 @@ function checkWriteFile(targetPath) {
   return null;
 }
 
-try {
-  const raw = fs.readFileSync(0, "utf8");
-  const payload = raw ? JSON.parse(raw) : {};
-  const toolName = payload?.toolCall?.name;
-  const args = payload?.toolCall?.args || {};
+const CHECKS = { command: checkRunCommand, write: checkWriteFile };
 
-  if (toolName === "run_command") {
-    const reason = checkRunCommand(args.CommandLine);
-    if (reason) deny(reason);
-  } else if (toolName === "write_file") {
-    const reason = checkWriteFile(args.Path);
-    if (reason) deny(reason);
-  }
-} catch {
-  // Fail open on unexpected stdin so normal tool execution is never disrupted.
-}
-
-process.stdout.write("{}");
+const call = readToolCall();
+const reason = call ? CHECKS[call.kind](call.value) : null;
+respond(reason ? denyResponse(call, reason) : NO_DECISION);

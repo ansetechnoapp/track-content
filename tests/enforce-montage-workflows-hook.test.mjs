@@ -1,28 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { checkEach, runHook as runNamedHook } from "./fixtures/run-hook.mjs";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const hookPath = path.join(repoRoot, ".agents", "hooks", "enforce-montage-workflows.mjs");
+const runHook = (payload) => runNamedHook("enforce-montage-workflows.mjs", payload);
 
-async function runHook(payload) {
-  const child = spawn(process.execPath, [hookPath], {
-    cwd: repoRoot,
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "pipe"],
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
-  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
-  const closed = once(child, "close");
-  child.stdin.end(JSON.stringify(payload));
-  const [code] = await closed;
-  assert.equal(code, 0, `hook exited ${code}: ${stderr}`);
-  return JSON.parse(stdout);
+/** Même appel, au format envoyé par Claude Code. */
+function asClaudeCode({ toolCall: { name, args } }, shell = "Bash") {
+  return name === "run_command"
+    ? { tool_name: shell, tool_input: { command: args.CommandLine } }
+    : { tool_name: "Write", tool_input: { file_path: args.Path, content: "" } };
 }
 
 test("enforce-montage-workflows allows compliant commands and paths", async () => {
@@ -39,10 +25,10 @@ test("enforce-montage-workflows allows compliant commands and paths", async () =
     { toolCall: { name: "write_file", args: { Path: "C:\\repo\\project\\00000016\\production\\code\\scene.mjs" } } },
     { toolCall: { name: "write_file", args: { Path: "C:\\repo\\project\\00000016\\production\\media\\routing.json" } } },
   ];
-  for (const payload of allowed) {
-    const out = await runHook(payload);
-    assert.deepEqual(out, {}, `expected allow for ${JSON.stringify(payload)}`);
-  }
+  const variants = allowed.flatMap((payload) => [payload, asClaudeCode(payload), asClaudeCode(payload, "PowerShell")]);
+  await checkEach(variants, async (variant) => {
+    assert.deepEqual(await runHook(variant), {}, `expected allow for ${JSON.stringify(variant)}`);
+  });
 });
 
 test("enforce-montage-workflows denies forbidden bypasses with actionable reasons", async () => {
@@ -59,9 +45,31 @@ test("enforce-montage-workflows denies forbidden bypasses with actionable reason
     { payload: { toolCall: { name: "write_file", args: { Path: "C:\\repo\\project\\00000016\\rogue.mjs" } } }, match: /production\/code/i },
     { payload: { toolCall: { name: "write_file", args: { Path: "C:\\repo\\project\\00000016\\production\\preview.png" } } }, match: /medias\/<folderId>/i },
   ];
-  for (const { payload, match } of denied) {
+  await checkEach(denied, async ({ payload, match }) => {
     const out = await runHook(payload);
     assert.equal(out.decision, "deny", `expected deny for ${JSON.stringify(payload)}`);
     assert.match(out.reason, match);
-  }
+
+    for (const variant of [asClaudeCode(payload), asClaudeCode(payload, "PowerShell")]) {
+      const { hookSpecificOutput } = await runHook(variant);
+      assert.equal(hookSpecificOutput?.hookEventName, "PreToolUse", JSON.stringify(variant));
+      assert.equal(hookSpecificOutput.permissionDecision, "deny", JSON.stringify(variant));
+      assert.match(hookSpecificOutput.permissionDecisionReason, match);
+    }
+  });
+});
+
+test("enforce-montage-workflows fails open on unknown tools and unreadable input", async () => {
+  const ignored = [
+    "",
+    "pas du json",
+    "null",
+    { tool_name: "Edit", tool_input: { file_path: "C:\\repo\\project\\00000016\\ancien.mjs" } },
+    { tool_name: "Read", tool_input: { file_path: "C:\\repo\\project\\00000016\\rogue.mjs" } },
+    { tool_name: "Bash", tool_input: {} },
+    { toolCall: { name: "view_file", args: { Path: "project/00000016/rogue.mjs" } } },
+  ];
+  await checkEach(ignored, async (payload) => {
+    assert.deepEqual(await runHook(payload), {}, JSON.stringify(payload));
+  });
 });

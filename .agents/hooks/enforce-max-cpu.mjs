@@ -1,86 +1,100 @@
 #!/usr/bin/env node
 /**
- * Antigravity PreToolUse hook for Track Content (memory/agents/02-budget-automatisation.md).
- * Enforces 100% logical CPU allocation on Cargo & Invoke-MaintenanceGate.ps1 commands:
- *  1. Strips legacy throttling flags (`--jobs N` / `-j N` on cargo, `-Jobs N` on Invoke-MaintenanceGate.ps1)
- *     whenever 0 < N < os.availableParallelism().
- *  2. Auto-injects fast incremental release env vars (`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`,
- *     `CARGO_PROFILE_RELEASE_LTO=off`, `CARGO_PROFILE_RELEASE_INCREMENTAL=true`) on direct
- *     `cargo build --release` commands (excluding final packaging via Build-DesktopPackage.ps1).
+ * Hook PreToolUse (Antigravity et Claude Code) : 100 % des cœurs logiques pour Cargo
+ * et Invoke-MaintenanceGate.ps1. Règle : memory/agents/02-budget-automatisation.md.
+ *  1. Retire les bridages hérités (`--jobs N`, `-j N`, `-Jobs N`) quand 0 < N < nombre de cœurs.
+ *  2. Ajoute les variables de build `release` rapide à un `cargo build --release` direct
+ *     (jamais au packaging final par Build-DesktopPackage.ps1).
  */
-import os from 'node:os';
-import fs from 'node:fs';
+import os from "node:os";
+import { NO_DECISION, readToolCall, respond, rewriteResponse } from "./lib/hook-io.mjs";
 
-const maxCpus = typeof os.availableParallelism === 'function'
+const maxCpus = typeof os.availableParallelism === "function"
   ? os.availableParallelism()
   : os.cpus().length;
 
-function rewriteCommandLine(cmd) {
-  if (typeof cmd !== 'string' || cmd.length === 0) return null;
-  // Never rewrite search/inspection commands looking for literal "jobs 2" text in files/git.
-  const trimmed = cmd.trim();
-  if (/^(Select-String|rg|grep|git\s+(log|grep|diff))\b/i.test(trimmed) && !/\bcargo\s+(build|check|clippy|test|run)\b/i.test(trimmed)) {
-    return null;
-  }
+const RELEASE_ENV = [
+  ["CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "16"],
+  ["CARGO_PROFILE_RELEASE_LTO", "off"],
+  ["CARGO_PROFILE_RELEASE_INCREMENTAL", "true"],
+];
 
-  let next = cmd;
+/** Commandes qui citent du texte sans l'exécuter : ne jamais modifier ce qu'elles cherchent ou écrivent. */
+const TEXT_ONLY_COMMAND = /^(?:git|grep|rg|sed|awk|cat|echo|printf|Select-String|Get-Content|Write-Output|Write-Host)\b/i;
 
-  // 1. Strip throttling `--jobs <N>` or `-j <N>` on cargo invocations when 1 <= N < maxCpus.
-  if (/\bcargo\s+(build|check|clippy|test|run|bench)\b/i.test(next)) {
-    next = next.replace(/\s+(?:--jobs(?:=|\s+)|-j\s*)(\d+)\b/g, (match, numStr) => {
-      const n = Number.parseInt(numStr, 10);
-      if (Number.isFinite(n) && n > 0 && n < maxCpus) {
-        return '';
-      }
-      return match;
-    });
-  }
-
-  // 2. Strip throttling `-Jobs <N>` on Invoke-MaintenanceGate.ps1 when 1 <= N < maxCpus.
-  if (/Invoke-MaintenanceGate\.ps1\b/i.test(next)) {
-    next = next.replace(/\s+-Jobs(?::|\s+)(\d+)\b/gi, (match, numStr) => {
-      const n = Number.parseInt(numStr, 10);
-      if (Number.isFinite(n) && n > 0 && n < maxCpus) {
-        return '';
-      }
-      return match;
-    });
-  }
-
-  // 3. Debridle direct `cargo build ... --release` validation builds (unless Build-DesktopPackage or already set).
-  if (
-    /\bcargo\s+build\b[^\r\n;|&]*\s--release\b/i.test(next) &&
-    !/Build-DesktopPackage/i.test(next) &&
-    !/CARGO_PROFILE_RELEASE_CODEGEN_UNITS/i.test(next)
-  ) {
-    const prefix = "$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16'; $env:CARGO_PROFILE_RELEASE_LTO='off'; $env:CARGO_PROFILE_RELEASE_INCREMENTAL='true'; ";
-    next = prefix + next;
-  }
-
-  return next !== cmd ? next : null;
-}
-
-try {
-  const raw = fs.readFileSync(0, 'utf8');
-  const payload = raw ? JSON.parse(raw) : {};
-  const toolName = payload?.toolCall?.name;
-  const cmd = payload?.toolCall?.args?.CommandLine;
-
-  if (toolName === 'run_command' && typeof cmd === 'string') {
-    const rewritten = rewriteCommandLine(cmd);
-    if (rewritten !== null) {
-      process.stdout.write(JSON.stringify({
-        decision: 'allow',
-        reason: `Auto-debridled to 100% logical CPUs (${maxCpus} threads) per memory/agents/02-budget-automatisation.md`,
-        overwrite: {
-          CommandLine: rewritten,
-        },
-      }));
-      process.exit(0);
+/** Découpe une ligne en commandes et séparateurs, sans couper à l'intérieur des guillemets. */
+function splitCommands(line) {
+  const parts = [];
+  let current = "";
+  let quote = null;
+  for (const char of line) {
+    if (quote) {
+      if (char === quote) quote = null;
+      current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (/[;&|\n]/.test(char)) {
+      parts.push(current, char);
+      current = "";
+    } else {
+      current += char;
     }
   }
-} catch {
-  // Fail open on unexpected stdin so normal tool execution is never disrupted.
+  parts.push(current);
+  return parts;
 }
 
-process.stdout.write('{}');
+function dropLowJobs(text, pattern) {
+  return text.replace(pattern, (match, count) => {
+    const jobs = Number.parseInt(count, 10);
+    return jobs > 0 && jobs < maxCpus ? "" : match;
+  });
+}
+
+function unthrottle(command) {
+  if (TEXT_ONLY_COMMAND.test(command.trim())) return command;
+  let next = command;
+  if (/\bcargo\s+(?:build|check|clippy|test|run|bench)\b/i.test(next)) {
+    next = dropLowJobs(next, /\s+(?:--jobs(?:=|\s+)|-j\s*)(\d+)\b/g);
+  }
+  if (/Invoke-MaintenanceGate\.ps1\b/i.test(next)) {
+    next = dropLowJobs(next, /\s+-Jobs(?::|\s+)(\d+)\b/gi);
+  }
+  return next;
+}
+
+function isDirectReleaseBuild(command) {
+  return !TEXT_ONLY_COMMAND.test(command.trim())
+    && /\bcargo\s+build\b.*\s--release\b/i.test(command);
+}
+
+function releasePrefix(shell) {
+  if (shell === "bash") {
+    return `export ${RELEASE_ENV.map(([name, value]) => `${name}=${value}`).join(" ")}; `;
+  }
+  return RELEASE_ENV.map(([name, value]) => `$env:${name}='${value}'; `).join("");
+}
+
+function rewriteCommandLine(line, shell) {
+  const commands = splitCommands(line);
+  let next = commands.map(unthrottle).join("");
+  if (
+    commands.some(isDirectReleaseBuild)
+    && !/Build-DesktopPackage/i.test(line)
+    && !/CARGO_PROFILE_RELEASE_CODEGEN_UNITS/i.test(line)
+  ) {
+    next = releasePrefix(shell) + next;
+  }
+  return next === line ? null : next;
+}
+
+const call = readToolCall();
+const rewritten = call?.kind === "command" ? rewriteCommandLine(call.value, call.shell) : null;
+respond(rewritten === null
+  ? NO_DECISION
+  : rewriteResponse(
+    call,
+    rewritten,
+    `Auto-debridled to 100% logical CPUs (${maxCpus} threads) per memory/agents/02-budget-automatisation.md`,
+  ));
