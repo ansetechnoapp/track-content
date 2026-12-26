@@ -270,7 +270,7 @@ pub fn parse_github_device_poll_response(value: &Value) -> GitHubPollOutcome {
     }
 }
 
-fn http_client() -> Result<Client, String> {
+pub(crate) fn http_client() -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(30))
         .https_only(true)
@@ -563,7 +563,7 @@ pub fn connect_youtube_oauth(
     Ok(tokens)
 }
 
-fn bind_loopback_listener() -> Result<(TcpListener, String), String> {
+pub(crate) fn bind_loopback_listener() -> Result<(TcpListener, String), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| {
         format!("Impossible d'ouvrir le port local de retour OAuth (127.0.0.1) : {error}")
     })?;

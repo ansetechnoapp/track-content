@@ -7,12 +7,18 @@ use crate::{
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    sync::OnceLock,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 use windows::core::w;
 use windows_sys::Win32::{
-    Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM},
-    Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_DIFF, SetWindowRgn},
+    Foundation::{GetLastError, HWND, LPARAM, LRESULT, RECT, SetLastError, WPARAM},
+    Graphics::Gdi::{
+        CombineRgn, CreateRectRgn, DC_BRUSH, DeleteObject, FillRect, GetStockObject, HDC, RGN_DIFF,
+        RDW_ERASE, RDW_INVALIDATE, RedrawWindow, SetDCBrushColor, SetWindowRgn,
+    },
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         HiDpi::{AreDpiAwarenessContextsEqual, GetDpiForWindow, GetWindowDpiAwarenessContext},
@@ -24,6 +30,32 @@ thread_local! { static VIEWPORTS: RefCell<HashMap<usize, usize>> = RefCell::new(
 thread_local! { static MASKED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new()); }
 thread_local! { static OCCLUDED: RefCell<HashSet<usize>> = RefCell::new(HashSet::new()); }
 static CLASS: OnceLock<Result<(), String>> = OnceLock::new();
+/// `COLORREF` visible tant que Chromium n’a encore rien peint. Sans thème imposé
+/// (surfaces de rendu locales), le fond n’est pas peint du tout.
+static BACKGROUND: AtomicU32 = AtomicU32::new(NO_BACKGROUND);
+const NO_BACKGROUND: u32 = u32::MAX;
+
+/// Change la couleur d’attente et repeint les vues déjà créées sur ce thread.
+pub fn set_background(colorref: u32) {
+    if BACKGROUND.swap(colorref, Ordering::AcqRel) == colorref {
+        return;
+    }
+    let viewports = VIEWPORTS.with(|viewports| {
+        viewports.borrow().values().copied().collect::<Vec<_>>()
+    });
+    for viewport in viewports {
+        // SAFETY: A stale handle only makes this repaint request fail.
+        unsafe {
+            RedrawWindow(
+                viewport as HWND,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ERASE,
+            );
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -31,6 +63,17 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if message == WM_ERASEBKGND {
+        let background = BACKGROUND.load(Ordering::Acquire);
+        // SAFETY: Windows supplies this HWND's device context in wparam; the
+        // stock DC brush is shared and must not be deleted.
+        unsafe {
+            let mut area = RECT::default();
+            let context = wparam as HDC;
+            if background != NO_BACKGROUND && GetClientRect(window, &mut area) != 0 {
+                SetDCBrushColor(context, background);
+                FillRect(context, &area, GetStockObject(DC_BRUSH));
+            }
+        }
         return 1;
     }
     // SAFETY: All unhandled messages use the standard child-window procedure.

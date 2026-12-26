@@ -279,3 +279,100 @@
   color: var(--error);
   font-size: 11px;
 }
+
+/* Audience de la chaîne : un bandeau compact entre les piliers et la file des sujets. */
+.pcp-audience-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pcp-audience-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.pcp-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.pcp-metric dt {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pcp-metric dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.pcp-audience-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.pcp-audience-note.warn {
+  border-color: var(--warning);
+}
+
+.pcp-audience-curve {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+
+.pcp-audience-curve select,
+.pcp-audience-curve input,
+.pcp-published input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.pcp-audience-curve select {
+  max-width: 260px;
+}
+
+.pcp-audience-curve input {
+  width: 74px;
+}
+
+/* Lien de la vidéo publiée, sur sa propre ligne de la carte. */
+.pcp-published {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pcp-published input {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+}

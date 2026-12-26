@@ -245,7 +245,7 @@ impl NicheForgeStore {
         let channel = self.channel_record(&context)?;
         let creator_count = self
             .creators
-            .list_creators(Some(&context.channel_id))
+            .list_youtube_creators(Some(&context.channel_id))
             .map_err(from_radar)?
             .len();
         let style = self.style_for(&context)?;
@@ -295,7 +295,7 @@ impl NicheForgeStore {
         let channel = self.channel_record(&context)?;
         let creators = self
             .creators
-            .list_creators(Some(&context.channel_id))
+            .list_youtube_creators(Some(&context.channel_id))
             .map_err(from_radar)?;
         let mut bundles = Vec::with_capacity(creators.len());
         let mut stale_creators_excluded = Vec::new();
@@ -424,7 +424,7 @@ impl NicheForgeStore {
         let entries = collect_entries(&request)?;
         let mut known = self
             .creators
-            .list_creators(Some(&context.channel_id))
+            .list_youtube_creators(Some(&context.channel_id))
             .map_err(from_radar)?;
         let mut items = Vec::with_capacity(entries.len());
         let (mut added, mut existing, mut failed) = (0, 0, 0);

@@ -79,6 +79,15 @@ pub fn dispatch(
                 )
             })
         }
+        // Lit le catalogue du Navigateur sans démarrer Chromium.
+        "workspace.browser_sessions" => crate::workspace_hub::store::cef_sessions()
+            .map(|sessions| json!({ "sessions": sessions }))
+            .ok_or_else(|| {
+                (
+                    "browser_sessions_unreadable",
+                    "La liste des sessions du navigateur est illisible. Ouvrez le Navigateur puis réessayez.".to_owned(),
+                )
+            }),
         "workspace.channel.create" => {
             let payload = request_payload(method, params);
             optional_bool(params, "activate").and_then(|activate| {
@@ -123,10 +132,15 @@ pub fn dispatch(
         }
         _ => return Some(Err(("unknown_method", format!("Méthode workspace inconnue : {method}")))),
     };
+    let read_only = matches!(
+        method,
+        "workspace.status"
+            | "workspace.account.list"
+            | "workspace.channel.list"
+            | "workspace.browser_sessions"
+    );
     if result.is_ok()
-        && method != "workspace.status"
-        && method != "workspace.account.list"
-        && method != "workspace.channel.list"
+        && !read_only
         && let Ok(summary) = store.status_json()
     {
         events.push(PushEvent::new("workspace.changed", summary));

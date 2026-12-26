@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from '../Icon.svelte';
+  import PlannerAudiencePanel from './PlannerAudiencePanel.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
@@ -11,6 +12,7 @@
     type ChannelPlanItemRecord,
     type MonetizationMode,
     type NicheSponsorsSummary,
+    type PillarDriftReport,
     type SponsorHintSummaryItem,
     type ChannelPlanItemStatus,
   } from '../../lib/channelPlan.svelte';
@@ -68,6 +70,23 @@
     return channelPlan.pillars.find((p) => p.pillarId === pillarId)?.title ?? 'Sans pilier';
   }
 
+  /** Seuls les piliers qui perdent leur audience portent un badge. */
+  const DRIFT_LABELS: Partial<Record<PillarDriftReport['status'], string>> = {
+    warning: 'À revoir',
+    split_recommended: 'Scission conseillée',
+  };
+  const drifts = $derived(
+    new Map((channelPlan.board?.pillarDrifts ?? []).map((drift) => [drift.pillarId, drift])),
+  );
+  const platformLabel = $derived(workspaceHub.activeChannel?.platform === 'tiktok' ? 'TikTok' : 'YouTube');
+
+  /** Liens saisis mais pas encore enregistrés. */
+  let publishedDrafts = $state<Record<string, string>>({});
+
+  async function savePublished(item: ChannelPlanItemRecord, url: string): Promise<void> {
+    if (await channelPlan.savePublishedUrl(item, url)) delete publishedDrafts[item.itemId];
+  }
+
   function copyCli(cmd: string): void {
     app.copyText(cmd, 'Commande copiée dans le presse-papiers.');
   }
@@ -85,6 +104,20 @@
   let monetizationMode = $state<MonetizationMode>('adsense_only');
   let monetizationOffer = $state('');
   let monetizationSlotSec = $state(60);
+
+  /** Même limite que le plan de chaîne côté Rust : sous 90 s, l’insertion commence à 5 s et finit avant la fin. */
+  const SHORT_VIDEO_MAX_SEC = 90;
+  const slotRange = $derived.by(() => {
+    const duration = channelPlan.items.find((i) => i.itemId === selectedMonetizationItemId)?.targetDurationSec ?? 0;
+    return duration > 0 && duration < SHORT_VIDEO_MAX_SEC ? { min: 5, max: duration - 1 } : { min: 45, max: 3600 };
+  });
+  const slotSec = $derived(Math.min(slotRange.max, Math.max(slotRange.min, monetizationSlotSec)));
+
+  function durationLabel(seconds: number): string {
+    if (seconds < SHORT_VIDEO_MAX_SEC) return `${seconds} s`;
+    const rest = seconds % 60;
+    return rest && seconds < 600 ? `${Math.floor(seconds / 60)} min ${rest} s` : `${Math.round(seconds / 60)} min`;
+  }
 
   async function loadSponsors() {
     sponsorsLoading = true;
@@ -108,7 +141,7 @@
         mode: monetizationMode,
         offerName: monetizationOffer,
         affiliateUrlOrNote: '',
-        targetSlotSec: monetizationMode === 'adsense_only' ? null : Math.max(45, monetizationSlotSec),
+        targetSlotSec: monetizationMode === 'adsense_only' ? null : slotSec,
         disclosureText: '',
       },
     });
@@ -146,6 +179,7 @@
           <span class="pcp-count">{channelPlan.summary?.totalItems ?? 0}</span>
         </button>
         {#each channelPlan.pillars as pillar (pillar.pillarId)}
+          {@const drift = drifts.get(pillar.pillarId)}
           <button
             type="button"
             class="pcp-pillar-pill"
@@ -160,6 +194,9 @@
               <span class="pcp-tag">{pillar.targetSharePct}%</span>
             {/if}
             <span class="pcp-count">{pillar.itemCount}</span>
+            {#if drift && DRIFT_LABELS[drift.status]}
+              <span class="pcp-badge warn" title={drift.reason}>{DRIFT_LABELS[drift.status]}</span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -174,7 +211,7 @@
     {/if}
   </section>
 
-
+  <PlannerAudiencePanel />
 
   <section class="pcp-island">
     <header class="pcp-island-head">
@@ -223,7 +260,7 @@
                 <span class="pcp-tag">{item.styleVariationId}</span>
               {/if}
               {#if item.targetDurationSec > 0}
-                <span class="pcp-meta">{Math.max(1, Math.round(item.targetDurationSec / 60))} min</span>
+                <span class="pcp-meta">{durationLabel(item.targetDurationSec)}</span>
               {/if}
               {#if item.plannedPublishDate}
                 <span class="pcp-meta">{item.plannedPublishDate}</span>
@@ -258,6 +295,32 @@
                 {#if item.sourceGapIds.length > 0}
                   <span class="pcp-feed-tag warn">{item.sourceGapIds.length} gap(s)</span>
                 {/if}
+              </div>
+            {/if}
+
+            {#if item.status === 'ready_to_publish' || item.status === 'published' || item.publishedUrl}
+              {@const draft = publishedDrafts[item.itemId] ?? item.publishedUrl ?? ''}
+              {@const changed = draft.trim() !== (item.publishedUrl ?? '')}
+              <div class="pcp-published">
+                <input
+                  type="url"
+                  aria-label="Lien de la vidéo publiée"
+                  placeholder={`Lien ${platformLabel} de la vidéo publiée`}
+                  value={draft}
+                  disabled={busy || locked}
+                  oninput={(event) => (publishedDrafts[item.itemId] = event.currentTarget.value)}
+                  onkeydown={(event) => {
+                    if (event.key === 'Enter' && changed) void savePublished(item, draft.trim());
+                  }}
+                />
+                <button
+                  type="button"
+                  class="pcp-btn"
+                  disabled={busy || locked || !changed}
+                  onclick={() => void savePublished(item, draft.trim())}
+                >
+                  {!draft.trim() && item.publishedUrl ? 'Retirer le lien' : 'Lier la vidéo'}
+                </button>
               </div>
             {/if}
 
@@ -424,7 +487,7 @@
         </select>
         {#if monetizationMode !== 'adsense_only'}
           <input type="text" placeholder="Offre / sponsor" bind:value={monetizationOffer} />
-          <input type="number" min="45" max="3600" bind:value={monetizationSlotSec} />
+          <input type="number" min={slotRange.min} max={slotRange.max} value={slotSec} onchange={(event) => (monetizationSlotSec = event.currentTarget.valueAsNumber || slotRange.min)} />
         {/if}
         <button type="button" class="pcp-btn" disabled={!selectedMonetizationItemId} onclick={() => void saveMonetizationForItem()}>
           Appliquer

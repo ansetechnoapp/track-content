@@ -398,6 +398,10 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                 let pid = resolve_pid(&request.params);
                 workspace_data::handle_project_media_gallery(&pid)
             }
+            m if m.starts_with("analytics.") => {
+                super::analytics::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| Err(("unknown_method", format!("Méthode inconnue : {m}"))))
+            }
             m if m.starts_with("workspace.") => {
                 super::workspace_hub::dispatch(m, &request.params, context, &mut events)
                     .unwrap_or_else(|| {

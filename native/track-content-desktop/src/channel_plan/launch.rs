@@ -1,9 +1,11 @@
 //! Transaction atomique `channel-plan launch` : projet, plan contextualisé et skill initial.
 
 use super::{
-    LaunchItemReport, PlanError, PlanResult, clip, from_hub, from_planner, now_ms, parse_payload,
+    ChannelPlanItemRecord, LaunchItemReport, PlanError, PlanResult, clip, from_hub, from_planner,
+    now_ms, parse_payload,
 };
 use crate::active_planner::ActivePlanStepRecord;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -43,6 +45,26 @@ impl super::store::ChannelPlanStore {
     {
         let request: LaunchItemRequest = parse_payload(payload, "de lancement")?;
         self.launch_item_inner(channel_id, item_id, request, creator)
+    }
+
+    /// Le style du sujet, sinon celui de son pilier ; vide, les styles tournent.
+    fn wanted_variation_id(&self, item: &ChannelPlanItemRecord) -> PlanResult<String> {
+        let own = item.style_variation_id.trim();
+        let Some(pillar_id) = item.pillar_id.as_deref().filter(|_| own.is_empty()) else {
+            return Ok(own.to_owned());
+        };
+        let inherited: Option<String> = self
+            .database
+            .connection
+            .query_row(
+                "SELECT default_style_variation_id FROM channel_pillars
+                 WHERE account_id=?1 AND channel_id=?2 AND pillar_id=?3",
+                rusqlite::params![item.account_id, item.channel_id, pillar_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(super::database_error)?;
+        Ok(inherited.unwrap_or_default())
     }
 
     fn launch_item_inner<F>(
@@ -269,13 +291,13 @@ impl super::store::ChannelPlanStore {
                     (domain, parsed)
                 })
                 .unwrap_or_else(|| ("custom".to_owned(), Vec::new()));
+        let wanted_variation_id = self.wanted_variation_id(&item)?;
         let selected_variation: Option<crate::niche_forge::StyleVariation> =
             if style_variations.is_empty() {
                 None
-            } else if !item.style_variation_id.trim().is_empty()
-                && let Some(explicit) = style_variations
-                    .iter()
-                    .find(|v| v.variation_id == item.style_variation_id)
+            } else if let Some(explicit) = style_variations
+                .iter()
+                .find(|v| v.variation_id == wanted_variation_id)
             {
                 Some(explicit.clone())
             } else {
@@ -310,7 +332,7 @@ impl super::store::ChannelPlanStore {
         let chosen_variation_id = selected_variation
             .as_ref()
             .map(|v| v.variation_id.clone())
-            .unwrap_or_else(|| item.style_variation_id.clone());
+            .unwrap_or(wanted_variation_id);
 
         let has_monetization = item.monetization_plan.mode != "adsense_only";
         let has_variation = selected_variation.is_some();
@@ -354,14 +376,15 @@ impl super::store::ChannelPlanStore {
                     ));
                 }
                 if has_monetization {
-                    let slot = item.monetization_plan.target_slot_sec.unwrap_or(60).max(45);
+                    let (slot, slot_rule) =
+                        item.monetization_plan.slot_guidance(item.target_duration_sec);
                     let offer = if item.monetization_plan.offer_name.is_empty() {
                         item.monetization_plan.mode.as_str()
                     } else {
                         item.monetization_plan.offer_name.as_str()
                     };
                     rules_add.push(format!(
-                        "Intégration organique '{offer}' (skill organic_affiliate_sponsor_slot) à t >= {slot} s (durée 15-25 s, jamais dans le Hook 0-30 s)."
+                        "Intégration organique '{offer}' (skill organic_affiliate_sponsor_slot) à t >= {slot} s ({slot_rule})."
                     ));
                     if !item.monetization_plan.disclosure_text.is_empty() {
                         rules_add.push(format!(

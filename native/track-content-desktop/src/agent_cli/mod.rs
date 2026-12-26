@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod active_planner;
 mod agent_runs;
 mod agent_scripts;
+mod analytics;
 mod autopilot;
 mod benchmark;
 mod capcut;
@@ -145,6 +146,7 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
             connections::handle_connections_cli(rest)
         }
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
+        [command, rest @ ..] if command == "analytics" => print_json(&analytics::dispatch(rest)?),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
         [command, rest @ ..] if command == "niche-forge" => niche_forge::dispatch(rest),
         [command, rest @ ..] if command == "active-planner" => active_planner::dispatch(rest),

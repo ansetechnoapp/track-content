@@ -143,6 +143,9 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("voice-studio-batch-insert-request.v1.schema.json"),
     schema!("voice-studio-retention-policy.v1.schema.json"),
     schema!("media-proxies-request.v1.schema.json"),
+    schema!("analytics-probe-request.v1.schema.json"),
+    schema!("analytics-pulse-response.v1.schema.json"),
+    schema!("analytics-tiktok-import-request.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.

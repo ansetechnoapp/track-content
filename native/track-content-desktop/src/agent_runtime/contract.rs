@@ -767,6 +767,10 @@ pub enum Command {
     BrowserNavigateInSession {
         url: String,
         browser_session_id: String,
+        /// Onglet de sonde : ne prend jamais l’affichage et refuse de relancer un
+        /// navigateur utilisé à la main (`MANUAL_SESSION_ACTIVE`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
     BrowserMode {
         controlled: bool,
@@ -2048,6 +2052,7 @@ impl Request {
             Command::BrowserNavigateInSession {
                 url,
                 browser_session_id,
+                ..
             } => {
                 validate_url(url)?;
                 validate_id(browser_session_id, "browser_session_id")?;

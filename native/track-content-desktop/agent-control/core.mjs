@@ -97,7 +97,7 @@ export async function findExecutable(explicit) {
       const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
       const bundle = JSON.parse(bundleBytes.toString('utf8'));
       const runtime = JSON.parse(runtimeBytes.toString('utf8'));
-      const expectedCefProtocol = 11;
+      const expectedCefProtocol = 12;
       const staleCefProtocol = Number.isInteger(runtime.protocol_version) && runtime.protocol_version < expectedCefProtocol;
       if (bundle.schema_version !== 1 || bundle.protocol_version !== 5
           || bundle.bundle_id !== record.bundle_id

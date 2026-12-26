@@ -6,6 +6,8 @@ pub type PageId = i32;
 pub const DEFAULT_TAB_DISCARD_IDLE_SECS: u64 = 300;
 
 const MAX_LIVE_TABS: usize = 6;
+/// Panneau latéral, lecture ou export : la mémoire revient d’abord au montage.
+const MAX_LIVE_TABS_CONSTRAINED: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct TabSuspender {
@@ -40,6 +42,14 @@ impl TabSuspender {
             idle_timeout_secs,
             max_live_tabs: MAX_LIVE_TABS,
         }
+    }
+
+    pub fn set_constrained(&mut self, constrained: bool) {
+        self.max_live_tabs = if constrained {
+            MAX_LIVE_TABS_CONSTRAINED
+        } else {
+            MAX_LIVE_TABS
+        };
     }
 
     pub fn mark_active(&mut self, page_id: PageId, now: Instant) {
@@ -293,5 +303,29 @@ mod tests {
         assert_eq!(selected.len(), 2);
         assert!(selected.contains(&0));
         assert!(selected.contains(&1));
+    }
+
+    #[test]
+    fn constrained_budget_keeps_the_active_and_most_recent_tabs() {
+        let base = Instant::now();
+        let mut suspender = TabSuspender::with_idle_timeout_secs(3600);
+        let pages = [0, 1, 2, 3];
+        for page_id in pages {
+            suspender.mark_active(page_id, base + Duration::from_secs(page_id as u64));
+        }
+        let now = base + Duration::from_secs(10);
+        assert!(
+            suspender
+                .select_pages_to_discard(now, Some(0), &pages, HashSet::new())
+                .is_empty(),
+            "quatre onglets tiennent en plein écran"
+        );
+
+        suspender.set_constrained(true);
+        assert_eq!(
+            suspender.select_pages_to_discard(now, Some(0), &pages, HashSet::new()),
+            [1, 2],
+            "l’onglet affiché et le plus récent restent chargés"
+        );
     }
 }

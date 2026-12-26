@@ -135,6 +135,16 @@ pub(super) fn valid_session_id(id: &str) -> bool {
     valid_id(id)
 }
 
+/// La session vient de quitter le catalogue. Si la base refuse l’écriture, la
+/// lecture des chaînes ignore déjà ce lien : la suppression reste valable.
+pub(super) fn unlink_from_channels(session_id: &str) {
+    let unlinked = crate::workspace_hub::store::WorkspaceHubStore::open()
+        .and_then(|mut store| store.unlink_cef_session(session_id));
+    if let Err(error) = unlinked {
+        eprintln!("[browser_sessions] Lien de chaîne non effacé : {error}");
+    }
+}
+
 fn validate_name(name: &str, existing: &[BrowserSession]) -> Result<String, String> {
     let normalized = name.split_whitespace().collect::<Vec<_>>().join(" ");
     if normalized.is_empty() {
@@ -267,7 +277,30 @@ use std::io::Read;
 
 #[cfg(test)]
 mod tests {
-    use super::{Catalog, DEFAULT_SESSION_ID, load, save_if_current};
+    use super::{Catalog, DEFAULT_SESSION_ID, load, save_if_current, valid_session_id};
+
+    #[test]
+    fn a_channel_accepts_exactly_the_sessions_of_the_browser() {
+        let created = Catalog::default().create("Travail").unwrap().id;
+        let upper = created.to_uppercase();
+        let shifted = format!("{}-{}", &created[..7], &created[7..35]);
+        for id in [
+            DEFAULT_SESSION_ID,
+            created.as_str(),
+            upper.as_str(),
+            shifted.as_str(),
+            &created[..35],
+            "",
+            "multi",
+            "../profile",
+        ] {
+            assert_eq!(
+                crate::workspace_hub::store::valid_cef_session_id(id),
+                valid_session_id(id),
+                "{id}"
+            );
+        }
+    }
 
     #[test]
     fn creation_and_rename_keep_stable_ids_and_normalized_unique_names() {

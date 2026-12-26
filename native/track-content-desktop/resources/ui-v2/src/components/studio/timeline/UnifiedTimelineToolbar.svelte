@@ -3,6 +3,7 @@
   import { app } from '../../../lib/state.svelte';
   import { bridge } from '../../../lib/ipc';
   import { formatTimecode, studio, type ExtendedComposition } from '../../../lib/studio.svelte';
+  import { retentionRibbon } from '../../../lib/studio/retentionRibbon.svelte';
   import { timelineViewport } from '../../../lib/studio/timelineViewport.svelte';
   import { tooltip } from '../../../lib/tooltip';
   import Icon from '../../Icon.svelte';
@@ -398,6 +399,21 @@
         onclick={() => timelineViewport.toggleHideEmptyTracks()}
       >
         <Icon name="layers" size={12} />
+      </button>
+
+      <button
+        type="button"
+        class="tl-tool-btn icon-only"
+        class:active={retentionRibbon.curve !== null}
+        aria-pressed={retentionRibbon.curve !== null}
+        disabled={!comp || retentionRibbon.loading}
+        use:tooltip={{
+          label: retentionRibbon.curve ? 'Masquer la courbe de rétention' : 'Courbe de rétention',
+          detail: 'Rétention de la vidéo publiée, au-dessus des pistes',
+        }}
+        onclick={() => comp && void retentionRibbon.toggle(app.activeProject.projectId, comp.composition_id)}
+      >
+        <Icon name="retention" size={13} />
       </button>
     {/if}
 

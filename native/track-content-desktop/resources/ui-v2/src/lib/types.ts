@@ -90,6 +90,8 @@ export interface WorkspaceAccountSummary {
   isDefault: boolean;
 }
 
+export type WorkspacePlatform = 'youtube' | 'tiktok';
+
 export interface WorkspaceChannelSummary {
   channelId: string;
   accountId: string;
@@ -104,6 +106,11 @@ export interface WorkspaceChannelSummary {
   isDefault: boolean;
   archived: boolean;
   projectCount: number;
+  platform: WorkspacePlatform;
+  /** Session du navigateur reliée à la chaîne ; jamais remplacée par la session principale. */
+  cefSessionId: string | null;
+  externalChannelId: string | null;
+  externalHandle: string | null;
 }
 
 export interface WorkspaceBootstrapSummary {

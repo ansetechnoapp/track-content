@@ -84,6 +84,8 @@ class WorkspaceLayoutStore {
   viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1440);
   viewportHeight = $state(typeof window !== 'undefined' ? window.innerHeight : 900);
   contextMenu = $state<AppCtxMenuState | null>(null);
+  /** Le panneau latéral change de taille : la page du Navigateur attend la taille finale. */
+  panelResizing = $state(false);
   private lastPillarView = $state<Record<StudioPillarId, string>>({
     prepare: 'text_audio_workshop',
     edit: 'montage_video',

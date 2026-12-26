@@ -253,7 +253,9 @@ pub(super) fn normalize_dna(mut dna: ChannelDna) -> HubResult<ChannelDna> {
             "Les valeurs numériques de l’ADN doivent être finies.",
         ));
     }
-    dna.target_duration_sec = dna.target_duration_sec.clamp(15, 7200);
+    dna.target_duration_sec = dna
+        .target_duration_sec
+        .clamp(MIN_VIDEO_DURATION_SEC, MAX_VIDEO_DURATION_SEC);
     dna.target_cut_interval_sec = dna.target_cut_interval_sec.clamp(0.5, 30.0);
     dna.target_lufs = dna.target_lufs.clamp(-24.0, -8.0);
     dna.editorial_promise = dna.editorial_promise.trim().to_owned();
@@ -404,6 +406,105 @@ pub(super) fn normalize_format(value: &str) -> HubResult<String> {
             "Le format cible doit être 16:9 ou 9:16.",
         )),
     }
+}
+
+pub(super) const YOUTUBE: &str = "youtube";
+const TIKTOK: &str = "tiktok";
+
+pub(super) fn normalize_platform(value: &str) -> HubResult<&'static str> {
+    match value.trim() {
+        YOUTUBE => Ok(YOUTUBE),
+        TIKTOK => Ok(TIKTOK),
+        _ => Err(HubError::new(
+            "invalid_platform",
+            "Une chaîne vise une seule plateforme : youtube ou tiktok.",
+        )),
+    }
+}
+
+pub(super) fn default_format(platform: &str) -> &'static str {
+    if platform == TIKTOK { "9:16" } else { "16:9" }
+}
+
+pub(super) fn default_duration_sec(platform: &str) -> u32 {
+    if platform == TIKTOK {
+        60
+    } else {
+        ChannelDna::default().target_duration_sec
+    }
+}
+
+/// Même règle que `protocol::valid_session_id` du moteur CEF, que ce crate ne
+/// peut pas appeler; un test du Navigateur compare les deux.
+pub fn valid_cef_session_id(id: &str) -> bool {
+    id == MAIN_CEF_SESSION
+        || (id.len() == 36
+            && id.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+                }
+            }))
+}
+
+pub(super) fn normalize_cef_session_id(value: Option<String>) -> HubResult<Option<String>> {
+    let session_id = normalize_optional_id(value);
+    if session_id.as_deref().is_some_and(|id| !valid_cef_session_id(id)) {
+        return Err(HubError::new(
+            "invalid_browser_session",
+            "L’identifiant de session du Navigateur est invalide.",
+        ));
+    }
+    Ok(session_id)
+}
+
+pub(super) fn normalize_external_channel_id(
+    platform: &str,
+    value: Option<String>,
+) -> HubResult<Option<String>> {
+    let Some(id) = normalize_optional_id(value) else {
+        return Ok(None);
+    };
+    let plain = id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    let valid = if platform == YOUTUBE {
+        plain && id.len() == 24 && id.starts_with("UC")
+    } else {
+        plain && id.len() <= 128
+    };
+    if !valid {
+        return Err(HubError::new(
+            "invalid_external_channel",
+            if platform == YOUTUBE {
+                "L’identifiant YouTube commence par UC et contient 24 caractères."
+            } else {
+                "L’identifiant TikTok accepte 128 lettres, chiffres, _ ou - au maximum."
+            },
+        ));
+    }
+    Ok(Some(id))
+}
+
+/// Enregistre toujours `@pseudo`, saisi avec ou sans arobase.
+pub(super) fn normalize_external_handle(value: Option<String>) -> HubResult<Option<String>> {
+    let Some(raw) = normalize_optional_id(value) else {
+        return Ok(None);
+    };
+    let handle = raw.strip_prefix('@').unwrap_or(&raw);
+    let length = handle.chars().count();
+    if !(1..=64).contains(&length)
+        || !handle
+            .chars()
+            .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-' | '.' | '·'))
+    {
+        return Err(HubError::new(
+            "invalid_external_handle",
+            "Saisissez seulement le pseudo public, par exemple @machaine.",
+        ));
+    }
+    Ok(Some(format!("@{handle}")))
 }
 
 pub(super) fn trim_optional(value: Option<String>) -> String {

@@ -29,7 +29,7 @@ pub fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, rest @ ..] if action == "capture-target" => cmd_capture_target(rest),
         [action, rest @ ..] if action == "eval" => cmd_eval(rest),
         _ => Err(
-            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--target-id <id>]"
+            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil> [--background]] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--session <profil>] [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--session <profil> [--background]] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--session <profil> [--background]] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--session <profil> [--background]] [--target-id <id>]"
                 .to_owned(),
         ),
     }
@@ -40,6 +40,7 @@ struct EnsureOpts {
     url: Option<String>,
     session: Option<String>,
     window_session_id: Option<String>,
+    background: bool,
     reveal: bool,
     force: bool,
     timeout_ms: u64,
@@ -49,6 +50,8 @@ struct EnsureOpts {
 struct CaptureTargetOpts {
     out_path: PathBuf,
     url: Option<String>,
+    session: Option<String>,
+    background: bool,
     target_id: Option<String>,
     selector: Option<String>,
     text: Option<String>,
@@ -222,6 +225,10 @@ fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
                 opts.window_session_id = Some(raw.clone());
                 i += 2;
             }
+            "--background" => {
+                opts.background = true;
+                i += 1;
+            }
             "--reveal" => {
                 opts.reveal = true;
                 i += 1;
@@ -246,7 +253,7 @@ fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
 
 fn parse_capture_target_opts(args: &[String]) -> Result<CaptureTargetOpts, String> {
     let Some(out_raw) = args.first() else {
-        return Err("Usage : browser capture-target <out.png> [--url <url>] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>]".to_owned());
+        return Err("Usage : browser capture-target <out.png> [--url <url>] [--session <profil> [--background]] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>]".to_owned());
     };
     if out_raw.contains("..") {
         return Err("Le chemin de sortie ne peut pas contenir '..'.".to_owned());
@@ -265,6 +272,14 @@ fn parse_capture_target_opts(args: &[String]) -> Result<CaptureTargetOpts, Strin
                 let raw = args.get(i + 1).ok_or("Valeur manquante après --url.")?;
                 opts.url = Some(validate_http_url(raw)?);
                 i += 2;
+            }
+            "--session" | "--browser-profile" => {
+                opts.session = Some(args.get(i + 1).ok_or("Valeur manquante après --session.")?.clone());
+                i += 2;
+            }
+            "--background" => {
+                opts.background = true;
+                i += 1;
             }
             "--target-id" => {
                 opts.target_id = Some(args.get(i + 1).ok_or("Valeur manquante après --target-id.")?.clone());
@@ -346,25 +361,62 @@ fn active_human_gate_from_state(state: &Value) -> Option<&'static str> {
     classify_gate(url, title)
 }
 
-fn resolve_profile_id(state: &Value, requested: Option<&str>) -> Option<String> {
-    let req = requested?.trim();
-    if req.is_empty() {
-        return None;
+/// `None` : la liste des sessions n’est pas encore chargée. Un nom inconnu est refusé :
+/// ouvrir la page dans une autre session mélangerait les comptes.
+fn resolve_profile_id(state: &Value, requested: &str) -> Result<Option<String>, String> {
+    let wanted = requested.trim().to_lowercase();
+    if wanted.is_empty() {
+        return Err("--session attend le nom ou l’identifiant d’une session.".to_owned());
     }
     let sessions = state
         .pointer("/browser/sessions")
-        .or_else(|| state.pointer("/browser_profiles/sessions"))
-        .and_then(Value::as_array)?;
-    let lower = req.to_lowercase();
-    sessions.iter().find_map(|s| {
-        let id = s.get("id").and_then(Value::as_str)?;
-        let name = s.get("name").and_then(Value::as_str).unwrap_or_default();
-        if id.eq_ignore_ascii_case(&lower) || name.trim().to_lowercase() == lower {
-            Some(id.to_owned())
-        } else {
-            None
-        }
-    })
+        .and_then(Value::as_array)
+        .filter(|sessions| !sessions.is_empty());
+    let Some(sessions) = sessions else {
+        return Ok(None);
+    };
+    sessions
+        .iter()
+        .find_map(|session| {
+            let id = session.get("id").and_then(Value::as_str)?;
+            let name = session.get("name").and_then(Value::as_str).unwrap_or_default();
+            (id.eq_ignore_ascii_case(&wanted) || name.trim().to_lowercase() == wanted)
+                .then(|| Some(id.to_owned()))
+        })
+        .ok_or_else(|| {
+            format!(
+                "SESSION_NOT_FOUND: la session « {} » n’existe pas dans le Navigateur ; aucune page n’a été ouverte.",
+                requested.trim()
+            )
+        })
+}
+
+/// Le Desktop range son motif en texte simple dans `result.error`.
+fn refusal_message(receipt: &Value) -> String {
+    receipt["result"]["error"]
+        .as_str()
+        .or_else(|| receipt["result"]["error"]["message"].as_str())
+        .or_else(|| receipt["error"]["message"].as_str())
+        .unwrap_or("La commande navigateur Desktop a échoué.")
+        .to_owned()
+}
+
+/// Page que la commande vient d’ouvrir : la dernière de la session, hors `known_page_ids`.
+/// Rien tant que le Navigateur rouvre ses onglets, car il les renumérote.
+fn opened_target_id<'a>(
+    state: &'a Value,
+    profile_id: &str,
+    known_page_ids: &[Value],
+) -> Option<&'a str> {
+    let browser = state.get("browser")?;
+    if browser["tabsLocked"] != json!(false) {
+        return None;
+    }
+    browser["pages"]
+        .as_array()?
+        .iter()
+        .rfind(|page| page["sessionId"] == profile_id && !known_page_ids.contains(&page["id"]))?["targetId"]
+        .as_str()
 }
 
 fn enqueue_and_wait(
@@ -389,14 +441,7 @@ fn enqueue_and_wait(
         let res = store.result(&request_id)?;
         match res.get("status").and_then(Value::as_str) {
             Some("completed") => return Ok(res),
-            Some("failed" | "cancelled") => {
-                let msg = res
-                    .pointer("/result/error/message")
-                    .or_else(|| res.pointer("/error/message"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("La commande navigateur Desktop a échoué.");
-                return Err(msg.to_owned());
-            }
+            Some("failed" | "cancelled") => return Err(refusal_message(&res)),
             _ => std::thread::sleep(Duration::from_millis(120)),
         }
     }
@@ -559,8 +604,25 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
             "status": "human_verification_required",
             "gate": gate,
             "session_id": session_id,
-            "message": "Une vérification humaine ou connexion Google est active dans le navigateur CEF. Terminez-la avant de reprendre le pilotage agent.",
+            "message": "Une vérification humaine ou une connexion est active dans le navigateur CEF. Terminez-la avant de reprendre le pilotage agent.",
         }));
+    }
+
+    if opts.background && opts.session.is_none() {
+        return Err("--background exige --session <profil>.".to_owned());
+    }
+    let mut profile_id = None;
+    if let Some(requested) = opts.session.as_deref() {
+        while profile_id.is_none() {
+            profile_id = resolve_profile_id(&session["state"], requested)?;
+            if profile_id.is_none() {
+                if Instant::now() >= deadline {
+                    return Err("La liste des sessions du Navigateur n’est pas disponible.".to_owned());
+                }
+                std::thread::sleep(Duration::from_millis(250));
+                session = pick_live_session(&store, Some(&session_id))?;
+            }
+        }
     }
 
     if opts.reveal {
@@ -593,6 +655,10 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
         Vec::new()
     };
 
+    let initial_pages = match profile_id.as_deref() {
+        Some(profile) => targets_in_session(initial_pages, profile, &session["state"]),
+        None => initial_pages,
+    };
     let matched_initial = opts
         .url
         .as_deref()
@@ -601,6 +667,7 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
         || initial_pages.is_empty()
         || (opts.url.is_some() && matched_initial.is_none());
 
+    let mut known_page_ids = Vec::new();
     if needs_wake {
         if action_taken == "reused" {
             action_taken = if initial_conn == "manual_browser" {
@@ -613,16 +680,31 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
             .url
             .clone()
             .unwrap_or_else(|| DEFAULT_WAKE_URL.to_owned());
-        let profile_id = resolve_profile_id(&session["state"], opts.session.as_deref());
-        let nav_cmd = match (initial_ready, profile_id) {
-            (true, Some(browser_session_id)) => Command::BrowserNavigateInSession {
+        let nav_cmd = match profile_id.clone() {
+            Some(browser_session_id) => Command::BrowserNavigateInSession {
                 url: wake_url,
                 browser_session_id,
+                background: opts.background,
             },
-            _ => Command::BrowserNavigate { url: wake_url },
+            None => Command::BrowserNavigate { url: wake_url },
         };
-        if let Err(err) = enqueue_and_wait(&mut store, &session_id, nav_cmd, 25_000) {
-            if err.contains("BROWSER_HUMAN_VERIFICATION_ACTIVE") {
+        let outcome = loop {
+            match enqueue_and_wait(&mut store, &session_id, nav_cmd.clone(), 25_000) {
+                // Le moteur rouvre ses onglets : la même demande passera dans un instant.
+                Err(err) if err.starts_with("BROWSER_BUSY") && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                outcome => break outcome,
+            }
+        };
+        match outcome {
+            Ok(receipt) => {
+                known_page_ids = receipt["result"]["value"]["known_page_ids"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+            }
+            Err(err) if err.contains("BROWSER_HUMAN_VERIFICATION_ACTIVE") => {
                 return Ok(json!({
                     "schema_version": 1,
                     "ok": false,
@@ -631,7 +713,7 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
                     "message": err,
                 }));
             }
-            return Err(err);
+            Err(err) => return Err(err),
         }
     }
 
@@ -647,12 +729,27 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
             && let Ok(pages) = fetch_cdp_pages(endpoint)
             && !pages.is_empty()
         {
-            let matched = opts
-                .url
-                .as_deref()
-                .and_then(|u| pages.iter().find(|t| target_matches_host(t, u)))
-                .cloned();
-            let active_target = matched.clone().or_else(|| pages.first().cloned());
+            let mut pages = pages;
+            let mut opened = None;
+            if let Some(profile) = profile_id.as_deref() {
+                pages = targets_in_session(pages, profile, &session["state"]);
+                // Ni un onglet rouvert ni une page du même site ne remplace la page demandée.
+                if needs_wake {
+                    opened = opened_target_id(&session["state"], profile, &known_page_ids)
+                        .and_then(|id| pages.iter().find(|page| page["id"] == id))
+                        .cloned();
+                }
+                if pages.is_empty() || (needs_wake && opened.is_none()) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+            }
+            let active_target = opened
+                .or_else(|| {
+                    let url = opts.url.as_deref()?;
+                    pages.iter().find(|t| target_matches_host(t, url)).cloned()
+                })
+                .or_else(|| pages.first().cloned());
             let gate = active_target.as_ref().and_then(|t| {
                 let u = t.get("url").and_then(Value::as_str).unwrap_or_default();
                 let title = t.get("title").and_then(Value::as_str).unwrap_or_default();
@@ -669,7 +766,7 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
                     "session_id": session_id,
                     "endpoint": endpoint,
                     "active_target": active_target,
-                    "message": "Une vérification humaine ou connexion Google est affichée dans la page CEF.",
+                    "message": "Une vérification humaine ou une connexion est affichée dans la page CEF.",
                 }));
             }
             return Ok(json!({
@@ -678,6 +775,7 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
                 "status": "ready",
                 "action_taken": action_taken,
                 "session_id": session_id,
+                "browser_session_id": profile_id,
                 "endpoint": endpoint,
                 "websocket_endpoint": surface.get("websocket_endpoint").cloned().unwrap_or(Value::Null),
                 "active_target": active_target,
@@ -695,10 +793,16 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
                 "status": "human_verification_required",
                 "gate": gate,
                 "session_id": session_id,
-                "message": "Le navigateur a rendu la main à l’utilisateur pour une vérification humaine ou connexion Google.",
+                "message": "Le navigateur a rendu la main à l’utilisateur pour une vérification humaine ou une connexion.",
             }));
         }
         std::thread::sleep(Duration::from_millis(350));
+    }
+    if let Some(profile) = profile_id {
+        return Err(format!(
+            "SESSION_TARGET_NOT_FOUND: aucune page de la session « {profile} » n’est prête en {} ms. Aucune page d’une autre session n’a été utilisée.",
+            opts.timeout_ms
+        ));
     }
     Err(format!(
         "Le navigateur CEF n’a pas atteint l’état CDP prêt en {} ms.",
@@ -829,7 +933,7 @@ fn connect_and_run_cdp(ws_url: &str, spec: &CdpActionSpec<'_>) -> Result<Value, 
             "gate": gate,
             "url": final_url,
             "title": final_title,
-            "message": "Page de vérification humaine ou connexion Google détectée : aucune capture ni interaction automatisée n’a été effectuée.",
+            "message": "Page de vérification humaine ou de connexion détectée : aucune capture ni interaction automatisée n’a été effectuée.",
         }));
     }
 
@@ -964,8 +1068,11 @@ fn execute_cdp_action(
                 if let Ok(surface) = surface_entry("chrome_sites")
                     && let Some(ep) = surface.get("endpoint").and_then(Value::as_str)
                     && let Ok(pages) = fetch_cdp_pages(ep)
-                    && !pages.is_empty()
                 {
+                    let pages = retry_targets(pages, initial_ensured);
+                    if pages.is_empty() {
+                        continue;
+                    }
                     let matched = spec
                         .target_url
                         .and_then(|u| pages.iter().find(|t| target_matches_host(t, u)))
@@ -983,6 +1090,18 @@ fn execute_cdp_action(
             Err(err) => return Err(err),
         }
     }
+}
+
+/// Une reprise reste dans la session demandée : seules ses pages déjà vérifiées comptent.
+fn retry_targets(pages: Vec<Value>, ensured: &Value) -> Vec<Value> {
+    if ensured["browser_session_id"].is_null() {
+        return pages;
+    }
+    let verified = ensured["targets"].as_array().map(Vec::as_slice).unwrap_or_default();
+    pages
+        .into_iter()
+        .filter(|page| verified.iter().any(|known| known["id"] == page["id"]))
+        .collect()
 }
 
 fn cmd_open(args: &[String]) -> Result<Value, String> {
@@ -1050,10 +1169,12 @@ fn cmd_open(args: &[String]) -> Result<Value, String> {
 
 fn cmd_screenshot(args: &[String]) -> Result<Value, String> {
     let Some(out_raw) = args.first() else {
-        return Err("Usage : browser screenshot <out.png> [--url <url>] [--target-id <id>] [--wait-ms <ms>]".to_owned());
+        return Err("Usage : browser screenshot <out.png> [--url <url>] [--session <profil> [--background]] [--target-id <id>] [--wait-ms <ms>]".to_owned());
     };
     let out_path = PathBuf::from(out_raw);
     let mut url: Option<String> = None;
+    let mut session: Option<String> = None;
+    let mut background = false;
     let mut target_id: Option<String> = None;
     let mut wait_ms = 500u64;
     let mut i = 1;
@@ -1062,6 +1183,14 @@ fn cmd_screenshot(args: &[String]) -> Result<Value, String> {
             "--url" => {
                 url = Some(validate_http_url(args.get(i + 1).ok_or("Valeur manquante après --url.")?)?);
                 i += 2;
+            }
+            "--session" | "--browser-profile" => {
+                session = Some(args.get(i + 1).ok_or("Valeur manquante après --session.")?.clone());
+                i += 2;
+            }
+            "--background" => {
+                background = true;
+                i += 1;
             }
             "--target-id" => {
                 target_id = Some(args.get(i + 1).ok_or("Valeur manquante après --target-id.")?.clone());
@@ -1076,6 +1205,8 @@ fn cmd_screenshot(args: &[String]) -> Result<Value, String> {
     }
     let ensured = run_ensure(&EnsureOpts {
         url: url.clone(),
+        session,
+        background,
         timeout_ms: DEFAULT_TIMEOUT_MS,
         ..Default::default()
     })?;
@@ -1097,6 +1228,8 @@ fn cmd_capture_target(args: &[String]) -> Result<Value, String> {
     let opts = parse_capture_target_opts(args)?;
     let ensured = run_ensure(&EnsureOpts {
         url: opts.url.clone(),
+        session: opts.session.clone(),
+        background: opts.background,
         timeout_ms: DEFAULT_TIMEOUT_MS,
         ..Default::default()
     })?;
@@ -1186,9 +1319,11 @@ fn cmd_capture_target(args: &[String]) -> Result<Value, String> {
 
 fn cmd_eval(args: &[String]) -> Result<Value, String> {
     let Some(expr) = args.first() else {
-        return Err("Usage : browser eval <expression> [--url <url>] [--target-id <id>]".to_owned());
+        return Err("Usage : browser eval <expression> [--url <url>] [--session <profil> [--background]] [--target-id <id>]".to_owned());
     };
     let mut url: Option<String> = None;
+    let mut session: Option<String> = None;
+    let mut background = false;
     let mut target_id: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
@@ -1196,6 +1331,14 @@ fn cmd_eval(args: &[String]) -> Result<Value, String> {
             "--url" => {
                 url = Some(validate_http_url(args.get(i + 1).ok_or("Valeur manquante après --url.")?)?);
                 i += 2;
+            }
+            "--session" | "--browser-profile" => {
+                session = Some(args.get(i + 1).ok_or("Valeur manquante après --session.")?.clone());
+                i += 2;
+            }
+            "--background" => {
+                background = true;
+                i += 1;
             }
             "--target-id" => {
                 target_id = Some(args.get(i + 1).ok_or("Valeur manquante après --target-id.")?.clone());
@@ -1206,6 +1349,8 @@ fn cmd_eval(args: &[String]) -> Result<Value, String> {
     }
     let ensured = run_ensure(&EnsureOpts {
         url: url.clone(),
+        session,
+        background,
         timeout_ms: DEFAULT_TIMEOUT_MS,
         ..Default::default()
     })?;
@@ -1221,6 +1366,30 @@ fn cmd_eval(args: &[String]) -> Result<Value, String> {
         allow_gate_screenshot: false,
     };
     execute_cdp_action(&ensured, target_id.as_deref(), &spec)
+}
+
+/// Les cibles CDP ne disent pas à quelle session elles appartiennent : seul l’état du
+/// Navigateur fait foi. Une cible qu’il ne connaît pas encore est écartée.
+pub(crate) fn targets_in_session(
+    targets: Vec<Value>,
+    profile_id: &str,
+    state: &Value,
+) -> Vec<Value> {
+    let pages = state
+        .pointer("/browser/pages")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    targets
+        .into_iter()
+        .filter(|target| {
+            target["id"].is_string()
+                && pages.iter().any(|page| {
+                    page["targetId"] == target["id"]
+                        && page["sessionId"].as_str() == Some(profile_id)
+                })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1330,5 +1499,64 @@ mod tests {
         let (iso, fr) = utc_date_strings(1_797_979_200);
         assert!(iso.starts_with("2026-12-22T"));
         assert_eq!(fr, "22.12.2026");
+    }
+
+    #[test]
+    fn a_requested_session_is_used_exactly_or_refused() {
+        let state = json!({ "browser": { "sessions": [
+            { "id": "default", "name": "Personnel" },
+            { "id": "5f0c", "name": "Labo TikTok" }
+        ] } });
+        for name in ["labo tiktok", " 5F0C "] {
+            assert_eq!(resolve_profile_id(&state, name), Ok(Some("5f0c".to_owned())));
+        }
+        assert!(resolve_profile_id(&state, "Autre").unwrap_err().starts_with("SESSION_NOT_FOUND"));
+        assert!(resolve_profile_id(&state, " ").is_err());
+        assert_eq!(resolve_profile_id(&json!({}), "Labo TikTok"), Ok(None), "liste pas encore chargée");
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_reason_given_by_the_desktop() {
+        let refused = json!({ "status": "failed", "result": {
+            "ok": false, "error": "MANUAL_SESSION_ACTIVE: Le Navigateur est utilisé à la main."
+        } });
+        assert!(refusal_message(&refused).starts_with("MANUAL_SESSION_ACTIVE"));
+        let detailed = json!({ "result": { "error": { "message": "Motif détaillé" } } });
+        assert_eq!(refusal_message(&detailed), "Motif détaillé");
+        assert_eq!(refusal_message(&json!({})), "La commande navigateur Desktop a échoué.");
+    }
+
+    #[test]
+    fn the_opened_page_is_never_an_older_tab_of_the_session() {
+        let state = |locked: bool, pages: Value| {
+            json!({ "browser": { "tabsLocked": locked, "pages": pages } })
+        };
+        let page = |id: i32, session: &str, target: &str| {
+            json!({ "id": id, "sessionId": session, "targetId": target })
+        };
+        let tabs = json!([page(1, "default", "A"), page(2, "5f0c", "B"), page(3, "5f0c", "C")]);
+        let known = [json!(1), json!(2)];
+
+        assert_eq!(opened_target_id(&state(false, tabs.clone()), "5f0c", &known), Some("C"));
+        assert_eq!(
+            opened_target_id(&state(false, tabs.clone()), "5f0c", &[]),
+            Some("C"),
+            "moteur redémarré : la page demandée est rouverte en dernier"
+        );
+        assert_eq!(opened_target_id(&state(true, tabs.clone()), "5f0c", &[]), None);
+        assert_eq!(opened_target_id(&state(false, tabs), "default", &known), None);
+        let loading = json!([page(2, "5f0c", "B"), { "id": 3, "sessionId": "5f0c", "targetId": null }]);
+        assert_eq!(opened_target_id(&state(false, loading), "5f0c", &known), None);
+        assert_eq!(opened_target_id(&json!({}), "5f0c", &[]), None);
+    }
+
+    #[test]
+    fn a_retry_never_moves_to_a_page_of_another_session() {
+        let pages = || vec![json!({ "id": "A" }), json!({ "id": "B" })];
+        let isolated = json!({ "browser_session_id": "5f0c", "targets": [{ "id": "B" }] });
+        assert_eq!(retry_targets(pages(), &isolated), [json!({ "id": "B" })]);
+        let free = json!({ "browser_session_id": null, "targets": [{ "id": "B" }] });
+        assert_eq!(retry_targets(pages(), &free).len(), 2);
+        assert!(parse_ensure_opts(&["--background".to_owned()]).unwrap().background);
     }
 }

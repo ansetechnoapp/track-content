@@ -1755,6 +1755,7 @@ impl Workspace {
                     "url": page.url,
                     "title": page.title,
                     "sessionId": page.session_id,
+                    "targetId": page.target_id,
                     "subtitle": page.url,
                     "discarded": page.discarded,
                     "detached": page.detached,
@@ -1788,6 +1789,8 @@ impl Workspace {
                 "dockOverlayOpen": self.browser_dock_overlay_open,
                 "principalView": self.browser_principal_view,
                 "tabsLocked": self.flow_browser.tab_actions_locked(),
+                "manualSessionActive": self.flow_browser.manual_session_active(),
+                "humanVerificationGate": self.flow_browser.active_human_verification_kind(),
                 "activeSessionId": self.flow_browser.active_session_id(),
                 "catalogNeedsRetry": self.flow_browser.browser_sessions_need_retry(),
                 "catalogBusy": self.flow_browser.browser_sessions_busy(),
@@ -1821,6 +1824,8 @@ impl Workspace {
                 "dockOverlayOpen": false,
                 "principalView": true,
                 "tabsLocked": false,
+                "manualSessionActive": false,
+                "humanVerificationGate": null,
                 "activeSessionId": null,
                 "catalogNeedsRetry": false,
                 "catalogBusy": false,
@@ -1952,7 +1957,8 @@ impl Workspace {
             BrowserUiCommand::PageDetach(page_id) => self.flow_browser.detach_page(page_id),
             BrowserUiCommand::PageReattach(page_id) => self.flow_browser.reattach_page(page_id),
             BrowserUiCommand::PageOpenInSession(url, session_id) => {
-                self.flow_browser.open_page_in_session(&url, &session_id)
+                self.flow_browser
+                    .open_page_in_session(&url, &session_id, false)
             }
             BrowserUiCommand::Nav(action, url) => match (action.as_str(), url) {
                 ("open_bookmarks", _) => {
@@ -2017,33 +2023,41 @@ impl Workspace {
                 Command::BrowserNavigateInSession {
                     url,
                     browser_session_id,
+                    background,
                 } => {
+                    if *background && self.flow_browser.manual_session_active() {
+                        return Err("MANUAL_SESSION_ACTIVE: Le Navigateur est utilisé à la main ; la sonde s’arrête sans le fermer ni changer son mode. Recommence quand il est fermé ou confié à l’agent.".into());
+                    }
                     self.flow_mode = true;
                     self.flow_browser.mark_agent_activity();
                     if let Some(kind) = self.flow_browser.active_human_verification_kind() {
                         return Err(format!(
-                            "BROWSER_HUMAN_VERIFICATION_ACTIVE:{kind}: Une vérification humaine ou connexion Google est active dans le navigateur. Terminez-la avant le pilotage agent."
+                            "BROWSER_HUMAN_VERIFICATION_ACTIVE:{kind}: Une vérification humaine ou une connexion est active dans le navigateur. Terminez-la avant le pilotage agent."
                         ));
                     }
                     if !self.flow_browser.is_controlled() {
                         if !self.flow_browser.is_process_running() && !self.flow_browser.is_closing() {
                             self.flow_browser.set_controlled_flag(true);
-                            self.flow_browser
-                                .open_page_in_session(url, browser_session_id)?;
                         } else {
                             self.flow_browser.switch_mode(true)?;
-                            self.flow_browser
-                                .open_page_in_session(url, browser_session_id)?;
                         }
-                    } else {
-                        self.flow_browser
-                            .open_page_in_session(url, browser_session_id)?;
                     }
+                    self.flow_browser
+                        .open_page_in_session(url, browser_session_id, *background)
+                        .map_err(|error| {
+                            if error == flow_browser::TABS_BUSY {
+                                format!("BROWSER_BUSY: {error}")
+                            } else {
+                                error
+                            }
+                        })?;
                     Ok(json!({
                         "disposition": "applied",
                         "url": url,
                         "browser_session_id": browser_session_id,
-                        "controlled": self.flow_browser.is_controlled()
+                        "background": background,
+                        "controlled": self.flow_browser.is_controlled(),
+                        "known_page_ids": self.flow_browser.kept_page_ids()
                     }))
                 }
                 Command::BrowserMode { controlled } => {

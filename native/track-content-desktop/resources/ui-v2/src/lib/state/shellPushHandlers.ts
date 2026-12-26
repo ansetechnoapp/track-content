@@ -78,6 +78,20 @@ registerPushListener('niche_forge.updated', async (payload) => {
 registerPushListener('channel_plan.updated', async (payload) => {
   (await import('../channelPlan.svelte')).channelPlan.applyPush(payload);
 });
+registerPushListener('analytics.updated', async (payload) => {
+  const [{ analyticsStore }, { channelPlan }, { retentionRibbon }] = await Promise.all([
+    import('../analytics.svelte'),
+    import('../channelPlan.svelte'),
+    import('../studio/retentionRibbon.svelte'),
+  ]);
+  analyticsStore.applyPush(payload);
+  // Les alertes de piliers et la courbe du montage viennent des mêmes chiffres.
+  channelPlan.applyPush(payload);
+  void retentionRibbon.reload();
+});
+registerPushListener('analytics.oauth.updated', async (payload) => {
+  (await import('../analytics.svelte')).analyticsStore.applyConsent(payload);
+});
 registerPushListener('workspace.changed', async (payload) => {
   (await import('../workspaceHub.svelte')).workspaceHub.applyPush(payload);
 });

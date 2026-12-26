@@ -66,6 +66,7 @@ pub enum BrowserUiCommand {
     ErrorsRetry,
 }
 
+/// État avant toute ouverture du Navigateur : rien ne tourne encore.
 pub fn initial_snapshot() -> Value {
     json!({
         "surface": "navigator",
@@ -73,6 +74,8 @@ pub fn initial_snapshot() -> Value {
         "dockOverlayOpen": false,
         "principalView": true,
         "tabsLocked": false,
+        "manualSessionActive": false,
+        "humanVerificationGate": null,
         "activeSessionId": null,
         "catalogNeedsRetry": false,
         "catalogBusy": false,

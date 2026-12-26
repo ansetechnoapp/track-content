@@ -358,7 +358,7 @@ pub fn refresh_access_token(
         .as_deref()
         .filter(|t| !t.trim().is_empty())
         .ok_or_else(|| {
-            "Aucun refresh_token Google Drive disponible : reconnecte ton compte dans Paramètres → Google Drive."
+            "Aucun jeton de renouvellement Google : reconnecte ton compte dans Connexions."
                 .to_owned()
         })?;
 
@@ -375,7 +375,7 @@ pub fn refresh_access_token(
         .post(token_endpoint)
         .form(&form)
         .send()
-        .map_err(|error| format!("Renouvellement du jeton Google Drive échoué : {error}"))?;
+        .map_err(|error| format!("Renouvellement du jeton Google échoué : {error}"))?;
     parse_token_http_response(response, Some(refresh_token.to_owned()))
 }
 
@@ -417,7 +417,7 @@ fn parse_token_http_response(
             .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
         if detail.contains("invalid_grant") {
             return Err(format!(
-                "Session Google Drive expirée ou révoquée ({detail}). Reconnecte ton compte dans Paramètres → Google Drive (en mode Testing Google Cloud, la session expire après 7 jours)."
+                "Session Google expirée ou révoquée ({detail}). Reconnecte ton compte dans Connexions (en mode Testing Google Cloud, la session expire après 7 jours)."
             ));
         }
         return Err(format!("Erreur OAuth Google ({detail})."));
@@ -462,7 +462,7 @@ pub(crate) fn wait_for_oauth_callback(
                 let (status_line, html) = match &parsed {
                     Ok(_) => (
                         "HTTP/1.1 200 OK",
-                        "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><body style=\"font-family:Segoe UI,sans-serif;max-width:520px;margin:48px auto;padding:24px;background:#111;color:#eee;border-radius:12px\"><h2>Connexion Google Drive r&eacute;ussie</h2><p>Tu peux fermer cet onglet et revenir dans <strong>Track Content</strong>.</p></body></html>",
+                        "<!doctype html><html lang=\"fr\"><meta charset=\"utf-8\"><body style=\"font-family:Segoe UI,sans-serif;max-width:520px;margin:48px auto;padding:24px;background:#111;color:#eee;border-radius:12px\"><h2>Connexion Google r&eacute;ussie</h2><p>Tu peux fermer cet onglet et revenir dans <strong>Track Content</strong>.</p></body></html>",
                     ),
                     Err(err) => (
                         "HTTP/1.1 400 Bad Request",
@@ -484,7 +484,7 @@ pub(crate) fn wait_for_oauth_callback(
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 if Instant::now() >= deadline {
                     return Err(format!(
-                        "Délai d’attente dépassé ({timeout_secs} s) pour l’autorisation Google Drive dans le navigateur."
+                        "Délai d’attente dépassé ({timeout_secs} s) pour l’autorisation Google dans le navigateur."
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -512,7 +512,7 @@ pub fn parse_callback_query(target: &str, expected_state: &str) -> Result<String
             .get("error_description")
             .map(|d| format!(" ({d})"))
             .unwrap_or_default();
-        return Err(format!("Autorisation Google Drive refusée : {err}{desc}"));
+        return Err(format!("Autorisation Google refusée : {err}{desc}"));
     }
     let received_state = params
         .get("state")
@@ -538,7 +538,7 @@ pub fn open_in_system_browser(url: &str) -> Result<(), String> {
             .spawn()
             .map(|_| ())
             .map_err(|error| {
-                format!("Impossible d’ouvrir le navigateur système pour Google Drive : {error}")
+                format!("Impossible d’ouvrir le navigateur système pour Google : {error}")
             })
     }
     #[cfg(not(windows))]

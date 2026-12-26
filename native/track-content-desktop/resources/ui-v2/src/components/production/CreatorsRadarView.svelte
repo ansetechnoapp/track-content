@@ -64,6 +64,8 @@
     void creatorsRadar.loadVideos();
   }
 
+  const publishedDay = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+
   function formatDuration(sec: number): string {
     const m = Math.floor(sec / 60);
     const s = Math.floor(sec % 60);
@@ -298,7 +300,9 @@
             {#if video.durationSec > 0}
               <span class="cr-duration mono">{formatDuration(video.durationSec)}</span>
             {/if}
-            {#if video.outlierRatio >= 1.5}
+            {#if video.platform === 'tiktok'}
+              <span class="cr-signal platform">TikTok</span>
+            {:else if video.outlierRatio >= 1.5}
               <span class="cr-signal outlier mono">{video.outlierRatio.toFixed(1)}×</span>
             {:else if video.discoveryRatio >= 1.5}
               <span class="cr-signal discovery">Découverte</span>
@@ -309,7 +313,11 @@
             <h3 class="cr-card-title">{video.title}</h3>
             <div class="cr-card-meta">
               <span>{video.creatorTitle}</span>
-              <span class="mono">· {(video.viewCount ?? 0).toLocaleString('fr-FR')} vues</span>
+              {#if video.platform === 'youtube'}
+                <span class="mono">· {(video.viewCount ?? 0).toLocaleString('fr-FR')} vues</span>
+              {:else if video.publishedAtMs > 0}
+                <span>· {publishedDay.format(video.publishedAtMs)}</span>
+              {/if}
             </div>
 
             <div class="cr-card-actions">

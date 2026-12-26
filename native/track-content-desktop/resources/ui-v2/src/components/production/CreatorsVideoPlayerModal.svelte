@@ -9,10 +9,13 @@
   import { channelPlan } from '../../lib/channelPlan.svelte';
 
   const video = $derived(creatorsRadar.activePlayerVideo);
+  const isTikTok = $derived(video?.platform === 'tiktok');
   const embedUrl = $derived(
-    video
-      ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.youtubeVideoId)}?rel=0&modestbranding=1`
-      : '',
+    !video
+      ? ''
+      : isTikTok
+        ? `https://www.tiktok.com/player/v1/${encodeURIComponent(video.externalVideoId)}`
+        : `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.youtubeVideoId)}?rel=0&modestbranding=1`,
   );
   const categories = [
     { id: 'hook', label: 'Accroche' },
@@ -25,6 +28,9 @@
   ];
 
   let modalElement: HTMLElement | undefined = $state();
+  let playerFrame: HTMLIFrameElement | undefined = $state();
+  /** Refus annoncé par le lecteur TikTok ; sans ce texte, le cadre resterait noir. */
+  let playerRefusal = $state('');
   let notes = $state('');
   let descriptionOpen = $state(false);
   let startSec = $state('');
@@ -47,7 +53,28 @@
     descriptionOpen = false;
     saved = false;
     error = '';
+    playerRefusal = '';
   });
+
+  function readPlayerMessage(event: MessageEvent): void {
+    if (event.origin !== 'https://www.tiktok.com' || event.source !== playerFrame?.contentWindow) return;
+    const message = event.data as { type?: string; value?: { errorCode?: number; errorType?: string } } | null;
+    if (message?.type !== 'onPlayerError') return;
+    const { errorCode, errorType } = message.value ?? {};
+    // Sans lecture automatique, le bouton lecture reste disponible.
+    if (errorType === 'AUTOPLAY_ERROR') return;
+    playerRefusal =
+      errorType === 'TOO_MANY_REQUESTS'
+        ? 'TikTok limite son lecteur pour le moment. Réessaie plus tard, ou ouvre la vidéo dans le Navigateur intégré.'
+        : errorType === 'INVALID_VIDEO'
+          ? 'TikTok ne trouve pas cette vidéo. Vérifie le lien épinglé.'
+          : `Le lecteur TikTok ne peut pas lire cette vidéo (code ${errorCode ?? 'inconnu'}). Ouvre-la dans le Navigateur intégré.`;
+  }
+
+  function retryPlayer(): void {
+    modalElement?.focus();
+    playerRefusal = '';
+  }
 
   onMount(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -99,7 +126,12 @@
 
   function openInBrowser(): void {
     if (!video) return;
-    browser.call('browser.open_url', { url: video.videoUrl });
+    // Même isolation que le rail : la session de la chaîne si elle existe encore.
+    const session = browser.snapshot?.sessions.find(
+      (candidate) => candidate.id === workspaceHub.activeChannel?.cefSessionId,
+    );
+    if (session) browser.call('browser.page.open_in_session', { url: video.videoUrl, sessionId: session.id });
+    else browser.openUrl(video.videoUrl);
     app.openScreen('browser');
     close();
   }
@@ -185,6 +217,8 @@
   }
 </script>
 
+<svelte:window onmessage={readPlayerMessage} />
+
 {#if video}
   <div class="player-backdrop" role="presentation" onclick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <dialog
@@ -205,16 +239,28 @@
 
       <div class="player-columns">
         <div class="watch-column">
-          <div class="embed-frame">
-            <iframe
-              src={embedUrl}
-              title={`Lecteur vidéo : ${video.title}`}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              referrerpolicy="strict-origin-when-cross-origin"
-              allowfullscreen
-            ></iframe>
+          <div class="embed-frame" class:vertical={isTikTok}>
+            {#if playerRefusal}
+              <div class="embed-refusal" role="status">
+                <p>{playerRefusal}</p>
+                <button type="button" class="button" onclick={retryPlayer}>Réessayer</button>
+              </div>
+            {:else}
+              <iframe
+                bind:this={playerFrame}
+                src={embedUrl}
+                title={`Lecteur vidéo : ${video.title}`}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allowfullscreen
+              ></iframe>
+            {/if}
           </div>
-          <div class="embed-caption">youtube-nocookie.com · Sans suggestions · Source : vidéo de référence</div>
+          <div class="embed-caption">
+            {isTikTok
+              ? 'tiktok.com · Lecteur officiel · Source : vidéo de référence'
+              : 'youtube-nocookie.com · Sans suggestions · Source : vidéo de référence'}
+          </div>
           <button type="button" class="button browser-fallback" onclick={openInBrowser}>
             Ouvrir dans le Navigateur intégré
           </button>
@@ -352,7 +398,10 @@
   .player-columns { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(330px,.86fr); gap:16px; min-height:0; padding:16px 18px 18px; overflow:auto; }
   .watch-column,.notes-column { min-width:0; }
   .embed-frame { width:100%; aspect-ratio:16/9; overflow:hidden; border-radius:var(--radius-panel); background:var(--bg-code); }
+  .embed-frame.vertical { width:auto; height:min(520px,60vh); margin:0 auto; aspect-ratio:9/16; }
   .embed-frame iframe { width:100%; height:100%; border:0; }
+  .embed-refusal { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; height:100%; padding:18px; color:var(--text-secondary); font-size:12px; line-height:1.5; text-align:center; }
+  .embed-refusal p { margin:0; }
   .embed-caption { margin:7px 0 8px; color:var(--text-muted); font-size:11px; }
   .button { border:1px solid var(--separator); border-radius:var(--radius-capsule); padding:7px 10px; background:var(--bg-surface); color:var(--text-primary); font:inherit; font-size:11px; font-weight:600; cursor:pointer; }
   .button:hover { background:var(--bg-surface-hover); }

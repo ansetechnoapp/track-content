@@ -1,6 +1,7 @@
 use super::{
     AccountSummary, ChannelDna, ChannelRecord, CollaborationPreferences, HubError, HubResult,
-    ProjectChannelBinding, WorkspaceBootstrapSummary, auth,
+    MAX_VIDEO_DURATION_SEC, MIN_VIDEO_DURATION_SEC, ProjectChannelBinding,
+    WorkspaceBootstrapSummary, auth,
 };
 use crate::storage::Database;
 use rusqlite::{OptionalExtension, Row, params};
@@ -12,10 +13,14 @@ use uuid::Uuid;
 
 #[path = "store_accounts.rs"]
 mod store_accounts;
+#[path = "store_channel_links.rs"]
+mod store_channel_links;
 #[path = "store_channels.rs"]
 mod store_channels;
 #[path = "validation.rs"]
 mod validation;
+pub use store_channel_links::{CefSessionSummary, cef_sessions, cef_sessions_catalog_path};
+pub use validation::valid_cef_session_id;
 use validation::*;
 
 const ACCOUNT_SCHEMA: &str = include_str!("../../schemas/workspace-account-request.v1.schema.json");
@@ -27,6 +32,10 @@ const DEFAULT_ACCOUNT_ID: &str = "acc_default";
 const DEFAULT_CHANNEL_ID: &str = "ch_default";
 const DEFAULT_AVATAR_COLOR: &str = "#4E9AF1";
 const DEFAULT_ACCENT_COLOR: &str = "#7AC8C5";
+const MAIN_CEF_SESSION: &str = "default";
+const CHANNEL_COLUMNS: &str = "channel_id,account_id,slug,name,niche_topic,language,target_format,\
+description,accent_color,dna_json,is_default,archived,platform,cef_session_id,\
+external_channel_id,external_handle";
 
 pub fn validate_json_schema_request(
     payload: &Value,
@@ -37,6 +46,8 @@ pub fn validate_json_schema_request(
 
 pub struct WorkspaceHubStore {
     database: Database,
+    /// Sessions que le Navigateur connaît encore; `None` si on ne peut pas le savoir.
+    known_sessions: fn() -> Option<HashSet<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -84,6 +95,13 @@ struct ChannelCreateRequest {
     #[serde(alias = "accentColor")]
     accent_color: Option<String>,
     dna: Option<ChannelDna>,
+    platform: Option<String>,
+    #[serde(alias = "cefSessionId")]
+    cef_session_id: Option<String>,
+    #[serde(alias = "externalChannelId")]
+    external_channel_id: Option<String>,
+    #[serde(alias = "externalHandle")]
+    external_handle: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -101,6 +119,20 @@ struct ChannelUpdateRequest {
     accent_color: Option<String>,
     dna: Option<ChannelDna>,
     archived: Option<bool>,
+    platform: Option<String>,
+    #[serde(alias = "cefSessionId", deserialize_with = "clearable")]
+    cef_session_id: Option<Option<String>>,
+    #[serde(alias = "externalChannelId", deserialize_with = "clearable")]
+    external_channel_id: Option<Option<String>>,
+    #[serde(alias = "externalHandle", deserialize_with = "clearable")]
+    external_handle: Option<Option<String>>,
+}
+
+/// Un champ absent reste inchangé; `null` l’efface.
+fn clearable<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 impl WorkspaceHubStore {
@@ -114,7 +146,10 @@ impl WorkspaceHubStore {
             .connection
             .busy_timeout(Duration::from_secs(2))
             .map_err(database_error)?;
-        let mut store = Self { database };
+        let mut store = Self {
+            database,
+            known_sessions: store_channel_links::known_cef_sessions,
+        };
         store.initialize()?;
         store.ensure_default_workspace()?;
         Ok(store)
@@ -167,7 +202,8 @@ impl WorkspaceHubStore {
                 CREATE INDEX IF NOT EXISTS idx_workspace_channel_projects_channel
                     ON workspace_channel_projects(channel_id, role);",
             )
-            .map_err(database_error)
+            .map_err(database_error)?;
+        store_channel_links::ensure_link_columns(&self.database.connection)
     }
 
     fn ensure_default_workspace(&mut self) -> HubResult<()> {
@@ -360,18 +396,19 @@ impl WorkspaceHubStore {
     }
 
     fn channel_by_id(&self, channel_id: &str) -> HubResult<ChannelRecord> {
-        self.database
+        let mut channel = self
+            .database
             .connection
             .query_row(
-                "SELECT channel_id,account_id,slug,name,niche_topic,language,target_format,
-                        description,accent_color,dna_json,is_default,archived
-                 FROM workspace_channels WHERE channel_id=?1",
+                &format!("SELECT {CHANNEL_COLUMNS} FROM workspace_channels WHERE channel_id=?1"),
                 [channel_id],
                 channel_from_row,
             )
             .optional()
             .map_err(database_error)?
-            .ok_or_else(|| HubError::new("channel_not_found", "Chaîne introuvable."))
+            .ok_or_else(|| HubError::new("channel_not_found", "Chaîne introuvable."))?;
+        self.forget_missing_sessions(std::slice::from_mut(&mut channel));
+        Ok(channel)
     }
 
     fn ensure_slug_available(
@@ -614,6 +651,10 @@ fn channel_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelRecord> {
         is_default: row.get::<_, i64>(10)? != 0,
         archived: row.get::<_, i64>(11)? != 0,
         project_count: 0,
+        platform: row.get(12)?,
+        cef_session_id: row.get(13)?,
+        external_channel_id: row.get(14)?,
+        external_handle: row.get(15)?,
     })
 }
 

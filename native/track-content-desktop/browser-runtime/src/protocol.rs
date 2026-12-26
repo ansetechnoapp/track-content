@@ -14,7 +14,7 @@ pub use offscreen_renderer_contract::{
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 pub type PageId = i32;
 
 fn is_false(value: &bool) -> bool {
@@ -127,6 +127,9 @@ pub struct Config {
     pub offscreen_renderer_enabled: bool,
     #[serde(default)]
     pub surface_policy: Option<SurfacePolicy>,
+    /// `"light"`, `"dark"`, or anything else to follow Windows.
+    #[serde(default)]
+    pub appearance: String,
 }
 
 /// Runtime restrictions for local application pages embedded without the
@@ -271,7 +274,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 11);
+        assert_eq!(PROTOCOL_VERSION, 12);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -401,6 +404,79 @@ mod tests {
     }
 
     #[test]
+    fn appearance_and_background_are_optional_on_the_wire() {
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "schema_version": PROTOCOL_VERSION,
+            "parent_window": 1,
+            "parent_process_id": 2,
+            "bounds": {"x": 0, "y": 0, "width": 1, "height": 1},
+            "url": "http://127.0.0.1/",
+            "profile": "profile",
+            "log_file": "cef.log",
+            "port": 18999,
+            "token": "test-token",
+            "controlled": true,
+            "session_id": "default",
+            "session_ids": ["default"]
+        }))
+        .expect("deserialize config without appearance");
+        assert_eq!(config.appearance, "");
+
+        let command: Command = serde_json::from_value(serde_json::json!({
+            "command": "open_url_in_session",
+            "url": "https://example.com/",
+            "session_id": "default"
+        }))
+        .expect("a page opens in the foreground unless asked otherwise");
+        assert!(matches!(
+            command,
+            Command::OpenUrlInSession {
+                background: false,
+                ..
+            }
+        ));
+
+        let value = serde_json::to_value(Command::SetAppearance {
+            appearance: "dark".to_owned(),
+        })
+        .expect("encode appearance");
+        assert_eq!(
+            value,
+            serde_json::json!({"command": "set_appearance", "appearance": "dark"})
+        );
+    }
+
+    #[test]
+    fn page_target_names_its_session_and_shell_shortcuts_are_plain_tokens() {
+        let value = serde_json::to_value(Event::PageTarget {
+            page_id: 4,
+            target_id: "TARGET".to_owned(),
+            session_id: "default".to_owned(),
+        })
+        .expect("encode page target");
+        assert_eq!(value["event"], "page_target");
+        assert_eq!(value["session_id"], "default");
+        assert!(
+            serde_json::from_value::<Event>(serde_json::json!({
+                "event": "page_target",
+                "page_id": 4,
+                "target_id": "TARGET"
+            }))
+            .is_err(),
+            "une cible sans session propriétaire doit être refusée"
+        );
+
+        let value = serde_json::to_value(Event::ShellShortcut {
+            shortcut: "toggle_browser".to_owned(),
+        })
+        .expect("encode shell shortcut");
+        assert_eq!(
+            value,
+            serde_json::json!({"event": "shell_shortcut", "shortcut": "toggle_browser"})
+        );
+    }
+
+    #[test]
     fn occlusion_rect_is_clipped_to_the_viewport() {
         assert_eq!(
             DipRect {
@@ -461,6 +537,9 @@ pub enum Command {
     OpenUrlInSession {
         url: String,
         session_id: String,
+        /// Une page d’arrière-plan ne remplace jamais la page affichée.
+        #[serde(default)]
+        background: bool,
     },
     FocusAddress,
     ActivatePage {
@@ -525,15 +604,22 @@ pub enum Command {
     SetCaptureLock {
         locked: bool,
     },
+    /// Thème des surfaces Chromium; mêmes valeurs que `Config::appearance`.
+    SetAppearance {
+        appearance: String,
+    },
     Close,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    /// Cible CDP d’une page et session propriétaire : un agent ne doit jamais
+    /// atteindre la page d’un autre compte.
     PageTarget {
         page_id: PageId,
         target_id: String,
+        session_id: String,
     },
     Hello {
         schema_version: u32,
@@ -631,6 +717,11 @@ pub enum Event {
     /// Refus ou limite à expliquer : la session de navigation continue.
     Notice {
         message: String,
+    },
+    /// Raccourci global de Track Content frappé dans une page :
+    /// `command_palette`, `toggle_browser` ou `toggle_rail`.
+    ShellShortcut {
+        shortcut: String,
     },
     /// Défaut qui invalide la session de navigation.
     Error {

@@ -391,6 +391,10 @@ export class AppState {
       this.connection = status;
     });
     bridge.onEvent((event, payload) => this.handlePushEvent(event, payload));
+    // En mode automatique, Windows peut changer de thème pendant que le logiciel est ouvert.
+    window
+      .matchMedia('(prefers-color-scheme: dark)')
+      .addEventListener('change', () => this.applyTheme());
     bridge.connect();
     void this.bootstrap();
   }

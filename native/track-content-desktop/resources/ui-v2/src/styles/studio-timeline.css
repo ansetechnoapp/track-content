@@ -294,6 +294,31 @@
   display: flex;
   flex-direction: column;
 }
+/* En-tête de la courbe de rétention : fixe, comme la bande dessinée à sa droite. */
+.tl-retention-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--separator);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.tl-retention-head strong {
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 500;
+}
 .tl-track-head {
   box-sizing: border-box;
   height: 36px;

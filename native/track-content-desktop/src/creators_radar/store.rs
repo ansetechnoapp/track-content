@@ -17,6 +17,8 @@ use uuid::Uuid;
 mod store_videos;
 #[path = "store_discovery.rs"]
 pub mod store_discovery;
+#[path = "store_tiktok.rs"]
+mod store_tiktok;
 
 const CREATOR_SCHEMA: &str =
     include_str!("../../schemas/creators-creator-request.v1.schema.json");
@@ -29,7 +31,8 @@ const CREATOR_COLUMNS: &str = "creator_id,account_id,channel_id,youtube_channel_
     avatar_url,subscriber_count,baseline_views,notes,last_synced_at_ms,\
     reference_tier,market_lang,cadence_target_days,last_upload_at_ms,\
     median_upload_interval_days,uploads_last_30d,uploads_last_90d,\
-    freshness_status,growth_velocity_score,created_at_ms,updated_at_ms,is_faceless";
+    freshness_status,growth_velocity_score,created_at_ms,updated_at_ms,is_faceless,\
+    platform,external_creator_id";
 
 pub(crate) const VIDEO_COLUMNS: &str = "video_id,account_id,channel_id,creator_id,\
     youtube_video_id,creator_title,title,description,thumbnail_url,video_url,published_at_ms,\
@@ -300,6 +303,14 @@ impl CreatorsRadarStore {
                 "is_faceless",
                 "ALTER TABLE radar_creators ADD COLUMN is_faceless INTEGER NOT NULL DEFAULT 0",
             ),
+            (
+                "platform",
+                "ALTER TABLE radar_creators ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'",
+            ),
+            (
+                "external_creator_id",
+                "ALTER TABLE radar_creators ADD COLUMN external_creator_id TEXT",
+            ),
         ];
         for (column, sql) in migrations {
             if !existing.contains(column) {
@@ -394,7 +405,8 @@ impl CreatorsRadarStore {
             )?,
             followed_video_count: count(
                 "SELECT COUNT(*) FROM radar_videos
-                 WHERE account_id=?1 AND channel_id=?2 AND is_short=0
+                 WHERE account_id=?1 AND channel_id=?2
+                 AND (is_short=0 OR source_kind='tiktok_pin')
                  AND source_kind<>'discovery_api'",
             )?,
             outlier_video_count: count(
@@ -409,7 +421,8 @@ impl CreatorsRadarStore {
             )?,
             to_study_count: count(
                 "SELECT COUNT(*) FROM radar_videos
-                 WHERE account_id=?1 AND channel_id=?2 AND is_short=0 AND status='to_study'",
+                 WHERE account_id=?1 AND channel_id=?2
+                 AND (is_short=0 OR source_kind='tiktok_pin') AND status='to_study'",
             )?,
             benchmarked_count: count(
                 "SELECT COUNT(*) FROM radar_videos
@@ -419,15 +432,18 @@ impl CreatorsRadarStore {
             last_synced_at_ms,
             local_leaders_count: count(
                 "SELECT COUNT(*) FROM radar_creators
-                 WHERE account_id=?1 AND channel_id=?2 AND reference_tier='local_leaders'",
+                 WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
+                 AND reference_tier='local_leaders'",
             )?,
             us_vanguard_count: count(
                 "SELECT COUNT(*) FROM radar_creators
-                 WHERE account_id=?1 AND channel_id=?2 AND reference_tier='us_vanguard'",
+                 WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
+                 AND reference_tier='us_vanguard'",
             )?,
             rising_challengers_count: count(
                 "SELECT COUNT(*) FROM radar_creators
-                 WHERE account_id=?1 AND channel_id=?2 AND reference_tier='rising_challengers'",
+                 WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
+                 AND reference_tier='rising_challengers'",
             )?,
             fresh_creator_count: count(
                 "SELECT COUNT(*) FROM radar_creators
@@ -464,6 +480,13 @@ impl CreatorsRadarStore {
             .map_err(database_error)?;
         rows.map(|row| row.map_err(database_error))
             .collect::<RadarResult<Vec<_>>>()
+    }
+
+    /// Seules les chaînes YouTube ont un flux, des vues et un rythme à mesurer.
+    pub fn list_youtube_creators(&self, channel_id: Option<&str>) -> RadarResult<Vec<CreatorRecord>> {
+        let mut creators = self.list_creators(channel_id)?;
+        creators.retain(|creator| creator.platform == super::PLATFORM_YOUTUBE);
+        Ok(creators)
     }
 
     pub(crate) fn creator_by_id(
@@ -739,7 +762,7 @@ impl CreatorsRadarStore {
 
     pub fn health_report(&self, channel_id: Option<&str>) -> RadarResult<RadarHealthReport> {
         let ctx = self.active_context(channel_id)?;
-        let creators = self.list_creators(Some(&ctx.channel_id))?;
+        let creators = self.list_youtube_creators(Some(&ctx.channel_id))?;
         Ok(telemetry::build_health_report(
             &ctx.account_id,
             &ctx.channel_id,
@@ -1351,6 +1374,8 @@ fn creator_from_row(row: &Row<'_>) -> rusqlite::Result<CreatorRecord> {
         freshness_status: row.get(18)?,
         growth_velocity_score: row.get(19)?,
         is_faceless: row.get::<_, i64>(22)? != 0,
+        platform: row.get(23)?,
+        external_creator_id: row.get(24)?,
         created_at_ms: row.get(20)?,
         updated_at_ms: row.get(21)?,
     })

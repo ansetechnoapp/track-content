@@ -273,8 +273,8 @@
       aria-label={app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale'}
       title={app.isBrowser
         ? app.sidebarOpen
-          ? 'Masquer la barre latérale (Ctrl+Maj+B)'
-          : 'Afficher la barre latérale (Ctrl+Maj+B)'
+          ? 'Masquer la barre latérale'
+          : 'Afficher la barre latérale'
         : undefined}
       use:tooltip={app.isBrowser
         ? null
@@ -564,11 +564,12 @@
         class="icon-btn"
         class:active={app.isBrowser}
         aria-label={app.isBrowser ? 'Quitter le navigateur' : 'Ouvrir le navigateur intégré'}
-        title={app.isBrowser ? 'Revenir à l’écran précédent' : undefined}
+        title={app.isBrowser ? 'Revenir à l’écran précédent (Ctrl+Maj+E)' : undefined}
         use:tooltip={app.isBrowser
           ? null
           : {
               label: 'Navigateur intégré',
+              shortcut: 'Ctrl+Maj+E',
               detail: 'Recherche B-Roll et capture média isolée',
             }}
         onclick={() => app.toggleBrowser()}

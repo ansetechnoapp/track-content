@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { browser } from '../../lib/browser.svelte';
   import { creatorsRadar } from '../../lib/creatorsRadar.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { normalizeTier, defaultLangForTier, type ReferenceTier } from '../../lib/referenceTiers';
@@ -13,19 +14,34 @@
   } = $props();
 
   let activeMode = $state<'add' | 'manage'>('add');
-  let addTab = $state<'channel' | 'video'>('channel');
+  let addTab = $state<'channel' | 'video' | 'tiktok'>('channel');
 
   let channelInput = $state('');
   let channelTier = $state<ReferenceTier>('local_leaders');
   let videoUrl = $state('');
+  let tiktokUrl = $state('');
+  let tiktokTitle = $state('');
+  let error = $state('');
   let editingId = $state<string | null>(null);
   let editName = $state('');
   let editTier = $state<ReferenceTier>('local_leaders');
   let busy = $state(false);
 
+  /** Vidéo TikTok ouverte dans le Navigateur, lue une seule fois à l’affichage du formulaire. */
+  let openedUrl = $state('');
+
   $effect(() => {
     activeMode = mode;
   });
+
+  function showTikTokForm(): void {
+    addTab = 'tiktok';
+    const page = browser.snapshot?.pages.find((candidate) => candidate.id === browser.snapshot?.activePageId);
+    if (tiktokUrl || !page || !/^https:\/\/(www\.|m\.)?tiktok\.com\/@[^/?#]+\/video\/\d+/.test(page.url)) return;
+    openedUrl = page.url;
+    tiktokUrl = page.url;
+    tiktokTitle = page.title.replace(/\s*\|\s*TikTok\s*$/, '');
+  }
 
   onMount(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -40,32 +56,31 @@
     };
   });
 
-  async function submitChannel(): Promise<void> {
-    if (!channelInput.trim() || busy || workspaceHub.locked) return;
+  /** Ferme le tiroir après un ajout réussi ; sinon le refus reste lisible dans le formulaire. */
+  async function submit(value: string, add: (value: string) => Promise<void>): Promise<void> {
+    if (!value.trim() || busy || workspaceHub.locked) return;
     busy = true;
+    error = '';
     try {
-      await creatorsRadar.addCreator(channelInput.trim(), {
-        referenceTier: channelTier,
-        marketLang: defaultLangForTier(channelTier),
-      });
-      channelInput = '';
+      await add(value.trim());
       onClose();
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
     } finally {
       busy = false;
     }
   }
 
-  async function submitVideo(): Promise<void> {
-    if (!videoUrl.trim() || busy || workspaceHub.locked) return;
-    busy = true;
-    try {
-      await creatorsRadar.addVideoUrl(videoUrl.trim());
-      videoUrl = '';
-      onClose();
-    } finally {
-      busy = false;
-    }
-  }
+  const submitChannel = () =>
+    submit(channelInput, (value) =>
+      creatorsRadar.addCreator(value, {
+        referenceTier: channelTier,
+        marketLang: defaultLangForTier(channelTier),
+      }),
+    );
+  const submitVideo = () => submit(videoUrl, (value) => creatorsRadar.addVideoUrl(value));
+  const submitTikTok = () =>
+    submit(tiktokUrl, (value) => creatorsRadar.pinTikTokUrl(value, tiktokTitle.trim()));
 
   function startEdit(id: string, name: string, tier: ReferenceTier): void {
     editingId = id;
@@ -156,7 +171,19 @@
           >
             Coller une URL vidéo
           </button>
+          <button
+            type="button"
+            class="cr-subtab"
+            class:active={addTab === 'tiktok'}
+            onclick={showTikTokForm}
+          >
+            Épingler TikTok
+          </button>
         </div>
+
+        {#if error}
+          <div class="cr-banner error" role="alert">{error}</div>
+        {/if}
 
         {#if addTab === 'channel'}
           <form class="cr-form" onsubmit={(e) => { e.preventDefault(); void submitChannel(); }}>
@@ -182,7 +209,7 @@
               {busy ? 'Ajout…' : 'Suivre cette chaîne'}
             </button>
           </form>
-        {:else}
+        {:else if addTab === 'video'}
           <form class="cr-form" onsubmit={(e) => { e.preventDefault(); void submitVideo(); }}>
             <label class="cr-field">
               <span>URL vidéo YouTube</span>
@@ -196,6 +223,35 @@
             </label>
             <button type="submit" class="btn primary sm" disabled={busy || workspaceHub.locked}>
               {busy ? 'Import…' : 'Importer la vidéo'}
+            </button>
+          </form>
+        {:else}
+          <form class="cr-form" onsubmit={(e) => { e.preventDefault(); void submitTikTok(); }}>
+            <label class="cr-field">
+              <span>URL de la vidéo TikTok</span>
+              <input
+                type="url"
+                bind:value={tiktokUrl}
+                placeholder="https://www.tiktok.com/@compte/video/..."
+                disabled={workspaceHub.locked}
+                required
+              />
+              {#if openedUrl && tiktokUrl === openedUrl}
+                <small>Page ouverte dans le Navigateur</small>
+              {/if}
+            </label>
+            <label class="cr-field">
+              <span>Titre (facultatif)</span>
+              <input
+                type="text"
+                maxlength="300"
+                bind:value={tiktokTitle}
+                placeholder="TikTok ne fournit pas le titre"
+                disabled={workspaceHub.locked}
+              />
+            </label>
+            <button type="submit" class="btn primary sm" disabled={busy || workspaceHub.locked}>
+              {busy ? 'Épinglage…' : 'Épingler cette vidéo'}
             </button>
           </form>
         {/if}
@@ -230,7 +286,11 @@
                           <span class="cr-id-tag">ID brut</span>
                         {/if}
                         <span class="cr-freshness">
-                          {creator.lastSyncedAtMs ? 'Synchro OK' : 'Jamais synchro'}
+                          {#if creator.platform === 'tiktok'}
+                            TikTok · épinglé
+                          {:else}
+                            {creator.lastSyncedAtMs ? 'Synchro OK' : 'Jamais synchro'}
+                          {/if}
                         </span>
                       </div>
                       <div class="cr-manage-actions">

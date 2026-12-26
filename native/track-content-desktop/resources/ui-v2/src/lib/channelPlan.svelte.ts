@@ -33,6 +33,7 @@ export interface ChannelPillarRecord {
   description: string;
   targetSharePct: number;
   defaultFormat: string;
+  defaultStyleVariationId?: string;
   priority: number;
   archived: boolean;
   itemCount: number;
@@ -82,6 +83,9 @@ export interface ChannelPlanItemRecord {
   plannedPublishDate: string | null;
   linkedProjectId: string | null;
   linkedDecisionId: string | null;
+  publishedExternalId?: string | null;
+  publishedUrl?: string | null;
+  publishedAtMs?: number | null;
   createdBy: string;
   notes: string;
   createdAtMs: number;
@@ -118,11 +122,23 @@ export interface ChannelPlanGapBrief {
   status: string;
 }
 
+export interface PillarDriftReport {
+  pillarId: string;
+  platform: 'youtube' | 'tiktok';
+  eligibleVideos: number;
+  avgSubsPer1k: number | null;
+  avgHookHoldPct: number | null;
+  avgCtrPct: number | null;
+  status: 'insufficient_data' | 'healthy' | 'warning' | 'split_recommended';
+  reason: string;
+}
+
 export interface ChannelPlanBoard {
   summary: ChannelPlanSummary;
   pillars: ChannelPillarRecord[];
   items: ChannelPlanItemRecord[];
   openGaps: ChannelPlanGapBrief[];
+  pillarDrifts?: PillarDriftReport[];
 }
 
 export interface LaunchItemReport {
@@ -334,6 +350,29 @@ class ChannelPlanStore {
     } catch (error) {
       app.notify('error', error instanceof Error ? error.message : String(error));
       return null;
+    } finally {
+      this.busyItemId = null;
+    }
+  }
+
+  /** Un lien vide retire la vidéo publiée du sujet. */
+  async savePublishedUrl(item: ChannelPlanItemRecord, publishedUrl: string): Promise<boolean> {
+    const channelId = workspaceHub.activeChannel?.channelId ?? '';
+    if (!channelId) return false;
+    this.busyItemId = item.itemId;
+    try {
+      await bridge.call('channel_plan.items.upsert', {
+        channelId,
+        itemId: item.itemId,
+        title: item.title,
+        publishedUrl,
+      });
+      await this.loadBoard({ quiet: true, channelId });
+      app.notify('success', publishedUrl ? 'Vidéo publiée reliée à ce sujet.' : 'Lien de la vidéo publiée retiré.');
+      return true;
+    } catch (error) {
+      app.notify('error', error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       this.busyItemId = null;
     }

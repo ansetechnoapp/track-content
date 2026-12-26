@@ -1,5 +1,6 @@
 import { studio } from '../../../lib/studio.svelte';
 import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+import { retentionRibbon } from '../../../lib/studio/retentionRibbon.svelte';
 import { timelineViewport } from '../../../lib/studio/timelineViewport.svelte';
 import { MONTAGE_TRACK_HEIGHT_PX } from './montageTimelineAdapter';
 
@@ -39,7 +40,12 @@ export function registerMontageScrollHost(
       const index = (studio.activeComp?.tracks ?? [])
         .filter((t) => !hidden.has(t.track_id))
         .findIndex((t) => t.track_id === trackId);
-      return index < 0 ? null : { topPx: index * MONTAGE_TRACK_HEIGHT_PX, heightPx: MONTAGE_TRACK_HEIGHT_PX };
+      if (index < 0) return null;
+      // La courbe de rétention couvre le haut du cadre : la ligne doit tenir juste en dessous.
+      return {
+        topPx: index * MONTAGE_TRACK_HEIGHT_PX,
+        heightPx: MONTAGE_TRACK_HEIGHT_PX + retentionRibbon.insetPx,
+      };
     },
   });
 }

@@ -1,6 +1,11 @@
 import { resolveTokenColor, type ResolvedTimelinePalette } from './timelineCanvasTheme';
 import { usToX } from './timelineHitTest';
 import { truncateCanvasText } from './timelineTextLayout';
+import {
+  RETENTION_RIBBON_HEIGHT_PX,
+  drawRetentionRibbon,
+  type RetentionOverlayData,
+} from './timelineRetentionOverlay';
 import type {
   CanvasSelectionRect,
   CanvasTimelineClip,
@@ -22,6 +27,7 @@ export interface TimelineRenderOptions {
   hoveredClipId?: string | null;
   revealHalo?: { clipId: string; startedAtMs: number; untilMs: number } | null;
   nowMs?: number;
+  retentionOverlay?: RetentionOverlayData | null;
   onImageReady?: () => void;
 }
 
@@ -439,6 +445,7 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
     hoveredClipId = null,
     revealHalo = null,
     nowMs = 0,
+    retentionOverlay = null,
     onImageReady,
   } = options;
   const haloStrength =
@@ -452,7 +459,8 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
   ctx.fillStyle = palette.bgCanvas;
   ctx.fillRect(0, 0, widthPx, heightPx);
 
-  let trackY = -scrollTopPx;
+  const firstTrackY = (retentionOverlay ? RETENTION_RIBBON_HEIGHT_PX : 0) - scrollTopPx;
+  let trackY = firstTrackY;
   for (let i = 0; i < tracks.length; i += 1) {
     const track = tracks[i];
     const h = track.heightPx;
@@ -485,7 +493,7 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
     }
   }
 
-  trackY = -scrollTopPx;
+  trackY = firstTrackY;
   const visibleLeftUs = Math.max(0, Math.floor((scrollLeftPx / Math.max(1, pixelsPerSecond)) * 1_000_000));
   const visibleRightUs = Math.ceil(((scrollLeftPx + widthPx) / Math.max(1, pixelsPerSecond)) * 1_000_000);
 
@@ -569,5 +577,9 @@ export function renderTimelineCanvas(options: TimelineRenderOptions): void {
     ctx.lineWidth = 1;
     ctx.strokeRect(x, y, w, h);
     ctx.restore();
+  }
+
+  if (retentionOverlay) {
+    drawRetentionRibbon(ctx, widthPx, scrollLeftPx, pixelsPerSecond, palette, retentionOverlay);
   }
 }

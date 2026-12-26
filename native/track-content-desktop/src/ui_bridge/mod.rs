@@ -1,6 +1,7 @@
 //! Embedded local HTTP/1.1 + WebSocket bridge serving UI v2 assets, secure media streaming, and Rust RPC.
 
 pub mod active_planner;
+pub mod analytics;
 pub mod autopilot;
 pub mod browser;
 pub mod capability_lab;

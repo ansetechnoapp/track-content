@@ -4,6 +4,7 @@ mod creation_guard;
 mod favicons;
 mod host;
 mod ipc;
+mod keyboard_relay;
 mod native_chrome;
 mod native_commands;
 mod native_metrics;

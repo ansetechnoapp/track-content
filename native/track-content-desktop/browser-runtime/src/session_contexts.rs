@@ -1,5 +1,5 @@
 //! Persistent CEF request contexts keyed by stable browser-session IDs.
-use crate::protocol::valid_session_id;
+use crate::{keyboard_relay::BrowserAppearance, protocol::valid_session_id};
 use cef::{
     CefString, ImplRequestContext, RequestContext, RequestContextSettings,
     request_context_create_context, request_context_get_global_context,
@@ -15,9 +15,25 @@ const MAX_SESSIONS: usize = 32;
 pub(crate) struct SessionContexts {
     contexts: HashMap<String, RequestContext>,
     cache_paths: HashMap<String, PathBuf>,
+    appearance: Option<BrowserAppearance>,
 }
 
 impl SessionContexts {
+    pub(crate) fn new(appearance: Option<BrowserAppearance>) -> Self {
+        Self {
+            appearance,
+            ..Self::default()
+        }
+    }
+
+    /// Recolore les sessions ouvertes; les suivantes naissent avec ce thème.
+    pub(crate) fn apply_appearance(&mut self, appearance: BrowserAppearance) {
+        self.appearance = Some(appearance);
+        for context in self.contexts.values() {
+            set_color_scheme(context, self.appearance);
+        }
+    }
+
     pub(crate) fn register(&mut self, session_id: &str, profile: &Path) -> Result<(), String> {
         if !valid_session_id(session_id) {
             return Err("Identifiant de session CEF refusé.".into());
@@ -44,6 +60,7 @@ impl SessionContexts {
                     &self.cache_paths,
                 )?;
             }
+            set_color_scheme(&context, self.appearance);
             self.cache_paths.insert(session_id.to_owned(), path);
             self.contexts.insert(session_id.to_owned(), context);
             return Ok(());
@@ -69,6 +86,7 @@ impl SessionContexts {
             Path::new(&actual_path),
             &self.cache_paths,
         )?;
+        set_color_scheme(&context, self.appearance);
         self.cache_paths.insert(session_id.to_owned(), path);
         self.contexts.insert(session_id.to_owned(), context);
         Ok(())
@@ -101,6 +119,13 @@ impl SessionContexts {
         };
 
         resolve_session_id(&same_contexts, &path_matches)
+    }
+}
+
+/// Couleur utilisateur 0 : Chromium garde ses teintes par défaut.
+fn set_color_scheme(context: &RequestContext, appearance: Option<BrowserAppearance>) {
+    if let Some(appearance) = appearance {
+        context.set_chrome_color_scheme(appearance.cef_color_variant(), 0);
     }
 }
 

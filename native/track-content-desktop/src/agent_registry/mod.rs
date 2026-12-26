@@ -1,5 +1,6 @@
 pub mod catalog_cli;
 pub mod catalog_cli_active_planner;
+pub mod catalog_cli_analytics;
 pub mod catalog_cli_autopilot;
 pub mod catalog_cli_capability_lab;
 pub mod catalog_cli_channel_plan;
@@ -172,6 +173,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_voice::entries());
             all.extend(catalog_cli_workspace::cli_workspace_commands());
             all.extend(catalog_cli_creators::cli_creators_commands());
+            all.extend(catalog_cli_analytics::cli_analytics_commands());
             all.extend(catalog_cli_capability_lab::cli_capability_lab_commands());
             all.extend(catalog_cli_autopilot::cli_autopilot_commands());
             all.extend(catalog_cli_niche_forge::cli_niche_forge_commands());

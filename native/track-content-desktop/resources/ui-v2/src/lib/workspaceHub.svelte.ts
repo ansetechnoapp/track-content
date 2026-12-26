@@ -5,6 +5,7 @@ import type {
   WorkspaceBootstrapSummary,
   WorkspaceChannelSummary,
   WorkspaceCollaborationPreferences,
+  WorkspacePlatform,
 } from './types';
 
 export type WorkspaceTab = 'account' | 'channels' | 'projects';
@@ -37,6 +38,15 @@ export interface ChannelRequest {
   accentColor?: string;
   dna?: Partial<ChannelDna>;
   archived?: boolean;
+  platform?: WorkspacePlatform;
+  /** Champ absent : lien conservé. `null` : lien retiré. */
+  cefSessionId?: string | null;
+  externalHandle?: string | null;
+}
+
+export interface BrowserSessionOption {
+  id: string;
+  name: string;
 }
 
 class WorkspaceHubStore {
@@ -54,6 +64,7 @@ class WorkspaceHubStore {
   modalOpen = $state(false);
   modalTab = $state<WorkspaceTab>('account');
   filterSidebarByChannel = $state(true);
+  browserSessions = $state<BrowserSessionOption[]>([]);
 
   hydrateFromBootstrap(summary: WorkspaceBootstrapSummary): void {
     this.activeAccount = summary.activeAccount;
@@ -117,6 +128,14 @@ class WorkspaceHubStore {
     await this.mutate('workspace.channel.activate', { channelId });
   }
 
+  /** Lit la liste des sessions sans démarrer Chromium. */
+  async loadBrowserSessions(): Promise<void> {
+    const { sessions } = await bridge.call<{ sessions: BrowserSessionOption[] }>(
+      'workspace.browser_sessions',
+    );
+    this.browserSessions = sessions;
+  }
+
   async updateChannel(channelId: string, payload: ChannelRequest): Promise<void> {
     await this.mutate('workspace.channel.update', { channelId, request: payload });
   }
@@ -141,12 +160,30 @@ class WorkspaceHubStore {
     return this.channels.find((channel) => channel.channelId === binding.channelId) ?? null;
   }
 
+  /**
+   * La session du navigateur suit la chaîne choisie par l’utilisateur, seulement si
+   * Chromium est déjà prêt et libre : un changement de chaîne ne le démarre jamais.
+   */
+  private async followBrowserSession(): Promise<void> {
+    const sessionId = this.activeChannel?.cefSessionId;
+    if (!sessionId) return;
+    const { browser } = await import('./browser.svelte');
+    const snapshot = browser.snapshot;
+    if (!snapshot?.flow.nativeNavigationReady || snapshot.tabsLocked) return;
+    if (!snapshot.principalView && snapshot.activeSessionId === sessionId) return;
+    if (snapshot.sessions.some((session) => session.id === sessionId)) {
+      browser.selectSession('session', sessionId);
+    }
+  }
+
   private async mutate(method: string, params: Record<string, unknown>): Promise<void> {
+    const previousChannelId = this.activeChannel?.channelId;
     this.loading = true;
     this.error = '';
     try {
       await bridge.call(method, params);
       await this.refresh();
+      if (this.activeChannel?.channelId !== previousChannelId) void this.followBrowserSession();
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
       throw error;

@@ -46,6 +46,10 @@ impl Default for CollaborationPreferences {
     }
 }
 
+/// Bornes communes à l’ADN d’une chaîne et aux sujets de son plan.
+pub const MIN_VIDEO_DURATION_SEC: u32 = 10;
+pub const MAX_VIDEO_DURATION_SEC: u32 = 7200;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct ChannelDna {
@@ -109,6 +113,13 @@ pub struct ChannelRecord {
     pub is_default: bool,
     pub archived: bool,
     pub project_count: usize,
+    /// Une seule plateforme par chaîne : `youtube` ou `tiktok`.
+    pub platform: String,
+    /// Session du Navigateur réservée à la chaîne; absente si elle a été supprimée.
+    pub cef_session_id: Option<String>,
+    /// Identité publique sur la plateforme (`UC…`, `@pseudo`).
+    pub external_channel_id: Option<String>,
+    pub external_handle: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

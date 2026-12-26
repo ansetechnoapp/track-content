@@ -9,6 +9,7 @@ pub mod keyring_store;
 pub mod reference_pack;
 pub mod store;
 pub mod telemetry;
+pub mod tiktok_oembed;
 pub mod youtube;
 
 pub use reference_pack::{
@@ -71,8 +72,23 @@ pub struct CreatorRecord {
     pub growth_velocity_score: f64,
     #[serde(default)]
     pub is_faceless: bool,
+    #[serde(default = "youtube_platform")]
+    pub platform: String,
+    #[serde(default)]
+    pub external_creator_id: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+pub const PLATFORM_YOUTUBE: &str = "youtube";
+pub const PLATFORM_TIKTOK: &str = "tiktok";
+/// Les colonnes historiques `youtube_*` portent la clé unique d’une ligne dans sa niche :
+/// ce préfixe y range TikTok sans jamais croiser un identifiant YouTube.
+pub(crate) const TIKTOK_KEY_PREFIX: &str = "tiktok:";
+pub(crate) const TIKTOK_PIN_SOURCE: &str = "tiktok_pin";
+
+fn youtube_platform() -> String {
+    PLATFORM_YOUTUBE.to_owned()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +99,11 @@ pub struct CreatorVideoRecord {
     pub channel_id: String,
     pub creator_id: Option<String>,
     pub youtube_video_id: String,
+    #[serde(default = "youtube_platform")]
+    pub platform: String,
+    /// Identifiant de la vidéo sur sa plateforme, sans préfixe de rangement.
+    #[serde(default)]
+    pub external_video_id: String,
     pub creator_title: String,
     pub title: String,
     pub description: String,

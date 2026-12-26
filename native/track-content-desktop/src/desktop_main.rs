@@ -4,7 +4,8 @@ pub use tc_core::{
     worktree_runtime, worker, workspace_hub,
 };
 pub use tc_studio::{
-    active_planner, autopilot, capability_lab, channel_plan, connections_hub, creators_radar,
+    active_planner, autopilot, capability_lab, channel_analytics, channel_plan, connections_hub,
+    creators_radar,
     dossiers, editing_studio, google_drive, motion, motion_templates, niche_forge, planner,
     project_coordinator, project_registry_sync, quiz_video, services, speech,
 };

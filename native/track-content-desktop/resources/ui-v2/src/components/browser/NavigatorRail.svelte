@@ -1,6 +1,7 @@
 <script lang="ts">
   import { browser } from '../../lib/browser.svelte';
   import { navigatorActions } from '../../lib/navigatorActions.svelte';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import type { BrowserPage } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import NavigatorSessionsDrawer from './NavigatorSessionsDrawer.svelte';
@@ -17,8 +18,13 @@
     { id: 'flow', label: 'Google Flow', url: 'https://flow.google.com/' },
     { id: 'wikimedia', label: 'Wikimedia Commons', url: 'https://commons.wikimedia.org/' },
     { id: 'pixabay', label: 'Pixabay', url: 'https://pixabay.com/fr/' },
-    { id: 'youtube', label: 'YouTube', url: 'https://www.youtube.com/' },
   ] as const;
+
+  /** Quatrième raccourci : l’espace créateur de la plateforme de la chaîne active. */
+  const CREATOR_STUDIOS = {
+    youtube: { label: 'YouTube Studio', url: 'https://studio.youtube.com/' },
+    tiktok: { label: 'TikTok Studio', url: 'https://www.tiktok.com/tiktokstudio' },
+  } as const;
 
   let bookmarkFilter = $state('');
 
@@ -26,6 +32,11 @@
   const sessions = $derived(browser.snapshot?.sessions ?? []);
   const sessionSummary = $derived(navigatorActions.activeSessionSummary);
   const tabsLocked = $derived(navigatorActions.tabsLocked);
+  const channelPlatform = $derived(workspaceHub.activeChannel?.platform ?? 'youtube');
+  const creatorStudio = $derived(CREATOR_STUDIOS[channelPlatform]);
+  const channelSession = $derived(
+    sessions.find((session) => session.id === workspaceHub.activeChannel?.cefSessionId) ?? null,
+  );
   const newTabTitle = $derived(
     tabsLocked
       ? 'Termine la sélection ou l’import avant de changer de page'
@@ -68,6 +79,23 @@
   function openEssential(url: string): void {
     onResetPhaseTimer();
     browser.openUrl(url, true);
+  }
+
+  /** S’ouvre dans la session reliée à la chaîne ; sans lien, dans la session affichée. */
+  function openCreatorStudio(): void {
+    const { url } = creatorStudio;
+    const snapshot = browser.snapshot;
+    const sessionId = channelSession?.id ?? (snapshot?.principalView ? null : snapshot?.activeSessionId);
+    const existing = snapshot?.pages.find(
+      (page) => page.url.startsWith(url) && (!sessionId || page.sessionId === sessionId),
+    );
+    if (existing) {
+      activatePage(existing.id);
+      return;
+    }
+    onResetPhaseTimer();
+    if (channelSession) browser.call('browser.page.open_in_session', { url, sessionId: channelSession.id });
+    else browser.openUrl(url);
   }
 
   function activatePage(pageId: number): void {
@@ -201,20 +229,35 @@
                 <circle cx="12" cy="12" r="9" />
                 <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
               </svg>
-            {:else if item.id === 'pixabay'}
+            {:else}
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="16" rx="2" />
                 <circle cx="8.5" cy="9.5" r="1.5" />
                 <path d="M21 15l-5-5-9 9" />
               </svg>
-            {:else}
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="5" width="18" height="14" rx="3" />
-                <path d="M10 9l5 3-5 3V9z" />
-              </svg>
             {/if}
           </button>
         {/each}
+        <button
+          type="button"
+          class="zen-essential-icon-btn"
+          title={channelSession
+            ? `${creatorStudio.label} · session « ${channelSession.name} »`
+            : `${creatorStudio.label} (${creatorStudio.url})`}
+          aria-label={creatorStudio.label}
+          disabled={tabsLocked}
+          onclick={openCreatorStudio}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            {#if channelPlatform === 'tiktok'}
+              <path d="M14 4v10.5a3.5 3.5 0 1 1-3.5-3.5" />
+              <path d="M14 4c.4 2.6 2.2 4.4 5 4.8" />
+            {:else}
+              <rect x="3" y="5" width="18" height="14" rx="3" />
+              <path d="M10 9l5 3-5 3V9z" />
+            {/if}
+          </svg>
+        </button>
       </div>
 
       <button

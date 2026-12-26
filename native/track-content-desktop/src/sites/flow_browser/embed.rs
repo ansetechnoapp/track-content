@@ -46,6 +46,8 @@ use windows_sys::Win32::{
 
 const MAX_QUEUED_EVENTS: usize = 256;
 const MAX_SURFACE_EVENTS: usize = 64;
+/// Au-delà, la fenêtre ne répond plus : rejouer ces frappes surprendrait.
+const MAX_PENDING_SHELL_SHORTCUTS: usize = 4;
 
 fn preserve_surface_event(event: &Event) -> bool {
     matches!(
@@ -445,6 +447,10 @@ pub(super) struct Component {
     favicons: Arc<HashMap<String, String>>,
     notice: Option<String>,
     capture_locked: bool,
+    /// Thème déjà appliqué par le moteur (`light` ou `dark`, vide sans thème imposé).
+    appearance: &'static str,
+    /// Raccourcis globaux frappés dans une page, à rendre au Shell.
+    shell_shortcuts: VecDeque<String>,
     active_page_id: Option<PageId>,
     sender: mpsc::SyncSender<Command>,
     events: mpsc::Receiver<Event>,
@@ -585,6 +591,7 @@ impl Component {
         controlled: bool,
         restore_plan: Option<(Vec<PageState>, usize)>,
         surface_policy: Option<SurfacePolicy>,
+        appearance: &'static str,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         Self::start_with_options(
             parent_window,
@@ -598,6 +605,7 @@ impl Component {
             false,
             surface_policy,
             false,
+            appearance,
         )
     }
 
@@ -621,6 +629,8 @@ impl Component {
             true,
             Some(surface_policy),
             offscreen_renderer_enabled,
+            // Le thème du Shell ne doit jamais changer les images rendues.
+            "",
         )
     }
 
@@ -637,6 +647,7 @@ impl Component {
         hide_chrome: bool,
         surface_policy: Option<SurfacePolicy>,
         offscreen_renderer_enabled: bool,
+        appearance: &'static str,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
         let attempt_log_directory = new_attempt_log_directory(&profile)?;
@@ -673,6 +684,7 @@ impl Component {
             hide_chrome,
             offscreen_renderer_enabled,
             surface_policy,
+            appearance: appearance.to_owned(),
         };
         let config_path = profile.join(format!("component-{}.json", uuid::Uuid::new_v4()));
         let mut file = OpenOptions::new()
@@ -770,6 +782,8 @@ impl Component {
                 favicons: Arc::default(),
                 notice: None,
                 capture_locked: false,
+                appearance,
+                shell_shortcuts: VecDeque::new(),
                 active_page_id: None,
                 sender,
                 events,
@@ -899,6 +913,23 @@ impl Component {
         }
     }
 
+    /// Recolore Chromium et ses pages ouvertes; même reprise que le verrou ci-dessus.
+    pub fn sync_appearance(&mut self, appearance: &'static str) {
+        if self.appearance != appearance
+            && self
+                .send(Command::SetAppearance {
+                    appearance: appearance.to_owned(),
+                })
+                .is_ok()
+        {
+            self.appearance = appearance;
+        }
+    }
+
+    pub fn take_shell_shortcuts(&mut self) -> VecDeque<String> {
+        std::mem::take(&mut self.shell_shortcuts)
+    }
+
     pub fn pages(&self) -> &[PageInfo] {
         &self.pages
     }
@@ -907,8 +938,14 @@ impl Component {
         self.active_page_id
     }
 
+    /// Vrai dès le lancement s’il y a des onglets à rouvrir : une page demandée avant la
+    /// première prendrait la place de l’un d’eux, et le moteur s’arrêterait.
     pub fn restore_pending(&self) -> bool {
         self.restore_pending
+            || self
+                .restore_plan
+                .as_ref()
+                .is_some_and(|(pages, _)| pages.len() > 1)
     }
 
     pub fn new_page(&mut self, session_id: &str) -> Result<(), String> {
@@ -920,13 +957,20 @@ impl Component {
         })
     }
 
-    pub fn open_url_in_session(&mut self, url: &str, session_id: &str) -> Result<(), String> {
+    /// `background` : la page se charge sans remplacer celle qui est affichée.
+    pub fn open_url_in_session(
+        &mut self,
+        url: &str,
+        session_id: &str,
+        background: bool,
+    ) -> Result<(), String> {
         if self.pages.len() >= MAX_PAGES {
             return Err("Le navigateur est limité à 32 pages ouvertes.".into());
         }
         self.send(Command::OpenUrlInSession {
             url: url.to_owned(),
             session_id: session_id.to_owned(),
+            background,
         })
     }
 
@@ -1022,12 +1066,18 @@ impl Component {
                         .map(|page| page.url.clone())
                         .unwrap_or_default();
                 }
-                Event::PageTarget { page_id, target_id } => {
+                Event::PageTarget {
+                    page_id,
+                    target_id,
+                    session_id,
+                } => {
                     if let Some(page) = self.pages.iter_mut().find(|page| page.id == page_id) {
+                        page.session_id = session_id;
                         page.target_id = Some(target_id);
                     } else {
                         self.pages.push(PageInfo {
                             id: page_id,
+                            session_id,
                             target_id: Some(target_id),
                             ..PageInfo::default()
                         });
@@ -1219,6 +1269,11 @@ impl Component {
                     png_base64,
                 ),
                 Event::Notice { message } => self.notice = Some(message),
+                Event::ShellShortcut { shortcut } => {
+                    if self.shell_shortcuts.len() < MAX_PENDING_SHELL_SHORTCUTS {
+                        self.shell_shortcuts.push_back(shortcut);
+                    }
+                }
                 Event::Error { message } => return Err(message),
                 event @ Event::OffscreenRendererAuthorizationResult { .. } => {
                     queue_surface_event(&mut self.surface_events, event);
@@ -1820,7 +1875,7 @@ mod tests {
         }
         let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 11,
+            "protocol_version": 12,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

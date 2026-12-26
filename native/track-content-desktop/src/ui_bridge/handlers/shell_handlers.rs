@@ -206,6 +206,8 @@ pub(crate) fn build_bootstrap_payload(
     }
 
     let appearance = read_setting_str(&database, "ui_appearance", "dark");
+    // Couvre aussi un réglage écrit par une autre commande que cette fenêtre.
+    crate::ui_v2::appearance::remember_preference(&appearance);
     let density = read_setting_str(&database, "ui_density", "standard");
     let browser_restore_tabs =
         read_setting_bool(&database, "sites_browser_restore_tabs_v1", true);
@@ -485,6 +487,7 @@ pub(super) fn handle_settings_update(
         database
             .set_setting_text("ui_appearance", normalized)
             .map_err(|error| ("db_write_failed", error))?;
+        crate::ui_v2::appearance::remember_preference(normalized);
     }
     if let Some(density) = params.get("density").and_then(Value::as_str) {
         let normalized = match density.trim() {

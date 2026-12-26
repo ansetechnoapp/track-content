@@ -985,7 +985,8 @@
 .browser-viewport-slot {
   flex: 1;
   min-height: 0;
-  background: var(--bg-canvas);
+  /* Même fond que la fenêtre native placée dessous : aucun éclair au changement. */
+  background: var(--bg-app);
   display: grid;
   place-items: center;
   color: var(--text-secondary);

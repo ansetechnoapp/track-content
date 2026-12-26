@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Tabstrip from './components/Tabstrip.svelte';
   import ActivityBar from './components/ActivityBar.svelte';
   import AsyncView from './components/AsyncView.svelte';
@@ -13,6 +13,7 @@
   import { workspaceLayout, type AppCtxMenuItem } from './lib/workspaceLayout.svelte';
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
   import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
+  import { listenToBrowserShortcuts, runShellShortcut } from './lib/shellShortcuts';
 
   const loadTitlebar = () => import('./components/Titlebar.svelte');
   const loadSidebar = () => import('./components/Sidebar.svelte');
@@ -187,7 +188,8 @@
     items.push({
       id: 'toggle-sidebar',
       label: app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale',
-      shortcut: 'Ctrl+Maj+B',
+      // Dans le Navigateur, ce raccourci replie le rail.
+      shortcut: app.isBrowser ? undefined : 'Ctrl+Maj+B',
       icon: 'sidebar',
       action: () => app.toggleSidebar(),
     });
@@ -266,6 +268,12 @@
     };
   });
 
+  // Le Navigateur en plein écran cache le montage : sa lecture s’arrête, que l’écran
+  // vienne d’un clic, d’un raccourci ou d’un agent. Le panneau latéral ne l’arrête pas.
+  $effect(() => {
+    if (app.isBrowser) untrack(() => studio.pause());
+  });
+
   $effect(() => scheduleUiStateSync());
   $effect(() => {
     if (app.data?.workspace) workspaceHub.hydrateFromBootstrap(app.data.workspace);
@@ -285,6 +293,7 @@
     void import('./lib/studioLiveSync.svelte').catch((error: unknown) =>
       console.error('Initialisation de la synchro live impossible.', error),
     );
+    const unlistenBrowserShortcuts = listenToBrowserShortcuts();
     let unlistenAgentControl = () => {};
     let disposed = false;
     void import('./lib/agentControlHandler')
@@ -321,7 +330,7 @@
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        app.toggleCommandPalette();
+        runShellShortcut('command_palette');
         return;
       }
 
@@ -361,9 +370,10 @@
             return;
           }
         }
-        if (event.key.toLowerCase() === 'b') {
+        const shifted = event.key.toLowerCase();
+        if (shifted === 'b' || shifted === 'e') {
           event.preventDefault();
-          app.toggleSidebar();
+          runShellShortcut(shifted === 'b' ? 'toggle_rail' : 'toggle_browser');
           return;
         }
       }
@@ -410,6 +420,7 @@
       disposed = true;
       stopLayout();
       window.clearTimeout(prewarmTimer);
+      unlistenBrowserShortcuts();
       unlistenAgentControl();
       disposeUiStateSync();
       window.removeEventListener('keydown', onKeydown);

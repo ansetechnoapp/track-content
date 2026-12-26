@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AnalyticsTikTokImportRequestV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "channelId",
+    "filePath"
+  ],
+  "properties": {
+    "channelId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "filePath": {
+      "type": "string",
+      "minLength": 1
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "overview",
+        "video"
+      ]
+    },
+    "videoId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "durationSec": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 1
+    }
+  }
+}

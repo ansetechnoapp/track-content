@@ -32,7 +32,7 @@ if (runtimeDirectory && !runtimeDirectory.toLowerCase().startsWith(`${updatesRoo
   throw new Error('--runtime-dir doit rester sous native/track-content-desktop/target/agent-updates/.');
 }
 const protocolVersion = 5;
-const cefRuntimeProtocolVersion = 11;
+const cefRuntimeProtocolVersion = 12;
 const runtimeStorageFormat = 'copy-isolated-lpac-read-v1';
 
 async function sha256(file) {

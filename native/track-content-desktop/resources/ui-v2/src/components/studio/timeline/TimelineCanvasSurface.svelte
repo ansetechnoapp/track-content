@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { renderTimelineCanvas } from './timelineCanvasRenderer';
+  import { RETENTION_RIBBON_HEIGHT_PX, type RetentionOverlayData } from './timelineRetentionOverlay';
   import { invalidateTimelinePaletteCache, resolveTimelinePalette } from './timelineCanvasTheme';
   import type { CanvasHitTarget, CanvasSelectionRect, CanvasTimelineClip, CanvasTimelineTrack } from './timelineCanvasTypes';
   import { computeHoverCursor, hitTestTimelineCanvas, selectClipsInRect, usToX } from './timelineHitTest';
@@ -27,6 +28,7 @@
     onDragCancel?: () => void;
     hoveredClipId?: string | null;
     revealHalo?: { clipId: string; startedAtMs: number; untilMs: number } | null;
+    retentionOverlay?: RetentionOverlayData | null;
     onPointerHover?: (target: CanvasHitTarget | null, event: PointerEvent) => void;
     onPointerLeave?: () => void;
     onDragOverMedia?: (target: CanvasHitTarget | null, event: DragEvent) => void;
@@ -54,6 +56,7 @@
     onDragCancel,
     hoveredClipId = null,
     revealHalo = null,
+    retentionOverlay = null,
     onPointerHover,
     onPointerLeave,
     onDragOverMedia,
@@ -72,6 +75,8 @@
   let lassoOrigin: { x: number; y: number } | null = null;
   let rafId: number | null = null;
 
+  /** Les pistes commencent sous la courbe de rétention quand elle est affichée. */
+  const tracksTopPx = $derived(retentionOverlay ? RETENTION_RIBBON_HEIGHT_PX : 0);
   const playheadX = $derived(usToX(playheadUs, pixelsPerSecond) - scrollLeftPx);
   const snapX = $derived(snapLineUs === null ? null : usToX(snapLineUs, pixelsPerSecond) - scrollLeftPx);
   const previewX = $derived(previewAxisUs === null ? null : usToX(previewAxisUs, pixelsPerSecond) - scrollLeftPx);
@@ -110,6 +115,7 @@
       gridStepSeconds,
       hoveredClipId,
       revealHalo,
+      retentionOverlay,
       nowMs: performance.now(),
       onImageReady: scheduleRender,
     });
@@ -125,11 +131,13 @@
 
   function hitTest(event: { clientX: number; clientY: number }): CanvasHitTarget | null {
     const pt = localPoint(event);
-    return hitTestTimelineCanvas({ xPx: pt.x, yPx: pt.y, scrollLeftPx, scrollTopPx, pixelsPerSecond, tracks });
+    if (pt.y < tracksTopPx) return null;
+    return hitTestTimelineCanvas({ xPx: pt.x, yPx: pt.y, scrollLeftPx, scrollTopPx: scrollTopPx - tracksTopPx, pixelsPerSecond, tracks });
   }
 
   function handlePointerDown(event: PointerEvent): void {
-    if (event.button !== 0) return;
+    // La courbe de rétention se lit : y cliquer ne change ni la sélection ni le lasso.
+    if (event.button !== 0 || localPoint(event).y < tracksTopPx) return;
     const target = hitTest(event);
     onSelect?.(target, event);
     if (target && target.kind !== 'empty_track') {
@@ -171,7 +179,7 @@
     if (lassoOrigin && selectionRect) {
       const moved = Math.abs(selectionRect.x1 - selectionRect.x0) > 4 || Math.abs(selectionRect.y1 - selectionRect.y0) > 4;
       if (moved) {
-        onLassoSelect?.(selectClipsInRect(tracks, selectionRect, pixelsPerSecond, scrollLeftPx, scrollTopPx));
+        onLassoSelect?.(selectClipsInRect(tracks, selectionRect, pixelsPerSecond, scrollLeftPx, scrollTopPx - tracksTopPx));
       }
       lassoOrigin = null;
       selectionRect = null;
@@ -192,7 +200,7 @@
 
   $effect(() => {
     void tracks; void pixelsPerSecond; void scrollLeftPx; void scrollTopPx; void gridStepSeconds; void widthPx; void heightPx;
-    void hoveredClipId; void revealHalo;
+    void hoveredClipId; void revealHalo; void retentionOverlay;
     scheduleRender();
   });
 

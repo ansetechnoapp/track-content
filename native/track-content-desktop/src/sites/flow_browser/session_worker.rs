@@ -358,6 +358,7 @@ pub(super) fn run_session_worker(
         request.controlled,
         restore_plan,
         surface_policy,
+        request.appearance,
     ) {
         Ok(started) => started,
         Err(error) => {

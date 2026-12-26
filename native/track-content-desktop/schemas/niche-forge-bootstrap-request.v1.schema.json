@@ -59,6 +59,13 @@
         "description": { "type": "string", "maxLength": 2000 },
         "accentColor": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
         "accent_color": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
+        "platform": { "enum": ["youtube", "tiktok"] },
+        "cefSessionId": { "type": ["string", "null"], "maxLength": 36 },
+        "cef_session_id": { "type": ["string", "null"], "maxLength": 36 },
+        "externalChannelId": { "type": ["string", "null"], "maxLength": 128 },
+        "external_channel_id": { "type": ["string", "null"], "maxLength": 128 },
+        "externalHandle": { "type": ["string", "null"], "maxLength": 65 },
+        "external_handle": { "type": ["string", "null"], "maxLength": 65 },
         "dna": {
           "type": "object",
           "additionalProperties": false,
@@ -363,7 +370,7 @@
         "targetAudiencePromise": { "type": "string", "maxLength": 400 },
         "thumbnailConcept": { "type": "string", "maxLength": 400 },
         "styleVariationId": { "type": "string", "maxLength": 64 },
-        "targetDurationSec": { "type": "integer", "minimum": 30, "maximum": 7200 },
+        "targetDurationSec": { "type": "integer", "minimum": 10, "maximum": 7200 },
         "sourceVideoIds": {
           "type": "array",
           "maxItems": 10,
@@ -384,7 +391,7 @@
             "mode": { "enum": ["adsense_only", "adsense_plus_affiliate", "adsense_plus_sponsor"] },
             "offerName": { "type": "string", "maxLength": 160 },
             "affiliateUrlOrNote": { "type": "string", "maxLength": 400 },
-            "targetSlotSec": { "type": ["integer", "null"], "minimum": 45, "maximum": 3600 },
+            "targetSlotSec": { "type": ["integer", "null"], "minimum": 5, "maximum": 3600 },
             "disclosureText": { "type": "string", "maxLength": 300 }
           }
         },

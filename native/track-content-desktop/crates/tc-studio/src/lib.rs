@@ -13,6 +13,8 @@ pub mod active_planner;
 pub mod autopilot;
 #[path = "../../../src/capability_lab/mod.rs"]
 pub mod capability_lab;
+#[path = "../../../src/channel_analytics/mod.rs"]
+pub mod channel_analytics;
 #[path = "../../../src/channel_plan/mod.rs"]
 pub mod channel_plan;
 #[path = "../../../src/connections_hub/mod.rs"]

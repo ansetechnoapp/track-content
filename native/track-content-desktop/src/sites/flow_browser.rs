@@ -39,14 +39,16 @@ use super::tab_suspender::TabSuspender;
 use super::browser_tabs::PageState;
 use super::browser_tabs::{self, Snapshot};
 use crate::host_window::{HostRect, HostWakeup};
+use crate::workspace_hub::store::cef_sessions_catalog_path;
 pub(super) use embed::PageInfo;
+pub(super) use page_recovery::TABS_BUSY;
 use embed::{
     Component,
     protocol::{Bounds, Command, PageId},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -249,6 +251,7 @@ struct SessionStartRequest {
     session_ids: Vec<String>,
     active_index: usize,
     controlled: bool,
+    appearance: &'static str,
 }
 
 struct SessionStartResult {
@@ -412,7 +415,7 @@ pub(super) struct FlowBrowser {
     controller: Option<controller::Controller>,
     requested_url: String,
     pages: Vec<PageInfo>,
-    tab_suspender: TabSuspender,
+    pub(in crate::sites) tab_suspender: TabSuspender,
     last_page_by_session: HashMap<String, PageId>,
     controller_page_binding: Option<(PageId, String)>,
     session_catalog: Option<Catalog>,
@@ -428,6 +431,10 @@ pub(super) struct FlowBrowser {
     restore_tabs_enabled: bool,
     restore_on_next_open: bool,
     last_saved_snapshot: Option<Snapshot>,
+    /// Vrai dès que les onglets enregistrés ont été lus ou réécrits par ce programme.
+    saved_tabs_known: bool,
+    /// Pages demandées pendant cette lecture ; vrai : la page sera affichée.
+    waiting_pages: Vec<(PageState, bool)>,
     last_unrestorable_pages: Option<Vec<String>>,
     pending_open: bool,
     background_requested: bool,
@@ -450,9 +457,12 @@ pub(super) struct FlowBrowser {
     last_report_operation_id: String,
     ui_signals: capture_actions::UiSignals,
     favicons: Arc<HashMap<String, String>>,
+    /// Thème effectif du Shell (`light` ou `dark`), suivi par Chromium.
+    pub(in crate::sites) appearance: &'static str,
+    pub(in crate::sites) shell_shortcuts: VecDeque<String>,
     import_after_project_choice: Option<(String, String, Vec<String>)>,
     pending_download_destination: Option<String>,
-    project_context_history: std::collections::VecDeque<native_downloads::ProjectContextAtDownload>,
+    project_context_history: VecDeque<native_downloads::ProjectContextAtDownload>,
     native_downloads: native_downloads::NativeDownloads,
     resume_picker_after_mode_switch: bool,
 }
@@ -492,6 +502,8 @@ impl Default for FlowBrowser {
             restore_tabs_enabled: true,
             restore_on_next_open: true,
             last_saved_snapshot: None,
+            saved_tabs_known: false,
+            waiting_pages: Vec::new(),
             last_unrestorable_pages: None,
             pending_open: false,
             background_requested: false,
@@ -514,9 +526,11 @@ impl Default for FlowBrowser {
             last_report_operation_id: String::new(),
             ui_signals: capture_actions::UiSignals::default(),
             favicons: Arc::default(),
+            appearance: "dark",
+            shell_shortcuts: VecDeque::new(),
             import_after_project_choice: None,
             pending_download_destination: None,
-            project_context_history: std::collections::VecDeque::new(),
+            project_context_history: VecDeque::new(),
             native_downloads: native_downloads::NativeDownloads::new(),
             resume_picker_after_mode_switch: false,
         }
@@ -550,14 +564,6 @@ fn tabs_snapshot_path() -> Result<PathBuf, String> {
         .parent()
         .ok_or("Dossier local du navigateur indisponible.")?;
     Ok(directory.join("browser-tabs.json"))
-}
-
-fn sessions_catalog_path() -> Result<PathBuf, String> {
-    let profile = profile()?;
-    let directory = profile
-        .parent()
-        .ok_or("Dossier local du navigateur indisponible.")?;
-    Ok(directory.join("browser-sessions.json"))
 }
 
 impl FlowBrowser {
@@ -655,6 +661,7 @@ impl FlowBrowser {
                                                         session.component.open_url_in_session(
                                                             BROWSER_HOME_URL,
                                                             &session_id,
+                                                            false,
                                                         )
                                                     } else {
                                                         self.reopen_cached_page_in_session(
@@ -705,6 +712,7 @@ impl FlowBrowser {
                                                             .open_url_in_session(
                                                                 BROWSER_HOME_URL,
                                                                 DEFAULT_SESSION_ID,
+                                                                false,
                                                             );
                                                     }
                                                 } else if fallback_page_id.is_none() {
@@ -752,7 +760,7 @@ impl FlowBrowser {
             && self.session_catalog.is_none()
             && !self.catalog_write_blocked
         {
-            match sessions_catalog_path() {
+            match cef_sessions_catalog_path() {
                 Ok(path) => match super::jobs_poll::Task::spawn(
                     "sites-browser-sessions-load",
                     ctx.clone(),
@@ -799,7 +807,7 @@ impl FlowBrowser {
         if self.catalog_io_task.is_some() {
             return Err("La sauvegarde des sessions est déjà en cours.".into());
         }
-        let path = sessions_catalog_path()?;
+        let path = cef_sessions_catalog_path()?;
         let expected_catalog = expected.clone();
         let operation_catalog = catalog.clone();
         let operation = CatalogIoOperation::Save {
@@ -810,6 +818,9 @@ impl FlowBrowser {
                 let result =
                     browser_sessions::save_if_current(&path, &expected_catalog, &operation_catalog)
                         .map(|()| operation_catalog);
+                if let (Ok(_), Some(CatalogAction::Delete(session_id))) = (&result, &action) {
+                    browser_sessions::unlink_from_channels(session_id);
+                }
                 Ok(CatalogIoResult {
                     operation: CatalogIoOperation::Save { action },
                     result,
@@ -964,7 +975,7 @@ impl FlowBrowser {
         } else if let Some(session) = self.session.as_mut() {
             session
                 .component
-                .open_url_in_session(BROWSER_HOME_URL, session_id)
+                .open_url_in_session(BROWSER_HOME_URL, session_id, false)
         } else {
             self.reopen_cached_page_in_session(BROWSER_HOME_URL, session_id)
         };
@@ -973,25 +984,6 @@ impl FlowBrowser {
             self.state_push_pending = true;
         }
         result
-    }
-
-    pub fn open_page_in_session(&mut self, url: &str, session_id: &str) -> Result<(), String> {
-        if self.tab_actions_locked() {
-            return Err(
-                "Termine l’action en cours avant d’ouvrir une page dans une autre session.".into(),
-            );
-        }
-        if !self
-            .session_catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog.contains(session_id))
-        {
-            return Err("Session navigateur inconnue; aucune page n’a été ouverte.".into());
-        }
-        if let Some(session) = self.session.as_mut() {
-            return session.component.open_url_in_session(url, session_id);
-        }
-        self.reopen_cached_page_in_session(url, session_id)
     }
 
     #[allow(dead_code)]
@@ -1219,6 +1211,7 @@ impl FlowBrowser {
         let capture_locked = self.capture_locked();
         if let Some(session) = self.session.as_mut() {
             session.component.sync_capture_lock(capture_locked);
+            session.component.sync_appearance(self.appearance);
         }
         if self.controller.as_ref().is_some_and(|controller| {
             controller.state.phase.busy() || controller.state.pending_import.is_some()
@@ -1619,6 +1612,7 @@ impl FlowBrowser {
                     return;
                 }
                 self.snapshot_restore_generation = None;
+                self.saved_tabs_known = true;
                 match result.result {
                     Ok(Some(snapshot)) => {
                         if snapshot.pages.iter().any(|page| {
@@ -1629,6 +1623,7 @@ impl FlowBrowser {
                         }) {
                             self.snapshot_write_blocked = true;
                             self.set_error_feedback("Le snapshot référence une session absente du catalogue; sauvegarde conservée et restauration refusée.");
+                            self.append_waiting_pages(false);
                             return;
                         }
                         let normalized_pages: Vec<PageState> = snapshot
@@ -1659,19 +1654,22 @@ impl FlowBrowser {
                         self.pending_snapshot = None;
                         self.state_push_pending = true;
                         self.set_status("Restauration des onglets du Navigateur…");
+                        self.append_waiting_pages(true);
                     }
-                    Ok(None) => {}
+                    Ok(None) => self.append_waiting_pages(false),
                     Err(error) => {
                         self.snapshot_write_blocked = true;
                         self.restore_on_next_open = self.restore_tabs_enabled;
                         self.set_error_feedback(format!(
                             "{error} · la sauvegarde est conservée; ouverture de l’adresse demandée."
                         ));
+                        self.append_waiting_pages(false);
                     }
                 }
             }
             SnapshotIoRequest::Save { sequence, snapshot } => match result.result {
                 Ok(_) => {
+                    self.saved_tabs_known = true;
                     if sequence == self.snapshot_io_sequence {
                         self.last_saved_snapshot = Some(snapshot.clone());
                         if self.pending_snapshot.as_ref() == Some(&snapshot) {
@@ -1692,6 +1690,7 @@ impl FlowBrowser {
             },
             SnapshotIoRequest::Clear { sequence, .. } => match result.result {
                 Ok(_) => {
+                    self.saved_tabs_known = true;
                     if sequence == self.snapshot_io_sequence {
                         self.last_saved_snapshot = None;
                         self.pending_snapshot = None;
@@ -1722,6 +1721,7 @@ impl FlowBrowser {
                 self.set_error_feedback(
                     "Lecture du snapshot interrompue; fichier conservé, ouverture de l’adresse demandée.",
                 );
+                self.append_waiting_pages(false);
             }
             SnapshotIoRequest::Save { sequence, snapshot }
                 if sequence == self.snapshot_io_sequence =>
@@ -2079,7 +2079,7 @@ impl FlowBrowser {
             let same_or_unspecified = target_host.is_none() || target_host == active_host;
             if same_or_unspecified {
                 return Err(format!(
-                    "BROWSER_HUMAN_VERIFICATION_ACTIVE:{kind}: Une vérification humaine ou connexion Google est active dans le navigateur. Terminez-la avant le pilotage agent."
+                    "BROWSER_HUMAN_VERIFICATION_ACTIVE:{kind}: Une vérification humaine ou une connexion est active dans le navigateur. Terminez-la avant le pilotage agent."
                 ));
             }
         }
@@ -2446,6 +2446,7 @@ impl FlowBrowser {
                 })
                 .unwrap_or_else(|| vec![DEFAULT_SESSION_ID.to_owned()]),
             controlled: self.controlled,
+            appearance: self.appearance,
         };
         self.startup_task = Some(SessionStartTask::spawn(request, ctx.clone())?);
         Ok(())
@@ -2862,6 +2863,8 @@ impl FlowBrowser {
         };
         if let Some(session) = self.session.as_mut() {
             self.favicons = Arc::clone(session.component.favicons());
+            self.shell_shortcuts
+                .append(&mut session.component.take_shell_shortcuts());
             if let Some(notice) = session.component.take_notice() {
                 self.set_error_feedback(notice);
             }

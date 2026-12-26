@@ -1,6 +1,7 @@
 pub(crate) mod agent_live;
 pub(crate) mod agent_live_osr;
 pub(crate) mod agent_live_studio;
+pub(crate) mod appearance;
 mod browser_occlusion;
 mod cef_compositor;
 pub mod screenshot;
@@ -24,17 +25,20 @@ use tao::window::{Fullscreen, Window, WindowBuilder};
 
 const HOST_SNAPSHOT_SYNC_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Réglage enregistré, transmis tel quel à la page : elle résout « auto » avec le
+/// même thème Windows que la fenêtre.
 #[cfg(windows)]
-fn initial_theme_from_db() -> (&'static str, (u8, u8, u8, u8)) {
-    let pref = crate::storage::Database::open()
+fn stored_appearance() -> &'static str {
+    let preference = crate::storage::Database::open()
         .ok()
         .and_then(|db| db.setting_value("ui_appearance").ok().flatten())
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "dark".to_owned());
-    match pref.trim() {
-        "light" => ("light", (234, 237, 242, 255)),
-        "auto" => ("auto", (12, 13, 16, 255)),
-        _ => ("dark", (12, 13, 16, 255)),
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    appearance::remember_preference(&preference);
+    match preference.trim() {
+        "light" => "light",
+        "auto" => "auto",
+        _ => "dark",
     }
 }
 
@@ -54,6 +58,12 @@ fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
         || (mode == "dock"
             && active_screen != "browser"
             && active_screen != "planner_canvas")
+}
+
+/// Un Navigateur seulement masqué garde ses onglets : l’utilisateur peut y
+/// revenir aussitôt, et la mise en veille complète a son propre délai.
+fn live_tabs_are_constrained(viewport_mode: &str, playing: bool, exporting: bool) -> bool {
+    viewport_mode == "dock" || playing || exporting
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +161,10 @@ pub fn run(dev_url: Option<String>) -> Result<(), String> {
             *control_flow = ControlFlow::Exit;
         }
         Event::WindowEvent {
-            event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
+            event:
+                WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::ThemeChanged(_),
             ..
         } => {
             let (should_close, repaint_ms) = app.tick(&window, &wakeup);
@@ -216,6 +229,11 @@ struct UiV2HostApp {
     cef_compositor: cef_compositor::CefWebViewCompositor,
     #[cfg(windows)]
     sites_slot: host_cef_slot::HostCefSlot,
+    /// Réglage au lancement, puis thème natif réellement appliqué.
+    #[cfg(windows)]
+    boot_appearance: &'static str,
+    #[cfg(windows)]
+    native_theme: Option<appearance::NativeTheme>,
 }
 
 impl UiV2HostApp {
@@ -255,6 +273,43 @@ impl UiV2HostApp {
             cef_compositor: cef_compositor::CefWebViewCompositor::default(),
             #[cfg(windows)]
             sites_slot: host_cef_slot::HostCefSlot::default(),
+            #[cfg(windows)]
+            boot_appearance: stored_appearance(),
+            #[cfg(windows)]
+            native_theme: None,
+        }
+    }
+
+    /// Fenêtre, cadre CEF et pages prennent la même couleur, y compris quand
+    /// Windows change de thème pendant que le réglage est sur « auto ».
+    #[cfg(windows)]
+    fn sync_native_theme(&mut self, window: &Window) {
+        let theme = appearance::NativeTheme::current(window.theme());
+        if self.native_theme == Some(theme) {
+            return;
+        }
+        self.native_theme = Some(theme);
+        self.sites_workspace.set_browser_appearance(theme.token());
+        self.sites_slot.set_background(theme.colorref());
+        if let Some(view) = self.webview.as_ref() {
+            let _ = view.set_background_color(theme.rgba());
+        }
+    }
+
+    /// Raccourcis frappés dans une page : le clavier revient d’abord à l’interface,
+    /// sinon la palette s’ouvrirait sans recevoir la saisie.
+    #[cfg(windows)]
+    fn relay_shell_shortcuts(&mut self) {
+        for shortcut in self.sites_workspace.take_shell_shortcuts() {
+            if let Some(view) = self.webview.as_ref()
+                && let Err(error) = view.focus()
+            {
+                eprintln!("Retour du clavier à l’interface impossible : {error}");
+            }
+            self.bridge.hub().broadcast(&PushEvent::new(
+                "browser.shell_shortcut",
+                serde_json::json!({ "shortcut": shortcut }),
+            ));
         }
     }
 
@@ -275,7 +330,8 @@ impl UiV2HostApp {
         }
         let children_before = cef_compositor::CefWebViewCompositor::snapshot_direct_children(window);
         let bounds = crate::webview_host::browser_bounds(rect);
-        let (theme_name, bg_rgba) = initial_theme_from_db();
+        let theme_name = self.boot_appearance;
+        let theme = appearance::NativeTheme::current(window.theme());
         let boot_url = if self.entry_url.contains('?') {
             format!("{}&theme={theme_name}", self.entry_url)
         } else {
@@ -289,7 +345,7 @@ impl UiV2HostApp {
         match builder
             .with_url(&boot_url)
             .with_bounds(bounds)
-            .with_background_color(bg_rgba)
+            .with_background_color(theme.rgba())
             .with_hotkeys_zoom(true)
             .with_devtools(cfg!(debug_assertions))
             .build_as_child(window)
@@ -391,6 +447,8 @@ impl UiV2HostApp {
         if should_close {
             return (true, 12);
         }
+        #[cfg(windows)]
+        self.sync_native_theme(window);
 
         let (host_rect, pixels_per_point) = current_host_metrics(window);
 
@@ -486,6 +544,13 @@ impl UiV2HostApp {
         let overlay_occluding = viewport_request.overlay_occluding || occlusions.is_none();
         #[cfg(windows)]
         let occlusions = occlusions.unwrap_or_default();
+        let exporting = self.bridge.context().render_controller.is_running();
+        #[cfg(windows)]
+        self.sites_workspace.constrain_live_tabs(live_tabs_are_constrained(
+            &viewport_request.mode,
+            audio_playing,
+            exporting,
+        ));
         #[cfg(windows)]
         self.sites_workspace.sync_browser(
             wakeup,
@@ -496,6 +561,8 @@ impl UiV2HostApp {
             overlay_occluding,
             &mut self.webview_host,
         );
+        #[cfg(windows)]
+        self.relay_shell_shortcuts();
         #[cfg(not(windows))]
         let _ = (&viewport_rect, viewport_visible, pixels_per_point);
         let sites_phase = self.sites_workspace.browser_presentation_phase();
@@ -507,7 +574,9 @@ impl UiV2HostApp {
                 .webview_host
                 .has_view(crate::webview_host::Surface::Sites);
         let sites_busy = self.sites_workspace.is_busy_for_idle_reaper();
-        let idle_timeout_override = self.sites_workspace.idle_timeout_override();
+        let idle_timeout_override = self
+            .cef_idle_reaper
+            .timeout_during_export(self.sites_workspace.idle_timeout_override(), exporting);
         if self.cef_idle_reaper.evaluate_surface_with_timeout(
             "sites",
             now,
@@ -654,7 +723,8 @@ impl UiV2HostApp {
 mod tests {
     use super::{
         HOST_SNAPSHOT_SYNC_INTERVAL, SitesSlotMode, browser_screen_allows_mode,
-        compute_host_repaint_ms, resolve_sites_slot_mode, should_refresh_host_snapshot,
+        compute_host_repaint_ms, live_tabs_are_constrained, resolve_sites_slot_mode,
+        should_refresh_host_snapshot,
     };
     use crate::host_window::HostWakeup;
     use crate::ui_bridge::{handlers, protocol::RpcRequest};
@@ -706,6 +776,23 @@ mod tests {
             assert_eq!(browser_screen_allows_mode(screen, "screen"), allows_screen);
             assert_eq!(browser_screen_allows_mode(screen, "dock"), allows_dock);
             assert!(!browser_screen_allows_mode(screen, "hidden"));
+        }
+    }
+
+    #[test]
+    fn only_dock_playback_and_export_shrink_the_live_tab_budget() {
+        for (mode, playing, exporting, expected) in [
+            ("screen", false, false, false),
+            ("hidden", false, false, false),
+            ("dock", false, false, true),
+            ("screen", true, false, true),
+            ("hidden", false, true, true),
+        ] {
+            assert_eq!(
+                live_tabs_are_constrained(mode, playing, exporting),
+                expected,
+                "{mode} lecture={playing} export={exporting}"
+            );
         }
     }
 

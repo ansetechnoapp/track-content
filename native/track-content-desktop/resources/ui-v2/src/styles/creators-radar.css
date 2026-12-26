@@ -409,6 +409,11 @@
 
 .cr-signal.outlier { background: var(--warning); }
 .cr-signal.discovery { background: var(--accent); }
+.cr-signal.platform {
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
 
 .cr-card-body {
   display: flex;
@@ -538,6 +543,11 @@
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: 12px;
+}
+
+.cr-field small {
+  font-size: 11px;
+  color: var(--text-secondary);
 }
 
 .cr-manage-list {

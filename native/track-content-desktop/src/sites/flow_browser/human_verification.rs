@@ -6,28 +6,66 @@ use super::FlowBrowser;
 enum HumanVerification {
     GoogleLogin,
     SecurityChallenge,
+    TikTokLogin,
+    TikTokSecurityChallenge,
 }
 
 pub(crate) fn classify_active_gate(address: &str, title: &str) -> Option<&'static str> {
     classify(address, title).map(|kind| match kind {
         HumanVerification::GoogleLogin => "google_login",
         HumanVerification::SecurityChallenge => "security_challenge",
+        HumanVerification::TikTokLogin => "tiktok_login",
+        HumanVerification::TikTokSecurityChallenge => "tiktok_security_challenge",
     })
 }
 
 fn classify(address: &str, title: &str) -> Option<HumanVerification> {
     let url = url::Url::parse(address).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+    if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    if url.host_str() == Some("accounts.google.com") {
+    let host = url.host_str()?.to_ascii_lowercase();
+    let path = url.path().to_ascii_lowercase();
+    let query = url.query().unwrap_or_default().to_ascii_lowercase();
+
+    if host == "accounts.google.com" {
         return Some(HumanVerification::GoogleLogin);
     }
+
+    let is_tiktok = host == "tiktok.com" || host.ends_with(".tiktok.com");
+    if is_tiktok {
+        if path.starts_with("/login") || path.starts_with("/signup") {
+            return Some(HumanVerification::TikTokLogin);
+        }
+        if path.contains("secsdk")
+            || path.starts_with("/captcha")
+            || path.contains("/verify/captcha")
+            || query.contains("secsdk")
+            || query.contains("verify-captcha")
+        {
+            return Some(HumanVerification::TikTokSecurityChallenge);
+        }
+    }
+
     let title = title
         .trim()
         .trim_end_matches(['.', '…', '!'])
         .trim()
         .to_lowercase();
+
+    if is_tiktok
+        && matches!(
+            title.as_str(),
+            "verify to continue"
+                | "vérifiez pour continuer"
+                | "security verification"
+                | "tiktok captcha"
+                | "security check"
+        )
+    {
+        return Some(HumanVerification::TikTokSecurityChallenge);
+    }
+
     if matches!(
         title.as_str(),
         "just a moment"
@@ -35,7 +73,7 @@ fn classify(address: &str, title: &str) -> Option<HumanVerification> {
             | "checking your browser"
             | "performing security verification"
     ) || title == "attention required! | cloudflare"
-        || url.path().starts_with("/cdn-cgi/challenge-platform/")
+        || path.starts_with("/cdn-cgi/challenge-platform/")
     {
         return Some(HumanVerification::SecurityChallenge);
     }
@@ -80,6 +118,8 @@ impl FlowBrowser {
         self.set_error_feedback(match reason {
             HumanVerification::GoogleLogin => "Page de connexion Google détectée · sélection suspendue. Termine la connexion dans cette page, retourne dans Flow, puis clique sur Sélectionner les médias.",
             HumanVerification::SecurityChallenge => "Vérification de sécurité détectée · passage au navigateur manuel dans le même profil. Résous le CAPTCHA dans la page; le pilotage et la sélection restent suspendus jusqu’à leur reprise explicite.",
+            HumanVerification::TikTokLogin => "Page de connexion TikTok détectée · pilotage agent suspendu. Connecte-toi manuellement dans la session isolée de la chaîne avant de reprendre.",
+            HumanVerification::TikTokSecurityChallenge => "Vérification anti-bot TikTok (captcha/slider) détectée · contrôle rendu à l’humain dans la même session isolée.",
         });
         Ok(true)
     }
@@ -87,7 +127,7 @@ impl FlowBrowser {
 
 #[cfg(test)]
 mod tests {
-    use super::{HumanVerification, classify};
+    use super::{HumanVerification, classify, classify_active_gate};
 
     #[test]
     fn security_pages_hand_back_control_on_any_http_site() {
@@ -110,6 +150,34 @@ mod tests {
         assert_eq!(
             classify("https://accounts.google.com/v3/signin", "Connexion"),
             Some(HumanVerification::GoogleLogin)
+        );
+    }
+
+    #[test]
+    fn tiktok_login_and_captcha_hand_back_control_to_human() {
+        assert_eq!(
+            classify_active_gate("https://www.tiktok.com/login/phone-or-email", "Connexion | TikTok"),
+            Some("tiktok_login")
+        );
+        assert_eq!(
+            classify_active_gate("https://www.tiktok.com/tiktokstudio?secsdk-captcha=1", "TikTok Studio"),
+            Some("tiktok_security_challenge")
+        );
+        assert_eq!(
+            classify_active_gate("https://www.tiktok.com/tiktokstudio/analytics", "Verify to continue..."),
+            Some("tiktok_security_challenge")
+        );
+        assert_eq!(
+            classify_active_gate("https://www.tiktok.com/tiktokstudio/analytics", "TikTok Studio · Analytics"),
+            None
+        );
+        assert_eq!(
+            classify_active_gate("https://www.tiktok.com/@labo/video/7345678901234567890", "Pourquoi ce captcha bloque tout | TikTok"),
+            None
+        );
+        assert_eq!(
+            classify_active_gate("https://www.tiktok.com/tag/captcha", "captcha - TikTok"),
+            None
         );
     }
 

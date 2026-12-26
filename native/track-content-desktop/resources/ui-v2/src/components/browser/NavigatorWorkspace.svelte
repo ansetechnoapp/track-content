@@ -19,6 +19,7 @@
 
   let viewportSlot: HTMLDivElement;
   let observer: ResizeObserver | null = null;
+  let rectBeforeResize: BrowserViewportRect | null = null;
   let phaseSinceMs = $state(Date.now());
   let lastObservedPhase = '';
   let nowMs = $state(Date.now());
@@ -47,6 +48,7 @@
       creatorsRadar.activePlayerVideo !== null ||
       studioModalOverlayActive ||
       codeArtefacts.pendingDeletePaths.length > 0 ||
+      workspaceLayout.panelResizing ||
       (mode === 'screen' && app.workPanelExpanded),
   );
 
@@ -128,7 +130,12 @@
       browser.releaseViewport(mode);
       return;
     }
-    const rect = rectFromSlot();
+    // Pendant un redimensionnement, la page reste masquée à son ancienne taille :
+    // Chromium ne reçoit qu’un seul rectangle, au relâchement.
+    const rect = workspaceLayout.panelResizing
+      ? (rectBeforeResize ??= rectFromSlot())
+      : rectFromSlot();
+    if (!workspaceLayout.panelResizing) rectBeforeResize = null;
     const occlusions = rect ? floatingRectsOver(rect) : [];
     floatingSurfaceOpen = occlusions.length > 0;
     browser.syncViewport(mode, rect, externalOverlayActive, occlusions);
@@ -185,6 +192,7 @@
     app.workPanelWidth;
     app.workPanelHeight;
     app.workPanelDock;
+    workspaceLayout.panelResizing;
     studioModalOverlayActive;
     browser.overlayOccluding;
     browser.snapshot?.railCollapsed;

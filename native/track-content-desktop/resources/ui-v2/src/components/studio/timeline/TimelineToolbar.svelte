@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '../../Icon.svelte';
+  import { app } from '../../../lib/state.svelte';
   import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
+  import { retentionRibbon } from '../../../lib/studio/retentionRibbon.svelte';
   import { TIMELINE_MAX_PX_PER_SEC, TIMELINE_MIN_PX_PER_SEC } from '../../../lib/studio/timelineViewport.svelte';
   import { tooltip } from '../../../lib/tooltip';
   import UnifiedTimelineToolbar from './UnifiedTimelineToolbar.svelte';
@@ -24,6 +27,12 @@
     recenterOnPlayhead: () => void;
     fitZoom: () => void;
   } = $props();
+
+  $effect(() => {
+    const projectId = app.activeProject.projectId;
+    const compositionId = comp?.composition_id;
+    if (compositionId) untrack(() => retentionRibbon.follow(projectId, compositionId));
+  });
 </script>
 
 {#snippet rhythmIsland()}

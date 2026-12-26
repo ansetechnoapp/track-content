@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-12-26 — [Navigateur : onglets perdus et refus sans raison](2026-12-26/navigateur-onglets-perdus-et-refus-muets.md) : une page demandée avant la première ouverture effaçait les onglets enregistrés, et les refus arrivaient à l’agent sans leur raison; corrigé avec les lots C1 à C2b, à vérifier dans une vraie fenêtre car `desktop:e2e` ne démarre pas CEF.
+
 - 2026-12-26 — [Nettoyage du disque et purge des anciennes copies du logiciel](2026-12-26/nettoyage-disque-et-purge-des-copies.md) : environ 162 Go de restes de compilation envoyés à la corbeille, et `Build-AgentUpdate.mjs` supprime désormais les copies périmées après chaque publication.
 
 - 2026-12-26 — [Consignes des agents : tri, hooks actifs et contrôle automatique](2026-12-26/consignes-agents-tri-hooks-controle.md) : `AGENTS.md` et la règle 07 réduits aux règles en vigueur, hooks branchés dans Claude Code et consignes contrôlées par `scripts:doctor`.

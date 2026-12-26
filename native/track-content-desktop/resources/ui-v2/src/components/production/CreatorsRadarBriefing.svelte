@@ -41,8 +41,10 @@
   }
 
   const topOutlier = $derived.by(() => {
-    const list = creatorsRadar.videos.filter((v) => v.outlierRatio >= 1.5);
-    if (list.length === 0) return creatorsRadar.videos[0] ?? null;
+    // Une vidéo TikTok épinglée n’a pas de ratio : elle ne peut pas être un « outlier ».
+    const measured = creatorsRadar.videos.filter((v) => v.platform === 'youtube');
+    const list = measured.filter((v) => v.outlierRatio >= 1.5);
+    if (list.length === 0) return measured[0] ?? null;
     return [...list].sort((a, b) => b.outlierRatio - a.outlierRatio)[0] ?? null;
   });
 

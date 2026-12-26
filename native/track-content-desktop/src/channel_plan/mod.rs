@@ -5,6 +5,8 @@
 //! `channel_plan_items` par SQL, jamais par un appel de module.
 
 pub mod launch;
+mod pillar_health;
+mod published_link;
 pub mod store;
 pub mod store_items;
 
@@ -13,6 +15,7 @@ mod e2e_multi_episode_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::channel_analytics::{DriftStatus, PillarDriftReport};
 use crate::niche_forge::AutoCheckSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -74,6 +77,8 @@ pub struct ChannelPillarRecord {
     pub description: String,
     pub target_share_pct: u32,
     pub default_format: String,
+    #[serde(default)]
+    pub default_style_variation_id: String,
     pub priority: u32,
     pub archived: bool,
     pub item_count: usize,
@@ -109,8 +114,20 @@ impl Default for MonetizationPlan {
     }
 }
 
+/// En dessous, une vidéo est courte : son accroche tient en trois secondes.
+pub const SHORT_VIDEO_MAX_SEC: u32 = 90;
+
+/// Premier instant où une mention commerciale ne coupe plus l’accroche.
+pub const fn min_slot_sec(target_duration_sec: u32) -> u32 {
+    if target_duration_sec < SHORT_VIDEO_MAX_SEC {
+        5
+    } else {
+        45
+    }
+}
+
 impl MonetizationPlan {
-    pub fn normalize(mut self) -> PlanResult<Self> {
+    pub fn normalize(mut self, target_duration_sec: u32) -> PlanResult<Self> {
         let mode = self.mode.trim().to_owned();
         if !MONETIZATION_MODES.contains(&mode.as_str()) {
             return Err(PlanError::invalid(format!(
@@ -122,12 +139,20 @@ impl MonetizationPlan {
         self.affiliate_url_or_note = self.affiliate_url_or_note.trim().to_owned();
         self.disclosure_text = self.disclosure_text.trim().to_owned();
         if self.mode != "adsense_only" {
-            if let Some(slot) = self.target_slot_sec
-                && slot < 45
-            {
-                return Err(PlanError::invalid(
-                    "targetSlotSec doit être >= 45 s (zéro interruption du Hook 0-30 s).",
-                ));
+            if let Some(slot) = self.target_slot_sec {
+                let short = target_duration_sec < SHORT_VIDEO_MAX_SEC;
+                if slot < min_slot_sec(target_duration_sec) {
+                    return Err(PlanError::invalid(if short {
+                        "targetSlotSec doit être >= 5 s dans une vidéo de moins de 90 s (zéro interruption de l’accroche)."
+                    } else {
+                        "targetSlotSec doit être >= 45 s (zéro interruption du Hook 0-30 s)."
+                    }));
+                }
+                if short && slot >= target_duration_sec {
+                    return Err(PlanError::invalid(format!(
+                        "targetSlotSec doit tomber avant la fin de la vidéo ({target_duration_sec} s)."
+                    )));
+                }
             }
             if self.disclosure_text.is_empty() {
                 self.disclosure_text =
@@ -135,6 +160,25 @@ impl MonetizationPlan {
             }
         }
         Ok(self)
+    }
+
+    /// Emplacement et consigne donnés au montage, même si la durée cible a
+    /// changé depuis la saisie de l’emplacement.
+    pub fn slot_guidance(&self, target_duration_sec: u32) -> (u32, &'static str) {
+        let minimum = min_slot_sec(target_duration_sec);
+        if target_duration_sec < SHORT_VIDEO_MAX_SEC {
+            let latest = target_duration_sec.saturating_sub(1).max(minimum);
+            let slot = self.target_slot_sec.unwrap_or(target_duration_sec / 2);
+            (
+                slot.clamp(minimum, latest),
+                "durée 3-6 s, jamais dans l’accroche 0-3 s",
+            )
+        } else {
+            (
+                self.target_slot_sec.unwrap_or(60).max(minimum),
+                "durée 15-25 s, jamais dans le Hook 0-30 s",
+            )
+        }
     }
 }
 
@@ -163,6 +207,12 @@ pub struct ChannelPlanItemRecord {
     pub planned_publish_date: Option<String>,
     pub linked_project_id: Option<String>,
     pub linked_decision_id: Option<String>,
+    #[serde(default)]
+    pub published_external_id: Option<String>,
+    #[serde(default)]
+    pub published_url: Option<String>,
+    #[serde(default)]
+    pub published_at_ms: Option<i64>,
     pub created_by: String,
     pub notes: String,
     pub created_at_ms: i64,
@@ -193,6 +243,17 @@ pub struct ChannelPlanSummary {
     pub open_gaps_count: usize,
     pub status_counts: ChannelPlanStatusCounts,
     pub next_ready_item: Option<ChannelPlanItemRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pillar_alerts: Vec<PillarAlert>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillarAlert {
+    pub pillar_id: String,
+    pub title: String,
+    pub status: DriftStatus,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -212,6 +273,8 @@ pub struct ChannelPlanBoard {
     pub pillars: Vec<ChannelPillarRecord>,
     pub items: Vec<ChannelPlanItemRecord>,
     pub open_gaps: Vec<ChannelPlanGapBrief>,
+    #[serde(default)]
+    pub pillar_drifts: Vec<PillarDriftReport>,
 }
 
 #[derive(Clone, Debug, Serialize)]

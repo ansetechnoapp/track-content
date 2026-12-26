@@ -873,6 +873,80 @@ fn list_videos_filters_by_reference_tier_and_published_within_days() {
     assert_eq!(us_only[0].video_id, "v_us_recent");
 }
 
+fn pin_offline(
+    store: &CreatorsRadarStore,
+    video_id: &str,
+    title: Option<&str>,
+) -> super::CreatorVideoRecord {
+    let link = super::tiktok_oembed::parse_video_url(&format!(
+        "https://www.tiktok.com/@Bench.Lab/video/{video_id}"
+    ))
+    .expect("full TikTok link");
+    let context = store.active_context(None).expect("active niche");
+    store
+        .save_tiktok_pin(&context, &link, "to_study", title, &Default::default())
+        .expect("pin saved")
+}
+
+#[test]
+fn a_pinned_tiktok_video_is_listed_with_only_what_its_link_proves() {
+    let (store, root) = isolated_store();
+    let id = "6718335390845095173";
+    let pinned = pin_offline(&store, id, None);
+    assert_eq!(pinned.title, "Vidéo TikTok de @Bench.Lab");
+    assert_eq!((pinned.platform.as_str(), pinned.external_video_id.as_str()), ("tiktok", id));
+    assert_eq!(pinned.video_url, format!("https://www.tiktok.com/@Bench.Lab/video/{id}"));
+    assert_eq!(pinned.published_at_ms, 1_564_234_353_000, "date lue dans l’identifiant");
+    assert_eq!((pinned.view_count, pinned.duration_sec), (0, 0));
+
+    // Une épingle reste visible sans cocher « Shorts », et le compteur dit la même chose.
+    for tab in ["followed", "to_study"] {
+        let listed = store.list_videos(None, tab, None, false, 50, None, None).expect("list");
+        assert_eq!(listed.len(), 1, "onglet {tab}");
+    }
+    assert_eq!(store.summary(None).expect("summary").to_study_count, 1);
+
+    assert_eq!(pin_offline(&store, id, Some("  Test 30 s ")).title, "Test 30 s");
+    let kept = pin_offline(&store, id, None);
+    assert_eq!((kept.title.as_str(), kept.video_id), ("Test 30 s", pinned.video_id));
+    assert_eq!(pin_offline(&store, "7345678901234567890", None).creator_id, pinned.creator_id);
+    let creators = store.list_creators(None).expect("creators");
+    assert_eq!(creators.len(), 1, "un compte TikTok, un créateur");
+    assert_eq!(creators[0].external_creator_id.as_deref(), Some("@Bench.Lab"));
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn tiktok_pins_stay_out_of_every_youtube_calculation() {
+    let (store, root) = isolated_store();
+    let pinned = pin_offline(&store, "7345678901234567890", None);
+    let creator_id = pinned.creator_id.expect("creator");
+    assert!(store.list_youtube_creators(None).expect("youtube only").is_empty());
+    let health = store.health_report(None).expect("health");
+    assert!(health.tiers.iter().all(|tier| tier.total == 0), "{health:?}");
+    let summary = store.summary(None).expect("summary");
+    assert_eq!((summary.creator_count, summary.local_leaders_count), (1, 0));
+    let refused = store.sync(None, Some(&creator_id), false).expect_err("no TikTok feed");
+    assert_eq!(refused.code, "creator_not_syncable");
+    let pack = super::select_niche_reference_pack(&store, "", 3, 90, 0).expect("pack");
+    assert!(pack.videos.is_empty());
+
+    let youtube = store
+        .add_video_by_url(
+            None,
+            "https://youtu.be/video000009",
+            "inbox",
+            Some("Même nom"),
+            Some("@Bench.Lab"),
+        )
+        .expect("offline youtube video");
+    assert_eq!((youtube.platform.as_str(), youtube.creator_id), ("youtube", None));
+    assert_eq!(youtube.external_video_id, "video000009");
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn video_pattern_persists_visual_format_id_and_enforces_length_guard() {
     let (store, root) = isolated_store();

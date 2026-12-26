@@ -94,9 +94,12 @@
 
     function onMove(ev: PointerEvent): void {
       const delta = isRight ? startPos - ev.clientX : startPos - ev.clientY;
+      // Un simple clic sur la poignée ne masque pas la page.
+      if (delta !== 0) workspaceLayout.panelResizing = true;
       app.resizeWorkPanel(startSize + delta);
     }
     function cleanup(): void {
+      workspaceLayout.panelResizing = false;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);

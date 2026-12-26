@@ -4,13 +4,15 @@ use super::{
     ChannelPillarRecord, ChannelPlanBoard, ChannelPlanGapBrief, ChannelPlanItemRecord,
     ChannelPlanStatusCounts, ChannelPlanSummary, MAX_PILLARS_PER_CHANNEL, PILLAR_FORMATS,
     PlanError, PlanResult, database_error, from_hub, from_lab, from_planner, from_radar, now_ms,
-    parse_payload, serialization_error, split_channel_id, text_between, validate_slug,
+    parse_payload, pillar_health, serialization_error, split_channel_id, text_between,
+    validate_slug,
 };
 use crate::active_planner::store::ActivePlannerStore;
 use crate::capability_lab::store::CapabilityLabStore;
+use crate::channel_analytics::{AnalyticsPlatform, PillarDriftReport};
 use crate::creators_radar::store::CreatorsRadarStore;
 use crate::storage::Database;
-use crate::workspace_hub::store::WorkspaceHubStore;
+use crate::workspace_hub::{ChannelDna, store::WorkspaceHubStore};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,18 +69,22 @@ CREATE INDEX IF NOT EXISTS idx_channel_plan_items_project
 ";
 
 pub(crate) const PILLAR_COLUMNS: &str = "pillar_id,account_id,channel_id,slug,title,description,\
-target_share_pct,default_format,priority,archived,created_at_ms,updated_at_ms";
+target_share_pct,default_format,priority,archived,created_at_ms,updated_at_ms,default_style_variation_id";
 
 pub(crate) const ITEM_COLUMNS: &str = "item_id,account_id,channel_id,pillar_id,title,angle,\
 hook_seed,target_audience_promise,thumbnail_concept,target_duration_sec,source_video_ids_json,\
 source_gap_ids_json,project_skill_seed_json,priority,status,planned_publish_date,\
-linked_project_id,linked_decision_id,created_by,notes,created_at_ms,updated_at_ms,monetization_plan_json,style_variation_id";
+linked_project_id,linked_decision_id,created_by,notes,created_at_ms,updated_at_ms,\
+monetization_plan_json,style_variation_id,published_external_id,published_url,published_at_ms";
 
 #[derive(Clone)]
 pub(crate) struct PlanContext {
     pub account_id: String,
     pub channel_id: String,
     pub channel_name: String,
+    /// Durée visée par l’ADN de la chaîne, reprise par ses nouveaux sujets.
+    pub target_duration_sec: u32,
+    pub platform: AnalyticsPlatform,
 }
 
 pub struct ChannelPlanStore {
@@ -164,6 +170,33 @@ impl ChannelPlanStore {
             )
             .map_err(database_error)?;
         }
+        for (column, ddl) in [
+            ("published_external_id", "ALTER TABLE channel_plan_items ADD COLUMN published_external_id TEXT"),
+            ("published_url", "ALTER TABLE channel_plan_items ADD COLUMN published_url TEXT"),
+            ("published_at_ms", "ALTER TABLE channel_plan_items ADD COLUMN published_at_ms INTEGER"),
+        ] {
+            if !columns.iter().any(|existing| existing == column) {
+                crate::storage::add_column(&self.database.connection, ddl)
+                    .map_err(database_error)?;
+            }
+        }
+        let has_pillar_style: bool = self
+            .database
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_pillars')
+                               WHERE name='default_style_variation_id')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        if !has_pillar_style {
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE channel_pillars ADD COLUMN default_style_variation_id TEXT NOT NULL DEFAULT ''",
+            )
+            .map_err(database_error)?;
+        }
         Ok(())
     }
 
@@ -183,16 +216,22 @@ impl ChannelPlanStore {
                 })?,
             None => summary.active_channel.channel_id,
         };
-        let channel_name = summary
+        let channel = summary
             .channels
             .iter()
-            .find(|channel| channel.channel_id == channel_id)
-            .map(|channel| channel.name.clone())
-            .unwrap_or_default();
+            .find(|channel| channel.channel_id == channel_id);
         Ok(PlanContext {
             account_id: summary.active_account.account_id,
+            channel_name: channel.map(|channel| channel.name.clone()).unwrap_or_default(),
+            target_duration_sec: channel
+                .map(|channel| channel.dna.target_duration_sec)
+                .unwrap_or_else(|| ChannelDna::default().target_duration_sec),
+            platform: channel
+                .map_or(Ok(AnalyticsPlatform::Youtube), |channel| {
+                    AnalyticsPlatform::parse(&channel.platform)
+                })
+                .map_err(|error| PlanError::new(error.code, error.message))?,
             channel_id,
-            channel_name,
         })
     }
 
@@ -208,15 +247,17 @@ impl ChannelPlanStore {
 
     pub fn summary(&self, channel_id: Option<&str>) -> PlanResult<ChannelPlanSummary> {
         let context = self.active_context(channel_id)?;
-        let pillar_count: i64 = self
-            .database
-            .connection
-            .query_row(
-                "SELECT COUNT(*) FROM channel_pillars WHERE account_id=?1 AND channel_id=?2 AND archived=0",
-                params![context.account_id, context.channel_id],
-                |row| row.get(0),
-            )
-            .map_err(database_error)?;
+        let pillars = self.list_pillars(Some(&context.channel_id), false)?;
+        let drifts = self.pillar_drifts(&context, &pillars)?;
+        self.summary_with(context, &pillars, &drifts)
+    }
+
+    fn summary_with(
+        &self,
+        context: PlanContext,
+        pillars: &[ChannelPillarRecord],
+        drifts: &[PillarDriftReport],
+    ) -> PlanResult<ChannelPlanSummary> {
         let mut counts = ChannelPlanStatusCounts::default();
         let mut total_items = 0usize;
         {
@@ -272,11 +313,12 @@ impl ChannelPlanStore {
             account_id: context.account_id,
             channel_id: context.channel_id,
             channel_name: context.channel_name,
-            pillar_count: usize::try_from(pillar_count).unwrap_or(0),
+            pillar_count: pillars.len(),
             total_items,
             open_gaps_count: open_gaps.len(),
             status_counts: counts,
             next_ready_item,
+            pillar_alerts: pillar_health::alerts(pillars, drifts),
         })
     }
 
@@ -291,8 +333,8 @@ impl ChannelPlanStore {
         status: Option<&str>,
     ) -> PlanResult<ChannelPlanBoard> {
         let context = self.active_context(channel_id)?;
-        let summary = self.summary(Some(&context.channel_id))?;
         let pillars = self.list_pillars(Some(&context.channel_id), false)?;
+        let pillar_drifts = self.pillar_drifts(&context, &pillars)?;
         let items = self.list_items(Some(&context.channel_id), pillar_id, status)?;
         let open_gaps = self
             .list_open_gaps(&context)?
@@ -307,10 +349,11 @@ impl ChannelPlanStore {
             })
             .collect();
         Ok(ChannelPlanBoard {
-            summary,
+            summary: self.summary_with(context, &pillars, &pillar_drifts)?,
             pillars,
             items,
             open_gaps,
+            pillar_drifts,
         })
     }
 
@@ -401,6 +444,13 @@ impl ChannelPlanStore {
                 "Ce slug de pilier existe déjà dans un autre compte.",
             ));
         }
+        let default_style_variation_id =
+            request.default_style_variation_id.as_deref().map(str::trim);
+        if default_style_variation_id.is_some_and(|value| value.chars().count() > 64) {
+            return Err(PlanError::invalid(
+                "defaultStyleVariationId accepte 64 caractères maximum.",
+            ));
+        }
         let now = now_ms();
         let pillar_id = match existing {
             Some((pillar_id, _)) => {
@@ -408,7 +458,8 @@ impl ChannelPlanStore {
                     .connection
                     .execute(
                         "UPDATE channel_pillars SET title=?1,description=?2,target_share_pct=?3,
-                             default_format=?4,priority=?5,archived=?6,updated_at_ms=?7
+                             default_format=?4,priority=?5,archived=?6,updated_at_ms=?7,
+                             default_style_variation_id=COALESCE(?9,default_style_variation_id)
                          WHERE pillar_id=?8",
                         params![
                             title,
@@ -418,7 +469,8 @@ impl ChannelPlanStore {
                             i64::from(priority),
                             flag(request.archived),
                             now,
-                            pillar_id
+                            pillar_id,
+                            default_style_variation_id
                         ],
                     )
                     .map_err(database_error)?;
@@ -446,8 +498,9 @@ impl ChannelPlanStore {
                     .execute(
                         "INSERT INTO channel_pillars
                          (pillar_id,account_id,channel_id,slug,title,description,target_share_pct,
-                          default_format,priority,archived,created_at_ms,updated_at_ms)
-                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                          default_format,priority,archived,created_at_ms,updated_at_ms,
+                          default_style_variation_id)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
                         params![
                             pillar_id,
                             context.account_id,
@@ -459,7 +512,8 @@ impl ChannelPlanStore {
                             default_format,
                             i64::from(priority),
                             flag(request.archived),
-                            now
+                            now,
+                            default_style_variation_id.unwrap_or_default()
                         ],
                     )
                     .map_err(database_error)?;
@@ -567,6 +621,8 @@ struct PillarUpsertRequest {
     description: String,
     target_share_pct: u32,
     default_format: String,
+    /// Absent, il garde le style enregistré ; vide, il le retire.
+    default_style_variation_id: Option<String>,
     priority: Option<u32>,
     archived: bool,
 }
@@ -585,7 +641,8 @@ fn pillar_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelPillarRecord> {
         archived: row.get::<_, i64>(9)? != 0,
         created_at_ms: row.get(10)?,
         updated_at_ms: row.get(11)?,
-        item_count: usize::try_from(row.get::<_, i64>(12)?).unwrap_or(0),
+        default_style_variation_id: row.get(12)?,
+        item_count: usize::try_from(row.get::<_, i64>(13)?).unwrap_or(0),
     })
 }
 
@@ -612,6 +669,9 @@ pub(crate) fn item_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelPlanItemRe
         project_skill_seed: json_column(row, 12)?,
         monetization_plan,
         style_variation_id: row.get(23).unwrap_or_default(),
+        published_external_id: row.get(24)?,
+        published_url: row.get(25)?,
+        published_at_ms: row.get(26)?,
         priority: row.get::<_, i64>(13)?.try_into().unwrap_or(50),
         status: row.get(14)?,
         planned_publish_date: row.get(15)?,

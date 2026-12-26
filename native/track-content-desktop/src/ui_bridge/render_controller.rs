@@ -290,6 +290,14 @@ impl RenderController {
         fresh
     }
 
+    /// Lecture légère, appelée à chaque cycle de la fenêtre : cuisson et FFmpeg compris.
+    pub fn is_running(&self) -> bool {
+        self.cached_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)["running"]
+            == json!(true)
+    }
+
     pub fn cached_status_snapshot(&self, project_id: &str) -> Value {
         let guard = self
             .cached_status

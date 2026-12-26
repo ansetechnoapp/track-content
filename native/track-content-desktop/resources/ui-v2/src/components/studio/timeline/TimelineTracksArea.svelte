@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../../../styles/timeline-canvas-profiles.css';
   import { studio, type ExtendedComposition, type UnifiedClipRef } from '../../../lib/studio.svelte';
+  import { retentionRibbon } from '../../../lib/studio/retentionRibbon.svelte';
   import { createLiveSceneDoubleClick } from './liveSceneDoubleClick';
   import { computeMajorStepSec, openMenuPosition, type CtxMenuState } from './timelineHelpers';
   import { detectExternalDragKind, type ClipDragState, type ExternalDropPreview } from './timelineDrag';
@@ -114,8 +115,8 @@
 </script>
 
 <div class="tl-lanes-wrap" class:split-mode={studio.toolMode === 'split'} class:is-clip-dragging={Boolean(clipDrag?.moved)}>
-  <div bind:this={lanesInnerEl} style="width:{laneWidthPx}px; position:relative; min-height:{totalCanvasH}px;">
-    <div style="position:absolute; inset:0; pointer-events:none;" aria-hidden="true">
+  <div bind:this={lanesInnerEl} style="width:{laneWidthPx}px; position:relative; min-height:{totalCanvasH + retentionRibbon.insetPx}px;">
+    <div style="position:absolute; inset:{retentionRibbon.insetPx}px 0 0; pointer-events:none;" aria-hidden="true">
       {#each comp.tracks as track, tIdx (track.track_id)}
         {#if showInsertIndicator && insertTargetIndex === tIdx}
           <div class="tl-insert-indicator"><span class="tl-insert-indicator-pill">+ Nouvelle piste ici · {nextTrackLabel}</span></div>
@@ -133,6 +134,7 @@
         snapLineUs={activeSnapGuideUs} {previewAxisUs} splitMode={studio.toolMode === 'split'}
         onSelect={onCanvasSelect} onLassoSelect={onCanvasLasso} onContextMenu={onCanvasContextMenu}
         hoveredClipId={studioSelectionSync.hovered?.clipId ?? null} revealHalo={studioSelectionSync.revealHalo}
+        retentionOverlay={retentionRibbon.curve}
         onPointerHover={(t, ev) => { studioSelectionSync.hoverFromTimeline(t?.clipId ?? null); handleLanesPointerMove(ev); }}
         onPointerLeave={() => { previewAxisUs = null; studioSelectionSync.hoverFromTimeline(null); }}
         onDragMove={(_t, ev) => { if (fadeDrag) fadeDrag = stepMontageFadeDrag(fadeDrag, ev.clientX, pxPerSec); }}
@@ -143,7 +145,7 @@
     </div>
 
     {#if studio.allClips.length === 0 && visibleTracks.length > 0}
-      <span class="tl-lane-empty-hint" style="position:absolute; top:10px; left:12px; pointer-events:none;">Glisser un média ou un texte ici pour commencer</span>
+      <span class="tl-lane-empty-hint" style="position:absolute; top:{10 + retentionRibbon.insetPx}px; left:12px; pointer-events:none;">Glisser un média ou un texte ici pour commencer</span>
     {/if}
 
     {#if createTrackDropActive}

@@ -1,6 +1,7 @@
 //! CEF owns creation, focus, editing, popup lifetime and its Chrome BrowserView.
 use crate::{
     ipc,
+    keyboard_relay::{BrowserAppearance, ShellKeyboardRelay, ShellShortcut},
     protocol::{
         Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES,
         PresentationPhase, SurfacePolicy, parse_offscreen_renderer_url, valid_session_id,
@@ -60,10 +61,13 @@ struct State {
     pending_replacements: HashMap<i32, PendingPageReplacement>,
     pending_activation_pages: HashSet<i32>,
     detached_pages: HashSet<i32>,
+    /// Pages ouvertes en arrière-plan, jusqu’à leur activation demandée.
+    background_pages: HashSet<i32>,
     closing_pages: HashSet<i32>,
     first_load_completed: HashSet<i32>,
     page_created_at: HashMap<i32, Instant>,
     contexts: crate::session_contexts::SessionContexts,
+    appearance: Option<BrowserAppearance>,
     active_page_id: Option<i32>,
     restore_target: Option<(usize, usize)>,
     restore_plan: Option<(usize, usize)>,
@@ -275,7 +279,11 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         crate::orphan_watchdog::Watchdog::start(config.parent_window, config.parent_process_id)?;
     std::fs::create_dir_all(&config.profile).map_err(|e| e.to_string())?;
     let events = ipc::start(&config);
+    let appearance = BrowserAppearance::from_token(&config.appearance);
     crate::native_chrome::set_hidden(config.hide_chrome);
+    if let Some(appearance) = appearance {
+        crate::native_viewport::set_background(appearance.win32_colorref());
+    }
     STATE.with(|state| {
         *state.borrow_mut() = Some(State {
             config: config.clone(),
@@ -296,10 +304,12 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             pending_replacements: HashMap::new(),
             pending_activation_pages: HashSet::new(),
             detached_pages: HashSet::new(),
+            background_pages: HashSet::new(),
             closing_pages: HashSet::new(),
             first_load_completed: HashSet::new(),
             page_created_at: HashMap::new(),
-            contexts: crate::session_contexts::SessionContexts::default(),
+            contexts: crate::session_contexts::SessionContexts::new(appearance),
+            appearance,
             active_page_id: None,
             restore_target: startup_restore,
             restore_plan: startup_restore,
@@ -326,6 +336,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         },
         persist_session_cookies: 1,
         log_file: CefString::from(config.log_file.to_string_lossy().as_ref()),
+        background_color: initial_background(appearance),
         ..Default::default()
     };
     // Keep this thread's guard installed through CEF shutdown. Chrome may show
@@ -616,9 +627,37 @@ fn emit(event: Event) {
 }
 pub(crate) fn page_target(page_id: i32, target_id: String) {
     let page_id = logical_page_id(page_id);
-    if page(page_id).is_some() {
-        emit(Event::PageTarget { page_id, target_id });
+    if page(page_id).is_some()
+        && let Some(session_id) = page_session_id(page_id)
+    {
+        emit(Event::PageTarget {
+            page_id,
+            target_id,
+            session_id,
+        });
     }
+}
+
+/// Remet à Track Content un raccourci global frappé dans une page.
+pub(crate) fn emit_shell_shortcut(shortcut: ShellShortcut) {
+    emit(Event::ShellShortcut {
+        shortcut: shortcut.token().to_owned(),
+    });
+}
+
+/// Zéro laisse à CEF sa couleur par défaut.
+fn initial_background(appearance: Option<BrowserAppearance>) -> u32 {
+    appearance.map_or(0, BrowserAppearance::background_argb)
+}
+
+fn apply_appearance(appearance: BrowserAppearance) {
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            state.appearance = Some(appearance);
+            state.contexts.apply_appearance(appearance);
+        }
+    });
+    crate::native_viewport::set_background(appearance.win32_colorref());
 }
 
 fn active() -> Option<Browser> {
@@ -725,6 +764,7 @@ fn close_discarded_page(page_id: i32) -> bool {
         state.favicons.closed(page_id);
         state.discarded_pages.remove(&page_id);
         state.detached_pages.remove(&page_id);
+        state.background_pages.remove(&page_id);
         if state.active_page_id == Some(page_id) {
             state.active_page_id = if index > 0 {
                 state.page_order.get(index - 1).copied()
@@ -876,6 +916,8 @@ fn set_page_detached(page_id: i32, detached: bool) {
                         detached,
                     },
                 );
+                // Déplacer une page est un choix explicite : elle peut agir au premier plan.
+                state.background_pages.remove(&page_id);
                 if detached && state.active_page_id == Some(page_id) {
                     let index = state.page_order.iter().position(|id| *id == page_id);
                     let neighbor = index.and_then(|index| {
@@ -905,6 +947,24 @@ fn set_page_detached(page_id: i32, detached: bool) {
 
 fn active_id() -> Option<i32> {
     STATE.with(|s| s.borrow().as_ref()?.active_page_id)
+}
+
+/// Une page d’arrière-plan ne prend ni l’affichage ni le clavier, même si
+/// Chromium lui donne le focus à sa création ou à la fin de son chargement.
+fn holds_in_background(
+    active_page_id: Option<i32>,
+    background_pages: &HashSet<i32>,
+    page_id: i32,
+) -> bool {
+    active_page_id != Some(page_id) && background_pages.contains(&page_id)
+}
+
+fn is_background_page(page_id: i32) -> bool {
+    STATE.with(|state| {
+        state.borrow().as_ref().is_some_and(|state| {
+            holds_in_background(state.active_page_id, &state.background_pages, page_id)
+        })
+    })
 }
 fn browsers() -> Vec<Browser> {
     STATE.with(|s| {
@@ -1012,13 +1072,18 @@ fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> 
     create_browser_with_focus(url, session_id, restore_index, false)
 }
 
+/// Ouvre une page sans quitter celle que l’utilisateur regarde.
+fn create_background_browser(url: &str, session_id: &str) -> bool {
+    create_browser_internal(url, session_id, None, false, None, false, false)
+}
+
 fn create_browser_for_page(
     url: &str,
     session_id: &str,
     page_id: i32,
     detached: bool,
 ) -> bool {
-    create_browser_internal(url, session_id, None, false, Some(page_id), detached)
+    create_browser_internal(url, session_id, None, false, Some(page_id), detached, true)
 }
 
 fn create_browser_with_focus(
@@ -1034,6 +1099,7 @@ fn create_browser_with_focus(
         focus_address,
         None,
         false,
+        true,
     )
 }
 
@@ -1044,8 +1110,13 @@ fn create_browser_internal(
     focus_address: bool,
     page_id: Option<i32>,
     detached: bool,
+    select_new: bool,
 ) -> bool {
-    let Some(config) = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone())) else {
+    let Some((config, appearance)) = STATE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .map(|s| (s.config.clone(), s.appearance))
+    }) else {
         return false;
     };
     if !page_creation_allowed(url, config.surface_policy.as_ref()) {
@@ -1082,13 +1153,17 @@ fn create_browser_internal(
         )
     };
     let mut client = BrowserClient::new(
-        true,
+        select_new,
         true,
         restore_index,
         focus_address,
         page_id,
         detached,
     );
+    let settings = BrowserSettings {
+        background_color: initial_background(appearance),
+        ..Default::default()
+    };
     let created = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let Some(state) = state.as_mut() else {
@@ -1101,7 +1176,7 @@ fn create_browser_internal(
             Some(&window),
             Some(&mut client),
             Some(&CefString::from(url)),
-            Some(&BrowserSettings::default()),
+            Some(&settings),
             None,
             Some(context),
         ) == 1
@@ -1675,10 +1750,11 @@ fn emit_page_metadata(browser: &Browser, title: Option<String>) {
 
 fn activate_page(identifier: i32) {
     let (discarded, discarding) = STATE.with(|state| {
-        let state = state.borrow();
-        let Some(state) = state.as_ref() else {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else {
             return (None, false);
         };
+        state.background_pages.remove(&identifier);
         (
             state.discarded_pages.get(&identifier).cloned(),
             state.discarding_pages.contains(&identifier),
@@ -1972,14 +2048,21 @@ wrap_task! {
                         );
                     }
                 }
-                Command::OpenUrlInSession { url, session_id } => {
+                Command::OpenUrlInSession { url, session_id, background } => {
                     let registered = STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.config.session_ids.iter().any(|id| id == session_id)));
                     if !registered || !valid_session_id(session_id) || !valid_navigation_url(url) {
                         command_error("Session ou adresse de destination invalide.");
                     } else if browsers().len() >= MAX_PAGES {
                         command_error("Le navigateur est limité à 32 pages ouvertes.");
+                    } else if *background {
+                        let _ = create_background_browser(url, session_id);
                     } else {
                         let _ = create_browser(url, session_id, None);
+                    }
+                }
+                Command::SetAppearance { appearance } => {
+                    if let Some(appearance) = BrowserAppearance::from_token(appearance) {
+                        apply_appearance(appearance);
                     }
                 }
                 Command::FocusAddress => {
@@ -2291,13 +2374,8 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             let config = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()));
             let Some(config) = config else { return; };
-            for session_id in &config.session_ids {
-                if let Err(message) = ensure_request_context(session_id) {
-                    emit(Event::Error { message });
-                    close_runtime(true);
-                    return;
-                }
-            }
+            // Seule la session affichée est ouverte ici. Les autres (32 au plus)
+            // créent leur profil à leur première page, dans `create_browser_internal`.
             if let Err(message) = ensure_request_context(&config.session_id) {
                 emit(Event::Error { message });
                 close_runtime(true);
@@ -2345,6 +2423,7 @@ wrap_client! {
         fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(PageLoading::new()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocus::new()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShellKeyboardRelay::new()) }
         fn command_handler(&self) -> Option<CommandHandler> { Some(crate::native_commands::Commands::new()) }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::native_commands::ContextCommands::new()) }
         fn request_handler(&self) -> Option<RequestHandler> {
@@ -2855,11 +2934,16 @@ wrap_download_handler! {
 wrap_focus_handler! {
     struct PageFocus;
     impl FocusHandler {
+        fn on_set_focus(&self, browser: Option<&mut Browser>, _source: FocusSource) -> i32 {
+            i32::from(browser.is_some_and(|browser| {
+                is_background_page(logical_page_id(browser.identifier()))
+            }))
+        }
         fn on_got_focus(&self, browser: Option<&mut Browser>) {
-            if let Some(browser) = browser
-                && active_id() != Some(logical_page_id(browser.identifier()))
-            {
-                activate_page(logical_page_id(browser.identifier()));
+            let Some(browser) = browser else { return; };
+            let page_id = logical_page_id(browser.identifier());
+            if active_id() != Some(page_id) && !is_background_page(page_id) {
+                activate_page(page_id);
             }
         }
     }
@@ -3126,7 +3210,7 @@ globalThis.__trackContentBookmarkQueue=(globalThis.__trackContentBookmarkQueue||
 wrap_life_span_handler! {
     struct Lifetime { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool, page_id: Option<i32>, detached: bool }
     impl LifeSpanHandler {
-        fn on_before_popup(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
+        fn on_before_popup(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
             target_url: Option<&CefString>, _target_frame_name: Option<&CefString>, _target_disposition: WindowOpenDisposition,
             _user_gesture: i32, _popup_features: Option<&PopupFeatures>, window_info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
@@ -3149,7 +3233,11 @@ wrap_life_span_handler! {
             }
             if let Some(client) = client {
                 // A popup is a new top-level page, not the restore slot of its opener.
-                *client = Some(BrowserClient::new(true, true, None, false, None, false));
+                // Celle d’une page d’arrière-plan reste elle aussi en arrière-plan.
+                let select_new = !browser.is_some_and(|browser| {
+                    is_background_page(logical_page_id(browser.identifier()))
+                });
+                *client = Some(BrowserClient::new(select_new, true, None, false, None, false));
             }
             // Preserve real popup/opener semantics, but create its page inside the same viewport.
             if let (Some(info), Some(config)) = (window_info, STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()))) {
@@ -3248,7 +3336,11 @@ wrap_life_span_handler! {
                     }
                     (BrowserAdmission::NewPage, None) => {
                         s.page_order.push(page_id);
-                        if self.select_new || s.active_page_id.is_none() { s.active_page_id = Some(page_id); }
+                        if self.select_new || s.active_page_id.is_none() {
+                            s.active_page_id = Some(page_id);
+                        } else {
+                            s.background_pages.insert(page_id);
+                        }
                     }
                     (BrowserAdmission::PageReplacement(replacement_id), _)
                         if replacement_id == page_id
@@ -3419,6 +3511,7 @@ wrap_life_span_handler! {
                     s.page_metadata.remove(&page_id);
                     s.favicons.closed(page_id);
                     s.discarded_pages.remove(&page_id);
+                    s.background_pages.remove(&page_id);
                     if s.active_page_id == Some(page_id) {
                         s.active_page_id = if old_index > 0 {
                             s.page_order.get(old_index - 1).copied()
@@ -3512,12 +3605,14 @@ mod tests {
         ActiveOffscreenRendererAuthorization, BeginRestoreOutcome, BrowserAdmission,
         ChildVisibilitySync, Event, FIRST_LOAD_PRESENTATION_GRACE, RestoreProgress, SurfacePolicy,
         assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
-        download_blocked_event, first_load_grace_expired, is_meaningful_page_ready_title,
+        download_blocked_event, first_load_grace_expired, holds_in_background,
+        is_meaningful_page_ready_title,
         navigation_allowed, page_creation_allowed, offscreen_navigation_allowed, offscreen_render_url_active,
         offscreen_render_url_allowed, phase_for_unready_native_window,
         presentation_phase_for_page, reconcile_native_child_visibility, surface_can_download,
         surface_download_path, validate_surface_policy,
     };
+    use std::collections::HashSet;
     use std::time::{Duration, Instant};
 
     const VALID_OFFSCREEN_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&compositionId=123e4567-e89b-12d3-a456-426614174000&revision=1&runId=123e4567-e89b-12d3-a456-426614174001&renderMode=cef_osr&tcRenderer=1";
@@ -3543,6 +3638,20 @@ mod tests {
             allow_blob_downloads: true,
             download_origins: Some(vec!["http://localhost:13002".to_owned()]),
         }
+    }
+
+    #[test]
+    fn a_background_page_stays_out_of_the_way_until_it_becomes_active() {
+        let background = HashSet::from([7]);
+        assert!(holds_in_background(Some(1), &background, 7));
+        assert!(
+            !holds_in_background(Some(7), &background, 7),
+            "la page devenue active reprend le clavier"
+        );
+        assert!(
+            !holds_in_background(Some(1), &background, 2),
+            "une page ordinaire s’active au clic"
+        );
     }
 
     #[test]

@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 pub const DEFAULT_CEF_IDLE_TIMEOUT_SECS: u64 = 180;
+/// Pendant un export, un navigateur masqué rend sa mémoire à FFmpeg plus tôt.
+const EXPORT_CEF_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MIN_CEF_IDLE_TIMEOUT_SECS: u64 = 15;
 const MAX_CEF_IDLE_TIMEOUT_SECS: u64 = 3600;
 
@@ -87,6 +89,21 @@ impl CefIdleReaper {
             last_snapshot_emit: None,
             dirty: true,
         }
+    }
+
+    /// Délai propre à ce cycle. Un délai plus court déjà demandé est gardé, et la
+    /// mise en veille désactivée par `TRACK_CONTENT_CEF_IDLE_TIMEOUT_SEC=0` le reste.
+    pub fn timeout_during_export(
+        &self,
+        requested: Option<Duration>,
+        exporting: bool,
+    ) -> Option<Duration> {
+        if !exporting || self.timeout.is_none() {
+            return requested;
+        }
+        Some(requested.map_or(EXPORT_CEF_IDLE_TIMEOUT, |requested| {
+            requested.min(EXPORT_CEF_IDLE_TIMEOUT)
+        }))
     }
 
     #[cfg(test)]
@@ -290,6 +307,24 @@ mod tests {
             reaper.lifecycle("canvas_renderer"),
             CefSurfaceLifecycle::Sleeping
         );
+    }
+
+    #[test]
+    fn an_export_shortens_the_idle_delay_without_enabling_a_disabled_reaper() {
+        let secs = Duration::from_secs;
+        let reaper = CefIdleReaper::new(Some(secs(180)));
+        assert_eq!(reaper.timeout_during_export(None, false), None);
+        assert_eq!(reaper.timeout_during_export(None, true), Some(secs(30)));
+        assert_eq!(
+            reaper.timeout_during_export(Some(secs(300)), true),
+            Some(secs(30))
+        );
+        assert_eq!(
+            reaper.timeout_during_export(Some(secs(15)), true),
+            Some(secs(15))
+        );
+        let disabled = CefIdleReaper::new(None);
+        assert_eq!(disabled.timeout_during_export(None, true), None);
     }
 
     #[test]

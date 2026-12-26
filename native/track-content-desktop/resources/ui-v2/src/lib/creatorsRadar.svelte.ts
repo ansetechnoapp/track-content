@@ -5,7 +5,7 @@ import type {
   RadarHealthReport,
   ReferenceTier,
 } from './referenceTiers';
-import type { ChannelDna } from './types';
+import type { ChannelDna, WorkspacePlatform } from './types';
 import { workspaceHub } from './workspaceHub.svelte';
 
 export type CreatorsRadarTab = 'followed' | 'outliers' | 'discovery' | 'to_study';
@@ -51,12 +51,17 @@ export interface RadarCreator {
   uploadsLast90d: number;
   freshnessStatus: FreshnessStatus;
   growthVelocityScore: number;
+  platform: WorkspacePlatform;
 }
 
+/** Une vidéo TikTok épinglée n’a ni vues, ni durée, ni ratio : TikTok ne les donne pas ici. */
 export interface RadarVideo {
   videoId: string;
   creatorId: string | null;
   youtubeVideoId: string;
+  platform: WorkspacePlatform;
+  /** Identifiant de la vidéo sur sa plateforme. */
+  externalVideoId: string;
   creatorTitle: string;
   title: string;
   description: string;
@@ -303,6 +308,16 @@ class CreatorsRadarStore {
     await this.loadAll();
   }
 
+  async pinTikTokUrl(url: string, title: string): Promise<void> {
+    await bridge.call('creators.pin_tiktok_url', {
+      ...this.channelParams,
+      url,
+      ...(title ? { title } : {}),
+    });
+    this.notice = 'Vidéo TikTok épinglée dans « À creuser ».';
+    await this.loadAll();
+  }
+
   async updateVideo(videoId: string, patch: VideoPatch): Promise<void> {
     const updated = await bridge.call<RadarVideo>('creators.videos.update', {
       ...this.channelParams,
@@ -442,14 +457,20 @@ class CreatorsRadarStore {
   ): string {
     const channel = this.summary;
     const ratio = video.sourceKind === 'discovery_api' ? video.discoveryRatio : video.outlierRatio;
+    const measures =
+      video.platform === 'tiktok'
+        ? ['Chiffres : non fournis par TikTok']
+        : [
+            `Ratio hors-norme / découverte : ${ratio.toFixed(2)}×`,
+            `Sponsors détectés : ${video.sponsors.length ? video.sponsors.join(', ') : 'Aucun'}`,
+          ];
     const lines = [
       `Niche : ${channel?.channelName || channel?.nicheTopic || 'Non renseignée'}`,
       `Sujet : ${channel?.nicheTopic || 'Non renseigné'}`,
       `Référence : ${video.title}`,
       `Créateur : ${video.creatorTitle || 'Non renseigné'}`,
       `URL : ${video.videoUrl}`,
-      `Ratio hors-norme / découverte : ${ratio.toFixed(2)}×`,
-      `Sponsors détectés : ${video.sponsors.length ? video.sponsors.join(', ') : 'Aucun'}`,
+      ...measures,
       '',
       'Patterns techniques horodatés :',
       ...(patterns.length

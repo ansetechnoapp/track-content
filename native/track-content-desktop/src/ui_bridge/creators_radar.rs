@@ -196,6 +196,7 @@ pub fn dispatch(
                 })
             },
         ),
+        "creators.pin_tiktok_url" => pin_tiktok_url(&store, params, events),
         "creators.videos.add_url" => optional_string(params, &["channelId", "channel_id"])
             .and_then(|channel_id| {
                 required_string(params, &["url"]).and_then(|url| {
@@ -444,6 +445,27 @@ fn to_json<T: Serialize>(value: T) -> Result<Value, RpcError> {
             format!("Réponse du hub créateurs invalide : {error}"),
         )
     })
+}
+
+fn pin_tiktok_url(
+    store: &CreatorsRadarStore,
+    params: &Value,
+    events: &mut Vec<PushEvent>,
+) -> RpcResult {
+    let channel_id = optional_string(params, &["channelId", "channel_id"])?;
+    let url = required_string(params, &["url"])?;
+    let status = optional_string(params, &["status"])?;
+    let title = optional_string(params, &["title"])?;
+    let video = store
+        .pin_tiktok_url(
+            channel_id.as_deref(),
+            &url,
+            status.as_deref().unwrap_or("to_study"),
+            title.as_deref(),
+        )
+        .map_err(rpc_error)?;
+    emit_updated(store, events)?;
+    to_json(video)
 }
 
 fn emit_updated(

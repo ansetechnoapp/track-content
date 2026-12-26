@@ -406,7 +406,7 @@ export async function ensureBrowser(executable, options = {}, dependencies = {})
           human_gate: humanGate,
           session_id: session.session_id,
           browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
-          message: 'Une vérification humaine ou connexion Google est active dans le navigateur. Terminez l’étape ou relancez avec --force.',
+          message: 'Une vérification humaine ou une connexion est active dans le navigateur. Terminez l’étape ou relancez avec --force.',
           human_action: {
             kind: 'manual_browser',
             resume: ['node', 'native/track-content-desktop/agent-control.mjs', 'browser-ensure'],
@@ -471,7 +471,7 @@ export async function ensureBrowser(executable, options = {}, dependencies = {})
             human_gate: humanGate,
             session_id: session.session_id,
             browser_profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name } : null,
-            message: 'Le navigateur a détecté une vérification humaine ou connexion Google pendant le démarrage.',
+            message: 'Le navigateur a détecté une vérification humaine ou une connexion pendant le démarrage.',
           };
         }
       }

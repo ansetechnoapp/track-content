@@ -33,6 +33,9 @@ pub(crate) mod flow_browser;
 #[path = "sites/rail_preference.rs"]
 mod rail_preference;
 #[cfg(windows)]
+#[path = "sites/shell_link.rs"]
+mod shell_link;
+#[cfg(windows)]
 #[path = "sites/tab_suspender.rs"]
 mod tab_suspender;
 #[cfg(windows)]

@@ -19,6 +19,7 @@
       "type": "string",
       "enum": ["deep_dive", "case_study", "breakdown", "narrative", "comparison"]
     },
+    "defaultStyleVariationId": { "type": "string", "maxLength": 64 },
     "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
     "archived": { "type": "boolean" }
   }

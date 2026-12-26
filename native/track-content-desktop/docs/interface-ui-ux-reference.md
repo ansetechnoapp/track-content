@@ -1,5 +1,18 @@
 # Référence UI/UX — Track Content Desktop
 
+## Cockpit multi-plateformes — lots C1 à C2b — 26 décembre 2026
+
+**Statut :** code intégré et observé dans une vraie fenêtre WebView2 + CEF v12, avec des données isolées. L’audience, le lien publié, la courbe et l’épinglage ont aussi été vus en thème clair. Les états YouTube « connecté », « accord attendu » et « à reconnecter » ont été affichés avec une réponse simulée dans la page : aucun compte Google n’a été utilisé. Maquettes (non encore approuvées), comparaison et captures : [fiche du cockpit](../../../design/native-desktop-mockups/multiplatform-cockpit-2026-12-26/README.md). Compte rendu : [ALL-C-LOTS-LOCAL-REPORT.md](./multiplatform-cockpit-evolution/ALL-C-LOTS-LOCAL-REPORT.md).
+
+- **Fiche de chaîne :** `WorkspaceHubModal.svelte` ajoute **Plateforme**, **Compte public** et **Session du navigateur**. « Aucune session » est toujours proposé : une chaîne sans session n’utilise jamais la session principale à sa place.
+- **Audience de la chaîne :** `PlannerAudiencePanel.svelte` se place entre les piliers et la file des sujets; son état vit dans `lib/analytics.svelte.ts`. Une valeur absente s’écrit « — », jamais zéro. L’accord Google s’ouvre dans le navigateur du système; le panneau propose aussi de copier le lien ou de l’ouvrir dans la session de la chaîne.
+- **Piliers et vidéo publiée :** dans `PlannerChannelPlanView.svelte`, une pastille « À revoir » ou « Scission conseillée » n’apparaît que sur un pilier en dérive. Un sujet publié reçoit le lien de sa vidéo. Les écrans du planificateur n’utilisent pas de balise `<form>` : `Entrée` et le bouton appellent la même action.
+- **Courbe de rétention :** le bouton de `UnifiedTimelineToolbar.svelte` affiche une bande de 52 px au-dessus des pistes, gérée par `lib/studio/retentionRibbon.svelte.ts`. Les pistes sont décalées, pas couvertes. Cliquer dans la bande ne change pas la sélection. Toute conversion entre une position et une piste passe par `montageScrollHost.rowFor`.
+- **Veille TikTok :** `CreatorsRadarManageDrawer.svelte` a un troisième sous-onglet « Épingler TikTok ». Les cartes TikTok n’affichent pas de vues et sont exclues des classements. `CreatorsVideoPlayerModal.svelte` utilise le lecteur officiel en 9:16 et écrit la raison quand TikTok le refuse.
+- **Navigateur :** le quatrième raccourci du rail ouvre YouTube Studio ou TikTok Studio dans la session de la chaîne active. `Ctrl+K`, `Ctrl+Maj+E` et `Ctrl+Maj+B` agissent même quand la page Chromium a le focus; dans un champ de saisie, `Ctrl+K` reste à la page. Chromium suit le thème du logiciel.
+- **Panneau redimensionné :** la page garde sa taille pendant le glissement, puis prend la nouvelle largeur au relâchement.
+- **Onglets enregistrés :** une page demandée avant la première ouverture du Navigateur (accord Google, sonde) s’ajoute aux onglets enregistrés, qui sont d’abord relus.
+
 ## Navigateur intégré — lots B0 à B4 — 26 décembre 2026
 
 **Statut :** code intégré et observé dans une vraie fenêtre WebView2 + CEF, avec données isolées et page locale. Maquettes, baseline et captures finales : [fiche browser-ux](../../../design/native-desktop-mockups/browser-ux-2026-12-26/README.md). Compte rendu : [ALL-B-LOTS-LOCAL-REPORT.md](./browser-ux-evolution/ALL-B-LOTS-LOCAL-REPORT.md).

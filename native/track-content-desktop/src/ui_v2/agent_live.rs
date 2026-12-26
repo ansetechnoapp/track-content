@@ -644,11 +644,13 @@ pub(super) fn execute_live_request(
         Command::BrowserNavigateInSession {
             url,
             browser_session_id,
+            background,
         } => sites.execute_agent_browser_command(
             wakeup,
             &Command::BrowserNavigateInSession {
                 url,
                 browser_session_id,
+                background,
             },
         ),
         Command::BrowserMode { controlled } => {

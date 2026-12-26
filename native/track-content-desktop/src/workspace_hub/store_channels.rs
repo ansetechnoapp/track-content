@@ -16,13 +16,11 @@ impl WorkspaceHubStore {
         let mut statement = self
             .database
             .connection
-            .prepare(
-                "SELECT channel_id,account_id,slug,name,niche_topic,language,target_format,
-                        description,accent_color,dna_json,is_default,archived
-                 FROM workspace_channels
+            .prepare(&format!(
+                "SELECT {CHANNEL_COLUMNS} FROM workspace_channels
                  WHERE account_id=?1 AND (?2=1 OR archived=0)
-                 ORDER BY archived, is_default DESC, name COLLATE NOCASE, channel_id",
-            )
+                 ORDER BY archived, is_default DESC, name COLLATE NOCASE, channel_id"
+            ))
             .map_err(database_error)?;
         let rows = statement
             .query_map(params![account_id, i64::from(include_archived)], channel_from_row)
@@ -30,6 +28,7 @@ impl WorkspaceHubStore {
         let mut channels = rows
             .map(|row| row.map_err(database_error))
             .collect::<HubResult<Vec<_>>>()?;
+        self.forget_missing_sessions(&mut channels);
         let project_map = self.project_channel_map()?;
         for channel in &mut channels {
             channel.project_count = project_map
@@ -61,13 +60,27 @@ impl WorkspaceHubStore {
         let name = required_name(&request.name, "name")?;
         let slug = normalize_slug(request.slug.as_deref().unwrap_or(&name))?;
         self.ensure_slug_available(&account_id, &slug, None)?;
-        let target_format = normalize_format(request.target_format.as_deref().unwrap_or("16:9"))?;
+        let platform = normalize_platform(request.platform.as_deref().unwrap_or(YOUTUBE))?;
+        let target_format = normalize_format(
+            request
+                .target_format
+                .as_deref()
+                .unwrap_or_else(|| default_format(platform)),
+        )?;
+        let cef_session_id = self.linkable_cef_session(request.cef_session_id)?;
+        let external_channel_id =
+            normalize_external_channel_id(platform, request.external_channel_id)?;
+        let external_handle = normalize_external_handle(request.external_handle)?;
         let accent_color = normalize_color(
             request.accent_color.as_deref().unwrap_or_default(),
             DEFAULT_ACCENT_COLOR,
             "accent_color",
         )?;
-        let dna = normalize_dna(request.dna.unwrap_or_default())?;
+        let mut dna = request.dna.unwrap_or_default();
+        if payload.pointer("/dna/targetDurationSec").is_none() {
+            dna.target_duration_sec = default_duration_sec(platform);
+        }
+        let dna = normalize_dna(dna)?;
         let dna_json = serde_json::to_string(&dna).map_err(serialization_error)?;
         let channel_id = format!("ch_{}", Uuid::new_v4().simple());
         let now = now_ms();
@@ -76,8 +89,9 @@ impl WorkspaceHubStore {
             .execute(
                 "INSERT INTO workspace_channels
                  (channel_id,account_id,slug,name,niche_topic,language,target_format,description,
-                  accent_color,dna_json,is_default,archived,created_at_ms,updated_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,0,?11,?11)",
+                  accent_color,dna_json,is_default,archived,created_at_ms,updated_at_ms,
+                  platform,cef_session_id,external_channel_id,external_handle)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,0,?11,?11,?12,?13,?14,?15)",
                 params![
                     channel_id,
                     account_id,
@@ -89,7 +103,11 @@ impl WorkspaceHubStore {
                     trim_optional(request.description),
                     accent_color,
                     dna_json,
-                    now
+                    now,
+                    platform,
+                    cef_session_id,
+                    external_channel_id,
+                    external_handle
                 ],
             )
             .map_err(database_error)?;
@@ -149,6 +167,24 @@ impl WorkspaceHubStore {
         if let Some(dna) = request.dna {
             channel.dna = normalize_dna(dna)?;
         }
+        if let Some(platform) = request.platform {
+            let platform = normalize_platform(&platform)?;
+            if platform != channel.platform {
+                channel.platform = platform.to_owned();
+                channel.external_channel_id = None;
+                channel.external_handle = None;
+            }
+        }
+        if let Some(session_id) = request.cef_session_id {
+            channel.cef_session_id = self.linkable_cef_session(session_id)?;
+        }
+        if let Some(external_id) = request.external_channel_id {
+            channel.external_channel_id =
+                normalize_external_channel_id(&channel.platform, external_id)?;
+        }
+        if let Some(handle) = request.external_handle {
+            channel.external_handle = normalize_external_handle(handle)?;
+        }
         if request.archived == Some(true) && !channel.archived {
             let active_count: i64 = self
                 .database
@@ -173,7 +209,8 @@ impl WorkspaceHubStore {
             .execute(
                 "UPDATE workspace_channels
                  SET slug=?1,name=?2,niche_topic=?3,language=?4,target_format=?5,
-                     description=?6,accent_color=?7,dna_json=?8,archived=?9,updated_at_ms=?10
+                     description=?6,accent_color=?7,dna_json=?8,archived=?9,updated_at_ms=?10,
+                     platform=?13,cef_session_id=?14,external_channel_id=?15,external_handle=?16
                  WHERE channel_id=?11 AND account_id=?12",
                 params![
                     channel.slug,
@@ -187,7 +224,11 @@ impl WorkspaceHubStore {
                     i64::from(channel.archived),
                     now_ms(),
                     channel_id,
-                    account_id
+                    account_id,
+                    channel.platform,
+                    channel.cef_session_id,
+                    channel.external_channel_id,
+                    channel.external_handle
                 ],
             )
             .map_err(database_error)?;

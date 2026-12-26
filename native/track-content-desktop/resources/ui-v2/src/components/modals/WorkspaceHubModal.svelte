@@ -1,8 +1,15 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '../Icon.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
-  import type { WorkspaceAutonomyMode } from '../../lib/types';
+  import type {
+    WorkspaceAutonomyMode,
+    WorkspaceChannelSummary,
+    WorkspacePlatform,
+  } from '../../lib/types';
+
+  const PLATFORM_LABELS: Record<WorkspacePlatform, string> = { youtube: 'YouTube', tiktok: 'TikTok' };
 
   let unlockPin = $state('');
   let switchAccountId = $state('');
@@ -29,6 +36,9 @@
   let channelTopic = $state('');
   let channelLanguage = $state('fr');
   let channelFormat = $state<'16:9' | '9:16'>('16:9');
+  let channelPlatform = $state<WorkspacePlatform>('youtube');
+  let channelHandle = $state('');
+  let channelSessionId = $state('');
   let channelColor = $state('');
   let channelDescription = $state('');
   let editorialPromise = $state('');
@@ -74,6 +84,9 @@
     channelTopic = channel.nicheTopic;
     channelLanguage = channel.language;
     channelFormat = channel.targetFormat === '9:16' ? '9:16' : '16:9';
+    channelPlatform = channel.platform;
+    channelHandle = channel.externalHandle ?? '';
+    channelSessionId = channel.cefSessionId ?? '';
     channelColor = channel.accentColor;
     channelDescription = channel.description;
     editorialPromise = channel.dna.editorialPromise;
@@ -88,6 +101,35 @@
     preferredSkills = channel.dna.preferredSkills.join('\n');
     referenceNotes = channel.dna.referenceNotes;
   });
+
+  $effect(() => {
+    if (workspaceHub.modalTab !== 'channels' || workspaceHub.locked) return;
+    untrack(() => run(workspaceHub.loadBrowserSessions()));
+  });
+
+  /** Une session reliée reste affichée même si la liste n’a pas pu être lue. */
+  const sessionOptions = $derived(
+    !channelSessionId || workspaceHub.browserSessions.some((session) => session.id === channelSessionId)
+      ? workspaceHub.browserSessions
+      : [...workspaceHub.browserSessions, { id: channelSessionId, name: 'Session reliée' }],
+  );
+  const linkedChannelId = $derived(
+    !isNewChannel && selectedChannel?.platform === channelPlatform ? selectedChannel.externalChannelId : null,
+  );
+
+  function channelSubtitle(channel: WorkspaceChannelSummary): string {
+    return `${PLATFORM_LABELS[channel.platform]} · ${channel.nicheTopic || channel.slug}`;
+  }
+
+  /** Le pseudo appartient à la plateforme quittée ; format et durée ne changent que pour une nouvelle chaîne. */
+  function changePlatform(next: WorkspacePlatform): void {
+    if (next === channelPlatform) return;
+    channelPlatform = next;
+    channelHandle = !isNewChannel && selectedChannel?.platform === next ? (selectedChannel.externalHandle ?? '') : '';
+    if (!isNewChannel) return;
+    channelFormat = next === 'tiktok' ? '9:16' : '16:9';
+    targetDurationSec = next === 'tiktok' ? 60 : 600;
+  }
 
   function lines(value: string): string[] {
     return value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -112,6 +154,9 @@
     channelTopic = '';
     channelLanguage = 'fr';
     channelFormat = '16:9';
+    channelPlatform = 'youtube';
+    channelHandle = '';
+    channelSessionId = '';
     channelColor = '';
     channelDescription = '';
     editorialPromise = '';
@@ -167,6 +212,9 @@
       nicheTopic: channelTopic,
       language: channelLanguage,
       targetFormat: channelFormat,
+      platform: channelPlatform,
+      externalHandle: channelHandle.trim() || null,
+      cefSessionId: channelSessionId || null,
       accentColor: channelColor,
       description: channelDescription,
       dna: {
@@ -349,7 +397,7 @@
             {#each workspaceHub.channels as channel (channel.channelId)}
               <button type="button" class:active={channel.channelId === selectedChannelId} onclick={() => selectChannel(channel.channelId)}>
                 <span class="channel-color" style={`--workspace-accent:${channel.accentColor}`}></span>
-                <span>{channel.name}<small>{channel.nicheTopic || channel.slug}</small></span>
+                <span>{channel.name}<small>{channelSubtitle(channel)}</small></span>
                 <small>{channel.projectCount}</small>
               </button>
             {/each}
@@ -366,8 +414,22 @@
                 <label>Slug facultatif<input bind:value={channelSlug} maxlength="48" pattern="[A-Za-z0-9-]*" /></label>
                 <label>Thématique / niche<input bind:value={channelTopic} maxlength="240" /></label>
                 <label>Langue<input bind:value={channelLanguage} maxlength="16" /></label>
+                <label>Plateforme
+                  <select value={channelPlatform} onchange={(event) => changePlatform(event.currentTarget.value as WorkspacePlatform)}>
+                    {#each Object.entries(PLATFORM_LABELS) as [id, label] (id)}<option value={id}>{label}</option>{/each}
+                  </select>
+                </label>
                 <label>Format
                   <select bind:value={channelFormat}><option value="16:9">16:9</option><option value="9:16">9:16</option></select>
+                </label>
+                <label>Compte public<input bind:value={channelHandle} maxlength="65" placeholder="@pseudo" />
+                  {#if linkedChannelId}<span>Chaîne reliée : {linkedChannelId}</span>{/if}
+                </label>
+                <label>Session du navigateur
+                  <select bind:value={channelSessionId}>
+                    <option value="">Aucune session</option>
+                    {#each sessionOptions as session (session.id)}<option value={session.id}>{session.name}</option>{/each}
+                  </select>
                 </label>
                 <label>Couleur accent<input bind:value={channelColor} placeholder="#7AC8C5" /></label>
               </div>
@@ -375,7 +437,7 @@
               <div class="form-grid">
                 <label>Promesse éditoriale<textarea bind:value={editorialPromise} rows="2"></textarea></label>
                 <label>Audience cible<textarea bind:value={targetAudience} rows="2"></textarea></label>
-                <label>Durée cible (s)<input bind:value={targetDurationSec} type="number" min="15" max="7200" /></label>
+                <label>Durée cible (s)<input bind:value={targetDurationSec} type="number" min="10" max="7200" /></label>
                 <label>Intervalle de coupe (s)<input bind:value={targetCutIntervalSec} type="number" min="0.5" max="30" step="0.1" /></label>
                 <label>Cible LUFS<input bind:value={targetLufs} type="number" min="-24" max="-8" step="0.1" /></label>
                 <label>World par défaut<input bind:value={defaultWorldId} placeholder="doc-paper" /></label>

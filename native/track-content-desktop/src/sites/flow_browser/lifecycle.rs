@@ -25,6 +25,12 @@ impl FlowBrowser {
         self.session.is_some() || self.startup_task.is_some()
     }
 
+    /// Quelqu’un navigue à la main, ou le Navigateur s’ouvre pour lui : une sonde
+    /// ne doit alors ni fermer ni relancer Chromium.
+    pub(in crate::sites) fn manual_session_active(&self) -> bool {
+        !self.controlled && (self.is_process_running() || self.pending_open)
+    }
+
     pub(in crate::sites) fn is_busy_for_idle_reaper(&self) -> bool {
         self.closing_started.is_some()
             || self.startup_task.is_some()
@@ -237,6 +243,7 @@ mod tests {
                 },
             ],
             active_page_id: Some(42),
+            saved_tabs_known: true,
             ..FlowBrowser::default()
         };
         browser.activate_page(42).unwrap();
@@ -266,6 +273,7 @@ mod tests {
                 favicon_key: None,
             }],
             active_page_id: Some(73),
+            saved_tabs_known: true,
             ..FlowBrowser::default()
         };
         browser.new_page().unwrap();
@@ -279,6 +287,59 @@ mod tests {
 #[cfg(test)]
 mod idle_reaper_tests {
     use super::*;
+    use crate::agent_runtime::contract::Command;
+
+    #[test]
+    fn a_background_probe_never_takes_over_a_manual_browser() {
+        let mut workspace = crate::sites::Workspace::default();
+        workspace.flow_browser.pending_open = true;
+        let probe = Command::BrowserNavigateInSession {
+            url: "https://www.tiktok.com/@chaine".into(),
+            browser_session_id: "default".into(),
+            background: true,
+        };
+
+        let error = workspace
+            .execute_agent_browser_command(&crate::host_window::HostWakeup::noop(), &probe)
+            .unwrap_err();
+
+        assert!(error.starts_with("MANUAL_SESSION_ACTIVE"), "{error}");
+        assert!(!workspace.flow_browser.controlled);
+        assert!(workspace.flow_browser.pending_open);
+        assert!(workspace.flow_browser.last_agent_activity_at.is_none());
+    }
+
+    /// Les commandes et la sonde lisent ces champs dans un autre processus : un nom différent
+    /// ici et là-bas ne se voit ni à la compilation ni à l’écran.
+    #[test]
+    fn the_published_state_names_the_target_of_each_page_and_who_is_browsing() {
+        let mut workspace = crate::sites::Workspace::default();
+        let page = |id, session_id: &str, target_id: Option<&str>| crate::sites::flow_browser::PageInfo {
+            id,
+            title: "Connexion".into(),
+            url: "https://www.tiktok.com/login".into(),
+            session_id: session_id.into(),
+            target_id: target_id.map(str::to_owned),
+            discarded: false,
+            detached: false,
+            favicon_key: None,
+        };
+        workspace.flow_browser.pages =
+            vec![page(1, "labo", Some("T1")), page(2, "autre", Some("T2")), page(3, "labo", None)];
+        workspace.flow_browser.active_page_id = Some(1);
+        workspace.flow_browser.pending_open = true;
+        let state = serde_json::json!({ "browser": workspace.browser_snapshot() });
+
+        let targets = ["T1", "T2", "T3"].map(|id| serde_json::json!({ "id": id })).to_vec();
+        let mine = crate::browser_agent_cli::targets_in_session(targets, "labo", &state);
+        assert_eq!(mine, [serde_json::json!({ "id": "T1" })]);
+
+        let activity =
+            crate::channel_analytics::probes::BrowserActivity::from_snapshot(&state["browser"])
+                .expect("complete state");
+        assert!(activity.manual_session_active);
+        assert_eq!(activity.human_verification_gate.as_deref(), Some("tiktok_login"));
+    }
 
     #[test]
     fn flow_browser_idle_reaper_flags_reflect_running_controlled_and_background_state() {

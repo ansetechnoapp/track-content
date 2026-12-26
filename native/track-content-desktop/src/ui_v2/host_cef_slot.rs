@@ -4,12 +4,18 @@
 #[cfg(windows)]
 use std::num::NonZeroIsize;
 #[cfg(windows)]
-use std::sync::OnceLock;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU32, Ordering},
+};
 
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 #[cfg(windows)]
-use windows_sys::Win32::Graphics::Gdi::HRGN;
+use windows_sys::Win32::Graphics::Gdi::{
+    DC_BRUSH, FillRect, GetStockObject, HDC, HRGN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
+    SetDCBrushColor,
+};
 #[cfg(windows)]
 use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -112,6 +118,11 @@ unsafe extern "system" {
     fn DeleteObject(h_obj: HRGN) -> i32;
 }
 
+/// `COLORREF` du Shell, visible là où CEF n’a encore rien peint.
+#[cfg(windows)]
+static BACKGROUND: AtomicU32 =
+    AtomicU32::new(super::appearance::NativeTheme::Dark.colorref());
+
 #[cfg(windows)]
 unsafe extern "system" fn host_cef_slot_wnd_proc(
     hwnd: HWND,
@@ -120,6 +131,21 @@ unsafe extern "system" fn host_cef_slot_wnd_proc(
     l_param: LPARAM,
 ) -> LRESULT {
     if msg == WM_ERASEBKGND {
+        // SAFETY: Windows passes this HWND's device context in `w_param`; the
+        // stock DC brush is shared and is never deleted.
+        unsafe {
+            let mut area = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            let context = w_param as HDC;
+            if GetClientRect(hwnd, &mut area) != 0 {
+                SetDCBrushColor(context, BACKGROUND.load(Ordering::Acquire));
+                FillRect(context, &area, GetStockObject(DC_BRUSH));
+            }
+        }
         return 1;
     }
     unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
@@ -260,6 +286,22 @@ impl HostCefSlot {
         self.last_client_size = (w, h);
         self.last_clip = None;
         Some(self.hwnd)
+    }
+
+    /// Change la couleur d’attente et repeint un cadre déjà affiché.
+    pub(crate) fn set_background(&self, colorref: u32) {
+        if BACKGROUND.swap(colorref, Ordering::AcqRel) == colorref || self.hwnd == 0 {
+            return;
+        }
+        // SAFETY: A stale handle only makes this repaint request fail.
+        unsafe {
+            RedrawWindow(
+                self.hwnd as HWND,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                RDW_INVALIDATE | RDW_ERASE,
+            );
+        }
     }
 
     pub(crate) fn window_handle(&self) -> Option<HostSlotWindowHandle> {

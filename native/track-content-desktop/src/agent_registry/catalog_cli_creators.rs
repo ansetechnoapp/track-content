@@ -6,6 +6,12 @@ fn with_rpc(mut command: CommandDescriptor, rpc: &'static str) -> CommandDescrip
     command
 }
 
+/// La commande reconnaît seule un lien TikTok ; l’écran l’épingle par sa propre route.
+fn with_tiktok_pin(mut command: CommandDescriptor) -> CommandDescriptor {
+    command.ui_rpc_equivalents.push("creators.pin_tiktok_url".to_owned());
+    command
+}
+
 pub fn cli_creators_commands() -> Vec<CommandDescriptor> {
     use Category::*;
     use Domain::*;
@@ -233,16 +239,16 @@ pub fn cli_creators_commands() -> Vec<CommandDescriptor> {
             ),
             "creators.videos.list",
         ),
-        with_rpc(
+        with_tiktok_pin(with_rpc(
             cli(
                 "cli.creators.videos.add_url",
                 Sites,
                 Manage,
                 "Ajouter une URL vidéo",
-                "Ajoute une référence YouTube par URL ou identifiant, avec métadonnées fournies pour un usage hors ligne.",
+                "Ajoute une référence YouTube ou TikTok par URL. TikTok ne donne pas le titre : le fournir avec --title.",
                 "creators videos add-url <url> [--status to_study|inbox] [--title <text>] [--creator-title <text>]",
                 &["creators videos add-url"],
-                &["youtube", "creators", "reference", "niche", "radar"],
+                &["youtube", "tiktok", "epingler", "creators", "reference", "niche", "radar"],
                 None,
                 R::Write,
                 H::None,
@@ -254,7 +260,7 @@ pub fn cli_creators_commands() -> Vec<CommandDescriptor> {
                 "track-content-desktop creators videos add-url https://youtu.be/videoid123",
             ),
             "creators.videos.add_url",
-        ),
+        )),
         with_rpc(
             cli(
                 "cli.creators.videos.update",

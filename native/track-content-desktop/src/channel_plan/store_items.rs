@@ -1,12 +1,14 @@
 //! CRUD des sujets vidéo, réordonnancement et pont CreatorsRadar.
 
+use super::published_link::PublishedLink;
 use super::store::{ITEM_COLUMNS, item_from_row, seed_json};
 use super::{
     ChannelPlanItemRecord, ITEM_CREATED_BY, ITEM_STATUSES, MAX_ITEMS_PER_CHANNEL, PlanError,
-    PlanResult, TopicSkillSeed, clip, database_error, from_planner, from_radar, now_ms,
-    parse_payload, text_between, text_list, validate_iso_date,
+    PlanResult, SHORT_VIDEO_MAX_SEC, TopicSkillSeed, clip, database_error, from_planner,
+    from_radar, now_ms, parse_payload, text_between, text_list, validate_iso_date,
 };
 use crate::active_planner::verifier;
+use crate::workspace_hub::{MAX_VIDEO_DURATION_SEC, MIN_VIDEO_DURATION_SEC};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,6 +32,9 @@ struct ItemUpsertRequest {
     #[serde(default)]
     monetization_plan: Option<super::MonetizationPlan>,
     style_variation_id: Option<String>,
+    published_url: Option<String>,
+    published_external_id: Option<String>,
+    published_at_ms: Option<i64>,
     priority: Option<u32>,
     status: Option<String>,
     planned_publish_date: Option<String>,
@@ -224,16 +229,18 @@ impl super::store::ChannelPlanStore {
                 .unwrap_or_default(),
         };
         let target_duration_sec = match request.target_duration_sec {
-            Some(value) if (30..=7200).contains(&value) => value,
+            Some(value) if (MIN_VIDEO_DURATION_SEC..=MAX_VIDEO_DURATION_SEC).contains(&value) => {
+                value
+            }
             Some(_) => {
-                return Err(PlanError::invalid(
-                    "targetDurationSec doit être compris entre 30 et 7200.",
-                ));
+                return Err(PlanError::invalid(format!(
+                    "targetDurationSec doit être compris entre {MIN_VIDEO_DURATION_SEC} et {MAX_VIDEO_DURATION_SEC}."
+                )));
             }
             None => existing
                 .as_ref()
                 .map(|item| item.target_duration_sec)
-                .unwrap_or(600),
+                .unwrap_or(context.target_duration_sec),
         };
         let source_video_ids = match request.source_video_ids {
             Some(values) => text_list(&values, 10, 128, "sourceVideoIds")?,
@@ -325,7 +332,7 @@ impl super::store::ChannelPlanStore {
         };
         let now = now_ms();
         let monetization_plan = match request.monetization_plan {
-            Some(mp) => mp.normalize()?,
+            Some(mp) => mp.normalize(target_duration_sec)?,
             None => existing
                 .as_ref()
                 .map(|i| i.monetization_plan.clone())
@@ -346,6 +353,22 @@ impl super::store::ChannelPlanStore {
                 .map(|item| item.style_variation_id.clone())
                 .unwrap_or_default(),
         };
+        let published = PublishedLink::resolve(
+            &PublishedLink {
+                external_id: request.published_external_id,
+                url: request.published_url,
+                at_ms: request.published_at_ms,
+            },
+            existing.as_ref(),
+            context.platform,
+            now,
+        )?;
+        published.ensure_unique(
+            &self.database.connection,
+            &context.account_id,
+            &context.channel_id,
+            existing.as_ref().map(|item| item.item_id.as_str()),
+        )?;
         let record = ChannelPlanItemRecord {
             item_id: existing
                 .as_ref()
@@ -365,6 +388,9 @@ impl super::store::ChannelPlanStore {
             project_skill_seed,
             monetization_plan,
             style_variation_id,
+            published_external_id: published.external_id,
+            published_url: published.url,
+            published_at_ms: published.at_ms,
             priority,
             status,
             planned_publish_date,
@@ -569,10 +595,14 @@ impl super::store::ChannelPlanStore {
             })
             .filter(|value| !value.is_empty())
             .collect();
+        let origin = if video.platform == crate::creators_radar::PLATFORM_TIKTOK {
+            format!("Référence TikTok : {}", video.video_url)
+        } else {
+            format!("Outlier ×{:.1}", video.outlier_ratio)
+        };
         let angle = clip(
             &format!(
-                "Outlier ×{:.1}. Techniques repérées : {}",
-                video.outlier_ratio,
+                "{origin}. Techniques repérées : {}",
                 patterns
                     .iter()
                     .map(|pattern| pattern.title.as_str())
@@ -581,14 +611,23 @@ impl super::store::ChannelPlanStore {
             ),
             600,
         );
+        // Une chaîne courte garde la durée d’une vidéo de référence courte.
+        let shortest = if context.target_duration_sec < SHORT_VIDEO_MAX_SEC {
+            MIN_VIDEO_DURATION_SEC
+        } else {
+            60
+        };
         let mut payload = json!({
             "title": clip(&format!("Angle inspiré : {}", video.title), 140),
             "angle": angle,
-            "targetDurationSec": video.duration_sec.clamp(60, 3600),
             "sourceVideoIds": [video.video_id.clone()],
             "status": "idea",
             "createdBy": "agent",
         });
+        // Sans durée connue, le sujet prend celle de la chaîne.
+        if video.duration_sec > 0 {
+            payload["targetDurationSec"] = json!(video.duration_sec.clamp(shortest, 3600));
+        }
         if let Some(pillar_id) = pillar_id.map(str::trim).filter(|value| !value.is_empty()) {
             payload["pillarId"] = json!(pillar_id);
         }
@@ -612,8 +651,9 @@ impl super::store::ChannelPlanStore {
                   target_audience_promise,thumbnail_concept,target_duration_sec,
                   source_video_ids_json,source_gap_ids_json,project_skill_seed_json,priority,
                   status,planned_publish_date,linked_project_id,linked_decision_id,created_by,
-                  notes,created_at_ms,updated_at_ms,monetization_plan_json,style_variation_id)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
+                  notes,created_at_ms,updated_at_ms,monetization_plan_json,style_variation_id,
+                  published_external_id,published_url,published_at_ms)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27)
                  ON CONFLICT(item_id) DO UPDATE SET
                    pillar_id=excluded.pillar_id,title=excluded.title,angle=excluded.angle,
                    hook_seed=excluded.hook_seed,
@@ -630,7 +670,10 @@ impl super::store::ChannelPlanStore {
                    created_by=excluded.created_by,notes=excluded.notes,
                    updated_at_ms=excluded.updated_at_ms,
                    monetization_plan_json=excluded.monetization_plan_json,
-                   style_variation_id=excluded.style_variation_id",
+                   style_variation_id=excluded.style_variation_id,
+                   published_external_id=excluded.published_external_id,
+                   published_url=excluded.published_url,
+                   published_at_ms=excluded.published_at_ms",
                 params![
                     record.item_id,
                     record.account_id,
@@ -655,7 +698,10 @@ impl super::store::ChannelPlanStore {
                     record.created_at_ms,
                     record.updated_at_ms,
                     serde_json::to_string(&record.monetization_plan).unwrap_or_else(|_| "{}".to_owned()),
-                    record.style_variation_id
+                    record.style_variation_id,
+                    record.published_external_id,
+                    record.published_url,
+                    record.published_at_ms
                 ],
             )
             .map_err(database_error)?;

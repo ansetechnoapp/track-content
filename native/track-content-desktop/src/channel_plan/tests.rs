@@ -650,6 +650,65 @@ fn monetization_plan_guards_hook_slot_and_seeds_launch_only_when_enabled() {
 }
 
 #[test]
+fn a_short_channel_plans_and_monetizes_videos_under_ninety_seconds() {
+    let mut fx = fixture();
+    let channel_id = fx
+        .store
+        .hub
+        .create_channel(&json!({ "name": "Courte", "platform": "tiktok" }), true)
+        .expect("tiktok channel")
+        .channel_id;
+    let inherited = create_item(&mut fx.store, json!({ "title": "Durée de la chaîne" }));
+    assert_eq!(inherited.channel_id, channel_id);
+    assert_eq!(inherited.target_duration_sec, 60);
+
+    let shortest = create_item(&mut fx.store, json!({ "title": "Minimum", "targetDurationSec": 10 }));
+    assert_eq!(shortest.target_duration_sec, 10);
+    let too_short = json!({ "title": "Trop courte", "targetDurationSec": 9 });
+    assert!(fx.store.upsert_item(None, &too_short).is_err());
+
+    let sponsored = |slot: u32, duration: u32| {
+        json!({
+            "title": format!("Offre à {slot} s sur {duration} s"),
+            "targetDurationSec": duration,
+            "status": "approved",
+            "monetizationPlan": {
+                "mode": "adsense_plus_affiliate",
+                "offerName": "Offre",
+                "targetSlotSec": slot,
+            },
+        })
+    };
+    let accepted = create_item(&mut fx.store, sponsored(20, 45));
+    for (slot, duration) in [(4, 45), (45, 45), (44, 90)] {
+        let refused = fx.store.upsert_item(None, &sponsored(slot, duration));
+        assert!(refused.is_err(), "{slot} s sur {duration} s doit être refusé");
+    }
+
+    let report = launch(&mut fx.store, &accepted.item_id, "proj-short-offer");
+    let rules = report.topic_seed_skill.expect("topic seed").rules_add;
+    assert!(
+        rules.iter().any(|rule| rule.contains("t >= 20 s") && rule.contains("0-3 s")),
+        "{rules:?}"
+    );
+    fx.cleanup();
+}
+
+#[test]
+fn the_slot_given_to_the_edit_always_fits_the_current_duration() {
+    let plan = |slot| super::MonetizationPlan {
+        mode: "adsense_plus_sponsor".to_owned(),
+        target_slot_sec: slot,
+        ..Default::default()
+    };
+    assert_eq!(plan(None).slot_guidance(600).0, 60);
+    assert_eq!(plan(Some(20)).slot_guidance(600).0, 45, "sujet rallongé après la saisie");
+    assert_eq!(plan(None).slot_guidance(30).0, 15);
+    assert_eq!(plan(Some(60)).slot_guidance(30).0, 29, "sujet raccourci après la saisie");
+    assert_eq!(plan(None).slot_guidance(10).0, 5);
+}
+
+#[test]
 fn launch_rotates_style_variations_without_repeat_and_seeds_topic_skill() {
     let root = std::env::temp_dir().join(format!(
         "vd2_cp_rot_{}_{}",
@@ -728,6 +787,146 @@ fn launch_rotates_style_variations_without_repeat_and_seeds_topic_skill() {
     assert_eq!(rep3.item.style_variation_id, "terminal-deep-dive");
 
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_published_link_is_kept_without_a_made_up_date_and_removed_whole() {
+    let mut fx = fixture();
+    let item = create_item(
+        &mut fx.store,
+        json!({ "title": "Publiée", "publishedUrl": "https://youtu.be/video000001" }),
+    );
+    assert_eq!(item.published_external_id.as_deref(), Some("video000001"));
+    assert_eq!(
+        item.published_url.as_deref(),
+        Some("https://www.youtube.com/watch?v=video000001")
+    );
+    assert_eq!(item.published_at_ms, None, "coller un lien ne date pas la publication");
+
+    let mut edit = |fields: Value| {
+        let mut payload = json!({ "itemId": item.item_id, "title": "Publiée" });
+        payload.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        create_item(&mut fx.store, payload)
+    };
+    assert_eq!(edit(json!({ "publishedAtMs": 1_700_000_000_000_i64 })).published_at_ms, Some(1_700_000_000_000));
+    let kept = edit(json!({ "notes": "Relue" }));
+    assert_eq!(kept.published_external_id.as_deref(), Some("video000001"));
+    assert_eq!(kept.published_at_ms, Some(1_700_000_000_000));
+    let replaced = edit(json!({ "publishedUrl": "https://youtu.be/video000002" }));
+    assert_eq!(replaced.published_at_ms, None, "la date appartenait à l’autre vidéo");
+
+    let duplicate = json!({ "title": "Doublon", "publishedExternalId": "video000002" });
+    let error = fx.store.upsert_item(None, &duplicate).expect_err("one topic per video");
+    assert_eq!(error.code, "published_video_already_linked");
+
+    let removed = create_item(
+        &mut fx.store,
+        json!({ "itemId": item.item_id, "title": "Publiée", "publishedExternalId": "" }),
+    );
+    assert_eq!(
+        (removed.published_external_id, removed.published_url, removed.published_at_ms),
+        (None, None, None)
+    );
+    fx.cleanup();
+}
+
+#[test]
+fn a_topic_without_style_takes_the_one_of_its_pillar_at_launch() {
+    let mut fx = fixture();
+    fx.store
+        .planner
+        .forge
+        .save_style(
+            None,
+            &json!({
+                "title": "Deux styles",
+                "status": "draft",
+                "allowSingleCreator": true,
+                "styleVariations": [
+                    { "variationId": "clean-code", "title": "Code clair" },
+                    { "variationId": "whiteboard-lab", "title": "Tableau blanc" }
+                ]
+            }),
+        )
+        .expect("style");
+    let pillar = |style: Option<&str>| {
+        let mut payload = json!({ "slug": "tests", "title": "Tests" });
+        if let Some(style) = style {
+            payload["defaultStyleVariationId"] = json!(style);
+        }
+        payload
+    };
+    fx.store.upsert_pillar(None, &pillar(Some("whiteboard-lab"))).expect("pillar");
+    let saved = fx.store.upsert_pillar(None, &pillar(None)).expect("edit without the field");
+    assert_eq!(saved.default_style_variation_id, "whiteboard-lab");
+
+    let item = create_item(
+        &mut fx.store,
+        json!({ "title": "Hérite", "pillarId": saved.pillar_id, "status": "approved" }),
+    );
+    assert_eq!(item.style_variation_id, "", "le sujet hérite, il ne copie pas");
+    let report = launch(&mut fx.store, &item.item_id, "proj-inherited-style");
+    assert_eq!(report.item.style_variation_id, "whiteboard-lab");
+
+    let cleared = fx.store.upsert_pillar(None, &pillar(Some(""))).expect("clear");
+    assert_eq!(cleared.default_style_variation_id, "");
+    fx.cleanup();
+}
+
+#[test]
+fn a_pillar_losing_its_audience_reaches_the_summary_and_the_board() {
+    use crate::channel_analytics::{
+        AnalyticsPlatform, DriftStatus, VideoAnalyticsSnapshot, store::ChannelAnalyticsStore,
+    };
+    let mut fx = fixture();
+    let analytics = ChannelAnalyticsStore::open_at(&fx.root).expect("analytics store");
+    let pillar = |slug: &str| json!({ "slug": slug, "title": format!("Pilier {slug}") });
+    let weak = fx.store.upsert_pillar(None, &pillar("faible")).expect("weak pillar");
+    fx.store.upsert_pillar(None, &pillar("neuf")).expect("new pillar");
+    assert!(fx.store.summary(None).expect("summary").pillar_alerts.is_empty());
+
+    for index in 1..=3 {
+        let id = format!("video00000{index}");
+        let item = create_item(
+            &mut fx.store,
+            json!({ "title": id, "pillarId": weak.pillar_id, "publishedExternalId": id }),
+        );
+        let mut snapshot = VideoAnalyticsSnapshot::unknown(
+            &item.account_id,
+            &item.channel_id,
+            AnalyticsPlatform::Youtube,
+            id.clone(),
+        );
+        snapshot.published_at_ms = Some(super::now_ms() - 10 * 86_400_000);
+        snapshot.views = Some(5_000);
+        snapshot.subscribers_gained = Some(5);
+        analytics.upsert_video_snapshot(&snapshot).expect("measures");
+    }
+    let board = fx.store.board(None, None, None).expect("board");
+    assert_eq!(board.pillar_drifts.len(), 2, "un avis par pilier");
+    let alerts = board.summary.pillar_alerts;
+    assert_eq!(alerts.len(), 1, "seul le pilier à revoir est signalé");
+    assert_eq!((alerts[0].title.as_str(), alerts[0].status), ("Pilier faible", DriftStatus::Warning));
+    fx.cleanup();
+}
+
+#[test]
+fn a_tiktok_reference_becomes_a_topic_without_borrowed_numbers() {
+    let mut fx = fixture();
+    let radar = &fx.store.creators;
+    let link = crate::creators_radar::tiktok_oembed::parse_video_url(
+        "https://www.tiktok.com/@benchlab/video/7345678901234567890",
+    )
+    .expect("link");
+    let context = radar.active_context(None).expect("niche");
+    let video = radar
+        .save_tiktok_pin(&context, &link, "to_study", Some("Test 30 s"), &Default::default())
+        .expect("pin");
+    let item = fx.store.create_item_from_video(None, &video.video_id, None).expect("topic");
+    assert!(item.angle.starts_with("Référence TikTok : https://www.tiktok.com/@benchlab/"));
+    let plain = create_item(&mut fx.store, json!({ "title": "Durée de la chaîne" }));
+    assert_eq!(item.target_duration_sec, plain.target_duration_sec);
+    fx.cleanup();
 }
 
 #[test]

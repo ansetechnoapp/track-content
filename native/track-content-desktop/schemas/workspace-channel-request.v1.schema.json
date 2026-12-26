@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "workspace-channel-request.v1",
   "title": "Workspace channel request v1",
-  "description": "Création ou mise à jour stricte d'une chaîne, d'une niche et de son ADN.",
+  "description": "Création ou mise à jour stricte d'une chaîne, de sa plateforme, de sa session de navigateur et de son ADN. En mise à jour, null efface un lien.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -19,7 +19,14 @@
     "accent_color": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
     "accentColor": { "type": "string", "pattern": "^$|^#[A-Fa-f0-9]{6}$" },
     "dna": { "$ref": "#/$defs/channelDna" },
-    "archived": { "type": "boolean" }
+    "archived": { "type": "boolean" },
+    "platform": { "enum": ["youtube", "tiktok"] },
+    "cef_session_id": { "type": ["string", "null"], "maxLength": 36 },
+    "cefSessionId": { "type": ["string", "null"], "maxLength": 36 },
+    "external_channel_id": { "type": ["string", "null"], "maxLength": 128 },
+    "externalChannelId": { "type": ["string", "null"], "maxLength": 128 },
+    "external_handle": { "type": ["string", "null"], "maxLength": 65 },
+    "externalHandle": { "type": ["string", "null"], "maxLength": 65 }
   },
   "anyOf": [
     { "required": ["name"] },
@@ -33,7 +40,14 @@
     { "required": ["accent_color"] },
     { "required": ["accentColor"] },
     { "required": ["dna"] },
-    { "required": ["archived"] }
+    { "required": ["archived"] },
+    { "required": ["platform"] },
+    { "required": ["cef_session_id"] },
+    { "required": ["cefSessionId"] },
+    { "required": ["external_channel_id"] },
+    { "required": ["externalChannelId"] },
+    { "required": ["external_handle"] },
+    { "required": ["externalHandle"] }
   ],
   "$defs": {
     "channelDna": {

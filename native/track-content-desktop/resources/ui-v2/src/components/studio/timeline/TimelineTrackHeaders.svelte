@@ -8,6 +8,7 @@
   } from './timelineHelpers';
   import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { retentionRibbon } from '../../../lib/studio/retentionRibbon.svelte';
   import { tooltip } from '../../../lib/tooltip';
 
   let {
@@ -97,6 +98,14 @@
 </script>
 
 <div class="tl-headers">
+  {#if retentionRibbon.curve}
+    <div class="tl-retention-head" style="height:{retentionRibbon.insetPx}px;" title={retentionRibbon.curve.title}>
+      <strong>Rétention</strong>
+      {#if retentionRibbon.curve.views !== null}
+        <span>{retentionRibbon.curve.views.toLocaleString('fr-FR')} vues</span>
+      {/if}
+    </div>
+  {/if}
   {#each comp.tracks as track, tIdx (track.track_id)}
     {@const vis = trackControlsVisibility(comp, track)}
     {@const masterInstance = getMasterInstanceForTrack(track.track_id)}

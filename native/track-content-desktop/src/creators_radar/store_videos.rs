@@ -2,7 +2,9 @@ use super::{
     CreatorRecord, CreatorVideoRecord, CreatorsRadarStore, RadarContext, RadarError, RadarResult,
     database_error, now_ms, parse_sponsors, serialization_error, youtube,
 };
-use crate::creators_radar::SyncReport;
+use crate::creators_radar::{
+    PLATFORM_TIKTOK, PLATFORM_YOUTUBE, SyncReport, TIKTOK_KEY_PREFIX, tiktok_oembed,
+};
 use rusqlite::{OptionalExtension, Row, params};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -52,7 +54,8 @@ impl CreatorsRadarStore {
         let sql = format!(
             "SELECT {} FROM radar_videos
              WHERE account_id=?1 AND channel_id=?2 AND {clause}
-               AND (?3 OR is_short=0) AND (?4 IS NULL OR creator_id=?4)
+               AND (?3 OR is_short=0 OR source_kind='tiktok_pin')
+               AND (?4 IS NULL OR creator_id=?4)
                AND (?5 IS NULL OR creator_id IN (
                    SELECT creator_id FROM radar_creators
                    WHERE account_id=?1 AND channel_id=?2 AND reference_tier=?5
@@ -93,13 +96,16 @@ impl CreatorsRadarStore {
         title: Option<&str>,
         creator_title: Option<&str>,
     ) -> RadarResult<CreatorVideoRecord> {
+        if tiktok_oembed::is_tiktok_url(url) {
+            return self.pin_tiktok_url(channel_id, url, status, title);
+        }
         self.ensure_unlocked()?;
         let context = self.active_context(channel_id)?;
         let status = super::validate_video_status(status)?;
         let reference = youtube::extract_youtube_video_id(url).ok_or_else(|| {
             RadarError::new(
                 "invalid_video_url",
-                "Fournissez une URL YouTube valide ou un identifiant vidéo YouTube.",
+                "Fournissez une URL vidéo YouTube ou TikTok, ou un identifiant vidéo YouTube.",
             )
         })?;
         let video_url = if reference.url_is_short {
@@ -479,7 +485,7 @@ impl CreatorsRadarStore {
             .query_row(
                 &format!(
                     "SELECT {} FROM radar_creators
-                     WHERE account_id=?1 AND channel_id=?2
+                     WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
                        AND (title=?3 COLLATE NOCASE OR handle=?3 COLLATE NOCASE)
                      ORDER BY CASE WHEN title=?3 COLLATE NOCASE THEN 0 ELSE 1 END
                      LIMIT 1",
@@ -494,12 +500,19 @@ impl CreatorsRadarStore {
 }
 
 fn video_from_row(row: &Row<'_>) -> rusqlite::Result<CreatorVideoRecord> {
+    let youtube_video_id: String = row.get(4)?;
+    let (platform, external_video_id) = match youtube_video_id.strip_prefix(TIKTOK_KEY_PREFIX) {
+        Some(id) => (PLATFORM_TIKTOK, id.to_owned()),
+        None => (PLATFORM_YOUTUBE, youtube_video_id.clone()),
+    };
     Ok(CreatorVideoRecord {
         video_id: row.get(0)?,
         account_id: row.get(1)?,
         channel_id: row.get(2)?,
         creator_id: row.get(3)?,
-        youtube_video_id: row.get(4)?,
+        youtube_video_id,
+        platform: platform.to_owned(),
+        external_video_id,
         creator_title: row.get(5)?,
         title: row.get(6)?,
         description: row.get(7)?,
@@ -544,9 +557,15 @@ impl CreatorsRadarStore {
                         "Ce créateur n’appartient pas à la niche active.",
                     ));
                 }
+                if creator.platform != PLATFORM_YOUTUBE {
+                    return Err(RadarError::new(
+                        "creator_not_syncable",
+                        "TikTok ne publie pas de flux : épingle ses vidéos une par une.",
+                    ));
+                }
                 vec![creator]
             }
-            None => self.list_creators(Some(&context.channel_id))?,
+            None => self.list_youtube_creators(Some(&context.channel_id))?,
         };
         let mut report = SyncReport::default();
         let auth = match self.resolve_youtube_auth(&context.account_id) {
