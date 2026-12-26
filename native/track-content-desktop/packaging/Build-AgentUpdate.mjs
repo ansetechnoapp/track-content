@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLocalCommand } from '../../../tools/local-process.mjs';
-import { withResourceLease } from '../../../tools/resource-scheduler.mjs';
+import { getResourceSchedulerStatus, withResourceLease } from '../../../tools/resource-scheduler.mjs';
+import { purgeOldBundles } from './agent-update-retention.mjs';
 import { grantCefRuntimeSandboxReadAccess } from './cef-runtime-sandbox-acl.mjs';
 
 const execFile = promisify(execFileCallback);
@@ -18,14 +19,14 @@ const cliArgs = process.argv.slice(2);
 let runtimeDirectory;
 for (let index = 0; index < cliArgs.length; index += 1) {
   const value = cliArgs[index];
-  if (['--diagnostics', '--activate'].includes(value)) continue;
+  if (value === '--activate') continue;
   if (value === '--runtime-dir' && cliArgs[index + 1] && !cliArgs[index + 1].startsWith('--')) {
     if (runtimeDirectory) throw new Error('--runtime-dir ne peut être fourni qu’une fois.');
     runtimeDirectory = path.resolve(root, cliArgs[index + 1]);
     index += 1;
     continue;
   }
-  throw new Error('Options : --diagnostics, --activate, --runtime-dir <runtime CEF sous target/agent-updates>.');
+  throw new Error('Options : --activate, --runtime-dir <runtime CEF sous target/agent-updates>.');
 }
 if (runtimeDirectory && !runtimeDirectory.toLowerCase().startsWith(`${updatesRoot}${path.sep}`.toLowerCase())) {
   throw new Error('--runtime-dir doit rester sous native/track-content-desktop/target/agent-updates/.');
@@ -118,11 +119,23 @@ async function publishTree(source, destination) {
 }
 
 const runtime = runtimeDirectory ? await validateRuntime(runtimeDirectory, true) : await chooseRuntime();
-const args = ['build', '--locked', '--offline', '--jobs', '1', '--manifest-path', path.join(desktop, 'Cargo.toml'), '--bin', 'track-content-desktop-agent-update'];
-if (process.argv.includes('--diagnostics')) args.push('--features', 'gui-diagnostics');
-const resources = { memoryMiB: 3072, cpuThreads: 1, locks: ['cargo-target:native-track-content-desktop'] };
+const args = ['build', '--locked', '--offline', '--manifest-path', path.join(desktop, 'Cargo.toml'), '--bin', 'track-content-desktop-agent-update'];
+// Cargo uses every core, or the TRACK_RESOURCE_CPU_THREADS cap. The lease leaves one core
+// unreserved: light tasks can still start, and a long-lived one cannot hold the build back.
+const { limits } = await getResourceSchedulerStatus();
+const resources = {
+  memoryMiB: 4096,
+  cpuThreads: Math.max(1, limits.cpuThreads - 1),
+  locks: ['cargo-target:native-track-content-desktop'],
+};
 await withResourceLease(resources, async () => {
-  const result = await runLocalCommand('cargo', args, { cwd: root, resources, timeoutMs: 30 * 60 * 1000, maxStdoutBytes: 2 * 1024 * 1024 });
+  const result = await runLocalCommand('cargo', args, {
+    cwd: root,
+    resources,
+    additionalEnv: { CARGO_BUILD_JOBS: String(limits.cpuThreads) },
+    timeoutMs: 30 * 60 * 1000,
+    maxStdoutBytes: 2 * 1024 * 1024,
+  });
   process.stderr.write(result.stderr);
   if (result.code !== 0) {
     process.exitCode = result.code;
@@ -185,7 +198,6 @@ await withResourceLease(resources, async () => {
     runtime_manifest: path.join(runtimeDestination, 'runtime.json'),
     runtime_manifest_sha256: bundledRuntime.manifestSha256,
     built_at: new Date().toISOString(),
-    diagnostics: process.argv.includes('--diagnostics'),
     restart_required_to_load_new_code: true,
     source_tree: root,
   };
@@ -208,5 +220,11 @@ await withResourceLease(resources, async () => {
     record.shortcut = shortcut;
     record.shortcut_activation = 'activated';
   }
+
+  // The new bundle is already live: a failed purge is reported, never fatal.
+  record.retention = await purgeOldBundles({ updatesRoot: updates })
+    .catch((error) => ({ skipped: error.message }));
   process.stdout.write(`${JSON.stringify(record)}\n`);
+}, {
+  onWaiting: () => process.stderr.write('En attente du budget RAM/CPU et du verrou Cargo du scheduler partagé…\n'),
 });

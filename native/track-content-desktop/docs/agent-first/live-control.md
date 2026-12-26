@@ -16,7 +16,7 @@ Régression Windows ciblée, dans le même dépôt et sous bail partagé :
 node native/track-content-desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <rapport-neuf-absolu> --parent-loss-only
 ```
 
-Ce scénario exige un bundle construit avec `--diagnostics`. Le harnais d’intégration CEF utilise un profil synthétique de navigateur seul : `TRACK_GUI_BROWSER_ONLY=1`, actif uniquement avec `gui-diagnostics` et `TRACK_GUI_PROJECT_STATE=empty`, suspend l’autodémarrage Tools de ce fixture sans modifier les gardes de sauvegarde. La persistance authentifiée Tools doit être qualifiée séparément; aucun accusé de sauvegarde n’est fabriqué. Le test arrête uniquement le Desktop qu’il vient de créer, relance immédiatement ce profil, vérifie la sortie des anciens descendants, les onglets restaurés, les pixels écran natifs et la fermeture normale. Le rapport conserve les horodatages de lancement, les temps CPU cumulés des processus vérifiés et la mémoire libre du système; ces observations ne mesurent pas un pic mémoire et ne constituent pas à elles seules une comparaison de performances.
+**Indisponible depuis le 10 décembre 2026 :** ce scénario exigeait la fonctionnalité `gui-diagnostics`, retirée avec l’ancienne interface egui. Description historique : le harnais d’intégration CEF utilise un profil synthétique de navigateur seul : `TRACK_GUI_BROWSER_ONLY=1`, actif uniquement avec `gui-diagnostics` et `TRACK_GUI_PROJECT_STATE=empty`, suspend l’autodémarrage Tools de ce fixture sans modifier les gardes de sauvegarde. La persistance authentifiée Tools doit être qualifiée séparément; aucun accusé de sauvegarde n’est fabriqué. Le test arrête uniquement le Desktop qu’il vient de créer, relance immédiatement ce profil, vérifie la sortie des anciens descendants, les onglets restaurés, les pixels écran natifs et la fermeture normale. Le rapport conserve les horodatages de lancement, les temps CPU cumulés des processus vérifiés et la mémoire libre du système; ces observations ne mesurent pas un pic mémoire et ne constituent pas à elles seules une comparaison de performances.
 
 Contrat du 28 octobre 2026 — menu « + » : le protocole CEF passe à **7** (le protocole de bundle reste **5**). `Bounds` transporte la zone du menu à découper du conteneur natif. Le status du navigateur expose `local_tools_menu_open`, `trigger_rect_dip` et `occlusion_rect_dip`; ces rectangles sont en DIP, la découpe est relative au viewport et le déclencheur relatif au client parent. Le scénario `--primary-selector-only` couvre aussi quatre cycles du « + », des pixels écran réels et la consommation du clic extérieur par une entrée souris Windows. Reconstruire le runtime puis le bundle ensemble; un runtime protocole 6 est refusé par les validateurs actuels. Voir l’état de qualification dans la [référence UI](../interface-ui-ux-reference.md).
 
@@ -82,32 +82,25 @@ Pour observer sans modifier la fenêtre, lire `status`, relever le `session_id` 
 
 ### Repli automatique lorsqu’aucune fenêtre n’est ouverte
 
-Ne demande pas immédiatement à l’utilisateur une capture. Le harnais peut dessiner l’écran natif depuis une fixture isolée, sans ouvrir ni modifier son projet :
-
-```powershell
-cargo build --locked --features gui-diagnostics --manifest-path native/track-content-desktop/Cargo.toml
-$Exe = (Resolve-Path 'native/track-content-desktop/target/debug/track-content-desktop.exe').Path
-$Run = Join-Path (Resolve-Path 'work').Path ('agent-capture-' + [guid]::NewGuid().ToString('N'))
-node native/track-content-desktop/packaging/test-gui-snapshots.mjs --executable $Exe --output-dir $Run --working-dir (Get-Location).Path --surface editing-studio-montage-video --studio-fixture missing-media
-```
-
-Utiliser le bail du scheduler partagé pour la compilation. Ouvrir ensuite `editing-studio-montage-video.png` dans `$Run` avec l’outil d’image disponible et lire `snapshots.json`. Étiqueter ce résultat **capture diagnostique synthétique** : il vérifie le build et l’état dessiné, pas le projet ou la fenêtre de l’utilisateur. Réutiliser un bundle de diagnostic compatible s’il existe déjà. Le binaire `target/debug` ordinaire peut être compilé sans `gui-diagnostics`; dans ce cas, le smoke signale clairement qu’il faut reconstruire cette fonctionnalité au lieu d’attribuer l’échec au pont live. Solliciter une capture utilisateur uniquement si l’état réel lui-même est indispensable et reste inaccessible après ces deux voies.
+Ne pas demander aussitôt une capture à l’utilisateur. Suivre le [protocole de vérification visuelle](VISUAL-VERIFICATION-PROTOCOL.md), qui précise quoi utiliser sans fenêtre ouverte. Les captures synthétiques de `packaging/test-gui-snapshots.mjs` ne fonctionnent plus : elles dessinaient l’ancienne interface egui, retirée le 10 décembre 2026. Solliciter l’utilisateur seulement si l’état réel est indispensable et reste inaccessible.
 
 Pour ajouter une fonction alors que Windows garde le binaire ouvert :
 
 ```powershell
 node native/track-content-desktop/packaging/Build-AgentUpdate.mjs
-# Avec le diagnostic de fenêtre pour la validation :
-node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --diagnostics
-# Activation atomique du chemin debug, quand Windows le permet :
-node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --diagnostics --activate
+# Même publication, puis raccourci du menu Démarrer repointé vers elle :
+node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --activate
 ```
 
 La commande valide d’abord `runtime.json` (schéma 2, protocole CEF attendu par les sources — **10** —, codecs H.264/AAC et empreintes SHA-256 du helper, de la DLL cliente et de `libcef.dll`), puis prend le bail Cargo partagé et construit la cible `track-content-desktop-agent-update` depuis le même `src/main.rs`. Elle publie un bundle immuable sous `target/agent-updates/<bundle-id>/` avec l’exécutable et tout le runtime CEF correspondant; les fichiers CEF sont copiés, jamais hard-linkés à l’arbre de développement. `bundle.json` et `latest.json` relient et vérifient ces deux parties. Le helper lit `latest.json` et refuse un bundle dont les manifestes ou empreintes ne concordent pas. Aucun second arbre source, arrêt de fenêtre ou remplacement d’un binaire ouvert. Fermer normalement l’ancienne version puis lancer le bundle publié pour charger le code.
 
 Après tout changement de `PROTOCOL_VERSION`, reconstruire le runtime CEF et vérifier que le runtime copié dans le bundle porte le même protocole et les empreintes attendues. Si Windows refuse de remplacer une DLL chargée, fermer normalement les sessions CEF puis relancer le constructeur. Le contrôle du 20 octobre 2026 a trouvé le runtime source au protocole 5 et `latest.json` encore au protocole 4; la publication du nouveau bundle attendait la réparation des erreurs de compilation Desktop consignées dans [l’audit Sites](../sites-integration.md). Le runtime reconstruit le 28 octobre est documenté plus haut.
 
-`--activate` vérifie puis repointe le raccourci du menu Démarrer vers l’exécutable de ce même bundle. Sans cette option, le raccourci n’est pas modifié; le helper utilise tout de même la dernière publication validée. Le verrou Cargo couvre le build et la publication.
+`--activate` vérifie puis repointe le raccourci du menu Démarrer vers l’exécutable de ce même bundle. Sans cette option, le raccourci n’est pas modifié; le helper utilise tout de même la dernière publication validée. Le verrou Cargo couvre le build et la publication. Cargo utilise tous les cœurs, ou le plafond `TRACK_RESOURCE_CPU_THREADS`; si une autre tâche lourde tient déjà sa réservation, la commande l’annonce et attend son tour.
+
+Chaque publication réussie supprime ensuite les anciennes copies (environ 0,5 Go chacune), définitivement et sans passer par la corbeille. Restent la copie de `latest.json` et celles qu’ouvre un raccourci du menu Démarrer, de la barre des tâches ou du Bureau. Une copie en cours d’utilisation n’est pas touchée; elle part à la publication suivante. Un dossier de runtime au nom choisi à la main n’est jamais purgé : pour `--runtime-dir`, le préférer au runtime d’une ancienne copie.
+
+Le reçu affiché décrit la purge dans `retention` : `kept`, `removed` et `postponed`, ou `skipped` avec la raison quand rien n’a été supprimé. Un échec de purge ne fait pas échouer la publication. Cas à connaître : si une application empaquetée comme Codex lance `--activate`, Windows peut écrire une copie privée du raccourci sans changer le vrai. La purge reste alors suspendue tant que cette copie existe; vérifier le vrai raccourci, puis la retirer. Logique et tests : `packaging/agent-update-retention.mjs` et `node --test native/track-content-desktop/packaging/agent-update-retention.test.mjs`.
 
 `status` donne `session_id`, PID, destination, module, contexte projet, onglets, panneaux, erreurs et viewport. Chaque ouverture crée un nouveau `session_id`. Le helper choisit la seule fenêtre vivante; en présence de plusieurs fenêtres, fournir `--session-id`. Le heartbeat expire après cinq secondes sans traitement GUI.
 
