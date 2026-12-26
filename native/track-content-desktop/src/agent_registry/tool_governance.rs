@@ -248,6 +248,18 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Pont de scenes HTML embarque dans le binaire Studio",
     },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/agent-control/flow-video-plan.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.ai_video.plan_batch"),
+        rationale: "Planificateur deterministe Google Flow Video (Veo 3.1 Lite, <= 5 clips/j, alerte WAT)",
+    },
+    GovernedToolEntry {
+        rel_path: "native/track-content-desktop/agent-control/ai-video-collect.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.ai_video.ingest_receipts"),
+        rationale: "Collecteur MP4/WebM vers 02_generations/ai_videos avec recu SHA-256 et provenance",
+    },
 ];
 
 /// Moteurs de scène livrés avec l’application : chaque fichier de ce dossier doit être déclaré.

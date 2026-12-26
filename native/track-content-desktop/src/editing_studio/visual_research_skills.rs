@@ -52,6 +52,11 @@ const SKILL_VISUAL_PRODUCTION_DIRECTOR_JSON: &str =
 const SKILL_VISUAL_PRODUCTION_DIRECTOR_MD: &str =
     include_str!("../../resources/editing-studio/visual-skills/visual_production_director.md");
 
+const SKILL_AI_VIDEO_POOL_JSON: &str =
+    include_str!("../../resources/editing-studio/visual-skills/ai_video_hero_and_broll_pool.json");
+const SKILL_AI_VIDEO_POOL_MD: &str =
+    include_str!("../../resources/editing-studio/visual-skills/ai_video_hero_and_broll_pool.md");
+
 #[derive(Deserialize)]
 struct RawSkillJson {
     id: String,
@@ -129,6 +134,12 @@ pub(crate) fn visual_research_skills_catalog() -> Vec<MotionSkillItem> {
             "script_to_video_pipeline.json",
             "script_to_video_pipeline.md",
         ),
+        (
+            SKILL_AI_VIDEO_POOL_JSON,
+            SKILL_AI_VIDEO_POOL_MD,
+            "ai_video_hero_and_broll_pool.json",
+            "ai_video_hero_and_broll_pool.md",
+        ),
     ];
     let mut skills = Vec::new();
     for (json_str, md_str, json_name, md_name) in embedded {
@@ -193,7 +204,8 @@ mod visual_research_skills_tests {
     #[test]
     fn visual_research_skills_catalog_loads_all_skills() {
         let skills = visual_research_skills_catalog();
-        assert_eq!(skills.len(), 10);
+        assert_eq!(skills.len(), 11);
+        assert!(skills.iter().any(|s| s.id == "ai_video_hero_and_broll_pool"));
         assert!(skills.iter().any(|s| s.id == "visual_production_director"));
         assert!(skills.iter().any(|s| s.id == "script_to_video_pipeline"));
         assert!(skills.iter().any(|s| s.id == "web_media_research_router"));

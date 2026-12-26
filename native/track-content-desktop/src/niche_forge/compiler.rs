@@ -160,6 +160,15 @@ const STEP_SEEDS: [StepSeed; 19] = [
 ];
 
 fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
+    if step_key == "broll_and_archive_sourcing" {
+        return [
+            "editing-studio ai-video pool-status",
+            "editing-studio skills show visual_research ai_video_hero_and_broll_pool",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
     if step_key == "visual_shot_list" {
         return [
             "editing-studio skills show visual_research visual_production_director",

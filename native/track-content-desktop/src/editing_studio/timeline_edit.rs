@@ -2636,13 +2636,46 @@ impl Composition {
                     return Err("audio_kind et gain ne s’appliquent qu’à l’insertion d’un fichier audio séparé.".into());
                 }
                 validate_video_playback_rate(playback_rate)?;
+                let prov = if !asset.sha256.trim().is_empty() {
+                    crate::storage::Database::open().ok().and_then(|db| {
+                        super::ai_video_pool::provenance_store::get_provenance(
+                            &db.connection,
+                            &asset.sha256,
+                        )
+                        .ok()
+                        .flatten()
+                    })
+                } else {
+                    None
+                };
+                let mut effective_duration_us = duration_us;
+                if let Some(ref p) = prov {
+                    if p.needs_endcard_trim_ms > 0 && asset.duration_us > 0 {
+                        let max_end = asset
+                            .duration_us
+                            .saturating_sub(i64::from(p.needs_endcard_trim_ms) * 1_000);
+                        if max_end <= source_in_us {
+                            return Err(
+                                "La durée utile du clip vidéo IA après rognage du carton de fin est nulle ou inférieure au point d’entrée."
+                                    .into(),
+                            );
+                        }
+                        effective_duration_us =
+                            effective_duration_us.min(max_end.saturating_sub(source_in_us));
+                    }
+                    if p.is_ai_video() && p.has_embedded_ai_audio {
+                        candidate
+                            .source_audio_muted_clip_ids
+                            .insert(clip_id.clone());
+                    }
+                }
                 candidate.video_clips.push(VideoClip {
                     clip_id: clip_id.clone(),
                     asset_id: asset.asset_id,
                     track_id: track_id.to_owned(),
                     start_us,
                     source_in_us,
-                    duration_us,
+                    duration_us: effective_duration_us,
                 });
                 if playback_rate != 1.0 {
                     candidate

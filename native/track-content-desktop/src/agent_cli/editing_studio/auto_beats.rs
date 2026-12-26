@@ -123,6 +123,7 @@ fn medium_key(medium: VisualTargetMedium) -> &'static str {
         VisualTargetMedium::LocalImage => "local_image",
         VisualTargetMedium::MotionGraphic => "motion_graphic",
         VisualTargetMedium::FlowImage => "flow_image",
+        VisualTargetMedium::AiVideoClip => "ai_video_clip",
         VisualTargetMedium::TextGraphic => "text_graphic",
         VisualTargetMedium::AudioOnly => "audio_only",
     }

@@ -64,7 +64,10 @@
         "toneKeywords": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "avoidRules": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 240 } },
         "preferredSkills": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
-        "referenceNotes": { "type": "string", "maxLength": 4000 }
+        "referenceNotes": { "type": "string", "maxLength": 4000 },
+        "maxAiVideoSharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "maxAiVideoClips": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "monetizationSafeOnly": { "type": "boolean" }
       }
     }
   }

@@ -36,6 +36,7 @@ const ALLOWED_MEDIA_CATEGORIES: &[&str] = &[
     "01_sources/b-roll",
     "02_generations/voix",
     "02_generations/flow_images",
+    "02_generations/ai_videos",
     "04_rendus/previews_360p",
     "04_rendus/previews_240p",
 ];
@@ -273,6 +274,9 @@ pub fn enabled_media_categories(scope: &DriveScopeConfig) -> Vec<&'static str> {
     }
     if scope.include_flow_images {
         categories.push("02_generations/flow_images");
+    }
+    if scope.include_ai_videos {
+        categories.push("02_generations/ai_videos");
     }
     if scope.include_light_previews {
         categories.push("04_rendus/previews_360p");

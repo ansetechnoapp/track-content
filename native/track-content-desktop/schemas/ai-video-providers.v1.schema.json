@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ai-video-providers.v1",
+  "title": "AI Video Providers Registry v1",
+  "description": "Registre declaratif des fournisseurs video IA 0 EUR (liste blanche monetisable et liste noire).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "updatedAt",
+    "defaultEpisodeCaps",
+    "providers",
+    "blacklistedProviders"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "updatedAt": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 32
+    },
+    "timezoneReference": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "defaultEpisodeCaps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "maxAiVideoSharePct",
+        "hardBlockAiVideoSharePct",
+        "maxAiVideoClips",
+        "maxARollHeroClips",
+        "maxBRollInsertClips",
+        "monetizationSafeOnly",
+        "muteAiAudioByDefault"
+      ],
+      "properties": {
+        "maxAiVideoSharePct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25
+        },
+        "hardBlockAiVideoSharePct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 35
+        },
+        "maxAiVideoClips": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "maxARollHeroClips": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "maxBRollInsertClips": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        },
+        "monetizationSafeOnly": {
+          "type": "boolean"
+        },
+        "muteAiAudioByDefault": {
+          "type": "boolean"
+        }
+      }
+    },
+    "providers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "priority",
+          "tier",
+          "executionLane",
+          "url",
+          "hosts",
+          "commercialStatus",
+          "dailyClipLimit",
+          "resetMode",
+          "supports16x9",
+          "supports9x16",
+          "supportedModes",
+          "allowedRoles",
+          "allowedModels",
+          "deniedModels",
+          "maxResolution",
+          "defaultDurationSec",
+          "watermarkStatus",
+          "hasEmbeddedAiAudio",
+          "defaultTrimTailMs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{2,48}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99
+          },
+          "tier": {
+            "enum": [
+              "whitelist_primary",
+              "whitelist_backup",
+              "utility_upscaler",
+              "external_drive_worker"
+            ]
+          },
+          "executionLane": {
+            "enum": [
+              "cef_flow",
+              "cef_guided",
+              "encapsulated_worker",
+              "external_drive"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 256
+          },
+          "hosts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 128
+            }
+          },
+          "commercialStatus": {
+            "enum": [
+              "verified_commercial",
+              "non_commercial",
+              "unverified"
+            ]
+          },
+          "licenseNote": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "dailyClipLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "resetMode": {
+            "enum": [
+              "rolling_24h",
+              "utc_midnight"
+            ]
+          },
+          "resetUtcHour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 23
+          },
+          "peakPauseUtcStartHour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 23
+          },
+          "peakPauseUtcEndHour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 23
+          },
+          "supports16x9": {
+            "type": "boolean"
+          },
+          "supports9x16": {
+            "type": "boolean"
+          },
+          "supportedModes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "first_frame_i2v",
+                "start_end_i2v",
+                "text_to_video"
+              ]
+            }
+          },
+          "allowedRoles": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "a_roll_hero",
+                "b_roll_insert"
+              ]
+            }
+          },
+          "allowedModels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "deniedModels": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "maxResolution": {
+            "type": "string",
+            "maxLength": 16
+          },
+          "defaultDurationSec": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "watermarkStatus": {
+            "enum": [
+              "clean",
+              "invisible_c2pa_synthid",
+              "visible_endcard",
+              "visible_burned"
+            ]
+          },
+          "hasEmbeddedAiAudio": {
+            "type": "boolean"
+          },
+          "defaultTrimTailMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000
+          },
+          "retentionPurgeHours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      }
+    },
+    "blacklistedProviders": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "hosts",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{2,48}$"
+          },
+          "hosts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 128
+            }
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 300
+          }
+        }
+      }
+    }
+  }
+}

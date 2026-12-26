@@ -651,7 +651,7 @@ pub fn audit_composition_retention_with_config(
     let avg_cut_interval_sec = total_duration_sec / (visual_count as f64);
 
     RetentionDashboardReport {
-        ok: true,
+        ok: cr.blocker_count == 0 && retention_score >= 75,
         retention_score,
         verdict,
         hook_score,

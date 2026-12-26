@@ -18,6 +18,7 @@ pub enum ProjectMediaCategory {
     SourceAudio,
     GeneratedVoice,
     FlowImages,
+    GeneratedVideo,
 }
 
 impl ProjectMediaCategory {
@@ -29,16 +30,18 @@ impl ProjectMediaCategory {
             Self::SourceAudio => &["01_sources", "audio"],
             Self::GeneratedVoice => &["02_generations", "voix"],
             Self::FlowImages => &["02_generations", "flow_images"],
+            Self::GeneratedVideo => &["02_generations", "ai_videos"],
         }
     }
 
-    const STANDARD: [Self; 6] = [
+    const STANDARD: [Self; 7] = [
         Self::Broll,
         Self::Images,
         Self::References,
         Self::SourceAudio,
         Self::GeneratedVoice,
         Self::FlowImages,
+        Self::GeneratedVideo,
     ];
 }
 

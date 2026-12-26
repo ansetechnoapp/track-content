@@ -746,7 +746,31 @@ pub fn import_proposal_with_store(
             skipped_notes.push(format!("Point d’entrée vidéo hors durée : {}", item.asset_ref));
             continue;
         }
-        let max_usable = asset.duration_us.saturating_sub(source_in_us);
+        let prov = if !asset.sha256.trim().is_empty() {
+            crate::storage::Database::open().ok().and_then(|db| {
+                crate::editing_studio::ai_video_pool::provenance_store::get_provenance(
+                    &db.connection,
+                    &asset.sha256,
+                )
+                .ok()
+                .flatten()
+            })
+        } else {
+            None
+        };
+        let endcard_trim_us = prov
+            .as_ref()
+            .filter(|p| p.needs_endcard_trim_ms > 0)
+            .map(|p| i64::from(p.needs_endcard_trim_ms) * 1_000)
+            .unwrap_or(0);
+        let max_usable = asset
+            .duration_us
+            .saturating_sub(endcard_trim_us)
+            .saturating_sub(source_in_us);
+        if max_usable <= 0 {
+            skipped_notes.push(format!("Vidéo trop courte après rognage fin : {}", item.asset_ref));
+            continue;
+        }
         let duration_us = secs_to_us(item.duration_seconds).clamp(100_000.min(max_usable), max_usable);
         let start_us = secs_to_us(item.start_seconds);
         if duration_us <= 0 || start_us.saturating_add(duration_us) > MAX_COMPOSITION_DURATION_US {
@@ -760,8 +784,15 @@ pub fn import_proposal_with_store(
             .filter(|name| !name.is_empty())
             .unwrap_or("B-roll Gemini");
         let track_id = find_or_create_proposal_track(&mut target, track_name)?;
+        let clip_id = format!("gm-vid-{}", uuid::Uuid::new_v4());
+        if prov
+            .as_ref()
+            .is_some_and(|p| p.is_ai_video() && p.has_embedded_ai_audio)
+        {
+            target.source_audio_muted_clip_ids.insert(clip_id.clone());
+        }
         target.video_clips.push(VideoClip {
-            clip_id: format!("gm-vid-{}", uuid::Uuid::new_v4()),
+            clip_id,
             asset_id: asset.asset_id,
             track_id,
             start_us,

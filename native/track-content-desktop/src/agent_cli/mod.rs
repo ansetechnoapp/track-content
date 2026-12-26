@@ -142,6 +142,9 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, group, rest @ ..] if command == "editing-studio" && group == "visual-formats" => {
             editing_studio::visual_formats::handle(rest)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "ai-video" => {
+            editing_studio::ai_video::handle(rest)
+        }
         [command, rest @ ..] if command == "connections" => {
             connections::handle_connections_cli(rest)
         }

@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import StudioPreviewStage from '../StudioPreviewStage.svelte';
   import VisualsTimeline from './VisualsTimeline.svelte';
+  import VisualsAiVideoBadge from './VisualsAiVideoBadge.svelte';
   import TabSkills from '../TabSkills.svelte';
   import StudioSkillModals from '../StudioSkillModals.svelte';
   import {
@@ -194,6 +195,7 @@
     <div class="visuals-counts mono">
       {plural(visuals.state?.candidateCount ?? 0, 'proposition')} · {plural(visuals.state?.placementCount ?? 0, 'placement')} · {visuals.state?.toIllustrateCount ?? 0} à illustrer
     </div>
+    <VisualsAiVideoBadge {passages} {timelineVisualClips} />
     {#if directMontageMode}
       <div class="quality-badge neutral">
         {plural(timelineVisualCount, 'visuel')} au montage

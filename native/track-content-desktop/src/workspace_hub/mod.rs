@@ -64,6 +64,9 @@ pub struct ChannelDna {
     pub avoid_rules: Vec<String>,
     pub preferred_skills: Vec<String>,
     pub reference_notes: String,
+    pub max_ai_video_share_pct: u8,
+    pub max_ai_video_clips: u8,
+    pub monetization_safe_only: bool,
 }
 
 impl Default for ChannelDna {
@@ -80,6 +83,9 @@ impl Default for ChannelDna {
             avoid_rules: Vec::new(),
             preferred_skills: Vec::new(),
             reference_notes: String::new(),
+            max_ai_video_share_pct: 20,
+            max_ai_video_clips: 8,
+            monetization_safe_only: true,
         }
     }
 }

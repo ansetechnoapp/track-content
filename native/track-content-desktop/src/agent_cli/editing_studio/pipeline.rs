@@ -836,6 +836,19 @@ fn cmd_delivery_gate(args: &[String]) -> Result<(), String> {
         }));
     }
 
+    let copyright_report =
+        crate::editing_studio::copyright_audit::audit_composition_copyright_from_db(&comp, true);
+    if copyright_report.blocker_count > 0 {
+        blockers.push(json!({
+            "gate": "copyright",
+            "code": "COPYRIGHT_BLOCKERS",
+            "message": format!(
+                "{} bloqueur(s) droit d'auteur / monétisation ({}).",
+                copyright_report.blocker_count, copyright_report.verdict
+            )
+        }));
+    }
+
     let missing_assets: Vec<String> = comp
         .assets
         .iter()

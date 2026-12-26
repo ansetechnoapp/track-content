@@ -247,7 +247,7 @@ impl Default for PacingRules {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct VisualGrammar {
     pub default_world_id: Option<String>,
@@ -257,6 +257,26 @@ pub struct VisualGrammar {
     pub typography_notes: String,
     pub transition_rules: Vec<String>,
     pub design_tokens: DesignTokens,
+    pub max_ai_video_share_pct: u8,
+    pub max_ai_video_clips: u8,
+    pub monetization_safe_only: bool,
+}
+
+impl Default for VisualGrammar {
+    fn default() -> Self {
+        Self {
+            default_world_id: None,
+            broll_ratio_pct: 0,
+            motion_ratio_pct: 0,
+            stage25d_ratio_pct: 0,
+            typography_notes: String::new(),
+            transition_rules: Vec::new(),
+            design_tokens: DesignTokens::default(),
+            max_ai_video_share_pct: 20,
+            max_ai_video_clips: 8,
+            monetization_safe_only: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

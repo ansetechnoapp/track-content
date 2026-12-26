@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "media-provenance.v1",
+  "title": "Media Provenance & Commercial Monetization Contract v1",
+  "description": "Empreinte de provenance commerciale par SHA-256 pour tout media IA importe (CEF, Flow, ou worker externe Google Drive).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "providerId",
+    "originKind",
+    "commercialStatus",
+    "watermarkStatus"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "providerId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "modelId": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "originKind": {
+      "enum": [
+        "real_footage",
+        "native_motion",
+        "ai_image",
+        "ai_video"
+      ]
+    },
+    "commercialStatus": {
+      "enum": [
+        "verified_commercial",
+        "non_commercial",
+        "unverified"
+      ]
+    },
+    "licenseSpdx": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "aiRole": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "a_roll_hero",
+        "b_roll_insert",
+        null
+      ]
+    },
+    "generationMethod": {
+      "type": "string",
+      "maxLength": 48
+    },
+    "hasEmbeddedAiAudio": {
+      "type": "boolean"
+    },
+    "needsEndcardTrimMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 5000
+    },
+    "watermarkStatus": {
+      "enum": [
+        "clean",
+        "invisible_c2pa_synthid",
+        "visible_endcard",
+        "visible_burned"
+      ]
+    },
+    "sourceUrl": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "anchorFrameSha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "inputSha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "outputSha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "passageId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 400
+    }
+  }
+}

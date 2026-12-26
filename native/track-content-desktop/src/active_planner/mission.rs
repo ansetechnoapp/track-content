@@ -174,6 +174,9 @@ impl ActivePlannerStore {
                 hook_target_duration_sec: style.hook_formula.target_duration_sec,
                 thumbnail_max_words: style.thumbnail_formula.max_words,
                 avoid_rules: style.avoid_rules.iter().take(5).cloned().collect(),
+                max_ai_video_share_pct: style.visual_grammar.max_ai_video_share_pct,
+                max_ai_video_clips: style.visual_grammar.max_ai_video_clips,
+                monetization_safe_only: style.visual_grammar.monetization_safe_only,
             });
         }
         let summary = self.hub.bootstrap_summary().map_err(from_hub)?;
@@ -199,6 +202,9 @@ impl ActivePlannerStore {
             hook_target_duration_sec: 18,
             thumbnail_max_words: 4,
             avoid_rules: dna.avoid_rules.into_iter().take(5).collect(),
+            max_ai_video_share_pct: dna.max_ai_video_share_pct,
+            max_ai_video_clips: dna.max_ai_video_clips,
+            monetization_safe_only: dna.monetization_safe_only,
         })
     }
 

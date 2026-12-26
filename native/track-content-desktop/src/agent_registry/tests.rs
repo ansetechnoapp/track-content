@@ -341,7 +341,7 @@ fn all_builtin_studio_skills_have_complete_metadata_and_valid_entry_commands() {
         crate::editing_studio::workflow_delivery_skills_catalog(),
     ];
     let total: usize = all_catalogs.iter().map(|c| c.len()).sum();
-    assert_eq!(total, 39, "expected 39 built-in Studio skills, got {total}");
+    assert_eq!(total, 40, "expected 40 built-in Studio skills, got {total}");
 
     for catalog in all_catalogs {
         for skill in catalog {

@@ -23,6 +23,8 @@ mod page_recovery;
 mod presentation;
 #[path = "flow_browser/profile_recovery.rs"]
 mod profile_recovery;
+#[path = "flow_browser/provider_provenance.rs"]
+mod provider_provenance;
 #[path = "flow_browser/session_worker.rs"]
 mod session_worker;
 #[path = "flow_browser/status.rs"]

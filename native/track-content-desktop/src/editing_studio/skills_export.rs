@@ -100,6 +100,7 @@ const ROUTERS: [SkillRouter; 6] = [
             "search_svg_vectors_icons",
             "search_youtube_transcripts_clips",
             "search_web_factcheck_press",
+            "ai_video_hero_and_broll_pool",
         ],
     },
     SkillRouter {
@@ -448,10 +449,10 @@ mod tests {
         .unwrap();
 
         assert!(report.dry_run);
-        assert_eq!(report.total_exported, 39);
+        assert_eq!(report.total_exported, 40);
         assert_eq!(report.router_count, 6);
         assert_eq!(report.reference_files, report.total_exported);
-        assert_eq!(report.written, 45);
+        assert_eq!(report.written, 46);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
@@ -465,7 +466,7 @@ mod tests {
                 .unwrap()
         };
         let first = sync();
-        assert_eq!((first.written, first.unchanged), (45, 0));
+        assert_eq!((first.written, first.unchanged), (46, 0));
 
         let mut linked = 0;
         for router in &ROUTERS {
@@ -482,7 +483,7 @@ mod tests {
                 linked += 1;
             }
         }
-        assert_eq!(linked, 39, "chaque skill du catalogue est rangé explicitement");
+        assert_eq!(linked, 40, "chaque skill du catalogue est rangé explicitement");
 
         let card = std::fs::read_to_string(
             out_dir.join("tc-domain-pipeline-and-audit/references/ypp_retention_anti_slop_audit.md"),
@@ -499,7 +500,7 @@ mod tests {
         }
 
         let second = sync();
-        assert_eq!((second.written, second.unchanged), (0, 45));
+        assert_eq!((second.written, second.unchanged), (0, 46));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }

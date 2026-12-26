@@ -92,7 +92,10 @@
               "maxItems": 20,
               "items": { "type": "string", "minLength": 1, "maxLength": 120 }
             },
-            "referenceNotes": { "type": "string", "maxLength": 4000 }
+            "referenceNotes": { "type": "string", "maxLength": 4000 },
+            "maxAiVideoSharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "maxAiVideoClips": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "monetizationSafeOnly": { "type": "boolean" }
           }
         }
       }
@@ -248,7 +251,10 @@
               "type": "array",
               "maxItems": 12,
               "items": { "type": "string", "maxLength": 240 }
-            }
+            },
+            "maxAiVideoSharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "maxAiVideoClips": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "monetizationSafeOnly": { "type": "boolean" }
           }
         },
         "audioSignature": {

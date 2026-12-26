@@ -4,7 +4,8 @@ use super::super::store::ActivePlannerStore;
 use super::super::{ActivePlanRecord, PlanCheckResult};
 use super::{CompleteStepRequest, compare, result};
 use crate::editing_studio::Composition;
-use crate::editing_studio::copyright_audit::audit_composition_copyright;
+use crate::editing_studio::ai_video_pool::provenance_store::load_provenance_map_for_hashes;
+use crate::editing_studio::copyright_audit::audit_composition_copyright_with_context;
 use crate::editing_studio::packaging_audit::{
     PACKAGING_READY_DEFAULT_THRESHOLD, PackagingDraft, audit_packaging_from_db,
 };
@@ -71,6 +72,21 @@ fn read_synthetic_disclosure_flag(request: &CompleteStepRequest) -> bool {
         .unwrap_or(false)
 }
 
+fn audit_copyright_with_store(
+    store: &ActivePlannerStore,
+    comp: &Composition,
+) -> crate::editing_studio::copyright_audit::CopyrightAuditReport {
+    let hashes: Vec<String> = comp
+        .assets
+        .iter()
+        .map(|a| a.sha256.clone())
+        .filter(|h| !h.trim().is_empty())
+        .collect();
+    let prov_map = load_provenance_map_for_hashes(&store.database.connection, &hashes)
+        .unwrap_or_default();
+    audit_composition_copyright_with_context(comp, &prov_map, true)
+}
+
 fn load_shot_list_json(plan: &ActivePlanRecord, request: &CompleteStepRequest) -> Option<Value> {
     if let Some(candidate) = request
         .artifacts
@@ -81,13 +97,28 @@ fn load_shot_list_json(plan: &ActivePlanRecord, request: &CompleteStepRequest) -
     {
         return Some(val);
     }
+    if let Ok(media_paths) =
+        crate::project_media_paths::ProjectMediaPaths::for_project_id(&plan.project_id)
+        && let Ok(roots) =
+            crate::google_drive::scope::ProjectLocalRoots::discover_for_folder(&media_paths.folder_id)
+    {
+        let canonical = roots
+            .project_dir
+            .join("production")
+            .join("visuals")
+            .join("shot-list.v1.json");
+        if let Ok(raw) = std::fs::read_to_string(&canonical)
+            && let Ok(val) = serde_json::from_str::<Value>(&raw)
+        {
+            return Some(val);
+        }
+    }
     let fallback = std::path::Path::new("docs").join("shot-list.v1.json");
     if let Ok(raw) = std::fs::read_to_string(&fallback)
         && let Ok(val) = serde_json::from_str::<Value>(&raw)
     {
         return Some(val);
     }
-    let _ = plan;
     None
 }
 
@@ -229,11 +260,46 @@ pub(super) fn evaluate_quality_check(
                     "shot-list.v1.json ne contient aucune scène.",
                 ));
             };
-            let ai_count = scenes
-                .iter()
-                .filter(|s| s.get("generationMethod").and_then(Value::as_str) == Some("ai_generative"))
-                .count();
-            let ai_pct = (ai_count as f64 * 100.0) / (scenes.len() as f64);
+            let scene_duration_us = |s: &Value| -> i64 {
+                if let Some(us) = s.get("durationUs").and_then(Value::as_i64)
+                    && us > 0
+                {
+                    return us;
+                }
+                if let Some(sec) = s.get("durationSec").and_then(Value::as_f64)
+                    && sec.is_finite()
+                    && sec > 0.0
+                {
+                    return (sec * 1_000_000.0).round() as i64;
+                }
+                if let (Some(start), Some(end)) = (
+                    s.get("startUs").and_then(Value::as_i64),
+                    s.get("endUs").and_then(Value::as_i64),
+                ) && end > start
+                {
+                    return end - start;
+                }
+                0
+            };
+            let mut total_duration_us = 0i64;
+            let mut ai_duration_us = 0i64;
+            let mut ai_count = 0usize;
+            for s in scenes {
+                let dur = scene_duration_us(s);
+                total_duration_us += dur;
+                if s.get("generationMethod").and_then(Value::as_str) == Some("ai_generative") {
+                    ai_count += 1;
+                    ai_duration_us += dur;
+                }
+            }
+            let (ai_pct, metric_mode) = if total_duration_us > 0 {
+                (
+                    (ai_duration_us as f64 * 100.0) / (total_duration_us as f64),
+                    "duration",
+                )
+            } else {
+                ((ai_count as f64 * 100.0) / (scenes.len() as f64), "count")
+            };
             let threshold = check.value.as_f64().unwrap_or_else(|| {
                 if domain == "storytelling_fiction" {
                     60.0
@@ -248,12 +314,15 @@ pub(super) fn evaluate_quality_check(
                 json!({
                     "aiSceneCount": ai_count,
                     "sceneCount": scenes.len(),
+                    "aiDurationUs": ai_duration_us,
+                    "totalDurationUs": total_duration_us,
+                    "metricMode": metric_mode,
                     "aiPct": ai_pct,
                     "threshold": threshold,
                     "domainArchetype": domain
                 }),
                 format!(
-                    "{ai_count}/{} scènes IA ({ai_pct:.1}% vs seuil {threshold:.1}%).",
+                    "{ai_count}/{} scènes IA ({ai_pct:.1}% [{metric_mode}] vs seuil {threshold:.1}%).",
                     scenes.len()
                 ),
             ))
@@ -358,7 +427,7 @@ pub(super) fn evaluate_quality_check(
                     "Aucune composition active pour auditer la monétisation.".to_string(),
                 ));
             };
-            let cr = audit_composition_copyright(comp);
+            let cr = audit_copyright_with_store(store, comp);
             let measured = f64::from(cr.monetization_score);
             let expected = check.value.as_f64().unwrap_or(80.0);
             let passed = compare(measured, &check.operator, expected).unwrap_or(false);
@@ -388,7 +457,7 @@ pub(super) fn evaluate_quality_check(
                     "Aucune composition active pour vérifier les bloqueurs droit d'auteur.".to_string(),
                 ));
             };
-            let cr = audit_composition_copyright(comp);
+            let cr = audit_copyright_with_store(store, comp);
             let passed = cr.blocker_count == 0;
             let detail = if passed {
                 "Zéro bloqueur droit d'auteur.".to_string()
@@ -415,7 +484,7 @@ pub(super) fn evaluate_quality_check(
                     "Aucune composition active pour vérifier la déclaration IA.".to_string(),
                 ));
             };
-            let cr = audit_composition_copyright(comp);
+            let cr = audit_copyright_with_store(store, comp);
             if !cr.synthetic_disclosure_recommended {
                 return Some(result(
                     check,

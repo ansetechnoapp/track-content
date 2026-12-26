@@ -10,6 +10,7 @@ use std::{fs, io::Read, path::Path, time::Duration};
 
 mod code_artefacts;
 mod creative_proposals;
+pub mod ai_video;
 pub mod auto_beats;
 pub mod motion_studio;
 pub mod pipeline;
@@ -249,6 +250,14 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio visual-formats recommend --intent <i> [--domain <d>] [--aspect <16:9|9:16|1:1>] [--recent <id1,id2>] [--limit <n>] [--allow-ai]",
     "editing-studio visual-formats upsert <request.json>",
     "editing-studio visual-formats delete <format-id> --confirm",
+    "editing-studio ai-video pool-status [--project-id <id>]",
+    "editing-studio ai-video plan-batch <project-id> --doc <doc.json> [--aspect <16:9|9:16>]",
+    "editing-studio ai-video export-shot-list <project-id> --doc <doc.json> [--domain <d>] [--aspect <16:9|9:16>]",
+    "editing-studio ai-video record-usage --provider <id> [--model <m>] [--clips <n>]",
+    "editing-studio ai-video set-beat-spec <project-id> <passage-id> <spec.json>",
+    "editing-studio ai-video provenance-set <project-id> <sha256> <prov.json>",
+    "editing-studio ai-video provenance-get <sha256>",
+    "editing-studio ai-video ingest-receipts <project-id>",
 ];
 
 pub fn frame_review_thumbnail_export(

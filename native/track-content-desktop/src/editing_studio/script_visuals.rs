@@ -100,6 +100,7 @@ pub enum VisualTargetMedium {
     LocalImage,
     MotionGraphic,
     FlowImage,
+    AiVideoClip,
     TextGraphic,
     AudioOnly,
 }
@@ -112,6 +113,7 @@ impl VisualTargetMedium {
             Self::LocalImage => "Image locale animée",
             Self::MotionGraphic => "Motion design / SVG",
             Self::FlowImage => "Image Google Flow animée",
+            Self::AiVideoClip => "Clip vidéo IA",
             Self::TextGraphic => "Typographie graphique",
             Self::AudioOnly => "Audio seul",
         }

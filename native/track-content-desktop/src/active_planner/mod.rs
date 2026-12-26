@@ -212,6 +212,9 @@ pub struct MissionStyleHints {
     pub hook_target_duration_sec: u32,
     pub thumbnail_max_words: u32,
     pub avoid_rules: Vec<String>,
+    pub max_ai_video_share_pct: u8,
+    pub max_ai_video_clips: u8,
+    pub monetization_safe_only: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

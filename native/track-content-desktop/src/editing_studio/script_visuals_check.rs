@@ -607,6 +607,26 @@ pub fn evaluate_script_visuals(
                     .candidate(&p.candidate_id)
                     .is_some_and(|c| c.kind == VisualCandidateKind::Video)
             }),
+            VisualTargetMedium::AiVideoClip => {
+                let has_comp_motion = composition.is_some_and(|comp| {
+                    if let (Some(ps), Some(pe)) = (passage.start_us, passage.end_us) {
+                        has_overlapping_overlay(&animated_overlays, ps, pe)
+                    } else {
+                        !comp.graphic_clips.is_empty()
+                    }
+                });
+                has_comp_motion
+                    || covering.iter().any(|p| {
+                        document.candidate(&p.candidate_id).is_some_and(|c| {
+                            c.kind == VisualCandidateKind::Video
+                                || c.ai_generated
+                                || c.source_skill.contains("google-flow")
+                                || c.source_skill.contains("motion")
+                                || c.source_skill.contains("svg")
+                                || c.source_skill.contains("vector")
+                        })
+                    })
+            }
             VisualTargetMedium::MotionGraphic | VisualTargetMedium::TextGraphic => {
                 let has_comp_motion = composition.is_some_and(|comp| {
                     if let (Some(ps), Some(pe)) = (passage.start_us, passage.end_us) {

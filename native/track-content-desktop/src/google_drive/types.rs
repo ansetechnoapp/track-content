@@ -89,6 +89,7 @@ pub struct DriveScopeConfig {
     pub include_images_and_refs: bool,
     pub include_audio_and_voice: bool,
     pub include_flow_images: bool,
+    pub include_ai_videos: bool,
     pub include_light_previews: bool,
     pub include_broll: bool,
     pub max_media_file_mb: u32,
@@ -104,6 +105,7 @@ impl Default for DriveScopeConfig {
             include_images_and_refs: false,
             include_audio_and_voice: false,
             include_flow_images: false,
+            include_ai_videos: false,
             include_light_previews: false,
             include_broll: false,
             max_media_file_mb: DEFAULT_MAX_MEDIA_FILE_MB,
@@ -180,6 +182,7 @@ impl GoogleDriveConfig {
         self.scope.include_images_and_refs = false;
         self.scope.include_audio_and_voice = false;
         self.scope.include_flow_images = false;
+        self.scope.include_ai_videos = false;
         self.scope.include_light_previews = false;
         self.scope.include_broll = false;
         self.schema_version = GOOGLE_DRIVE_CONFIG_SCHEMA_VERSION;

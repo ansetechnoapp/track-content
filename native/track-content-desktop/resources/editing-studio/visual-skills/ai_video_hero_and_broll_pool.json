@@ -1,0 +1,11 @@
+{
+  "id": "ai_video_hero_and_broll_pool",
+  "name_fr": "Pool Vidéo IA 0 € Monétisable (A-roll & B-roll)",
+  "category_fr": "Recherche & Acquisition Visuelle",
+  "summary_fr": "Planifier et acquérir 4 à 8 clips vidéo IA 100 % monétisables (<= 20 % durée) via Google Flow, LoreMotion LTX-2.5, HF ZeroGPU, Firefly ou secours validés.",
+  "intent_fr": "Sécuriser des plans cinéma A-roll/B-roll impossibles à filmer sans dépasser le cap YPP anti-contenu inauthentique et en coupant toujours l'audio IA.",
+  "use_when_fr": "À l'étape 09 (visual_shot_list) et 10 (broll_and_archive_sourcing) uniquement pour les 2-3 A-roll héros et 2-5 B-roll clés impossibles à sourcer en archives réelles ou LiveScene.",
+  "not_when_fr": "Jamais pour des vidéos 100 % IA, jamais pour fabriquer de fausses archives historiques ou fausses captures d'interface BenchLab, et jamais avec un fournisseur liste noire (Movoa, Flyne, Dreamina, PixVerse, Qwen, Raphael, Viggle, Bing, Meta Vibes, Pavo).",
+  "entry_command": "editing-studio ai-video pool-status",
+  "prompt_template_fr": "Vérifie d'abord `editing-studio ai-video pool-status` (heure WAT et quotas). Qualifie au plus 2-3 A-roll et 2-5 B-roll (<= 20 % durée) en First-Frame I2V depuis Frame & Design, scelle chaque SHA-256 en provenance commerciale, et coupe systématiquement la piste son IA à la pose."
+}

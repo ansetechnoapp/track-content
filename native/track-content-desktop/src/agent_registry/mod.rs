@@ -1,5 +1,6 @@
 pub mod catalog_cli;
 pub mod catalog_cli_active_planner;
+pub mod catalog_cli_ai_video;
 pub mod catalog_cli_analytics;
 pub mod catalog_cli_autopilot;
 pub mod catalog_cli_capability_lab;
@@ -183,6 +184,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_studio_ext::cli_studio_ext_commands());
             all.extend(catalog_live::live_commands());
             all.extend(catalog_cli_visual_formats::cli_visual_formats_commands());
+            all.extend(catalog_cli_ai_video::cli_ai_video_commands());
             all.extend(catalog_scripts::script_and_skill_commands());
             all
         })

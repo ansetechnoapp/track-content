@@ -127,7 +127,7 @@ pub const ALL_SERVICE_GUIDES: &[ServiceGuide] = &[
         category_label: ServiceCategory::GoogleYoutube.label(),
         used_by: &["Frame & Design", "Nano Banana 3"],
         auth_modes: &["cef_session"],
-        zero_cost_note: "0 € · Sans carte (20 img/j + upscales 2K)",
+        zero_cost_note: "0 € · Sans carte (5 clips Veo 3.1 Lite/j + 20 img/j · pause 15h-18h WAT)",
         shared_note: None,
         guide: GuideDetails {
             url: "https://labs.google/fx/tools/flow",

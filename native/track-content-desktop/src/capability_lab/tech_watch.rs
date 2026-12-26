@@ -17,7 +17,7 @@ pub struct TechWatchRepoSpec {
     pub focus: &'static str,
 }
 
-pub const TECH_WATCH_DEFAULT_REPOS: [TechWatchRepoSpec; 4] = [
+pub const TECH_WATCH_DEFAULT_REPOS: [TechWatchRepoSpec; 6] = [
     TechWatchRepoSpec {
         repo: "heygen-com/hyperframes",
         default_layer: "webgl",
@@ -37,6 +37,16 @@ pub const TECH_WATCH_DEFAULT_REPOS: [TechWatchRepoSpec; 4] = [
         repo: "FFmpeg/FFmpeg",
         default_layer: "rust",
         focus: "filtres, encodage et proxies",
+    },
+    TechWatchRepoSpec {
+        repo: "Wan-Video/Wan2.2",
+        default_layer: "cloud",
+        focus: "génération vidéo IA open-weight (Apache-2.0)",
+    },
+    TechWatchRepoSpec {
+        repo: "Lightricks/LTX-Video",
+        default_layer: "cloud",
+        focus: "génération vidéo IA I2V/first-end frame (LTX)",
     },
 ];
 

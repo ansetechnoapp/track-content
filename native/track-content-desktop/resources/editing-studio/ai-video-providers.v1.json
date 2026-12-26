@@ -1,0 +1,468 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-26",
+  "timezoneReference": "WAT (UTC+1 / Cotonou)",
+  "defaultEpisodeCaps": {
+    "maxAiVideoSharePct": 20,
+    "hardBlockAiVideoSharePct": 25,
+    "maxAiVideoClips": 8,
+    "maxARollHeroClips": 3,
+    "maxBRollInsertClips": 5,
+    "monetizationSafeOnly": true,
+    "muteAiAudioByDefault": true
+  },
+  "providers": [
+    {
+      "id": "google_flow",
+      "label": "Google Flow (Veo 3.1 Lite / Omni 1.2)",
+      "priority": 1,
+      "tier": "whitelist_primary",
+      "executionLane": "cef_flow",
+      "url": "https://labs.google/fx/tools/flow",
+      "hosts": [
+        "labs.google",
+        "flow.google.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "Google non-ownership claim; YPP disclosure required (SynthID/C2PA).",
+      "dailyClipLimit": 5,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": 14,
+      "peakPauseUtcEndHour": 17,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "start_end_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "a_roll_hero",
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "veo-3.1-lite",
+        "gemini-omni-flash-1.2"
+      ],
+      "deniedModels": [],
+      "maxResolution": "720p",
+      "defaultDurationSec": 8,
+      "watermarkStatus": "invisible_c2pa_synthid",
+      "hasEmbeddedAiAudio": true,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": null,
+      "notes": "Configurer Number of outputs = 1; utiliser Veo 3.1 Lite 8s 720p (10 cr); pause pointe 15h-18h WAT; filigrane visible desactivable au Benin."
+    },
+    {
+      "id": "loremotion",
+      "label": "LoreMotion (LTX-2.5)",
+      "priority": 2,
+      "tier": "whitelist_primary",
+      "executionLane": "cef_guided",
+      "url": "https://loremotion.com/generate/",
+      "hosts": [
+        "loremotion.com",
+        "www.loremotion.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "CGU section 4.3 propriete & usage commercial explicite sur LTX-2.5 (<10M$/an). Exclure MiniMax H3 (restriction territoriale US/UE).",
+      "dailyClipLimit": 12,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "a_roll_hero",
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "ltx-2.5"
+      ],
+      "deniedModels": [
+        "minimax-h3",
+        "minimax_h3",
+        "hailuo"
+      ],
+      "maxResolution": "720p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "clean",
+      "hasEmbeddedAiAudio": true,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": 48,
+      "notes": "Voie CEF guidee uniquement (pre-roll pub sans bot CDP); purger/importer avant 48 h; toujours selectionner LTX-2.5."
+    },
+    {
+      "id": "hf_zerogpu",
+      "label": "Hugging Face Spaces ZeroGPU (Wan 2.2 / Kandinsky 6.0)",
+      "priority": 3,
+      "tier": "whitelist_primary",
+      "executionLane": "cef_guided",
+      "url": "https://huggingface.co/spaces",
+      "hosts": [
+        "huggingface.co",
+        "hf.space"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "Apache-2.0 (Wan 2.2 TI2V-5B) & MIT (Kandinsky 6.0 Pro Distill). Zero filigrane.",
+      "dailyClipLimit": 3,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "a_roll_hero",
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "wan-2.2-ti2v-5b",
+        "kandinsky-6.0-pro-distill",
+        "ltx-2.5"
+      ],
+      "deniedModels": [],
+      "maxResolution": "1080p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "clean",
+      "hasEmbeddedAiAudio": true,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": null,
+      "notes": "5 min GPU/j (~2-3 runs, echecs inclus). Ne jamais envoyer hf-token:default (Coffre) vers un Space tiers."
+    },
+    {
+      "id": "adobe_firefly",
+      "label": "Adobe Firefly Free (Firefly Video Model)",
+      "priority": 4,
+      "tier": "whitelist_primary",
+      "executionLane": "cef_guided",
+      "url": "https://firefly.adobe.com/generate/video",
+      "hosts": [
+        "firefly.adobe.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "Reference juridique commerciale sur modele proprietaire Firefly (C2PA, zero filigrane visible).",
+      "dailyClipLimit": 1,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "a_roll_hero"
+      ],
+      "allowedModels": [
+        "firefly-video"
+      ],
+      "deniedModels": [],
+      "maxResolution": "1080p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "invisible_c2pa_synthid",
+      "hasEmbeddedAiAudio": false,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": null,
+      "notes": "Reserver aux plans heros commercialement sensibles (verifier modele Firefly natif, pas partenaire non couvert)."
+    },
+    {
+      "id": "vheer",
+      "label": "Vheer AI Video (First+End Frame I2V)",
+      "priority": 5,
+      "tier": "whitelist_backup",
+      "executionLane": "cef_guided",
+      "url": "https://vheer.com/ai-image-to-video",
+      "hosts": [
+        "vheer.com",
+        "www.vheer.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "CGU 9 dec. 2026 : pleine propriete et usage commercial autorise sur AI Video Generator.",
+      "dailyClipLimit": 8,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "start_end_i2v"
+      ],
+      "allowedRoles": [
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "vheer-video-quality"
+      ],
+      "deniedModels": [],
+      "maxResolution": "480p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "clean",
+      "hasEmbeddedAiAudio": false,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": 6,
+      "notes": "Telecharger immediatement (purge serveur 6 h). Upscale recommande pour plein ecran."
+    },
+    {
+      "id": "taaft",
+      "label": "TAAFT Video Generator (100/j commercial)",
+      "priority": 6,
+      "tier": "whitelist_backup",
+      "executionLane": "cef_guided",
+      "url": "https://theresanaiforthat.com/@taaft/video-generator/",
+      "hosts": [
+        "theresanaiforthat.com",
+        "www.theresanaiforthat.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "100% free including commercial use; zero filigrane.",
+      "dailyClipLimit": 100,
+      "resetMode": "utc_midnight",
+      "resetUtcHour": 0,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "taaft-default"
+      ],
+      "deniedModels": [],
+      "maxResolution": "480p",
+      "defaultDurationSec": 8,
+      "watermarkStatus": "clean",
+      "hasEmbeddedAiAudio": true,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": null,
+      "notes": "Reset 00h00 UTC = 01h00 WAT; file 18-20 min; pas de First-Frame I2V; reserver aux fonds floutes/incrustes ou upscales."
+    },
+    {
+      "id": "zsky",
+      "label": "ZSky AI (720p 5s · rognage endcard obligatoire)",
+      "priority": 7,
+      "tier": "whitelist_backup",
+      "executionLane": "cef_guided",
+      "url": "https://zsky.ai/",
+      "hosts": [
+        "zsky.ai",
+        "www.zsky.ai"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "Monetisation YouTube autorisee en gratuit; rognage obligatoire du carton de fin MADE WITH zsky.ai.",
+      "dailyClipLimit": 10,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "zsky-720p"
+      ],
+      "deniedModels": [],
+      "maxResolution": "720p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "visible_endcard",
+      "hasEmbeddedAiAudio": true,
+      "defaultTrimTailMs": 1200,
+      "retentionPurgeHours": 168,
+      "notes": "Ne JAMAIS activer l'essai Pro 24h (auto-facturation). Trimmer 1200 ms en fin de clip pour supprimer la plaque zsky.ai."
+    },
+    {
+      "id": "upsampler",
+      "label": "Upsampler Free Tools (Upscale & Wan/LTX)",
+      "priority": 8,
+      "tier": "utility_upscaler",
+      "executionLane": "cef_guided",
+      "url": "https://upsampler.com/free-tools",
+      "hosts": [
+        "upsampler.com",
+        "www.upsampler.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "Apache-2.0 / LTX; zero filigrane. Conserve toujours le statut commercial de l'entree en upscale.",
+      "dailyClipLimit": 3,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "wan-2.2",
+        "ltx-2.5",
+        "relay-vsr-upscaler"
+      ],
+      "deniedModels": [],
+      "maxResolution": "1080p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "clean",
+      "hasEmbeddedAiAudio": false,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": null,
+      "notes": "Ideal pour rehausser les B-roll 480p TAAFT/Vheer sans GPU local."
+    },
+    {
+      "id": "colab_gpu_notebook",
+      "label": "Google Colab GPU Notebook (Externe via Drive · L3)",
+      "priority": 9,
+      "tier": "external_drive_worker",
+      "executionLane": "external_drive",
+      "url": "https://colab.research.google.com/",
+      "hosts": [
+        "colab.research.google.com"
+      ],
+      "commercialStatus": "verified_commercial",
+      "licenseNote": "Notebook Python pur Apache-2.0/MIT (Wan 2.2 TI2V-5B / LTX / Upscaler) hors binaire Desktop, livraison atomique via Google Drive.",
+      "dailyClipLimit": 4,
+      "resetMode": "rolling_24h",
+      "resetUtcHour": null,
+      "peakPauseUtcStartHour": null,
+      "peakPauseUtcEndHour": null,
+      "supports16x9": true,
+      "supports9x16": true,
+      "supportedModes": [
+        "first_frame_i2v",
+        "text_to_video"
+      ],
+      "allowedRoles": [
+        "b_roll_insert"
+      ],
+      "allowedModels": [
+        "wan-2.2-ti2v-5b",
+        "ltx-video",
+        "realesrgan-upscale"
+      ],
+      "deniedModels": [],
+      "maxResolution": "1080p",
+      "defaultDurationSec": 5,
+      "watermarkStatus": "clean",
+      "hasEmbeddedAiAudio": false,
+      "defaultTrimTailMs": 0,
+      "retentionPurgeHours": null,
+      "notes": "Hors binaire Rust (jamais de tunnel ComfyUI ni script anti-idle). Ingestion via editing-studio ai-video ingest-receipts."
+    }
+  ],
+  "blacklistedProviders": [
+    {
+      "id": "movoa",
+      "hosts": [
+        "movoa.ai",
+        "freeimagetovideo.ai"
+      ],
+      "reason": "Plan gratuit strictement personnel (non commercial)."
+    },
+    {
+      "id": "flyne",
+      "hosts": [
+        "flyne.ai"
+      ],
+      "reason": "Droits commerciaux reserves aux packs payants."
+    },
+    {
+      "id": "dreamina",
+      "hosts": [
+        "dreamina.capcut.com"
+      ],
+      "reason": "Filigrane obligatoire + CGU hors-US non commerciales."
+    },
+    {
+      "id": "pixverse",
+      "hosts": [
+        "pixverse.ai",
+        "app.pixverse.ai"
+      ],
+      "reason": "Plan Basic filigrane et non commercial."
+    },
+    {
+      "id": "qwen_chat",
+      "hosts": [
+        "chat.qwen.ai",
+        "qwen.ai"
+      ],
+      "reason": "CGU non commerciales sur la generation video gratuite."
+    },
+    {
+      "id": "raphael",
+      "hosts": [
+        "raphael.app",
+        "raphaelai.art"
+      ],
+      "reason": "Filigrane visible et non commercial en gratuit."
+    },
+    {
+      "id": "viggle",
+      "hosts": [
+        "viggle.ai"
+      ],
+      "reason": "Filigrane visible et non commercial en gratuit."
+    },
+    {
+      "id": "bing_video",
+      "hosts": [
+        "bing.com",
+        "www.bing.com"
+      ],
+      "reason": "Usage divertissement non commercial + 9:16 uniquement."
+    },
+    {
+      "id": "meta_vibes",
+      "hosts": [
+        "vibes.ai",
+        "www.vibes.ai",
+        "meta.ai",
+        "www.meta.ai"
+      ],
+      "reason": "Conditions commerciales externes floues, feed public, risque Content ID musique."
+    },
+    {
+      "id": "gizai",
+      "hosts": [
+        "giz.ai",
+        "www.giz.ai"
+      ],
+      "reason": "Filigrane invite rapporte et droits commerciaux conditionnels."
+    },
+    {
+      "id": "pavo_app",
+      "hosts": [
+        "app.pavo-ai.work",
+        "pavo-ai.work"
+      ],
+      "reason": "App Pavo non commerciale et domaine signale sur liste noire securite."
+    }
+  ]
+}

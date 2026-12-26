@@ -279,6 +279,8 @@ pub(super) struct Batch {
     directory: PathBuf,
     hub_images_directory: PathBuf,
     hub_staging_directory: PathBuf,
+    hub_videos_directory: PathBuf,
+    hub_videos_staging_directory: PathBuf,
     operation_id: String,
     page: String,
     quality: &'static str,
@@ -345,11 +347,17 @@ impl Batch {
             media_paths.ensure_category_directory(ProjectMediaCategory::FlowImages)?;
         let hub_staging_directory =
             media_paths.ensure_staging_directory(ProjectMediaCategory::FlowImages, &operation_id)?;
+        let hub_videos_directory =
+            media_paths.ensure_category_directory(ProjectMediaCategory::GeneratedVideo)?;
+        let hub_videos_staging_directory = media_paths
+            .ensure_staging_directory(ProjectMediaCategory::GeneratedVideo, &operation_id)?;
         Ok(Self {
             project,
             directory,
             hub_images_directory,
             hub_staging_directory,
+            hub_videos_directory,
+            hub_videos_staging_directory,
             operation_id,
             page: clean_url(page),
             quality,
@@ -438,6 +446,7 @@ impl Batch {
             &receipt.artifacts,
             &batch.directory,
             &batch.hub_images_directory,
+            &batch.hub_videos_directory,
             &batch.project.project_id,
         )?;
         if previous.deduplicated_count > 0
@@ -489,6 +498,7 @@ impl Batch {
         artifacts: &[ArtifactRecord],
         directory: &Path,
         hub_directory: &Path,
+        hub_videos_directory: &Path,
         project_id: &str,
     ) -> Result<(u64, u64), String> {
         let canonical_directory = directory
@@ -497,6 +507,9 @@ impl Batch {
         let canonical_hub_directory = hub_directory
             .canonicalize()
             .map_err(|error| format!("Dossier du hub média illisible : {error}"))?;
+        let canonical_hub_videos_directory = hub_videos_directory
+            .canonicalize()
+            .map_err(|error| format!("Dossier vidéo du hub média illisible : {error}"))?;
         let mut total = 0_u64;
         let mut largest = 0_u64;
         for artifact in artifacts {
@@ -515,7 +528,10 @@ impl Batch {
             let in_operation = canonical_path.parent() == Some(canonical_directory.as_path());
             let in_image_hub = canonical_path.parent() == Some(canonical_hub_directory.as_path())
                 && artifact.kind == "image";
-            if !in_operation && !in_image_hub {
+            let in_video_hub =
+                canonical_path.parent() == Some(canonical_hub_videos_directory.as_path())
+                    && artifact.kind == "video";
+            if !in_operation && !in_image_hub && !in_video_hub {
                 return Err("Le reçu de reprise référence un fichier hors de son lot.".to_owned());
             }
             let bytes = metadata.len();
@@ -665,6 +681,7 @@ impl Batch {
                 let required = count as u64 + 256 * 1024 * 1024;
                 if available_bytes(&self.directory)? < required
                     || available_bytes(&self.hub_images_directory)? < required
+                    || available_bytes(&self.hub_videos_directory)? < required
                 {
                     return Err("Espace disque insuffisant pour poursuivre l’import dans le dossier temporaire ou le hub média.".to_owned());
                 }
@@ -692,11 +709,19 @@ impl Batch {
             .map_err(|error| format!("Enregistrement du média échoué : {error}"))?;
         drop(output);
         let final_path = if kind == "image" {
-            
             persist_image_in_hub(
                 temporary,
                 &self.hub_images_directory,
                 &self.hub_staging_directory,
+                &hash,
+                extension,
+                length,
+            )?
+        } else if kind == "video" {
+            persist_image_in_hub(
+                temporary,
+                &self.hub_videos_directory,
+                &self.hub_videos_staging_directory,
                 &hash,
                 extension,
                 length,
@@ -718,6 +743,19 @@ impl Batch {
         } else {
             name
         };
+        let mut metadata = json!({"source_page": self.page,"quality":self.quality,"bytes":length,
+            "import_method":"native_browser","project_revision":self.project.revision,
+            "storage": if kind == "image" || kind == "video" { "media-hub" } else { "desktop-artifact" }});
+        if let Some(prov_summary) = super::provider_provenance::seal_browser_import_provenance(
+            &self.project.project_id,
+            &self.page,
+            kind,
+            &hash,
+            None,
+        ) && let Some(obj) = metadata.as_object_mut()
+        {
+            obj.insert("provenance".to_owned(), prov_summary);
+        }
         Ok(Some(ArtifactRecord {
             artifact_id: format!("{}-{}", self.operation_id, &hash[..24]),
             project_id: self.project.project_id.clone(),
@@ -728,9 +766,7 @@ impl Batch {
             storage_ref: final_path.to_string_lossy().into_owned(),
             sha256: hash,
             prompt: None,
-            metadata: json!({"source_page": self.page,"quality":self.quality,"bytes":length,
-                "import_method":"native_browser","project_revision":self.project.revision,
-                "storage": if kind == "image" { "media-hub" } else { "desktop-artifact" }}),
+            metadata,
             created_at_ms: now_ms(),
             updated_at_ms: now_ms(),
         }))
@@ -905,6 +941,10 @@ impl Batch {
             .hub_images_directory
             .canonicalize()
             .map_err(|error| format!("Relecture du dossier hub média impossible : {error}"))?;
+        let canonical_hub_videos_directory = self
+            .hub_videos_directory
+            .canonicalize()
+            .map_err(|error| format!("Relecture du dossier vidéo hub média impossible : {error}"))?;
         for artifact in &self.artifacts {
             let database_reference_matches = database_artifacts.iter().any(|saved| {
                 saved.artifact_id == artifact.artifact_id
@@ -918,6 +958,7 @@ impl Batch {
                 artifact,
                 &canonical_directory,
                 &canonical_hub_directory,
+                &canonical_hub_videos_directory,
                 database_reference_matches,
             );
             if !is_verified(&verification) {
@@ -1025,6 +1066,10 @@ impl Batch {
             .hub_images_directory
             .canonicalize()
             .map_err(|error| error.to_string())?;
+        let hub_videos_directory = self
+            .hub_videos_directory
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
         let mut report = receipt.report.unwrap_or(ImportReport {
             operation_id: receipt.operation.operation_id.clone(),
             project_id: receipt.operation.project_id.clone(),
@@ -1065,7 +1110,7 @@ impl Batch {
                     || !artifact
                         .artifact_id
                         .starts_with(&format!("{}-", self.operation_id))
-                    || !is_verified(&verify_artifact(artifact, &directory, &hub_directory, true))
+                    || !is_verified(&verify_artifact(artifact, &directory, &hub_directory, &hub_videos_directory, true))
                 {
                     return Err("Le reçu ne contient pas des médias valides de ce projet; fichiers conservés.".to_owned());
                 }
@@ -1123,6 +1168,7 @@ impl Batch {
                 artifact,
                 &directory,
                 &hub_directory,
+                &hub_videos_directory,
                 database_reference_matches,
             );
             if !is_verified(&verification) {
@@ -1342,6 +1388,7 @@ fn verify_artifact(
     artifact: &ArtifactRecord,
     directory: &Path,
     hub_directory: &Path,
+    hub_videos_directory: &Path,
     project_reference_matches: bool,
 ) -> FileVerification {
     let path = Path::new(&artifact.storage_ref);
@@ -1366,7 +1413,9 @@ fn verify_artifact(
         let canonical = path.canonicalize().map_err(|error| error.to_string())?;
         let in_operation = canonical.parent() == Some(directory);
         let in_image_hub = canonical.parent() == Some(hub_directory) && artifact.kind == "image";
-        if !in_operation && !in_image_hub {
+        let in_video_hub =
+            canonical.parent() == Some(hub_videos_directory) && artifact.kind == "video";
+        if !in_operation && !in_image_hub && !in_video_hub {
             return Err("Le fichier n’est ni dans le dossier de cette opération ni dans son dossier hub autorisé.".to_owned());
         }
         if metadata.len() > MAX_FILE_BYTES {
@@ -1518,7 +1567,10 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
         let hub_images_directory = directory.join("hub-images");
         let hub_staging_directory = hub_images_directory.join(".staging");
+        let hub_videos_directory = directory.join("hub-videos");
+        let hub_videos_staging_directory = hub_videos_directory.join(".staging");
         fs::create_dir_all(&hub_staging_directory).unwrap();
+        fs::create_dir_all(&hub_videos_staging_directory).unwrap();
         Batch {
             project: Project {
                 project_id: "project-test".to_owned(),
@@ -1529,6 +1581,8 @@ mod tests {
             directory,
             hub_images_directory,
             hub_staging_directory,
+            hub_videos_directory,
+            hub_videos_staging_directory,
             operation_id: "browser-test-page-stream-finalization".to_owned(),
             page: "https://example.test/".to_owned(),
             quality: "displayed_source",
@@ -1604,13 +1658,14 @@ mod tests {
             updated_at_ms: 1,
         };
 
-        let verified = verify_artifact(&artifact, &canonical_directory, &canonical_directory, true);
+        let verified = verify_artifact(&artifact, &canonical_directory, &canonical_directory, &canonical_directory, true);
         assert!(is_verified(&verified));
         assert_eq!(verified.bytes, Some(contents.len() as u64));
         assert!(verified.hash_matches);
         assert!(verified.project_reference_matches);
         assert!(!is_verified(&verify_artifact(
             &artifact,
+            &canonical_directory,
             &canonical_directory,
             &canonical_directory,
             false
@@ -1651,6 +1706,7 @@ mod tests {
             &artifact,
             &batch.directory.canonicalize().unwrap(),
             &batch.hub_images_directory.canonicalize().unwrap(),
+            &batch.hub_videos_directory.canonicalize().unwrap(),
             true,
         );
         assert!(is_verified(&verified));
@@ -1675,7 +1731,7 @@ mod tests {
         fs::write(&path, &valid_png).unwrap();
         let canonical_directory = directory.canonicalize().unwrap();
         let valid_artifact = image_artifact(&path, &valid_png);
-        let valid = verify_artifact(&valid_artifact, &canonical_directory, &canonical_directory, true);
+        let valid = verify_artifact(&valid_artifact, &canonical_directory, &canonical_directory, &canonical_directory, true);
         assert!(is_verified(&valid));
         assert_eq!(valid.dimensions, Some((2, 2)));
         assert_eq!(valid.preview_supported, Some(true));
@@ -1685,7 +1741,7 @@ mod tests {
         let truncated_png = &valid_png[..33];
         fs::write(&path, truncated_png).unwrap();
         let truncated_artifact = image_artifact(&path, truncated_png);
-        let truncated = verify_artifact(&truncated_artifact, &canonical_directory, &canonical_directory, true);
+        let truncated = verify_artifact(&truncated_artifact, &canonical_directory, &canonical_directory, &canonical_directory, true);
         assert!(!is_verified(&truncated));
         assert!(truncated.hash_matches);
         assert!(truncated.error.is_some());
@@ -1720,7 +1776,10 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         let hub_images_directory = directory.join("hub-images");
         let hub_staging_directory = hub_images_directory.join(".staging");
+        let hub_videos_directory = directory.join("hub-videos");
+        let hub_videos_staging_directory = hub_videos_directory.join(".staging");
         fs::create_dir_all(&hub_staging_directory).unwrap();
+        fs::create_dir_all(&hub_videos_staging_directory).unwrap();
         let mut png = Vec::new();
         image::DynamicImage::new_rgba8(1, 1)
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
@@ -1735,6 +1794,8 @@ mod tests {
             directory: directory.clone(),
             hub_images_directory,
             hub_staging_directory,
+            hub_videos_directory,
+            hub_videos_staging_directory,
             operation_id: "browser-test-short-body".to_owned(),
             page: "https://example.test/".to_owned(),
             quality: "displayed_source",
@@ -1863,7 +1924,10 @@ mod tests {
         fs::create_dir(&directory).unwrap();
         let hub_images_directory = directory.join("hub-images");
         let hub_staging_directory = hub_images_directory.join(".staging");
+        let hub_videos_directory = directory.join("hub-videos");
+        let hub_videos_staging_directory = hub_videos_directory.join(".staging");
         fs::create_dir_all(&hub_staging_directory).unwrap();
+        fs::create_dir_all(&hub_videos_staging_directory).unwrap();
         let mut batch = Batch {
             project: Project {
                 project_id: "project-test".to_owned(),
@@ -1874,6 +1938,8 @@ mod tests {
             directory: directory.clone(),
             hub_images_directory,
             hub_staging_directory,
+            hub_videos_directory,
+            hub_videos_staging_directory,
             operation_id: "browser-test-invalid-media".to_owned(),
             page: "https://example.test/".to_owned(),
             quality: "displayed_source",
@@ -1908,7 +1974,7 @@ mod tests {
         );
         assert_eq!(batch.bytes, png_signature.len() as u64);
         assert_eq!(batch.artifacts.len(), 1);
-        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
 
         fs::remove_dir_all(directory).unwrap();
     }
