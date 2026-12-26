@@ -45,8 +45,8 @@ Utiliser ce skill comme point d'entrée dès qu'un agent doit illustrer un scrip
 ### Règles non négociables
 
 1. **Budget zéro strict** ([02-budget-automatisation.md](../../../../memory/agents/02-budget-automatisation.md)) : aucun paiement, aucune carte bancaire, aucun crédit consommé.
-2. **Zéro navigateur externe** ([07-logiciel-de-bureau.md](../../../../memory/agents/07-logiciel-de-bureau.md#L222)) : Chrome/Edge externes, Playwright/Puppeteer/Crawl4AI autonomes sont **interdits**. Utiliser uniquement les scripts HTTP/API (`tools/media-archive-search.mjs`, `tools/web_research_py.py`, `tools/openverse-image-search.mjs`) ou le **CEF intégré (`chrome_sites`)** via `agent-control.mjs`.
-3. **Fin du « papier peint »** ([10-recherche-medias-broll.md](../../../../memory/agents/10-recherche-medias-broll.md#L157-L176)) :
+2. **Zéro navigateur externe** ([07-logiciel-de-bureau.md](../../../../memory/agents/07-logiciel-de-bureau.md#collaboration-dans-le-studio-et-navigateur-autorisé)) : Chrome/Edge externes, Playwright/Puppeteer/Crawl4AI autonomes sont **interdits**. Utiliser uniquement les scripts HTTP/API (`tools/media-archive-search.mjs`, `tools/web_research_py.py`, `tools/openverse-image-search.mjs`) ou le **CEF intégré (`chrome_sites`)** via `agent-control.mjs`.
+3. **Fin du « papier peint »** ([10-recherche-medias-broll.md](../../../../memory/agents/10-recherche-medias-broll.md#exigences-éditoriales--diversité-correspondance-sémantique-et-anti-répétition)) :
    - **4 à 8 actifs visuels distincts par minute** de narration.
    - **Max 2 réutilisations** d'un même média dans toute la vidéo, jamais consécutives ni dans le même chapitre.
    - **Image fixe (Ken Burns)** plafonnée à **4–6 secondes** consécutives.

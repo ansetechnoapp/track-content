@@ -34,7 +34,7 @@ Utiliser ce skill pour **repérer une citation parlée, retrouver un moment pré
 
 - **Présence sur YouTube ≠ libre de droits.**
 - Le champ `license` de `yt-dlp` peut valoir `null` même sur une vidéo Creative Commons (constaté en test sur *Sintel*). Vérifier la description, la chaîne officielle et le site de l'auteur (ex. `durian.blender.org` pour *Sintel* sous **CC BY 3.0**).
-- **Clip.Cafe** est strictement **`reference_only`** ([10-recherche-medias-broll.md](../../../../memory/agents/10-recherche-medias-broll.md#L225-L231)) : jamais publié dans un montage commercial sans obtention séparée des droits.
+- **Clip.Cafe** est strictement **`reference_only`** ([10-recherche-medias-broll.md](../../../../memory/agents/10-recherche-medias-broll.md#clipcafe--repérage-concret-et-statut-de-référence)) : jamais publié dans un montage commercial sans obtention séparée des droits.
 
 ### Prérequis Python
 

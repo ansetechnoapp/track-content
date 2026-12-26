@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 
 import { access, readFile, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AGENT_SCRIPTS } from "../tools/agent-script-registry.mjs";
+import { auditAgentDocs } from "./agent-docs-audit.mjs";
+import { pendingSkillPointers } from "./sync-claude-skills.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const errors = [];
@@ -12,6 +15,10 @@ const scriptsById = new Map();
 
 function report(condition, message) {
   if (!condition) errors.push(message);
+}
+
+function listGitFiles(...options) {
+  return execFileSync("git", ["ls-files", "-z", ...options], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
 }
 
 function findProjectScriptFiles(value) {
@@ -214,19 +221,26 @@ for (const instructionFile of ["CLAUDE.md", "GEMINI.md"]) {
   }
 }
 
+for (const { target } of pendingSkillPointers(ROOT)) {
+  report(false, `Renvoi de skill périmé, .claude/skills/${target} : lancer node scripts/sync-claude-skills.mjs.`);
+}
+
+let trackedFiles = [];
+let repositoryFiles = [];
 try {
-  const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" })
-    .split("\0")
-    .filter(Boolean);
-  for (const file of trackedFiles) {
-    const base = path.basename(file);
-    if (/_probe\.png$/i.test(base) || /-chat-.*\.md$/i.test(base)) {
-      report(false, `Artefact local/debug suivi par Git : ${file}.`);
-    }
-  }
+  trackedFiles = listGitFiles();
+  repositoryFiles = listGitFiles("--cached", "--others", "--exclude-standard")
+    .filter((file) => existsSync(path.join(ROOT, file)));
 } catch {
   // Ignore when git metadata is unavailable (e.g., packaged tarball).
 }
+for (const file of trackedFiles) {
+  const base = path.basename(file);
+  if (/_probe\.png$/i.test(base) || /-chat-.*\.md$/i.test(base)) {
+    report(false, `Artefact local/debug suivi par Git : ${file}.`);
+  }
+}
+for (const problem of auditAgentDocs(ROOT, repositoryFiles)) report(false, problem);
 
 if (errors.length) {
   console.error(`Catalogue invalide (${errors.length} erreur${errors.length === 1 ? "" : "s"}) :`);
@@ -235,4 +249,5 @@ if (errors.length) {
 } else {
   console.log(`Catalogue valide : ${AGENT_SCRIPTS.length} scripts agent, ${quickActions.length} raccourcis, ${Object.keys(packageScripts).length} commandes pnpm.`);
   console.log("Entrées, options, workflows, références et alias cohérents.");
+  console.log("Consignes des agents : liens, chemins cités, tailles, commandes et renvois de skills contrôlés.");
 }

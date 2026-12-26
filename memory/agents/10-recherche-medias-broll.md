@@ -1,6 +1,6 @@
 # Recherche de médias, B-roll et coupes timecodées
 
-Entrée propriétaire pour les agents qui doivent illustrer une narration. Lire aussi [CapCut et médias](./03-video-capcut-medias.md). Les essais initiaux sont dans [le rapport du 12 octobre](../2026-10-12/broll-real-acquisition-and-transcripts.md); les intégrations et téléchargements Openverse/Coverr du 13 octobre sont dans [le rapport de mise à jour](../2026-10-13/openverse-coverr-acquisition.md). La [galerie unifiée des neuf médias testés et de leurs transcriptions](../../work/media-research-tests/review/gallery.html) permet de revoir tous les cas ensemble.
+Entrée propriétaire pour les agents qui doivent illustrer une narration. Lire aussi [CapCut et médias](./03-video-capcut-medias.md). Les essais initiaux sont dans [le rapport du 12 octobre](../2026-10-12/broll-real-acquisition-and-transcripts.md); les intégrations et téléchargements Openverse/Coverr du 13 octobre sont dans [le rapport de mise à jour](../2026-10-13/openverse-coverr-acquisition.md).
 
 ## Autorisation et autonomie
 
@@ -35,7 +35,7 @@ La recherche Pexels/Pixabay et les tâches restent au centre. Pour naviguer sur 
 
 Cette correction a été demandée après que le code précédent et la capture utilisateur ont révélé l’absence de toute entrée cliquable. Les agents doivent diriger l’utilisateur vers l’icône Sites sous Paramètres; ne plus lui demander de la chercher dans le sélecteur. Un binaire déjà ouvert, compilé avant le correctif, ne se met pas à jour à chaud : il faut lancer une version reconstruite pour voir l’icône.
 
-La revue post-build du 12 octobre a contrôlé les captures Release `gui-diagnostics` à 1920 × 1058 et 980 × 680. L’entrée apparaît sous Paramètres et le sélecteur affiche `Atelier natif`; l’état de capture n’a pas de projet actif. Voir le [manifeste et les limites de revue](../../design/native-desktop-mockups/sites-rail-entry-2026-10-12/post-build/review.json). Le build Capture valide le rendu mais n’est pas un paquet Release installé; le clic réel n’a pas été automatisé.
+La revue post-build du 12 octobre a contrôlé les captures Release `gui-diagnostics` à 1920 × 1058 et 980 × 680. L’entrée apparaît sous Paramètres et le sélecteur affiche `Atelier natif`; l’état de capture n’a pas de projet actif. Le manifeste de revue a quitté le dépôt le 7 décembre 2026 (commit `b9aade07`). Le build Capture valide le rendu mais n’est pas un paquet Release installé; le clic réel n’a pas été automatisé.
 
 `TrackContentDesktop.exe sites open pixabay` écrit toujours une demande `waiting_for_desktop`; il ne lance pas l’application et ne navigue pas depuis les autres écrans. L’utiliser seulement si l’écran Sites est déjà actif, sinon ouvrir l’écran par son icône puis continuer. Les acquisitions publiques sans clé restent disponibles; aucune clé ne va dans le dépôt ou le chat.
 
@@ -90,7 +90,7 @@ L’[API Pixabay](https://pixabay.com/api/docs/) permet les recherches d’image
 
 La clé Pixabay est enregistrée dans le Gestionnaire d’informations d’identification Windows. Le précontrôle Sites a renvoyé `ready`; la valeur secrète n’a été ni lue ni affichée. Refaire ce précontrôle avant chaque session d’acquisition, car une clé enregistrée peut être révoquée. Une recherche vidéo ciblée (`person thinking starting work at desk`) a renvoyé 12 candidats. Le résultat 1028, créateur Coverr-Free-Footage, est une scène d’étude au bureau ([page Pixabay](https://pixabay.com/videos/homework-girl-student-laptop-study-1028/)). `media.download` a ensuite terminé avec `best_available`. Le MP4 vérifié fait 3 821 770 octets, H.264, 1920 × 1080, 25 i/s et 11,52 s; sa SHA-256 est `ae448005457810cb6c635e4bc52148fe6ba5a5de33ffcd848aa1a24b56c66beb`.
 
-Reçu reproductible : recherche `pixabay-broll-smoke-retry-20261012`, téléchargement `pixabay-broll-download-1028-retry-20261012`; relever le résultat avec `sites task <request_id>` et lire `job.outputs.site_artifacts[].storage_ref`/`sha256`. Une copie de revue, son affiche et les métadonnées contrôlées sont dans [`work/media-research-tests/2026-10-12`](../../work/media-research-tests/2026-10-12/). La réussite valide la clé et le trajet Pixabay **vidéo**; elle ne prouve pas la connexion d’un autre fournisseur ni la vérification juridique d’un plan pour un montage donné. Contrôler la licence et l’attribution demandée avant publication.
+Reçu reproductible : recherche `pixabay-broll-smoke-retry-20261012`, téléchargement `pixabay-broll-download-1028-retry-20261012`; relever le résultat avec `sites task <request_id>` et lire `job.outputs.site_artifacts[].storage_ref`/`sha256`. La réussite valide la clé et le trajet Pixabay **vidéo**; elle ne prouve pas la connexion d’un autre fournisseur ni la vérification juridique d’un plan pour un montage donné. Contrôler la licence et l’attribution demandée avant publication.
 
 ### État des autres sources — confirmé au 13 octobre 2026
 

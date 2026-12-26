@@ -29,7 +29,7 @@ Ce point d'entrée local route les agents vers les autorités du dépôt. Il rem
 
 ## Reprendre le contexte
 
-Avant de travailler sur un dossier de production, suivre [project/AGENTS.md](../../../project/AGENTS.md) et [project/Index.md](../../../project/Index.md). Pour les faits et limites déjà observés, lire [memory/index.md](../../../memory/index.md) et les notes pertinentes.
+Avant de travailler sur un dossier de production, suivre [project/AGENTS.md](../../../project/AGENTS.md) et [project/Index.md](../../../project/Index.md). Pour les faits et limites déjà observés, chercher le sujet dans [memory/index.md](../../../memory/index.md), puis lire les notes trouvées.
 
 Un brief ou storyboard existant sert de point de reprise. Une correction précise ne déclenche pas un nouvel entretien complet. Une question sur une réalisation demande une réponse et une analyse; elle ne constitue pas automatiquement une demande de modification.
 

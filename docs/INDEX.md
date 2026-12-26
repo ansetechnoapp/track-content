@@ -11,7 +11,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 | Trouver, préparer ou lancer les scripts rapidement | [`../scripts/README.md`](../scripts/README.md) |
 | Utiliser l’espace éditorial  | [`../project/espace-editorial/README.md`](../project/espace-editorial/README.md) |
 | Créer ou auditer un dossier de production | [`../project/AGENTS.md`](../project/AGENTS.md), puis [`../project/Index.md`](../project/Index.md) |
-| Reprendre une décision ou une résolution déjà connue | [`../memory/index.md`](../memory/index.md), puis le compte rendu daté associé |
+| Reprendre une décision ou une résolution déjà connue | Chercher le sujet dans [`../memory/index.md`](../memory/index.md), puis lire le compte rendu daté |
 | Préparer un montage réutilisable pour CapCut | [`../tools/video-production/README.md`](../tools/video-production/README.md) |
 | Vérifier les capacités et l’inventaire de la machine | [`../OUTILS_VIDEO_OPEN_SOURCE.md`](../OUTILS_VIDEO_OPEN_SOURCE.md) |
 | Comprendre les contrats de données de production | [`PRODUCTION_COMMUNE.md`](PRODUCTION_COMMUNE.md) |
@@ -68,7 +68,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 
 ## Parcours d’une nouvelle production
 
-1. Lire `AGENTS.md`, `memory/index.md`, puis `project/AGENTS.md` et `project/Index.md`.
+1. Lire `AGENTS.md`, puis `project/AGENTS.md` et `project/Index.md`. Chercher le sujet dans `memory/index.md`.
 2. Prévisualiser le titre exact et le prochain identifiant avec `pnpm run project:dossiers -- preview --title "Titre exact"`.
 3. Créer ou reprendre le projet avec `pnpm run project:dossiers -- create --title "Titre exact"`, puis compléter `Info.md`, `plan.md` et les documents créatifs.
 4. Réutiliser les scripts du registre et les modèles du guide vidéo; suivre les obligations de contribution de [`memory/agents/02-budget-automatisation.md`](../memory/agents/02-budget-automatisation.md).

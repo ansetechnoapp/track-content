@@ -14,7 +14,8 @@ Les scripts Python existants utilisent des environnements spécialisés. `uv` n�
 
 | Besoin | Commande | Effet |
 |---|---|---|
-| Vérifier que catalogue, workflows, fichiers et raccourcis concordent | `pnpm run scripts:doctor` | Contrôle les contrats, l’existence des points d’entrée, les budgets déclarés des tâches de rendu, le service HyperFrames et son bail partagé, ainsi que l’absence de l’ancien installateur d’éditeur interdit, sans exécuter de script métier. |
+| Vérifier que catalogue, workflows, fichiers et raccourcis concordent | `pnpm run scripts:doctor` | Contrôle les contrats, l’existence des points d’entrée, les budgets déclarés des tâches de rendu, le service HyperFrames et son bail partagé, ainsi que l’absence de l’ancien installateur d’éditeur interdit, sans exécuter de script métier. Contrôle aussi les consignes des agents : liens, chemins cités, taille des fichiers et commandes interdites (`scripts/agent-docs-audit.mjs`). |
+| Rendre les skills du dépôt visibles dans Claude Code | `node scripts/sync-claude-skills.mjs` | Écrit dans `.claude/skills/` un renvoi vers chaque skill de `.agents/skills/`. À relancer après l’ajout, le retrait ou le changement de description d’un skill; `--check` signale les écarts sans écrire. |
 | Voir le budget RAM/CPU des scripts | `pnpm run scripts:resources` | Affiche la mémoire disponible, le plafond CPU et les réservations actives; lecture seule. |
 | Lister les scripts agent | `pnpm run scripts:list` | Liste les tâches, utilitaires et workflows autorisés. |
 | Lister toutes les commandes du dépôt | `pnpm run scripts:commands` | Affiche chaque commande `pnpm` déclarée dans `package.json`. |

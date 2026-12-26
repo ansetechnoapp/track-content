@@ -132,7 +132,7 @@ La page native a disparu, mais les scripts `audio.capcut-sync-preflight` et `aud
 
 ## Parcours rapide
 
-1. Lire `AGENTS.md`, `memory/agents/INDEX.md` et la page thématique applicable, puis `project/AGENTS.md`, `project/Index.md`, `memory/index.md` et la mémoire vidéo correspondante.
+1. Lire `AGENTS.md`, `memory/agents/INDEX.md` et la page thématique applicable, puis `project/AGENTS.md` et `project/Index.md`. Chercher le sujet dans `memory/index.md`, puis lire le rapport trouvé.
 2. Préparer les MP4 dans `medias/<folderId>/04_rendus/master_1080p/` (ou dans une autre catégorie du hub si le type de rendu l’exige). Le manifesteur trie les noms naturellement (`scene-2.mp4` avant `scene-10.mp4`). Utiliser 1080 × 1920 pour 9:16 ou 1920 × 1080 pour 16:9, à 30 i/s.
 3. Générer le manifeste depuis l’identité déjà vérifiée dans `Info.md` :
 

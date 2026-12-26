@@ -7,7 +7,7 @@ Pour changer une règle, remplacer le texte périmé au lieu d’ajouter une sec
 ## Interface unique UI v2 (WebView2 + Svelte 5) & Doctrine Agent-First
 
 - UI v2 est la seule interface graphique, lancée sans option : `cargo run --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`. La fenêtre Rust (`tao` + `wry`) affiche l’interface Svelte dans WebView2; CEF affiche les pages de l’écran **Navigateur**.
-- `egui` a été supprimé le 8 décembre 2026. Ne chercher aucune parité avec lui et ne pas recréer `src/app/`.
+- `egui` a été supprimé le 8 décembre 2026. Ne chercher aucune parité avec lui et ne pas recréer ses écrans.
 - **API d’abord :** exposer chaque capacité métier en Rust (`src/agent_cli/`, `src/agent_runtime/`, `src/ui_bridge/`) avant son écran dans `resources/ui-v2/src/`, ou en même temps.
 - **Zéro code mort :** après le retrait d’une surface, supprimer aussi ses modules, endpoints et composants orphelins.
 - **Frontend synchronisé :** après toute modification de `resources/ui-v2/src/`, lancer `pnpm --dir native/track-content-desktop/resources/ui-v2 check`, puis `pnpm --dir native/track-content-desktop/resources/ui-v2 build`, pour que `resources/ui-v2/dist/` corresponde aux sources.
@@ -51,7 +51,6 @@ L’utilisateur a retiré ces écrans. Ne les recréer ni comme écran, ni comme
 - Supprimer un passage et ses clips liés est atomique : tout réussit, ou rien ne change.
 - La vue **Texte** sert à concevoir l’animation et la présentation des textes à l’écran. Ne pas la recentrer sur les sous-titres ou la voix; vitesse et coupe des silences restent dans les vues de montage.
 - Le plafond `MAX_COMPOSITION_TRACKS` est un garde-fou : ne jamais écrire sa valeur dans un message, passer par `track_limit_reached_message()`. Une suppression retire les pistes de gabarit vides, jamais celles de l’utilisateur.
-- Une image fixe, une voix ou un rendu suit en plus les règles de [03](./03-video-capcut-medias.md) et du [moteur vidéo](./08-remotion-hyperframes.md).
 
 ## Navigateur intégré (CEF)
 
@@ -94,7 +93,7 @@ Contrats : [Sites et médias](../../native/track-content-desktop/docs/sites-inte
 - Le profil est `%USERPROFILE%\.track-content\TrackContent\Desktop`, ou `TRACK_CONTENT_DESKTOP_DATA_DIR`. Sans base dans le profil, `Database::open()` reprend l’ancienne base `TrackContent/Desktop` de `%LOCALAPPDATA%`, puis `TrackContent/NativePrototype`. Il ne fusionne rien, garde les sources et remonte l’erreur si la source prioritaire est illisible.
 - En production, appeler `Database::open()` avant toute ouverture par chemin explicite. `Database::open_at()` sert aux profils explicites et aux tests, pas à migrer.
 - `desktop_data::local_root_os()` donne le parent logique du profil, pas forcément `%LOCALAPPDATA%` : une erreur doit nommer la bonne variable.
-- Les écritures de dossiers partagent un verrou sous `locks/dossiers/`, hors de `project/`. Le backend décide, même si l’interface désactive déjà l’action.
+- Les écritures de dossiers partagent un verrou du profil (`locks/dossiers`), hors de `project/`. Le backend décide, même si l’interface désactive déjà l’action.
 - Après une publication confirmée, un nettoyage raté est un avertissement, pas un échec à relancer.
 - Garder `Result<_, String>` aux frontières existantes, avec un diagnostic complet. Introduire un type d’erreur lors d’une refonte de frontière.
 

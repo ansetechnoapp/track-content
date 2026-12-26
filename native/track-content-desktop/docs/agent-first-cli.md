@@ -12,7 +12,7 @@ Sur ce poste de développement, le raccourci Windows « Track Content Desktop »
 
 Le profil commun est `%USERPROFILE%\.track-content\TrackContent\Desktop`; la CLI retourne son chemin dans `synchronization.data_dir`. L’ancien AppData peut être redirigé par Codex AppX. Les listes lisent directement `project/`, y compris quand `synchronization.verified=false`; aucun lien CapCut ne doit alors être traité comme vérifié. Les services locaux sont démarrés/attachés automatiquement. Les changements d’archive ou de liaison gardent leurs parcours dédiés, et l’import métier natif reste explicite.
 
-La CLI native locale expose les commandes du catalogue et les opérations Desktop. Navigateur, Outils web et HyperFrames Studio sont des surfaces CEF intégrées avec profils séparés; le lecteur du Studio de montage reste en WebView2. `browser cdp` découvre les endpoints par surface : Outils et HyperFrames quand leur vue est ouverte, le navigateur CEF en mode médias, et le lecteur WebView2 quand le Studio de montage est ouvert. Le mode manuel de connexion de Sites ne publie pas CDP. Le contrôle reste lié à l’endpoint loopback de la surface indiquée; la CLI native elle-même ne reçoit pas de commande shell libre.
+La CLI native locale expose les commandes du catalogue et les opérations Desktop. Le Navigateur est une surface CEF intégrée; le lecteur du Studio de montage reste en WebView2. `browser cdp` découvre les endpoints par surface : le navigateur CEF en mode médias, et le lecteur WebView2 quand le Studio de montage est ouvert. Le mode manuel de connexion de Sites ne publie pas CDP. Le contrôle reste lié à l’endpoint loopback de la surface indiquée; la CLI native elle-même ne reçoit pas de commande shell libre.
 
 ## Démarrage avec peu de contexte
 
@@ -20,9 +20,9 @@ La CLI native locale expose les commandes du catalogue et les opérations Deskto
 
 Avant le travail éditorial, suivre le bootstrap et les garde-fous de [`project/AGENTS.md`](../../../project/AGENTS.md) : lire le registre et `users.md`, contrôler les identités et l’état des services, puis adapter le plan aux faits du brief. Les modèles sont des squelettes : le format, la durée, les scènes, les outils et les livrables restent propres au projet et les inconnues restent explicites. Ne jamais déduire un titre Studio depuis le sujet seul.
 
-Pour HyperFrames Studio, le `projectId` canonique détermine le dossier et le port de l’espace; le démarrage contrôle aussi l’identité exposée par `/__hyperframes_config`. L’espace n’est créé que par l’action explicite **Démarrer**. Ne le signale pas comme initialisé si la vérification du projet actif échoue; voir [`07 — logiciel de bureau`](../../../memory/agents/07-logiciel-de-bureau.md).
+L’écran HyperFrames Studio a été retiré du logiciel le 21 décembre 2026 : aucun espace HyperFrames n’est à préparer. Les vidéos passent par le [moteur NativeUnified](../../../memory/agents/08-remotion-hyperframes.md).
 
-La direction du produit et les portes de qualification restantes sont décrites dans le [plan Desktop à deux interfaces](desktop-hybrid-plan.md) et son [rapport de validation](desktop-hybrid-validation.md). Les vues `/tools` et HyperFrames sont maintenant rendues par CEF dans Navigateur; leur fonctionnement réel dans une fenêtre reconstruite reste à qualifier. L’intégration ne crée ni commande d’agent ni approbation implicite. Ne pas créer de worktree ou de copie des sources pour exécuter ce parcours.
+La direction du produit et les portes de qualification restantes sont décrites dans le [plan Desktop à deux interfaces](desktop-hybrid-plan.md) et son [rapport de validation](desktop-hybrid-validation.md). L’intégration ne crée ni commande d’agent ni approbation implicite. Travailler dans le dossier indiqué pour la tâche, sans copie des sources ([règle 02](../../../memory/agents/02-budget-automatisation.md)).
 
 Tous les agents locaux peuvent utiliser le même protocole en lançant le binaire avec un outil de terminal. Après installation, son chemin est stable; les commandes sont des arguments CLI fermés et renvoient du JSON. Le chemin relatif sert uniquement au développement depuis le dépôt.
 

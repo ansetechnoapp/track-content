@@ -11,25 +11,28 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - `memory/index.md` est le point d’entrée des faits et comptes rendus opérationnels; `memory/agents/INDEX.md` est le point d’entrée des consignes permanentes classées par sujet.
 - ne jamais implémenté ni me parler de droit ou question lié au droit d'un video parce que elles sont déjà connu
 
-### Lecture obligatoire avant certaines actions
+### Recherche obligatoire avant certaines actions
 
 Avant toute action concernant CapCut, l’automatisation vidéo, l’interface de production ou une erreur déjà rencontrée :
 
-1. Lire `memory/index.md`.
-2. Lire le ou les comptes rendus pertinents dans le dossier daté indiqué par l’index.
+1. Chercher le sujet dans `memory/index.md` avec deux ou trois mots-clés : outil, écran, message d’erreur. Ne pas lire ce fichier en entier, il dépasse 270 Ko.
+2. Lire les rapports trouvés, du plus récent au plus ancien, jusqu’à celui qui répond.
+3. Un rapport décrit l’état de sa date : vérifier dans le code ce qu’il affirme. Si rien ne correspond, le dire et continuer.
 
 ### Convention des comptes rendus
 
 - Utiliser le format `memory/YYYY-MM-DD/<slug>.md`.
 - Chaque compte rendu doit consigner les faits observés, la cause confirmée, la résolution appliquée, la prévention à conserver et la validation réalisée.
-- Après une résolution importante, mettre à jour le compte rendu du jour et ajouter une ligne synthétique dans `memory/index.md`.
+- Après une résolution importante, mettre à jour le compte rendu du jour et ajouter une ligne d’une phrase en haut de `memory/index.md`.
 - Ne jamais créer de nouvelle mémoire à la racine du projet.
 - Ne pas réutiliser l’ancien fichier `MEMOIRE_CAPCUT_COMPARATIF.md`.
 
 ### Répartition des consignes entre fichiers
 
 - Une règle est écrite dans **un seul** fichier. Ailleurs, un pointeur nommant le fichier propriétaire, jamais une reformulation. Un correctif d’incident met à jour le fichier propriétaire et vérifie que les pointeurs restent vrais; il ne se répercute plus dans plusieurs fichiers.
-- `AGENTS.md` : index d’entrée et marqueur de racine. `memory/agents/` : autorité des consignes transversales permanentes précédemment développées dans `AGENTS.md`; chaque règle reste dans un seul fichier thématique. Test : elle s’applique aussi quand aucun dossier de production n’est concerné.
+- Un fichier de règles contient seulement les règles en vigueur : remplacer le texte périmé au lieu d’ajouter une section datée. `pnpm run scripts:doctor` contrôle les liens, les chemins cités, la taille et les commandes interdites.
+- `AGENTS.md` : index d’entrée et marqueur de racine. Sa liste « Interdits » est la seule exception à la règle précédente : une ligne et un renvoi par interdit valable pour toute tâche. `memory/agents/` : autorité des consignes transversales permanentes précédemment développées dans `AGENTS.md`; chaque règle reste dans un seul fichier thématique. Test : elle s’applique aussi quand aucun dossier de production n’est concerné.
+- `CLAUDE.md` importe `AGENTS.md`. `.claude/` contient les réglages de Claude Code et des renvois vers `.agents/skills/`; aucune règle n’y est écrite.
 - `project/AGENTS.md` : tout ce qui touche au registre `project/` — identité, dossiers, `Info.md`, `plan.md`, `Prompts.md`, `users.md`, cycle création / liaison / archivage, audit et projection Desktop. Test : la règle change si un dossier est ajouté, renommé ou archivé.
 - `tools/video-production/README.md` et `tools/agent-script-registry.mjs` : comment lancer une commande, ses options, ses garde-fous. Test : la règle se vérifie en exécutant le script.
 - `native/track-content-desktop/docs/` : plan et validation du logiciel de bureau.

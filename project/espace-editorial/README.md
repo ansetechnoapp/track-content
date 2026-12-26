@@ -16,7 +16,7 @@
 ## Passage à une production
 
 1. Relier l’idée à sa recherche et à son script, sans dupliquer les notes sources.
-2. Quand une production précise est décidée, lire [`project/AGENTS.md`](../../project/AGENTS.md), [`project/Index.md`](../../project/Index.md) et les comptes rendus indiqués dans [`memory/index.md`](../../memory/index.md).
+2. Quand une production précise est décidée, lire [`project/AGENTS.md`](../../project/AGENTS.md), [`project/Index.md`](../../project/Index.md) et les comptes rendus trouvés en cherchant dans [`memory/index.md`](../../memory/index.md).
 3. Vérifier le titre exact et l’identité Studio/CapCut; prévisualiser puis créer ou reprendre le dossier avec `pnpm run project:dossiers -- preview` et `pnpm run project:dossiers -- create`.
 4. Relier le script éditorial au dossier obtenu. Garder dans ce dossier le plan, les prompts, les médias propres à la production et les livrables; consulter et récupérer les résultats destinés à l’utilisateur depuis `/tools`.
 5. Faire le montage final dans le brouillon CapCut lié. Garder les informations de destination et de publication avec le dossier de production correspondant.
