@@ -376,7 +376,6 @@ impl Batch {
         &self.directory
     }
 
-    #[cfg(test)]
     pub fn reverify(
         project: Project,
         page: &str,

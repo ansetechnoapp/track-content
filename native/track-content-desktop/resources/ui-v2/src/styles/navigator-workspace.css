@@ -1,4 +1,4 @@
-/* Track Content UI v2 — Navigateur CEF façon Zen (100 % tokens.css, clair & sombre) */
+/* Track Content UI v2 — Navigateur CEF (Lots B1-B4, 100 % tokens.css, clair & sombre) */
 
 .navigator-workspace {
   width: 100%;
@@ -8,9 +8,16 @@
   color: var(--text-primary);
   overflow: hidden;
   position: relative;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-island);
 }
 
-/* ── Rail latéral Zen (224 px étendu / 48 px compact icônes) ────────────────── */
+.navigator-workspace.dock-mode {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ── Rail latéral ancré (224 px étendu / 48 px compact — bascule instantanée sans reflow CEF) ── */
 .navigator-rail {
   width: 224px;
   flex: 0 0 224px;
@@ -22,9 +29,8 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   overflow: hidden;
-  transition: width 160ms var(--ease-smooth), flex-basis 160ms var(--ease-smooth);
 }
 
 .navigator-rail.collapsed {
@@ -34,55 +40,56 @@
   align-items: center;
 }
 
-/* Essentiels (grille 4 tuiles compactes) */
-.zen-essentials {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+/* En-tête compact du rail : 4 accès rapides icônes + bouton Replier à droite */
+.zen-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-.navigator-rail.collapsed .zen-essentials {
-  grid-template-columns: 1fr;
-  width: 100%;
+.zen-essentials-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
-.zen-essential-tile {
-  height: 36px;
+.zen-essential-icon-btn,
+.zen-collapse-top-btn {
+  width: 30px;
+  height: 28px;
+  flex: 0 0 30px;
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-capsule);
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text-secondary);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  padding: 2px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
   cursor: pointer;
-  transition: background 120ms var(--ease-smooth), border-color 120ms var(--ease-smooth), color 120ms var(--ease-smooth);
+  transition:
+    background 110ms var(--ease-smooth),
+    border-color 110ms var(--ease-smooth),
+    color 110ms var(--ease-smooth);
 }
 
-.zen-essential-tile:hover {
+.zen-collapse-top-btn {
+  background: transparent;
+  border-color: transparent;
+}
+
+.zen-essential-icon-btn:hover,
+.zen-collapse-top-btn:hover {
   background: var(--bg-surface-hover);
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
-.zen-essential-tile span {
-  font-size: 9px;
-  line-height: 1;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-.zen-essential-tile svg {
+.zen-essential-icon-btn svg {
   width: 14px;
   height: 14px;
-  flex-shrink: 0;
 }
 
 .rail-divider {
@@ -92,66 +99,24 @@
   flex-shrink: 0;
 }
 
-/* Contrôle segmenté Onglets | Favoris */
-.zen-segmented {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-capsule);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.zen-segmented button {
-  height: 26px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 0 6px;
-  white-space: nowrap;
-  transition: background 120ms var(--ease-smooth), color 120ms var(--ease-smooth);
-}
-
-.zen-segmented button:hover {
-  color: var(--text-primary);
-}
-
-.zen-segmented button.active {
-  background: var(--bg-panel);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-capsule);
-}
-
-.zen-count-pill {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.zen-segmented button.active .zen-count-pill {
-  color: var(--accent);
-}
-
-/* Corps scrollable (Onglets / Favoris) */
+/* Corps scrollable (Onglets / Tiroir Sessions / Favoris — 80 %+ de la hauteur) */
 .zen-rail-body {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   overflow: hidden;
   width: 100%;
+}
+
+.zen-drawer-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
 }
 
 .zen-section-head {
@@ -159,7 +124,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-height: 22px;
+  min-height: 24px;
   padding: 0 2px;
   font-size: 10px;
   font-weight: 700;
@@ -168,10 +133,16 @@
   flex-shrink: 0;
 }
 
+.zen-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .zen-icon-btn {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -184,13 +155,18 @@
   cursor: pointer;
 }
 
-.zen-icon-btn:hover {
+.zen-icon-btn:hover:not(:disabled) {
   background: var(--bg-surface-hover);
   border-color: var(--border-subtle);
   color: var(--text-primary);
 }
 
-.zen-icon-btn.danger:hover {
+.zen-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.zen-icon-btn.danger:hover:not(:disabled) {
   background: var(--error-soft);
   color: var(--error);
 }
@@ -220,7 +196,7 @@
   gap: 2px;
   border-radius: var(--radius-capsule);
   padding-right: 2px;
-  transition: background 120ms var(--ease-smooth);
+  transition: background 110ms var(--ease-smooth);
 }
 
 .zen-tab-row:hover {
@@ -261,6 +237,19 @@
   place-items: center;
   font-size: 10px;
   font-weight: 700;
+  overflow: hidden;
+}
+
+.zen-tab-badge.has-favicon {
+  background: transparent;
+}
+
+.zen-favicon-img {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: contain;
 }
 
 .zen-tab-title {
@@ -287,8 +276,53 @@
 }
 
 .zen-tab-row:hover .zen-tab-actions,
+.zen-tab-row:focus-within .zen-tab-actions,
 .zen-tab-row.menu-open .zen-tab-actions {
   opacity: 1;
+}
+
+/* Bouton + Nouvel onglet en pied de liste d'onglets */
+.zen-new-tab-btn {
+  margin-top: 4px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background 110ms var(--ease-smooth),
+    border-color 110ms var(--ease-smooth),
+    color 110ms var(--ease-smooth);
+}
+
+.zen-new-tab-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.zen-new-tab-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.zen-kbd {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--text-muted);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 /* Accordéon inline strictement dans les 224 px du rail (0 survol sur CEF) */
@@ -436,62 +470,124 @@
   cursor: not-allowed;
 }
 
-/* Mode compact 48 px */
-.zen-compact-btn {
-  width: 34px;
-  height: 30px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-capsule);
-  background: transparent;
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  padding: 0;
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 700;
-  flex-shrink: 0;
-  margin: 0 auto;
-}
-
-.zen-compact-btn:hover {
-  background: var(--bg-surface-hover);
-  color: var(--text-primary);
-}
-
-.zen-compact-btn.active {
-  background: var(--bg-panel);
-  border-color: var(--accent-stroke);
-  color: var(--accent);
-}
-
-/* Pied de rail : Sessions 1-clic façon Zen */
-.zen-sessions-footer {
+/* Pied de rail 1 ligne : Sélecteur session active + Favoris */
+.zen-footer-bar {
   flex-shrink: 0;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 4px;
   padding-top: 6px;
   border-top: 1px solid var(--separator);
   width: 100%;
 }
 
-.zen-sessions-list {
+.zen-session-pill-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-capsule);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 156px;
-  overflow-y: auto;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 110ms var(--ease-smooth), border-color 110ms var(--ease-smooth);
 }
 
+.zen-session-pill-btn:hover,
+.zen-session-pill-btn.active {
+  background: var(--bg-surface-hover);
+  border-color: var(--accent-stroke);
+}
+
+.zen-session-pill-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.zen-session-pill-count {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.zen-session-chevron {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.zen-footer-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-capsule);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 110ms var(--ease-smooth), border-color 110ms var(--ease-smooth), color 110ms ease;
+}
+
+.zen-footer-icon-btn:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.zen-footer-icon-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-stroke);
+  color: var(--accent);
+}
+
+.zen-footer-alert-badge {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--warning);
+  color: var(--bg-app);
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.zen-catalog-alert {
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--text-primary);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+/* Lignes de sessions dans le tiroir interne */
 .zen-session-row {
-  height: 28px;
+  height: 30px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px;
   border-radius: var(--radius-sm);
   padding-right: 2px;
+  flex-shrink: 0;
 }
 
 .zen-session-row:hover {
@@ -518,10 +614,18 @@
   cursor: pointer;
 }
 
-.zen-session-select span:last-child {
+.zen-session-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.zen-session-count {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .zen-session-dot {
@@ -550,6 +654,7 @@
 }
 
 .zen-session-row:hover .zen-session-actions,
+.zen-session-row:focus-within .zen-session-actions,
 .zen-session-row.confirming .zen-session-actions {
   opacity: 1;
 }
@@ -571,6 +676,7 @@
   align-items: center;
   gap: 3px;
   padding: 2px;
+  flex-shrink: 0;
 }
 
 .zen-inline-form input {
@@ -590,9 +696,67 @@
   border-color: var(--accent);
 }
 
+/* Mode compact 48 px */
+.zen-compact-top,
+.zen-compact-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.zen-compact-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--separator);
+}
+
+.zen-compact-tabs {
+  align-items: center;
+  gap: 4px;
+}
+
+.zen-compact-btn {
+  width: 34px;
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-capsule);
+  background: transparent;
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  margin: 0 auto;
+}
+
+.zen-compact-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.zen-compact-btn.active {
+  background: var(--bg-panel);
+  border-color: var(--accent-stroke);
+  color: var(--accent);
+}
+
+.zen-compact-btn.discarded {
+  opacity: 0.6;
+}
+
+.zen-compact-add {
+  border-style: dashed;
+  border-color: var(--border-subtle);
+}
+
 .zen-compact-session-dot {
-  width: 24px;
-  height: 24px;
+  position: relative;
+  width: 28px;
+  height: 28px;
   border: 1px solid transparent;
   border-radius: 50%;
   background: transparent;
@@ -612,20 +776,17 @@
   background: var(--bg-panel);
 }
 
-.zen-collapse-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-top: 2px;
-  flex-shrink: 0;
-  width: 100%;
+.zen-footer-alert-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
 }
 
-.navigator-rail.collapsed .zen-collapse-row {
-  justify-content: center;
-}
-
-/* ── Zone principale & Barre Studio-Web 1 ligne (38 px) ────────────────────── */
+/* ── Zone principale & Actions partagées (Titlebar + Dock) ────────────────── */
 .navigator-main {
   min-width: 0;
   flex: 1;
@@ -642,14 +803,24 @@
   border-bottom: 1px solid var(--separator);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   padding: 0 10px;
   box-sizing: border-box;
 }
 
-.toolbar-left,
-.toolbar-right {
+.nav-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nav-actions-group.in-dock {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.nav-actions-dock-left,
+.nav-actions-capture {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -704,6 +875,22 @@
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+.capture-status-compact {
+  display: none;
+}
+
+@media (max-width: 1020px) {
+  .nav-actions-group.in-titlebar .capture-status-full {
+    display: none;
+  }
+  .nav-actions-group.in-titlebar .capture-status-compact {
+    display: inline;
+  }
+  .nav-actions-group.in-titlebar .capture-status-pill {
+    padding: 0 8px;
+  }
 }
 
 .toolbar-btn {
@@ -772,7 +959,7 @@
 .fallback-nav button,
 .viewport-state button,
 .browser-error-footer button {
-  height: 22px;
+  height: 24px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-panel);
@@ -788,6 +975,10 @@
 .viewport-state button:hover,
 .browser-error-footer button:hover {
   background: var(--bg-surface-hover);
+}
+
+.transient-banner .banner-close {
+  margin-left: auto;
 }
 
 /* Viewport CEF */
@@ -866,7 +1057,7 @@
   flex-direction: column;
 }
 
-/* Mode dock overlay & modal galerie */
+/* Mode dock overlay (strictement sous la barre 38 px du dock) */
 .dock-scrim {
   position: absolute;
   z-index: 50;
@@ -919,45 +1110,4 @@
 
 .dock-page:hover {
   background: var(--bg-surface-hover);
-}
-
-.media-modal-scrim {
-  position: absolute;
-  z-index: 80;
-  inset: 0;
-  border: 0;
-  background: color-mix(in srgb, var(--bg-app) 55%, transparent);
-}
-
-.media-modal {
-  position: absolute;
-  z-index: 81;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: min(520px, calc(100% - 32px));
-  background: var(--bg-panel);
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-floating);
-  padding: 14px;
-  box-sizing: border-box;
-}
-
-.media-modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-
-.media-modal-head button {
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  cursor: pointer;
 }

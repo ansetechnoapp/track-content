@@ -81,22 +81,42 @@
   async function closeBrowserTransientState(): Promise<boolean> {
     try {
       const { browser } = await import('./lib/browser.svelte');
-      if (browser.mediaGalleryModal) {
-        browser.mediaGalleryModal = null;
-        return true;
-      }
       if (browser.dockOverlayOpen) {
-        await browser.call('browser.dock_overlay.set', { open: false });
+        browser.call('browser.dock_overlay.set', { open: false });
         return true;
       }
-      if (browser.sessionMenuOpen || browser.openPageMenuId !== null) {
+      if (browser.openPageMenuId !== null) {
         browser.closeTransientMenus();
+        return true;
+      }
+      if (browser.railTab !== 'tabs') {
+        browser.railTab = 'tabs';
         return true;
       }
       return false;
     } catch (error) {
       console.error('Fermeture de l’état transitoire du navigateur impossible.', error);
       return false;
+    }
+  }
+
+  async function handleBrowserShortcut(key: 't' | 'w'): Promise<void> {
+    try {
+      const { browser } = await import('./lib/browser.svelte');
+      if (browser.snapshot?.tabsLocked) {
+        app.notify('info', 'Termine la sélection ou l’import avant de changer de page.');
+        return;
+      }
+      if (key === 't') {
+        browser.call('browser.page.create');
+      } else if (key === 'w') {
+        const activeId = browser.snapshot?.activePageId;
+        if (activeId != null) {
+          browser.call('browser.page.close', { pageId: activeId });
+        }
+      }
+    } catch (error) {
+      console.error('Raccourci navigateur impossible.', error);
     }
   }
 
@@ -313,6 +333,22 @@
             target.tagName === 'SELECT' ||
             target.isContentEditable),
       );
+
+      // Lot B3: Browser tab shortcuts when focus is in WebView2 UI.
+      if (
+        app.isBrowser &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !isEditable
+      ) {
+        const lower = event.key.toLowerCase();
+        if (lower === 't' || lower === 'w') {
+          event.preventDefault();
+          void handleBrowserShortcut(lower);
+          return;
+        }
+      }
 
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !isEditable) {
         const digitMatch = /^Digit([1-5])$/.exec(event.code);

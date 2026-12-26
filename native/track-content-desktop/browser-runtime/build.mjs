@@ -2,6 +2,7 @@
 import {access, copyFile, link, mkdir, readdir, readFile, rename, stat, unlink, writeFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash, randomUUID} from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runLocalCommand} from '../../../tools/local-process.mjs';
@@ -130,7 +131,7 @@ if (!cefPath) {
   const sdk = await fetch('https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_windows64_minimal.tar.bz2', {method:'HEAD',signal:AbortSignal.timeout(30000)});
   if (!sdk.ok) throw new Error(`SDK CEF indisponible (${sdk.status}); compilation annulée.`);
 }
-const buildResources = {profile:'cef-browser-build',memoryMiB:incremental ? 1536 : 4096,cpuThreads:incremental ? 1 : 2,locks:['cargo-target:native-track-content-desktop','native:cef-window-check']};
+const buildResources = {profile:'cef-browser-build',memoryMiB:incremental ? 1536 : 4096,cpuThreads:os.availableParallelism(),locks:['cargo-target:native-track-content-desktop','native:cef-window-check']};
 const result = await runLocalCommand('cargo', ['build','--release','--locked',...(incremental ? ['--offline'] : []),'--manifest-path',path.join(component,'Cargo.toml'),'--target-dir',cargoTarget], {
   cwd: workspace,
   resources: buildResources,

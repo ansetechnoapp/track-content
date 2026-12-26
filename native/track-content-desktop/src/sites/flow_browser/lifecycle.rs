@@ -223,6 +223,7 @@ mod tests {
                     target_id: None,
                     discarded: false,
                     detached: false,
+                    favicon_key: None,
                 },
                 PageInfo {
                     id: 42,
@@ -232,6 +233,7 @@ mod tests {
                     target_id: None,
                     discarded: false,
                     detached: false,
+                    favicon_key: None,
                 },
             ],
             active_page_id: Some(42),
@@ -261,6 +263,7 @@ mod tests {
                 target_id: None,
                 discarded: false,
                 detached: false,
+                favicon_key: None,
             }],
             active_page_id: Some(73),
             ..FlowBrowser::default()

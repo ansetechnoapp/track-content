@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="fr" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <title>Maquettes Navigateur Track Content (Lots B0 -> B4)</title>
+  <style>
+    :root {
+      --bg-app: #0c0d10;
+      --bg-titlebar: #13151a;
+      --bg-sidebar: #13151a;
+      --bg-canvas: #101216;
+      --bg-panel: #16181e;
+      --bg-surface: #1e2129;
+      --bg-surface-hover: #272b35;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-subtle: rgba(255, 255, 255, 0.065);
+      --separator: rgba(255, 255, 255, 0.08);
+      --text-primary: #eef1f6;
+      --text-secondary: #a8aebd;
+      --text-muted: #788092;
+      --accent: #22b8cf;
+      --accent-soft: rgba(34, 184, 207, 0.15);
+      --accent-stroke: rgba(34, 184, 207, 0.48);
+      --accent-fg: #041d22;
+      --warning: #f0c654;
+      --success: #5dd885;
+      --shell-gutter: 12px;
+      --titlebar-h: 40px;
+      --radius-sm: 5px;
+      --radius-capsule: 7px;
+      --radius-panel: 9px;
+      --radius-pill: 99px;
+      --font-ui: 'Segoe UI Variable', 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+    }
+    [data-theme="light"] {
+      --bg-app: #eaedf2;
+      --bg-titlebar: #eef1f5;
+      --bg-sidebar: #f6f8fb;
+      --bg-canvas: #edf0f4;
+      --bg-panel: #ffffff;
+      --bg-surface: #f3f5f8;
+      --bg-surface-hover: #e3e8ef;
+      --border: rgba(15, 23, 42, 0.13);
+      --border-subtle: rgba(15, 23, 42, 0.08);
+      --separator: rgba(15, 23, 42, 0.1);
+      --text-primary: #1c2026;
+      --text-secondary: #525b66;
+      --text-muted: #66707e;
+      --accent: #0f7b96;
+      --accent-soft: rgba(15, 123, 150, 0.12);
+      --accent-stroke: rgba(15, 123, 150, 0.45);
+      --accent-fg: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px;
+      font-family: var(--font-ui);
+      background: #0f1319;
+      color: #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      align-items: center;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: #1a202c;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 12px;
+    }
+    .controls button {
+      border: 1px solid rgba(255,255,255,0.15);
+      background: #252f3f;
+      color: #f7fafc;
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .controls button.active { background: #147f86; border-color: #147f86; font-weight: 600; }
+    .window-frame {
+      width: 1360px;
+      height: 860px;
+      background: var(--bg-app);
+      color: var(--text-primary);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+      border: 1px solid var(--border);
+    }
+    .window-frame.w980 { width: 980px; height: 680px; }
+    .titlebar {
+      height: var(--titlebar-h);
+      background: var(--bg-titlebar);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      padding: 0 0 0 var(--shell-gutter);
+      gap: 6px;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .tb-left, .tb-right { display: flex; align-items: center; gap: 6px; }
+    .tb-center { flex: 1 1 96px; min-width: 96px; display: flex; justify-content: center; }
+    .pill {
+      height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--border-subtle);
+      background: var(--bg-panel); color: var(--text-primary); display: inline-flex; align-items: center; gap: 6px;
+      font-size: 11.5px; font-weight: 500; white-space: nowrap;
+    }
+    .pill.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+    .pill.capture { background: var(--accent-soft); border-color: var(--accent-stroke); color: var(--accent); font-weight: 600; border-radius: 99px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); display: inline-block; }
+    .shell-body {
+      flex: 1;
+      min-height: 0;
+      padding: 8px var(--shell-gutter) 8px;
+      display: flex;
+      gap: 8px;
+      background: var(--bg-app);
+    }
+    .nav-ws {
+      flex: 1;
+      display: flex;
+      background: var(--bg-canvas);
+      border-radius: var(--radius-panel);
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+    }
+    .rail {
+      width: 224px;
+      flex: 0 0 224px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--separator);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rail.compact { width: 48px; flex: 0 0 48px; align-items: center; padding: 8px 6px; }
+    .rail-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    .mini-sq {
+      width: 30px; height: 28px; border-radius: 5px; border: 1px solid var(--border-subtle);
+      background: var(--bg-panel); color: var(--text-secondary); display: grid; place-items: center; font-size: 12px;
+    }
+    .sep { height: 1px; background: var(--separator); width: 100%; }
+    .tabs { flex: 1; display: flex; flex-direction: column; gap: 3px; width: 100%; }
+    .tab {
+      height: 32px; border-radius: 7px; padding: 0 8px; display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--text-primary);
+    }
+    .tab.active { background: var(--bg-panel); box-shadow: inset 2px 0 0 var(--accent); font-weight: 600; }
+    .fav {
+      width: 18px; height: 18px; border-radius: 4px; background: var(--accent-soft); color: var(--accent);
+      display: grid; place-items: center; font-size: 10px; font-weight: 700; flex-shrink: 0;
+    }
+    .new-tab {
+      margin-top: 4px; height: 30px; border-radius: 7px; border: 1px dashed var(--border-subtle);
+      padding: 0 8px; display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 11.5px;
+    }
+    .kbd { margin-left: auto; font-family: var(--font-mono); font-size: 9.5px; color: var(--text-muted); }
+    .footer-line {
+      padding-top: 6px; border-top: 1px solid var(--separator); display: flex; gap: 4px; align-items: center;
+    }
+    .footer-pill {
+      flex: 1; height: 30px; border-radius: 7px; border: 1px solid var(--border-subtle);
+      background: var(--bg-panel); padding: 0 8px; display: flex; align-items: center; gap: 6px; font-size: 11.5px;
+    }
+    .cef-stage { flex: 1; display: flex; flex-direction: column; background: var(--bg-panel); }
+    .omnibox {
+      height: 38px; padding: 0 12px; border-bottom: 1px solid var(--separator);
+      display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-secondary);
+      background: var(--bg-panel);
+    }
+    .url-bar {
+      flex: 1; height: 26px; border-radius: 99px; background: var(--bg-surface);
+      padding: 0 12px; display: flex; align-items: center; color: var(--text-primary);
+    }
+    .page-canvas {
+      flex: 1; display: grid; place-items: center; color: var(--text-secondary);
+      background: var(--bg-panel); text-align: center; padding: 24px;
+    }
+    .win-btns { display: flex; height: 100%; }
+    .ico { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+    .bare { padding: 0; display: block; }
+    .bare .controls { display: none; }
+    .bare .window-frame { border: 0; border-radius: 0; box-shadow: none; }
+    .session-actions { margin-left: auto; display: flex; gap: 2px; color: var(--text-secondary); }
+    .session-actions span { width: 24px; height: 24px; display: grid; place-items: center; }
+    .win-btns span { width: 42px; display: grid; place-items: center; color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <strong>Vues B0 :</strong>
+    <button class="active" onclick="setView('nav', this)">01 Navigation (1360×860)</button>
+    <button onclick="setView('sessions', this)">02 Tiroir Sessions interne</button>
+    <button onclick="setView('compact', this)">03 Rail compact 48 px</button>
+    <button onclick="setView('capture1360', this)">04a Capture 1360×860</button>
+    <button onclick="setView('capture980', this)">04b Capture 980×680</button>
+    <button onclick="setView('dock', this)">05 Mode Dock WorkPanel</button>
+    <button onclick="toggleTheme()">Clair / Sombre</button>
+  </div>
+
+  <div id="frame" class="window-frame"></div>
+
+  <script>
+    const PATHS = {
+      flow: '<path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3z"/>',
+      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+      image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-9 9"/>',
+      video: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3V9z"/>',
+      sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+      search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+      folder: '<path d="M3 6h6l2 2h10v11H3z"/>',
+      bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+      jobs: '<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      pencil: '<path d="M4 20l4-1L20 7l-3-3L5 16z"/>',
+      trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+      back: '<path d="M15 6l-6 6 6 6"/>', forward: '<path d="M9 6l6 6-6 6"/>',
+      reload: '<path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>',
+      star: '<path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.500l-5.500 2.900 1-6.300L3 9.700l6.200-.9z"/>',
+    };
+    const icon = (name) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
+    const params = new URLSearchParams(location.hash.slice(1));
+    let currentView = params.get('view') ?? 'nav';
+    if (params.has('theme')) document.documentElement.setAttribute('data-theme', params.get('theme'));
+    if (params.has('bare')) document.body.classList.add('bare');
+    function toggleTheme() {
+      const html = document.documentElement;
+      html.setAttribute('data-theme', html.getAttribute('data-theme') === 'light' ? 'dark' : 'light');
+    }
+    function setView(view, btn) {
+      currentView = view;
+      document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      render();
+    }
+    function render() {
+      const frame = document.getElementById('frame');
+      const is980 = currentView === 'capture980';
+      const isCapture = currentView === 'capture1360' || is980;
+      const isCompact = currentView === 'compact';
+      const isSessions = currentView === 'sessions';
+      const isDock = currentView === 'dock';
+      frame.className = 'window-frame' + (is980 ? ' w980' : '');
+
+      const rightActions = isDock
+        ? ''
+        : isCapture
+          ? `<span class="pill">Médias <strong>2</strong></span>
+             <span class="pill capture"><span class="dot" style="background:var(--accent)"></span>${is980 ? '3' : 'Capture · 3 sélectionnés'}</span>
+             <span class="pill primary">Importer (3)</span>
+             <span class="pill">×</span>`
+          : `<span class="pill">Médias <strong>2</strong></span>
+             <span class="pill primary">Capturer des médias</span>`;
+
+      const railHtml = isDock
+        ? ''
+        : isCompact
+          ? `<aside class="rail compact">
+               <div class="mini-sq">${icon('sidebar')}</div>
+               <div class="sep"></div>
+               <div class="tabs" style="align-items:center">
+                 <div class="mini-sq">F</div>
+                 <div class="mini-sq" style="border-color:var(--accent);color:var(--accent)">G</div>
+                 <div class="mini-sq">W</div>
+                 <div class="mini-sq" style="border-style:dashed">${icon('plus')}</div>
+               </div>
+               <div class="sep"></div>
+               <div class="mini-sq" style="border-radius:50%"><span class="dot" style="background:var(--accent)"></span></div>
+             </aside>`
+          : `<aside class="rail">
+               <div class="rail-top">
+                 <div style="display:flex;gap:4px">
+                   <div class="mini-sq" title="Google Flow">${icon('flow')}</div>
+                   <div class="mini-sq" title="Wikimedia Commons">${icon('globe')}</div>
+                   <div class="mini-sq" title="Pixabay">${icon('image')}</div>
+                   <div class="mini-sq" title="YouTube">${icon('video')}</div>
+                 </div>
+                 <div class="mini-sq" style="background:transparent;border-color:transparent" title="Replier">${icon('sidebar')}</div>
+               </div>
+               <div class="sep"></div>
+               <div class="tabs">
+                 ${isSessions
+                   ? `<div style="display:flex;justify-content:space-between;font-size:10px;font-weight:700;color:var(--text-muted);padding:2px 4px"><span>SESSIONS</span><span>×</span></div>
+                      <div class="tab active"><span class="dot" style="background:var(--text-muted)"></span><span>Principal · Tous</span><span class="kbd">3</span></div>
+                      <div class="tab"><span class="dot" style="background:var(--accent)"></span><span>Personnel</span><span class="kbd">1</span></div>
+                      <div class="tab" style="background:var(--bg-surface-hover)"><span class="dot" style="background:var(--warning)"></span><span>Recherche B-roll</span><span class="session-actions"><span title="Renommer">${icon('pencil')}</span><span title="Supprimer">${icon('trash')}</span></span></div>
+                      <div class="new-tab">${icon('plus')}<span>Nouvelle session</span></div>`
+                   : `<div class="tab"><span class="fav">F</span><span>Google Flow</span></div>
+                      <div class="tab active"><span class="fav">G</span><span>Google</span><span class="kbd">… ×</span></div>
+                      <div class="tab"><span class="fav">W</span><span>Wikimedia Commons</span></div>
+                      <div class="new-tab">${icon('plus')}<span>Nouvel onglet</span><span class="kbd">Ctrl+T</span></div>`}
+               </div>
+               <div class="footer-line">
+                 <div class="footer-pill">
+                   <span class="dot" style="background:var(--text-muted)"></span>
+                   <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Principal · Tous</span>
+                   <span class="kbd">3 ${isSessions ? '▾' : '▴'}</span>
+                 </div>
+                 <div class="mini-sq" title="Favoris">${icon('bookmark')}</div>
+               </div>
+             </aside>`;
+
+      const dockBar = isDock
+        ? `<div class="omnibox" style="justify-content:space-between;background:var(--bg-titlebar)">
+             <div style="display:flex;gap:6px"><span class="pill">Médias <strong>2</strong></span><span class="pill">Sessions et onglets</span></div>
+             <span class="pill primary">Capturer des médias</span>
+           </div>`
+        : '';
+
+      frame.innerHTML = `
+        <header class="titlebar">
+          <div class="tb-left">
+            <span class="mini-sq" style="background:transparent;border:none">${icon('sidebar')}</span>
+            <span>Menu ▾</span>
+            <span class="mini-sq" style="background:transparent;border:none">${icon('search')}</span>
+            ${is980 ? '' : '<span class="pill"><span class="dot"></span>BenchLab — Comparat…</span>'}
+            <span class="pill">${icon('folder')} EP01 — BenchLab… ▾</span>
+          </div>
+          <div class="tb-center"><span class="pill">‹ Studio</span></div>
+          <div class="tb-right">
+            ${rightActions}
+            <span class="mini-sq" style="background:transparent;border:none">${icon('jobs')}</span>
+            <span class="mini-sq" style="background:var(--accent-soft);color:var(--accent);border:none">${icon('globe')}</span>
+            <div class="win-btns"><span>—</span><span>▢</span><span>×</span></div>
+          </div>
+        </header>
+        <div class="shell-body">
+          ${isDock ? '<div style="flex:1;background:var(--bg-panel);border-radius:9px;display:grid;place-items:center;color:var(--text-muted)">Vue Studio (Montage vidéo)</div>' : ''}
+          <section class="nav-ws" style="${isDock ? 'flex:0 0 460px' : ''}">
+            ${railHtml}
+            <div class="cef-stage">
+              ${dockBar}
+              <div class="omnibox">
+                ${icon('back')}${icon('forward')}${icon('reload')}
+                <div class="url-bar">https://www.google.com/</div>
+                ${icon('star')}<span>⋮</span>
+              </div>
+              <div class="page-canvas">
+                <div>
+                  <div style="font-size:44px;font-weight:700;letter-spacing:-0.03em;margin-bottom:8px">Google</div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      `;
+    }
+    render();
+  </script>
+</body>
+</html>

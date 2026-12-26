@@ -978,7 +978,7 @@ pub struct Workspace {
     last_notice: Option<String>,
     last_error: Option<String>,
     database_error_message: Option<String>,
-    browser_workspace_rail_collapsed: bool,
+    rail_preference: rail_preference::RailPreference,
     #[cfg(windows)]
     browser: EmbeddedBrowser,
     #[cfg(windows)]
@@ -1041,7 +1041,7 @@ impl Default for Workspace {
             last_notice: None,
             last_error: None,
             database_error_message: None,
-            browser_workspace_rail_collapsed: false,
+            rail_preference: rail_preference::RailPreference::default(),
             #[cfg(windows)]
             browser: EmbeddedBrowser::default(),
             #[cfg(windows)]
@@ -1129,8 +1129,13 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn toggle_browser_workspace_rail(&mut self) {
-        self.browser_workspace_rail_collapsed = !self.browser_workspace_rail_collapsed;
+    /// À appeler une fois par l’hôte réel; `default()` n’ouvre jamais la base.
+    pub(crate) fn restore_rail_preference(&mut self) {
+        if let Err(error) =
+            Database::open().and_then(|database| self.rail_preference.load(&database))
+        {
+            self.last_error = Some(format!("Préférence du rail illisible : {error}"));
+        }
     }
 
     #[cfg(windows)]
@@ -1447,6 +1452,11 @@ impl Workspace {
                 self.flow_browser.take_recovered_project_poll_error(),
             );
         }
+        if let Some(error) = self.rail_preference.poll(ctx, Database::open) {
+            #[cfg(windows)]
+            self.flow_browser.set_error_feedback(error.clone());
+            self.last_error = Some(error);
+        }
         #[cfg(windows)]
         self.poll_legacy_bookmark_migration();
         #[cfg(windows)]
@@ -1713,7 +1723,18 @@ impl Workspace {
         opened_provider
     }
 
-    pub fn browser_snapshot(&mut self) -> Value {
+    pub fn browser_favicons(&self) -> std::sync::Arc<std::collections::HashMap<String, String>> {
+        #[cfg(windows)]
+        {
+            self.flow_browser.favicons()
+        }
+        #[cfg(not(windows))]
+        std::sync::Arc::default()
+    }
+
+    /// Lecture seule : l’état peut être relu par l’interface et par les agents
+    /// sans consommer les demandes en attente.
+    pub fn browser_snapshot(&self) -> Value {
         #[cfg(windows)]
         {
             let sessions = self
@@ -1736,11 +1757,13 @@ impl Workspace {
                     "sessionId": page.session_id,
                     "subtitle": page.url,
                     "discarded": page.discarded,
-                    "detached": page.detached
+                    "detached": page.detached,
+                    "faviconKey": page.favicon_key
                 }))
                 .collect::<Vec<_>>();
             let flow = self.flow_browser.diagnostic_state();
             let bm = self.bookmarks_sync.snapshot();
+            let migration = self.legacy_bookmarks_migration.summary();
             let bookmark_items = bm
                 .tree
                 .as_ref()
@@ -1761,7 +1784,7 @@ impl Workspace {
                 .collect::<Vec<_>>();
             serde_json::json!({
                 "surface": "navigator",
-                "railCollapsed": self.browser_workspace_rail_collapsed,
+                "railCollapsed": self.rail_preference.collapsed(),
                 "dockOverlayOpen": self.browser_dock_overlay_open,
                 "principalView": self.browser_principal_view,
                 "tabsLocked": self.flow_browser.tab_actions_locked(),
@@ -1777,25 +1800,17 @@ impl Workspace {
                     "state": bm.state,
                     "lastError": bm.last_error,
                     "retryAvailable": bm.state != "synchronized",
-                    "migrationState": "idle",
-                    "migrationTransferred": 0,
-                    "migrationTotal": 0,
-                    "migrationError": null,
+                    "migrationState": migration["state"],
+                    "migrationTransferred": migration["transferred"],
+                    "migrationTotal": migration["total"],
+                    "migrationError": migration["error"],
                     "items": bookmark_items
                 },
                 "footerErrors": {
                     "messages": footer_messages,
                     "showRetryBrowser": self.flow_browser.can_retry_open()
-                        || !self.flow_browser.retry_error_feedback_messages().is_empty()
                 },
-                "pendingSignals": {
-                    "openProjectSelector": self.take_project_selection_request(),
-                    "openProjectMedia": self.take_project_media_request().map(|(project_id, operation_id)| serde_json::json!({
-                        "projectId": project_id,
-                        "operationId": operation_id
-                    })),
-                    "switchToScreen": null
-                }
+                "signals": self.flow_browser.ui_signals()
             })
         }
         #[cfg(not(windows))]
@@ -1820,6 +1835,7 @@ impl Workspace {
                     "navigationReady": false,
                     "navigationLocked": false,
                     "controlsReady": false,
+                    "captureArming": false,
                     "picking": false,
                     "selectedCount": 0,
                     "downloadRetryAvailable": false,
@@ -1847,7 +1863,7 @@ impl Workspace {
                     "items": []
                 },
                 "footerErrors": {"messages": [], "showRetryBrowser": false},
-                "pendingSignals": {"openProjectSelector": false, "openProjectMedia": null, "switchToScreen": null}
+                "signals": {"projectSelector": 0, "mediaImported": 0, "importedProjectId": ""}
             })
         }
     }
@@ -1863,175 +1879,118 @@ impl Workspace {
         }
     }
 
+    /// Applique une commande de l’interface; tout refus devient visible dans
+    /// `footerErrors` au lieu de disparaître.
     pub fn execute_browser_ui_command(
         &mut self,
         ctx: &crate::host_window::HostWakeup,
         command: crate::ui_bridge::browser::BrowserUiCommand,
     ) {
+        #[cfg(windows)]
+        if let Err(error) = self.try_browser_ui_command(ctx, command) {
+            self.flow_browser.set_error_feedback(error);
+        }
+        #[cfg(not(windows))]
+        let _ = (ctx, command);
+    }
+
+    #[cfg(windows)]
+    fn try_browser_ui_command(
+        &mut self,
+        ctx: &crate::host_window::HostWakeup,
+        command: crate::ui_bridge::browser::BrowserUiCommand,
+    ) -> Result<(), String> {
         use crate::ui_bridge::browser::BrowserUiCommand;
+        // Pas de branche « _ » : une nouvelle commande doit être traitée ici.
         match command {
-            BrowserUiCommand::ViewportSync => {}
-            BrowserUiCommand::SurfaceSelect(_surface) => {}
-            BrowserUiCommand::RailToggle => self.toggle_browser_workspace_rail(),
+            // Réveil seul : le rectangle voyage dans l’état partagé du pont.
+            BrowserUiCommand::ViewportSync => Ok(()),
+            BrowserUiCommand::RailToggle => {
+                self.rail_preference.toggle();
+                Ok(())
+            }
             BrowserUiCommand::DockOverlaySet(open) => {
-                #[cfg(windows)]
-                {
-                    self.browser_dock_overlay_open = open;
-                }
+                self.browser_dock_overlay_open = open;
+                Ok(())
             }
-            BrowserUiCommand::SessionSelect(view, session_id) => {
-                #[cfg(windows)]
-                {
-                    if view == "principal" {
-                        self.browser_principal_view = true;
-                        self.flow_browser.clear_pending_session_switch();
-                    } else if view == "session"
-                        && let Some(session_id) = session_id
-                    {
-                        match self.flow_browser.switch_browser_session(&session_id) {
-                            Ok(()) => self.browser_principal_view = false,
-                            Err(error) => self.flow_browser.set_error_feedback(error),
-                        }
-                    }
+            BrowserUiCommand::SessionSelect(view, session_id) => match (view.as_str(), session_id) {
+                ("principal", _) => {
+                    self.browser_principal_view = true;
+                    self.flow_browser.clear_pending_session_switch();
+                    Ok(())
                 }
-            }
+                ("session", Some(session_id)) => {
+                    self.flow_browser.switch_browser_session(&session_id)?;
+                    self.browser_principal_view = false;
+                    Ok(())
+                }
+                _ => Err("Session de navigation inconnue.".to_owned()),
+            },
             BrowserUiCommand::SessionCreate(name) => {
-                #[cfg(windows)]
-                {
-                    match self.flow_browser.create_browser_session(&name, ctx) {
-                        Ok(_) => self.browser_principal_view = false,
-                        Err(error) => self.flow_browser.set_error_feedback(error),
-                    }
-                }
+                self.flow_browser.create_browser_session(&name, ctx)?;
+                self.browser_principal_view = false;
+                Ok(())
             }
-            BrowserUiCommand::SessionRename(session_id, name) => {
-                #[cfg(windows)]
-                {
-                    if let Err(error) = self
-                        .flow_browser
-                        .rename_browser_session(&session_id, &name, ctx)
-                    {
-                        self.flow_browser.set_error_feedback(error);
-                    }
-                }
-            }
+            BrowserUiCommand::SessionRename(session_id, name) => self
+                .flow_browser
+                .rename_browser_session(&session_id, &name, ctx)
+                .map(|_| ()),
             BrowserUiCommand::SessionDelete(session_id) => {
-                #[cfg(windows)]
-                {
-                    match self.flow_browser.delete_browser_session(&session_id, ctx) {
-                        Ok(was_active) => {
-                            if was_active {
-                                self.browser_principal_view = true;
-                            }
-                        }
-                        Err(error) => self.flow_browser.set_error_feedback(error),
-                    }
+                if self.flow_browser.delete_browser_session(&session_id, ctx)? {
+                    self.browser_principal_view = true;
                 }
+                Ok(())
             }
             BrowserUiCommand::SessionRetryCatalog => {
-                #[cfg(windows)]
                 self.flow_browser.retry_browser_sessions_catalog();
+                Ok(())
             }
-            BrowserUiCommand::PageCreate => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.new_page();
-                }
-            }
-            BrowserUiCommand::PageActivate(page_id) => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.activate_page(page_id);
-                }
-            }
-            BrowserUiCommand::PageClose(page_id) => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.close_page(page_id);
-                }
-            }
-            BrowserUiCommand::PageDiscard(page_id) => {
-                #[cfg(windows)]
-                {
-                    if let Err(error) = self.flow_browser.discard_page(page_id) {
-                        self.flow_browser.set_error_feedback(error);
-                    }
-                }
-            }
-            BrowserUiCommand::PageDetach(page_id) => {
-                #[cfg(windows)]
-                {
-                    if let Err(error) = self.flow_browser.detach_page(page_id) {
-                        self.flow_browser.set_error_feedback(error);
-                    }
-                }
-            }
-            BrowserUiCommand::PageReattach(page_id) => {
-                #[cfg(windows)]
-                {
-                    if let Err(error) = self.flow_browser.reattach_page(page_id) {
-                        self.flow_browser.set_error_feedback(error);
-                    }
-                }
-            }
+            BrowserUiCommand::PageCreate => self.flow_browser.new_page(),
+            BrowserUiCommand::PageActivate(page_id) => self.flow_browser.activate_page(page_id),
+            BrowserUiCommand::PageClose(page_id) => self.flow_browser.close_page(page_id),
+            BrowserUiCommand::PageDiscard(page_id) => self.flow_browser.discard_page(page_id),
+            BrowserUiCommand::PageDetach(page_id) => self.flow_browser.detach_page(page_id),
+            BrowserUiCommand::PageReattach(page_id) => self.flow_browser.reattach_page(page_id),
             BrowserUiCommand::PageOpenInSession(url, session_id) => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.open_page_in_session(&url, &session_id);
-                }
+                self.flow_browser.open_page_in_session(&url, &session_id)
             }
-            BrowserUiCommand::Nav(action, url) => {
-                #[cfg(windows)]
-                {
-                    if action == "open_bookmarks" {
-                        self.open_native_bookmark_manager();
-                    } else if (action == "open_url" || action == "navigate")
-                        && let Some(url) = url
-                    {
-                        let _ = self.flow_browser.open(&url, false);
-                    } else {
-                        let _ = self.flow_browser.navigation(&action);
-                    }
+            BrowserUiCommand::Nav(action, url) => match (action.as_str(), url) {
+                ("open_bookmarks", _) => {
+                    self.open_native_bookmark_manager();
+                    Ok(())
                 }
-            }
+                ("open_url" | "navigate", Some(url)) => self.flow_browser.open(&url, false),
+                ("back" | "forward" | "reload", _) => self.flow_browser.navigation(&action),
+                _ => Err(format!("Navigation inconnue : {action}.")),
+            },
             BrowserUiCommand::BookmarksRetry => {
                 self.bookmarks_sync.retry();
+                Ok(())
+            }
+            BrowserUiCommand::BookmarksRetryMigration => {
+                let now = std::time::Instant::now();
+                self.migration_next_import_retry_at = now;
+                self.migration_accept_retry_at = now;
+                self.migration_verify_retry_at = now;
+                self.legacy_bookmarks_migration.ensure_started()
             }
             BrowserUiCommand::MediaTogglePicker => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.toggle_media_picker();
-                }
+                self.flow_browser.toggle_media_picker_for_user().map(|_| ())
             }
-            BrowserUiCommand::MediaRetryDownloads => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.retry_downloads();
-                }
+            BrowserUiCommand::MediaImport => self.flow_browser.trigger_media_import(),
+            BrowserUiCommand::MediaReverify => self.flow_browser.reverify_pending_import(),
+            BrowserUiCommand::MediaRetryFailures => self.flow_browser.retry_failed_media_imports(),
+            BrowserUiCommand::MediaOpenFolder => self.flow_browser.open_media_import_folder(),
+            BrowserUiCommand::MediaReleasePending => self.flow_browser.release_pending_import(),
+            BrowserUiCommand::MediaRetryDownloads => self.flow_browser.retry_downloads_for_user(),
+            BrowserUiCommand::PresentationRetry | BrowserUiCommand::ErrorsRetry => {
+                self.flow_browser.retry_presentation_for_user()
             }
-            BrowserUiCommand::PresentationRetry => {
-                #[cfg(windows)]
-                if self.flow_browser.can_retry_open() {
-                    let _ = self.flow_browser.retry_pending_startup();
-                }
-            }
-            BrowserUiCommand::CloseRetry => {
-                #[cfg(windows)]
-                {
-                    let _ = self.flow_browser.retry_close_transition();
-                }
-            }
+            BrowserUiCommand::CloseRetry => self.flow_browser.retry_close_transition(),
             BrowserUiCommand::ErrorsDismiss => {
-                #[cfg(windows)]
                 self.flow_browser.clear_error_feedback();
+                Ok(())
             }
-            BrowserUiCommand::ErrorsRetry => {
-                #[cfg(windows)]
-                if self.flow_browser.can_retry_open() {
-                    let _ = self.flow_browser.retry_pending_startup();
-                }
-            }
-            _ => {}
         }
     }
 
@@ -2146,28 +2105,6 @@ impl Workspace {
                 }
                 _ => Err("Commande navigateur non supportée.".into()),
             }
-        }
-    }
-
-    pub fn take_project_media_request(&mut self) -> Option<(String, Option<String>)> {
-        #[cfg(windows)]
-        {
-            self.flow_browser.take_project_media_request()
-        }
-        #[cfg(not(windows))]
-        {
-            None
-        }
-    }
-
-    pub fn take_project_selection_request(&mut self) -> bool {
-        #[cfg(windows)]
-        {
-            self.flow_browser.take_project_selection_request()
-        }
-        #[cfg(not(windows))]
-        {
-            false
         }
     }
 

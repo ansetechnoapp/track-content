@@ -1,5 +1,16 @@
 # Référence UI/UX — Track Content Desktop
 
+## Navigateur intégré — lots B0 à B4 — 26 décembre 2026
+
+**Statut :** code intégré et observé dans une vraie fenêtre WebView2 + CEF, avec données isolées et page locale. Maquettes, baseline et captures finales : [fiche browser-ux](../../../design/native-desktop-mockups/browser-ux-2026-12-26/README.md). Compte rendu : [ALL-B-LOTS-LOCAL-REPORT.md](./browser-ux-evolution/ALL-B-LOTS-LOCAL-REPORT.md).
+
+- **Barre unique :** sur l’écran Navigateur, `NavigatorActions.svelte` place **Médias**, la capture et l’import dans `Titlebar.svelte`; `Tabstrip` et la barre de 38 px n’y sont plus affichés. Le dock garde sa barre de 38 px.
+- **Rail :** `NavigatorRail.svelte` contient les raccourcis, les onglets, puis un pied avec la session et les favoris. Le repli à 48 px est conservé dans SQLite (`browser_workspace_rail_collapsed`).
+- **Capture :** un clic active le sélecteur, même si Chromium doit être relancé. Pendant la sélection, les changements d’onglet sont refusés avec un message. L’import sans projet attend le choix du projet.
+- **Erreurs :** un refus s’affiche dans le bandeau bas et laisse la page visible. Seule une vraie panne de présentation la remplace.
+- **Surfaces au-dessus de la page :** menus, notifications et panneaux flottants sont découpés dans la vue CEF. Toute nouvelle surface flottante doit être ajoutée à `lib/viewportOcclusion.ts`, sinon elle reste derrière la page. Les vraies modales masquent encore toute la page.
+- **Emplacement de la page :** l’écran et le dock se passent la vue par `browser.syncViewport` et `browser.releaseViewport`, un message à la fois.
+
 ## Studio → Audio — Voice Studio AV1/AV2 — 19 décembre 2026
 
 **Statut :** code UI v2 modifié et contrôlé; aucune capture ni revue visuelle runtime n’est revendiquée. Le mode Code-Only a été explicitement autorisé pour ce lot.

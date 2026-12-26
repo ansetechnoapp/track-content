@@ -19,7 +19,7 @@ use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, DeleteObject, MapWindowPoints, RGN_DIFF, SetWindowRgn,
+        CombineRgn, CreateRectRgn, DeleteObject, HRGN, MapWindowPoints, RGN_DIFF, SetWindowRgn,
     },
     UI::WindowsAndMessaging::{
         GW_CHILD, GW_HWNDNEXT, GWL_STYLE, GetClassNameW, GetClientRect, GetWindow,
@@ -155,11 +155,66 @@ pub(crate) fn should_hide_unauthorized_cef_sibling(
 }
 
 #[cfg(windows)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AppliedCutout {
     host_width: i32,
     host_height: i32,
     cutout: PixelRect,
+    /// Floating WebView2 surfaces kept opaque inside `cutout`.
+    occlusions: Vec<PixelRect>,
+}
+
+/// Owned GDI region, deleted unless its ownership moves to a window.
+#[cfg(windows)]
+struct Region(HRGN);
+
+#[cfg(windows)]
+impl Region {
+    fn rect(rect: PixelRect) -> Option<Self> {
+        // SAFETY: Plain GDI allocation; a null handle is rejected below.
+        let region = unsafe { CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom) };
+        (!region.is_null()).then_some(Self(region))
+    }
+
+    fn subtract(&mut self, other: &Self) -> Option<()> {
+        // SAFETY: Both handles are live regions owned by `Region` values.
+        (unsafe { CombineRgn(self.0, self.0, other.0, RGN_DIFF) } != 0).then_some(())
+    }
+
+    /// `clip` minus every floating surface: the part CEF really shows.
+    fn visible_part(clip: PixelRect, occlusions: &[PixelRect]) -> Option<Self> {
+        let mut region = Self::rect(clip)?;
+        for occlusion in occlusions {
+            region.subtract(&Self::rect(*occlusion)?)?;
+        }
+        Some(region)
+    }
+
+    fn apply_to(self, hwnd: HWND) -> bool {
+        // SAFETY: SetWindowRgn takes ownership only when it returns non-zero;
+        // otherwise `self` is dropped and deletes the handle.
+        let applied = unsafe { SetWindowRgn(hwnd, self.0, 1) } != 0;
+        if applied {
+            std::mem::forget(self);
+        }
+        applied
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Region {
+    fn drop(&mut self) {
+        // SAFETY: The handle is still owned here (see `apply_to`).
+        unsafe {
+            let _ = DeleteObject(self.0 as _);
+        }
+    }
+}
+
+/// Clips `hwnd` to `clip` without the floating surfaces.
+#[cfg(windows)]
+pub(super) fn apply_visible_region(hwnd: HWND, clip: PixelRect, occlusions: &[PixelRect]) -> bool {
+    Region::visible_part(clip, occlusions).is_some_and(|region| region.apply_to(hwnd))
 }
 
 #[cfg(windows)]
@@ -204,7 +259,15 @@ impl CefWebViewCompositor {
     /// foreign CEF sibling (e.g. Sites while switching to HyperFrames Studio,
     /// Settings, or Editing Studio) is asynchronously hidden and demoted below
     /// WebView2 without blocking the host UI thread.
-    pub(crate) fn sync(&mut self, window: &dyn HasWindowHandle, target: CefCompositorTarget) {
+    ///
+    /// `occlusions` are floating WebView2 surfaces (parent pixels) that must stay
+    /// visible above the `HostSlot` page.
+    pub(crate) fn sync(
+        &mut self,
+        window: &dyn HasWindowHandle,
+        target: CefCompositorTarget,
+        occlusions: &[PixelRect],
+    ) {
         let Some(parent) = parent_hwnd(window) else {
             return;
         };
@@ -240,10 +303,15 @@ impl CefWebViewCompositor {
                     host_width,
                     host_height,
                     cutout: clamped_cutout,
+                    occlusions: occlusions
+                        .iter()
+                        .filter_map(|rect| {
+                            compute_cutout_in_webview_client(parent, webview_hwnd, *rect)
+                        })
+                        .map(|(_, _, rect)| rect)
+                        .collect(),
                 };
-                if self.applied_cutout != Some(spec) && apply_cutout_region(webview_hwnd, spec) {
-                    self.applied_cutout = Some(spec);
-                }
+                self.apply_cutout(webview_hwnd, spec);
                 demote_other_cef_siblings(
                     parent,
                     webview_hwnd,
@@ -311,10 +379,9 @@ impl CefWebViewCompositor {
             host_width: host_w,
             host_height: host_h,
             cutout: cutout_in_host,
+            occlusions: Vec::new(),
         };
-        if self.applied_cutout != Some(desired) && apply_cutout_region(webview_hwnd, desired) {
-            self.applied_cutout = Some(desired);
-        }
+        self.apply_cutout(webview_hwnd, desired);
         demote_other_cef_siblings(
             parent,
             webview_hwnd,
@@ -324,6 +391,12 @@ impl CefWebViewCompositor {
             &mut self.last_async_hide,
         );
         ensure_hwnd_on_top(parent, cef_hwnd);
+    }
+
+    fn apply_cutout(&mut self, webview_hwnd: HWND, spec: AppliedCutout) {
+        if self.applied_cutout.as_ref() != Some(&spec) && apply_cutout_region(webview_hwnd, &spec) {
+            self.applied_cutout = Some(spec);
+        }
     }
 
     fn resolve_webview_hwnd(&mut self, parent: HWND) -> Option<HWND> {
@@ -588,36 +661,18 @@ fn compute_cutout_in_webview_client(
 }
 
 #[cfg(windows)]
-fn apply_cutout_region(webview_hwnd: HWND, spec: AppliedCutout) -> bool {
-    // SAFETY: GDI regions are owned locally until SetWindowRgn succeeds (which transfers
-    // ownership of `full` to Windows). Temporary regions are always deleted.
-    unsafe {
-        let full = CreateRectRgn(0, 0, spec.host_width, spec.host_height);
-        if full.is_null() {
-            return false;
-        }
-        let hole = CreateRectRgn(
-            spec.cutout.left,
-            spec.cutout.top,
-            spec.cutout.right,
-            spec.cutout.bottom,
-        );
-        if hole.is_null() {
-            DeleteObject(full as _);
-            return false;
-        }
-        let combined = CombineRgn(full, full, hole, RGN_DIFF);
-        DeleteObject(hole as _);
-        if combined == 0 {
-            DeleteObject(full as _);
-            return false;
-        }
-        if SetWindowRgn(webview_hwnd, full, 1) == 0 {
-            DeleteObject(full as _);
-            return false;
-        }
-        true
-    }
+fn apply_cutout_region(webview_hwnd: HWND, spec: &AppliedCutout) -> bool {
+    let build = || {
+        let mut host = Region::rect(PixelRect {
+            left: 0,
+            top: 0,
+            right: spec.host_width,
+            bottom: spec.host_height,
+        })?;
+        host.subtract(&Region::visible_part(spec.cutout, &spec.occlusions)?)?;
+        Some(host)
+    };
+    build().is_some_and(|region| region.apply_to(webview_hwnd))
 }
 
 #[cfg(windows)]
@@ -692,6 +747,31 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn floating_surface_stays_opaque_inside_the_page_hole() {
+        use windows_sys::Win32::Graphics::Gdi::PtInRegion;
+        let rect = |left, top, right, bottom| PixelRect { left, top, right, bottom };
+        let page = super::Region::visible_part(
+            rect(100, 50, 500, 400),
+            &[rect(100, 50, 200, 150), rect(480, 380, 600, 600)],
+        )
+        .expect("region");
+        let mut host = super::Region::rect(rect(0, 0, 500, 400)).expect("host");
+        host.subtract(&page).expect("hole");
+        for (x, y, page_visible) in [
+            (300, 200, true),
+            (150, 100, false),
+            (490, 390, false),
+            (50, 200, false),
+        ] {
+            // SAFETY: Hit tests on live regions owned by this test.
+            let hit = |region: &super::Region| unsafe { PtInRegion(region.0, x, y) } != 0;
+            assert_eq!(hit(&page), page_visible, "page à {x},{y}");
+            assert_eq!(hit(&host), !page_visible, "interface à {x},{y}");
+        }
     }
 
     #[test]

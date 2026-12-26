@@ -74,6 +74,8 @@ struct State {
     presentation_failed_revision: Option<u64>,
     last_presentation_event: Option<(u64, PresentationPhase)>,
     last_created_active: Option<i32>,
+    favicons: crate::favicons::FaviconEpochs,
+    capture_locked: bool,
     closing: bool,
 }
 
@@ -308,6 +310,8 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             presentation_failed_revision: None,
             last_presentation_event: None,
             last_created_active: None,
+            favicons: crate::favicons::FaviconEpochs::default(),
+            capture_locked: false,
             closing: false,
         })
     });
@@ -383,6 +387,12 @@ fn valid_url(url: &str) -> bool {
 
 fn valid_navigation_url(url: &str) -> bool {
     url != "about:blank" && valid_url(url)
+}
+
+/// Une page vierge n’est pas une destination, mais « + » et Ctrl+T doivent pouvoir
+/// en ouvrir une, y compris pendant une session de capture (sans politique).
+fn page_creation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
+    url == crate::native_commands::NEW_PAGE_URL || navigation_allowed(url, policy)
 }
 
 fn navigation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
@@ -712,6 +722,7 @@ fn close_discarded_page(page_id: i32) -> bool {
         state.page_order.remove(index);
         state.page_sessions.remove(&page_id);
         state.page_metadata.remove(&page_id);
+        state.favicons.closed(page_id);
         state.discarded_pages.remove(&page_id);
         state.detached_pages.remove(&page_id);
         if state.active_page_id == Some(page_id) {
@@ -759,6 +770,53 @@ fn close_discarded_page(page_id: i32) -> bool {
         emit_page_metadata(&next, None);
     }
     true
+}
+
+/// Ferme un onglet demandé par le rail ou par Ctrl+W; le dernier revient à l’accueil.
+fn close_page(page_id: i32) {
+    if page(page_id).is_none() && close_discarded_page(page_id) {
+        return;
+    }
+    let (target, neighbor, bounds, visible, last) = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(state) = state.as_mut() else { return (None, None, Bounds { x: 0, y: 0, width: 1, height: 1, occlusion: None, local_tools_menu_open: false, trigger_rect: None }, false, false); };
+        let Some(index) = state.page_order.iter().position(|id| *id == page_id) else { return (None, None, state.config.bounds, state.visible, false); };
+        let last = state.page_order.len() == 1;
+        let neighbor = if last { None } else if index > 0 {
+            state.page_order.get(index - 1).copied()
+        } else {
+            state.page_order.get(index + 1).copied()
+        };
+        let was_active = state.active_page_id == Some(page_id);
+        if was_active && let Some(neighbor) = neighbor {
+            state.active_page_id = Some(neighbor);
+        }
+        let browser_id = state.page_browsers.get(&page_id).copied().unwrap_or(page_id);
+        let target = state.browsers.iter().find(|browser| browser.identifier() == browser_id).cloned();
+        (target, was_active.then_some(neighbor).flatten(), state.config.bounds, state.visible, last)
+    });
+    let Some(target) = target else { return; };
+    if last {
+        if let Some(frame) = target.main_frame() {
+            frame.load_url(Some(&CefString::from(DEFAULT_HOME_URL)));
+        }
+        if let Some(session_id) = page_session_id(page_id) {
+            emit(Event::Activated { page_id, session_id });
+        }
+        return;
+    }
+    if let Some(neighbor) = neighbor {
+        show_active(bounds, visible);
+        if let Some(session_id) = page_session_id(neighbor) {
+            emit(Event::Activated { page_id: neighbor, session_id });
+        }
+    }
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            state.closing_pages.insert(page_id);
+        }
+    });
+    if let Some(host) = target.host() { host.close_browser(0); }
 }
 
 fn set_page_detached(page_id: i32, detached: bool) {
@@ -990,10 +1048,8 @@ fn create_browser_internal(
     let Some(config) = STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone())) else {
         return false;
     };
-    if !navigation_allowed(url, config.surface_policy.as_ref()) {
-        emit(Event::Error {
-            message: "Adresse de page refusée par le routeur CEF.".into(),
-        });
+    if !page_creation_allowed(url, config.surface_policy.as_ref()) {
+        command_error("Adresse de page refusée par le routeur CEF.");
         return false;
     }
     if !STATE.with(|state| {
@@ -1082,10 +1138,48 @@ fn create_offscreen_renderer_browser() -> bool {
     ) == 1
 }
 
+/// Explique un refus sans interrompre la session de navigation.
 pub(crate) fn command_error(message: &str) {
-    emit(Event::Error {
+    emit(Event::Notice {
         message: message.into(),
     });
+}
+
+pub(crate) fn refuse_when_capture_locked() -> bool {
+    let locked = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| state.capture_locked)
+    });
+    if locked {
+        command_error("Termine la sélection ou l’import avant de changer de page.");
+    }
+    locked
+}
+
+pub(crate) fn is_detached(browser_id: i32) -> bool {
+    let page_id = logical_page_id(browser_id);
+    STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| state.detached_pages.contains(&page_id))
+    })
+}
+
+pub(crate) fn close_chrome_page(source: Option<i32>) {
+    let restoring = STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_none_or(|state| state.closing || state.restore_target.is_some())
+    });
+    if restoring {
+        command_error("Le navigateur termine son initialisation ou sa fermeture.");
+    } else if let Some(page_id) = source.map(logical_page_id) {
+        close_page(page_id);
+    }
 }
 
 pub(crate) fn open_chrome_page(source: Option<i32>, url: &str, focus_address: bool) {
@@ -1546,6 +1640,19 @@ fn emit_page_metadata(browser: &Browser, title: Option<String>) {
         return;
     };
     let url = CefString::from(&frame.url()).to_string();
+    let favicon_expired = STATE.with(|state| {
+        state
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|state| state.favicons.navigated(page_id, &url))
+    });
+    if favicon_expired {
+        emit(Event::FaviconUpdated {
+            page_id,
+            favicon_key: None,
+            png_base64: None,
+        });
+    }
     STATE.with(|state| {
         if let Some(state) = state.borrow_mut().as_mut() {
             let metadata = state
@@ -1785,7 +1892,7 @@ wrap_task! {
                     let already_registered = STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.config.session_ids.iter().any(|id| id == session_id)));
                     let at_capacity = STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.config.session_ids.len() >= 32));
                     if !already_registered && at_capacity {
-                        emit(Event::Error { message: "Le navigateur est limité à 32 sessions.".into() });
+                        command_error("Le navigateur est limité à 32 sessions.");
                     } else if let Err(message) = ensure_request_context(session_id) {
                         emit(Event::Error { message });
                     } else {
@@ -1855,17 +1962,22 @@ wrap_task! {
                     if !registered {
                         emit(Event::Error { message: "Session navigateur inconnue; création de page refusée.".into() });
                     } else if browsers().len() >= MAX_PAGES {
-                        emit(Event::Error { message: "Le navigateur est limité à 32 pages ouvertes.".into() });
+                        command_error("Le navigateur est limité à 32 pages ouvertes.");
                     } else {
-                        let _ = create_browser(DEFAULT_HOME_URL, session_id, None);
+                        let _ = create_browser_with_focus(
+                            crate::native_commands::NEW_PAGE_URL,
+                            session_id,
+                            None,
+                            true,
+                        );
                     }
                 }
                 Command::OpenUrlInSession { url, session_id } => {
                     let registered = STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.config.session_ids.iter().any(|id| id == session_id)));
                     if !registered || !valid_session_id(session_id) || !valid_navigation_url(url) {
-                        emit(Event::Error { message: "Session ou adresse de destination invalide.".into() });
+                        command_error("Session ou adresse de destination invalide.");
                     } else if browsers().len() >= MAX_PAGES {
-                        emit(Event::Error { message: "Le navigateur est limité à 32 pages ouvertes.".into() });
+                        command_error("Le navigateur est limité à 32 pages ouvertes.");
                     } else {
                         let _ = create_browser(url, session_id, None);
                     }
@@ -1883,51 +1995,12 @@ wrap_task! {
                 Command::DiscardPage { page_id } => discard_page(*page_id),
                 Command::DetachPage { page_id } => set_page_detached(*page_id, true),
                 Command::ReattachPage { page_id } => set_page_detached(*page_id, false),
-                Command::ClosePage { page_id } => {
-                    if page(*page_id).is_none() && close_discarded_page(*page_id) {
-                        return;
+                Command::ClosePage { page_id } => close_page(*page_id),
+                Command::SetCaptureLock { locked } => STATE.with(|state| {
+                    if let Some(state) = state.borrow_mut().as_mut() {
+                        state.capture_locked = *locked;
                     }
-                    let (target, neighbor, bounds, visible, last) = STATE.with(|state| {
-                        let mut state = state.borrow_mut();
-                        let Some(state) = state.as_mut() else { return (None, None, Bounds { x: 0, y: 0, width: 1, height: 1, occlusion: None, local_tools_menu_open: false, trigger_rect: None }, false, false); };
-                        let Some(index) = state.page_order.iter().position(|id| id == page_id) else { return (None, None, state.config.bounds, state.visible, false); };
-                        let last = state.page_order.len() == 1;
-                        let neighbor = if last { None } else if index > 0 {
-                            state.page_order.get(index - 1).copied()
-                        } else {
-                            state.page_order.get(index + 1).copied()
-                        };
-                        let was_active = state.active_page_id == Some(*page_id);
-                        if was_active && let Some(neighbor) = neighbor {
-                            state.active_page_id = Some(neighbor);
-                        }
-                        let browser_id = state.page_browsers.get(page_id).copied().unwrap_or(*page_id);
-                        let target = state.browsers.iter().find(|browser| browser.identifier() == browser_id).cloned();
-                        (target, was_active.then_some(neighbor).flatten(), state.config.bounds, state.visible, last)
-                    });
-                    let Some(target) = target else { return; };
-                    if last {
-                        if let Some(frame) = target.main_frame() {
-                            frame.load_url(Some(&CefString::from(DEFAULT_HOME_URL)));
-                        }
-                        if let Some(session_id) = page_session_id(*page_id) {
-                            emit(Event::Activated { page_id: *page_id, session_id });
-                        }
-                        return;
-                    }
-                    if let Some(neighbor) = neighbor {
-                        show_active(bounds, visible);
-                        if let Some(session_id) = page_session_id(neighbor) {
-                            emit(Event::Activated { page_id: neighbor, session_id });
-                        }
-                    }
-                    STATE.with(|state| {
-                        if let Some(state) = state.borrow_mut().as_mut() {
-                            state.closing_pages.insert(*page_id);
-                        }
-                    });
-                    if let Some(host) = target.host() { host.close_browser(0); }
-                }
+                }),
                 Command::Navigate { page_id, url } => {
                     let policy = current_surface_policy();
                     if navigation_allowed(url, policy.as_ref()) {
@@ -2792,6 +2865,64 @@ wrap_focus_handler! {
     }
 }
 
+/// Une page peut déclarer de nombreuses tailles; Chromium les ordonne déjà.
+const MAX_FAVICON_CANDIDATES: usize = 3;
+
+/// Télécharge la première icône, les suivantes servant de repli.
+fn request_favicon(browser: &Browser, page_id: i32, generation: u64, mut candidates: Vec<String>) {
+    if candidates.is_empty() {
+        return;
+    }
+    let url = candidates.remove(0);
+    if let Some(host) = browser.host() {
+        host.download_image(
+            Some(&CefString::from(url.as_str())),
+            1,
+            crate::favicons::REQUESTED_DIP,
+            0,
+            Some(&mut FaviconDownload::new(browser.clone(), page_id, generation, candidates)),
+        );
+    }
+}
+
+wrap_download_image_callback! {
+    struct FaviconDownload { browser: Browser, page_id: i32, generation: u64, fallbacks: Vec<String> }
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _image_url: Option<&CefString>, _http_status_code: i32, image: Option<&mut Image>) {
+            let png = image
+                .filter(|image| image.is_empty() == 0)
+                .and_then(|image| {
+                    // CEF refuse des dimensions nulles; `favicons` relit l’en-tête PNG.
+                    let (mut width, mut height) = (0, 0);
+                    image.as_png(1.0, 1, Some(&mut width), Some(&mut height))
+                })
+                .map(|value| {
+                    let mut bytes = vec![0; value.size()];
+                    let read = value.data(Some(&mut bytes), 0);
+                    bytes.truncate(read);
+                    bytes
+                });
+            let accepted = png.map_or(Err("image absente"), |png| {
+                STATE.with(|state| {
+                    state.borrow_mut().as_mut().map_or(Ok(None), |state| {
+                        state.favicons.accept(self.page_id, self.generation, &png)
+                    })
+                })
+            });
+            match accepted {
+                Ok(Some(favicon)) => emit(Event::FaviconUpdated {
+                    page_id: self.page_id,
+                    favicon_key: Some(favicon.key),
+                    png_base64: Some(favicon.png_base64),
+                }),
+                Ok(None) => {}
+                // Le badge à lettre reste affiché si aucun candidat n’est utilisable.
+                Err(_) => request_favicon(&self.browser, self.page_id, self.generation, self.fallbacks.clone()),
+            }
+        }
+    }
+}
+
 wrap_display_handler! {
     struct Display;
     impl DisplayHandler {
@@ -2809,6 +2940,23 @@ wrap_display_handler! {
             if frame.is_some_and(|f| f.is_main() != 0)
                 && let Some(browser) = browser {
                 emit_page_metadata(browser, None);
+            }
+        }
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let (Some(browser), Some(icon_urls)) = (browser, icon_urls) else { return; };
+            // `clone()` rendrait une liste vide : la liaison ne sait lire que
+            // l’original, qu’il faut donc prendre.
+            let candidates = std::mem::take(icon_urls)
+                .into_iter()
+                .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+                .take(MAX_FAVICON_CANDIDATES)
+                .collect::<Vec<_>>();
+            let page_id = logical_page_id(browser.identifier());
+            let generation = STATE.with(|state| {
+                state.borrow().as_ref()?.favicons.generation(page_id)
+            });
+            if let Some(generation) = generation {
+                request_favicon(browser, page_id, generation, candidates);
             }
         }
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -3269,6 +3417,7 @@ wrap_life_span_handler! {
                     s.page_order.retain(|id| *id != page_id);
                     s.page_sessions.remove(&page_id);
                     s.page_metadata.remove(&page_id);
+                    s.favicons.closed(page_id);
                     s.discarded_pages.remove(&page_id);
                     if s.active_page_id == Some(page_id) {
                         s.active_page_id = if old_index > 0 {
@@ -3364,7 +3513,7 @@ mod tests {
         ChildVisibilitySync, Event, FIRST_LOAD_PRESENTATION_GRACE, RestoreProgress, SurfacePolicy,
         assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
         download_blocked_event, first_load_grace_expired, is_meaningful_page_ready_title,
-        navigation_allowed, offscreen_navigation_allowed, offscreen_render_url_active,
+        navigation_allowed, page_creation_allowed, offscreen_navigation_allowed, offscreen_render_url_active,
         offscreen_render_url_allowed, phase_for_unready_native_window,
         presentation_phase_for_page, reconcile_native_child_visibility, surface_can_download,
         surface_download_path, validate_surface_policy,
@@ -3554,6 +3703,9 @@ mod tests {
         assert!(surface_download_path("capture.mp4", &policy).is_none());
         assert!(download_blocked_event("http://127.0.0.1:17384/capture.mp4", &policy).is_some());
         assert!(navigation_allowed("about:blank", Some(&policy)));
+        assert!(!navigation_allowed("about:blank", None));
+        assert!(page_creation_allowed("about:blank", None));
+        assert!(!page_creation_allowed("file:///C:/", None));
         assert!(!navigation_allowed(
             "http://127.0.0.1:17384/?tcRenderer=1",
             Some(&policy)

@@ -1,4 +1,6 @@
 //! Sites, Tools, and HyperFrames use isolated surfaces of the sandboxed CEF Chrome component.
+#[path = "flow_browser/capture_actions.rs"]
+mod capture_actions;
 #[path = "flow_browser/cdp.rs"]
 pub(crate) mod cdp;
 #[path = "flow_browser/controller.rs"]
@@ -44,6 +46,7 @@ use embed::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -410,7 +413,7 @@ pub(super) struct FlowBrowser {
     requested_url: String,
     pages: Vec<PageInfo>,
     tab_suspender: TabSuspender,
-    last_page_by_session: std::collections::HashMap<String, PageId>,
+    last_page_by_session: HashMap<String, PageId>,
     controller_page_binding: Option<(PageId, String)>,
     session_catalog: Option<Catalog>,
     catalog_io_task: Option<super::jobs_poll::Task<CatalogIoResult>>,
@@ -444,10 +447,9 @@ pub(super) struct FlowBrowser {
     project_poll_worker: Option<super::jobs_poll::Task<ProjectPollResult>>,
     project_change_pending: bool,
     last_project_poll: Option<Instant>,
-    imported_project: Option<String>,
     last_report_operation_id: String,
-    project_media_request: Option<(String, Option<String>)>,
-    project_selection_request: bool,
+    ui_signals: capture_actions::UiSignals,
+    favicons: Arc<HashMap<String, String>>,
     import_after_project_choice: Option<(String, String, Vec<String>)>,
     pending_download_destination: Option<String>,
     project_context_history: std::collections::VecDeque<native_downloads::ProjectContextAtDownload>,
@@ -475,7 +477,7 @@ impl Default for FlowBrowser {
             requested_url: String::new(),
             pages: Vec::new(),
             tab_suspender: TabSuspender::new(),
-            last_page_by_session: std::collections::HashMap::new(),
+            last_page_by_session: HashMap::new(),
             controller_page_binding: None,
             session_catalog: None,
             catalog_io_task: None,
@@ -509,10 +511,9 @@ impl Default for FlowBrowser {
             project_poll_worker: None,
             project_change_pending: false,
             last_project_poll: None,
-            imported_project: None,
             last_report_operation_id: String::new(),
-            project_media_request: None,
-            project_selection_request: false,
+            ui_signals: capture_actions::UiSignals::default(),
+            favicons: Arc::default(),
             import_after_project_choice: None,
             pending_download_destination: None,
             project_context_history: std::collections::VecDeque::new(),
@@ -520,6 +521,27 @@ impl Default for FlowBrowser {
             resume_picker_after_mode_switch: false,
         }
     }
+}
+
+/// Partie de l’état du contrôleur affichée par le mode capture : un changement
+/// (média sélectionné, progression, verrou) est poussé aussitôt vers l’interface.
+fn visible_controller_state(
+    state: &controller::State,
+) -> (controller::Phase, bool, bool, Option<String>) {
+    (
+        state.phase.clone(),
+        state.connected,
+        state.download_retry_available,
+        state
+            .pending_import
+            .as_ref()
+            .map(|pending| pending.operation_id.clone()),
+    )
+}
+
+/// Une reprise réutilise l’identifiant d’opération : l’heure distingue ses rapports.
+fn report_key(report: &media_import::ImportReport) -> String {
+    format!("{}@{}", report.operation_id, report.completed_at_ms)
 }
 
 fn tabs_snapshot_path() -> Result<PathBuf, String> {
@@ -540,7 +562,7 @@ fn sessions_catalog_path() -> Result<PathBuf, String> {
 
 impl FlowBrowser {
     pub(super) fn presentation_phase_label(&self) -> &'static str {
-        if self.error_feedback.is_some() {
+        if self.presentation_failed() {
             return "error";
         }
         match self
@@ -552,6 +574,18 @@ impl FlowBrowser {
             Some(embed::protocol::PresentationPhase::Preparing) => "preparing",
             _ => "hidden",
         }
+    }
+
+    /// Distingue un échec de la vue d’une erreur d’action : seule la première
+    /// remplace la page, l’autre reste lisible sous une page toujours affichée.
+    fn presentation_failed(&self) -> bool {
+        self.error_feedback.is_some()
+            && match self.session.as_ref() {
+                Some(session) => {
+                    self.closing_error.is_some() || session.component.has_presentation_error()
+                }
+                None => self.startup_task.is_none() && !self.pending_open,
+            }
     }
 
     fn poll_catalog_io(&mut self, ctx: &HostWakeup) {
@@ -1050,16 +1084,15 @@ impl FlowBrowser {
     }
 
     pub fn diagnostic_state(&self) -> serde_json::Value {
-        let (selected_count, picking, download_retry_available, connected, phase_busy) =
+        let (selected_count, picking, connected, phase_busy) =
             match self.controller.as_ref() {
                 Some(controller) => (
                     controller.state.selection_ids.as_ref().map_or(0, |ids| ids.len()),
                     controller.state.phase.picking(),
-                    controller.state.download_retry_available,
                     controller.state.connected,
                     controller.state.phase.busy(),
                 ),
-                None => (0, false, false, false, false),
+                None => (0, false, false, false),
             };
         let target_project = self.target_project.as_ref().map(|target| {
             serde_json::json!({
@@ -1084,9 +1117,11 @@ impl FlowBrowser {
             "controlsReady": self.controls_ready(),
             "picking": picking,
             "selectedCount": selected_count,
-            "downloadRetryAvailable": download_retry_available,
+            "captureArming": self.resume_picker_after_mode_switch,
+            "downloadRetryAvailable": self.download_retry_available(),
             "presentationPhase": presentation_phase,
             "presentationError": self.error_feedback,
+            "lastError": self.error_feedback,
             "controllerNotice": self.controller.as_ref().map(|controller| controller.state.notice.clone()).filter(|v| !v.is_empty()),
             "controllerError": self.controller.as_ref().and_then(|controller| controller.state.error.clone()),
             "targetProject": target_project,
@@ -1098,6 +1133,52 @@ impl FlowBrowser {
             "busy": phase_busy,
             "connected": connected
         })
+    }
+
+    pub(in crate::sites) fn favicons(&self) -> Arc<HashMap<String, String>> {
+        Arc::clone(&self.favicons)
+    }
+
+    fn poll_controller(&mut self) {
+        let Some(controller) = self.controller.as_mut() else {
+            return;
+        };
+        let was_busy = controller.state.phase.busy();
+        let before = visible_controller_state(&controller.state);
+        controller.poll();
+        self.state_push_pending |= before != visible_controller_state(&controller.state);
+        // Le contrôleur sonde aussi la page en continu : seules les erreurs qui
+        // terminent une action demandée remontent, une fois, à l’utilisateur.
+        let connection_lost = self.resume_picker_after_mode_switch
+            && controller.state.phase == controller::Phase::Disconnected
+            && controller.state.error.is_some();
+        let failure = ((was_busy && !controller.state.phase.busy()) || connection_lost)
+            .then(|| controller.state.error.clone())
+            .flatten();
+        let destination_needed = std::mem::take(&mut controller.state.destination_needed);
+        let imported = controller
+            .state
+            .import_report
+            .as_ref()
+            .map(|report| (report_key(report), report.saved_count, report.project_id.clone()))
+            .filter(|(key, ..)| *key != self.last_report_operation_id);
+        if destination_needed {
+            self.request_project_selector();
+        }
+        if let Some((key, saved_count, project_id)) = imported {
+            self.last_report_operation_id = key;
+            self.state_push_pending = true;
+            if saved_count > 0 {
+                self.announce_imported_media(project_id);
+            }
+        }
+        if connection_lost {
+            // Sans contrôleur vivant, l’activation en attente verrouillerait les onglets.
+            self.resume_picker_after_mode_switch = false;
+        }
+        if let Some(error) = failure {
+            self.set_error_feedback(error);
+        }
     }
 
     pub fn poll(&mut self, ctx: &HostWakeup, project_id: &str) -> Result<(), String> {
@@ -1134,17 +1215,10 @@ impl FlowBrowser {
         }
         self.native_downloads.poll(ctx);
         self.apply_native_download_effects();
-        if let Some(controller) = self.controller.as_mut() {
-            controller.poll();
-            if std::mem::take(&mut controller.state.destination_needed) {
-                self.project_selection_request = true;
-            }
-            if let Some(report) = controller.state.import_report.as_ref()
-                && report.operation_id != self.last_report_operation_id
-            {
-                self.last_report_operation_id = report.operation_id.clone();
-                self.imported_project = Some(report.project_id.clone());
-            }
+        self.poll_controller();
+        let capture_locked = self.capture_locked();
+        if let Some(session) = self.session.as_mut() {
+            session.component.sync_capture_lock(capture_locked);
         }
         if self.controller.as_ref().is_some_and(|controller| {
             controller.state.phase.busy() || controller.state.pending_import.is_some()
@@ -1253,7 +1327,7 @@ impl FlowBrowser {
             });
             if !same_selection {
                 self.import_after_project_choice = None;
-                self.status = "La sélection a changé ou a été réinitialisée. Vérifie les médias, puis relance l’import.".to_owned();
+                self.set_error_feedback("La sélection a changé ou a été réinitialisée. Vérifie les médias, puis relance l’import.");
             } else if self.has_current_project_context()
                 && let (Some(controller), Some(project)) =
                     (self.controller.as_mut(), self.project.as_ref())
@@ -1308,10 +1382,10 @@ impl FlowBrowser {
     fn apply_native_download_effects(&mut self) {
         let effects = self.native_downloads.take_effects();
         if effects.destination_needed {
-            self.project_selection_request = true;
+            self.request_project_selector();
         }
         if let Some(project_id) = effects.imported_project {
-            self.imported_project = Some(project_id);
+            self.announce_imported_media(project_id);
         }
         if let Some(status) = effects.status {
             self.set_status(status);
@@ -1319,14 +1393,6 @@ impl FlowBrowser {
         if let Some(error) = effects.error {
             self.set_error_feedback(error);
         }
-    }
-
-    pub fn take_project_media_request(&mut self) -> Option<(String, Option<String>)> {
-        self.project_media_request.take()
-    }
-
-    pub fn take_project_selection_request(&mut self) -> bool {
-        std::mem::take(&mut self.project_selection_request)
     }
 
     fn record_download_project_context(
@@ -1707,13 +1773,18 @@ impl FlowBrowser {
         self.restore_tabs_enabled
     }
 
-    pub fn tab_actions_locked(&self) -> bool {
-        self.closing_started.is_some()
-            || self.resume_picker_after_mode_switch
+    /// Sélection ou import dont la page source doit rester en place.
+    fn capture_locked(&self) -> bool {
+        self.resume_picker_after_mode_switch
             || self.import_busy()
             || self.controller.as_ref().is_some_and(|controller| {
                 controller.state.phase.picking() || controller.state.phase.busy()
             })
+    }
+
+    pub fn tab_actions_locked(&self) -> bool {
+        self.closing_started.is_some()
+            || self.capture_locked()
             || self
                 .session
                 .as_ref()
@@ -1870,10 +1941,6 @@ impl FlowBrowser {
         let controller = self.controller.as_mut().ok_or("Le contrôleur Flow n’est pas prêt.")?;
         let next = !controller.state.phase.picking();
         controller.send(controller::Command::Picker(next))
-    }
-    pub fn retry_downloads(&mut self) -> Result<(), String> {
-        let controller = self.controller.as_mut().ok_or("Le contrôleur Flow n’est pas prêt.")?;
-        controller.send(controller::Command::RetryDownloads)
     }
     pub fn import_busy(&self) -> bool {
         self.native_downloads.busy()
@@ -2793,6 +2860,12 @@ impl FlowBrowser {
                 presentation_error,
             )
         };
+        if let Some(session) = self.session.as_mut() {
+            self.favicons = Arc::clone(session.component.favicons());
+            if let Some(notice) = session.component.take_notice() {
+                self.set_error_feedback(notice);
+            }
+        }
         let now = Instant::now();
         let page_ids = page_state.iter().map(|page| page.id).collect::<Vec<_>>();
         let live_page_ids = page_ids.iter().copied().collect::<std::collections::HashSet<_>>();
@@ -2836,6 +2909,8 @@ impl FlowBrowser {
         if first_view_created {
             self.startup_retry_used = false;
         }
+        self.state_push_pending |=
+            self.pages != page_state || self.active_page_id != active_page_id;
         self.pages = page_state;
         self.active_page_id = active_page_id;
         self.last_page_by_session

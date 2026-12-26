@@ -14,7 +14,7 @@ pub use offscreen_renderer_contract::{
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 10;
+pub const PROTOCOL_VERSION: u32 = 11;
 pub type PageId = i32;
 
 fn is_false(value: &bool) -> bool {
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 10);
+        assert_eq!(PROTOCOL_VERSION, 11);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -520,6 +520,11 @@ pub enum Command {
         visible: bool,
         presentation_revision: u64,
     },
+    /// Fige les onglets pendant une capture ou un import : les raccourcis de
+    /// Chromium respectent le même verrou que les boutons de Track Content.
+    SetCaptureLock {
+        locked: bool,
+    },
     Close,
 }
 
@@ -617,6 +622,17 @@ pub enum Event {
         filename: String,
         success: bool,
     },
+    /// Icône de la page; les deux champs vides retirent une icône périmée.
+    FaviconUpdated {
+        page_id: PageId,
+        favicon_key: Option<String>,
+        png_base64: Option<String>,
+    },
+    /// Refus ou limite à expliquer : la session de navigation continue.
+    Notice {
+        message: String,
+    },
+    /// Défaut qui invalide la session de navigation.
     Error {
         message: String,
     },

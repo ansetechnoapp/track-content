@@ -2,6 +2,9 @@
 use cef::*;
 use std::{ffi::CStr, sync::OnceLock};
 
+/// Page vierge commune à Ctrl+T et au bouton « + » : l’adresse prend le focus.
+pub(crate) const NEW_PAGE_URL: &str = "about:blank";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Selection {
     Next,
@@ -33,6 +36,7 @@ pub(crate) fn selected_page(
 #[derive(Clone, Copy)]
 enum Action {
     NewPage,
+    CloseTab,
     Open(&'static str),
     Select(Selection),
     Unavailable(&'static str),
@@ -45,6 +49,7 @@ fn action(command_id: i32) -> Option<Action> {
             (c"IDC_NEW_TAB", Action::NewPage),
             (c"IDC_NEW_TAB_TO_RIGHT", Action::NewPage),
             (c"IDC_NEW_WINDOW", Action::NewPage),
+            (c"IDC_CLOSE_TAB", Action::CloseTab),
             (c"IDC_SHOW_BOOKMARK_MANAGER", Action::Open("chrome://bookmarks/")),
             (c"IDC_BOOKMARK_MANAGER", Action::Open("chrome://bookmarks/")),
             (c"IDC_MANAGE_EXTENSIONS", Action::Open("chrome://extensions/")),
@@ -100,6 +105,7 @@ wrap_context_menu_handler! {
                 || is_command(command_id, c"IDC_CONTENT_CONTEXT_OPEN_ORIGINAL_IMAGE_NEW_TAB")
                 || is_command(command_id, c"IDC_CONTENT_CONTEXT_OPENAVNEWTAB");
             if !link && !media { return 0; }
+            if crate::host::refuse_when_capture_locked() { return 1; }
             if let Some(params) = params {
                 let url = if link { params.link_url() } else { params.source_url() };
                 crate::host::open_chrome_page(browser.map(|browser| browser.identifier()), &CefString::from(&url).to_string(), false);
@@ -114,9 +120,18 @@ wrap_command_handler! {
     impl CommandHandler {
         fn on_chrome_command(&self, browser: Option<&mut Browser>, command_id: i32, _disposition: WindowOpenDisposition) -> i32 {
             let Some(action) = action(command_id) else { return 0; };
+            let page = browser.as_ref().map(|browser| browser.identifier());
+            if matches!(action, Action::CloseTab) && page.is_some_and(crate::host::is_detached) {
+                // Fermer une fenêtre détachée ramène sa page dans le Navigateur.
+                return 0;
+            }
+            if !matches!(action, Action::Unavailable(_)) && crate::host::refuse_when_capture_locked() {
+                return 1;
+            }
             match action {
-                Action::NewPage => crate::host::open_chrome_page(browser.map(|browser| browser.identifier()), "about:blank", true),
-                Action::Open(url) => crate::host::open_chrome_page(browser.map(|browser| browser.identifier()), url, false),
+                Action::NewPage => crate::host::open_chrome_page(page, NEW_PAGE_URL, true),
+                Action::CloseTab => crate::host::close_chrome_page(page),
+                Action::Open(url) => crate::host::open_chrome_page(page, url, false),
                 Action::Select(selection) => crate::host::select_chrome_page(selection),
                 Action::Unavailable(message) => crate::host::command_error(message),
             }

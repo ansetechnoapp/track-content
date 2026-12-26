@@ -1,0 +1,204 @@
+[
+ {
+  "name": "01-navigation-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "02-compact-48px-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "03-favoris-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "04-page-connexion-2fa-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/signin",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "01-navigation-dark-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "dark",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "02-compact-48px-dark-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "dark",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "03-favoris-dark-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "dark",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "01-navigation-light-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "02-compact-48px-light-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "03-favoris-light-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "04-page-connexion-2fa-light-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/signin",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "01-navigation-dark-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "dark",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "02-compact-48px-dark-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "dark",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "03-favoris-dark-980x680.png",
+  "viewport": "980x680",
+  "dpr": 1,
+  "theme": "dark",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "win": "hwnd=4984810 dpi=96 client=980x680"
+ },
+ {
+  "name": "05-clic-capture-sans-effet-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "footer": [],
+  "note": "clic réel sur Capturer des médias, 2,5 s après : aucun changement",
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "06-import-sans-effet-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "footer": [],
+  "note": "RPC browser.media.import : aucun retour",
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "07-erreur-session-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "error",
+  "controlled": false,
+  "footer": [
+   "Ce nom de session est déjà utilisé."
+  ],
+  "note": "création d’une session en double",
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "08-menu-principal-page-masquee-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "hidden",
+  "controlled": false,
+  "footer": [],
+  "note": "menu ouvert : toute la page web est masquée",
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ },
+ {
+  "name": "09-dock-light-1360x860.png",
+  "viewport": "1360x860",
+  "dpr": 1,
+  "theme": "light",
+  "url": "http://127.0.0.1:9350/rouge",
+  "phase": "visible",
+  "controlled": false,
+  "footer": [],
+  "note": "navigateur ancré dans le WorkPanel",
+  "win": "hwnd=4984810 dpi=96 client=1360x860"
+ }
+]

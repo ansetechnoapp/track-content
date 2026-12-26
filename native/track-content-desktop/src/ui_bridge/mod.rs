@@ -287,12 +287,17 @@ impl UiBridgeServer {
         self.browser_rx.try_iter().collect()
     }
 
-    pub fn update_browser_snapshot(&self, snapshot: serde_json::Value) {
+    pub fn update_browser_snapshot(
+        &self,
+        snapshot: serde_json::Value,
+        favicons: Arc<std::collections::HashMap<String, String>>,
+    ) {
         let mut state = self
             .browser_state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.snapshot = snapshot;
+        state.favicons = favicons;
     }
 
     pub fn browser_viewport_request(&self) -> browser::BrowserViewportRequest {
@@ -384,6 +389,24 @@ fn discover_ui_dist_root() -> Option<PathBuf> {
         return Some(manifest_candidate);
     }
     None
+}
+
+/// Termine une réponse HTTP sans réinitialiser la connexion : sous charge, Windows
+/// peut annuler une réponse déjà écrite si le socket est fermé sans préavis.
+struct OrderlyClose(TcpStream);
+
+impl Drop for OrderlyClose {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Write);
+        let _ = self.0.set_read_timeout(Some(Duration::from_millis(500)));
+        // Attend la fermeture du client, sans dépendre de lui.
+        let mut rest = [0_u8; 256];
+        for _ in 0..8 {
+            if !matches!(self.0.read(&mut rest), Ok(count) if count > 0) {
+                break;
+            }
+        }
+    }
 }
 
 fn accept_loop(
@@ -507,6 +530,7 @@ fn handle_connection(
         return;
     }
 
+    let _orderly_close = stream.try_clone().map(OrderlyClose);
     let mut out = stream;
     if method == "OPTIONS" {
         let _ = write_http_response(&mut out, 204, "No Content", "text/plain", b"");

@@ -92,7 +92,7 @@ foreach ($cefFile in $cefFiles) {
 }
 $cefManifestPath = Join-Path $cefRuntimeRoot 'runtime.json'
 $cefManifest = Get-Content -LiteralPath $cefManifestPath -Raw | ConvertFrom-Json
-if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 10 -or
+if ($cefManifest.schema_version -ne 2 -or $cefManifest.protocol_version -ne 11 -or
     $cefManifest.offscreen_capture -ne $true -or
     $cefManifest.cef -ne $cefVersion -or $cefManifest.chromium -ne '154.0.8037.98' -or
     $cefManifest.architecture -ne 'x64' -or $cefManifest.sandbox -ne 'cef_bootstrap' -or

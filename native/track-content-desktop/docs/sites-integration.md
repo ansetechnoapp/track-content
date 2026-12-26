@@ -2,6 +2,17 @@
 
 > **État au 22 novembre 2026 :** cette intégration conserve uniquement les parcours Navigateur/Sites et HyperFrames. Outils web n’est plus une surface interne de Desktop; ses anciennes descriptions ci-dessous sont historiques. Pour utiliser `/tools`, lancer manuellement `pnpm dev` et ouvrir la route dans un navigateur.
 
+## Protocole CEF 11 — 26 décembre 2026
+
+L’hôte Desktop et `track-content-browser` parlent maintenant le **protocole 11**. Le runtime source `runtime/cef/154.0.34` a été reconstruit; un exécutable Desktop antérieur refuse ce runtime, et inversement.
+
+- `SetCaptureLock` transmet le verrou de sélection au moteur : `Ctrl+T`, `Ctrl+W` et les changements d’onglet y sont refusés avec un message.
+- `FaviconUpdated` transmet une icône PNG de 4 350 octets au plus. L’interface la lit par `browser.favicon.get`.
+- `Notice` porte un refus sans gravité. `Error` reste réservé aux pannes de session.
+- `+`, `Ctrl+T` et le menu Chromium ouvrent la même page vierge, y compris pendant une session de capture.
+
+À chaque changement de version, aligner aussi `packaging/Build-AgentUpdate.mjs`, `packaging/Build-DesktopPackage.ps1` et `agent-control/core.mjs`.
+
 ## Présentation CEF à la demande — 16 novembre 2026
 
 Sites CEF ne démarre plus avec la fenêtre Desktop et ne se préchauffe pas depuis Montage vidéo. Le premier lancement vient d’une entrée explicite dans Navigateur/Sites ou d’une commande explicite d’agent. Une demande d’agent peut charger et exposer CDP tout en conservant l’écran courant; son viewport reste alors masqué. Le mode manuel s’affiche uniquement dans l’écran Navigateur avec la surface Navigateur active, ou dans Sites avec un rectangle disponible. Le passage vers Home, Montage vidéo ou une autre surface masque le viewport immédiatement, même si le panneau Browser reste sélectionné.

@@ -84,6 +84,15 @@ pub(super) enum Command {
         project: media_import::Project,
         expected_selection_ids: Vec<String>,
     },
+    RetryImport {
+        project: media_import::Project,
+        operation_id: String,
+        selection_indexes: Vec<usize>,
+    },
+    Reverify {
+        project: media_import::Project,
+        operation_id: String,
+    },
     RetryDownloads,
 }
 
@@ -261,7 +270,6 @@ impl Controller {
         }
     }
 
-    #[cfg(test)]
     pub fn target_id(&self) -> &str {
         &self.target_id
     }
@@ -294,7 +302,10 @@ impl Controller {
 
     pub fn send(&mut self, command: Command) -> Result<(), String> {
         let mut next_phase = None;
-        let starts_new_import = matches!(&command, Command::ImportDeferred { .. });
+        let command_is_import = matches!(
+            &command,
+            Command::ImportDeferred { .. } | Command::RetryImport { .. }
+        );
         let project_update = match &command {
             Command::Project(project) => {
                 if self.state.phase.busy() || self.state.pending_import.is_some() {
@@ -328,7 +339,6 @@ impl Controller {
                 }
             });
         }
-        let command_is_import = matches!(&command, Command::ImportDeferred { .. });
         if command_is_import {
             if self.state.pending_import.is_some() {
                 return Err("Reprends d’abord l’opération d’import en attente.".to_owned());
@@ -337,6 +347,8 @@ impl Controller {
                 current: 0,
                 total: self.state.phase.selected(),
             });
+        } else if matches!(&command, Command::Reverify { .. }) {
+            next_phase = Some(Phase::Verifying);
         }
         let mut download_origin_update = if project_update.is_some() {
             Some(
@@ -371,7 +383,7 @@ impl Controller {
             self.state.error = None;
             self.state.notice.clear();
         }
-        if starts_new_import {
+        if command_is_import {
             self.state.import_report = None;
             self.state.error = None;
             self.state.notice.clear();
@@ -950,11 +962,58 @@ impl Worker {
             } => {
                 self.start_import(project, None, None, Some(expected_selection_ids), stop)?;
             }
+            Command::RetryImport {
+                project,
+                operation_id,
+                selection_indexes,
+            } => {
+                self.start_import(
+                    project,
+                    Some(operation_id),
+                    Some(selection_indexes),
+                    None,
+                    stop,
+                )?;
+            }
+            Command::Reverify {
+                project,
+                operation_id,
+            } => self.reverify(project, &operation_id)?,
             Command::RetryDownloads => {
                 self.recover_downloads(stop, false)?;
                 let _ = self.events.send(Event::DownloadRetryCleared);
             }
         }
+        Ok(())
+    }
+
+    /// Finalise un import interrompu à partir de son reçu, sans retélécharger.
+    fn reverify(
+        &mut self,
+        project: media_import::Project,
+        operation_id: &str,
+    ) -> Result<(), String> {
+        if self.project.as_ref().map(|bound| &bound.project_id) != Some(&project.project_id) {
+            return Err("Le projet a changé; la vérification est suspendue.".to_owned());
+        }
+        let context = self.event_context();
+        let _ = self.events.send(Event::Busy {
+            context: context.clone(),
+            busy: true,
+        });
+        let _ = self.events.send(Event::Verifying(context.clone()));
+        let result = media_import::Batch::reverify(project, &self.page, operation_id);
+        let _ = self.events.send(Event::Busy {
+            context: context.clone(),
+            busy: false,
+        });
+        let _ = self.events.send(match result {
+            Ok(report) => Event::Imported { context, report },
+            Err(error) => Event::Error {
+                context: Some(context),
+                error,
+            },
+        });
         Ok(())
     }
 
@@ -1231,37 +1290,54 @@ fn valid_guid(guid: &str) -> bool {
     uuid::Uuid::parse_str(guid).is_ok() && guid.len() == 36
 }
 
+/// Contrôleur sans navigateur : le test joue le rôle du worker.
+#[cfg(test)]
+pub(super) struct ControllerProbe {
+    commands: mpsc::Receiver<Command>,
+    events: mpsc::Sender<Event>,
+}
+
+#[cfg(test)]
+impl ControllerProbe {
+    pub(super) fn sent(&self) -> Option<Command> {
+        self.commands.try_recv().ok()
+    }
+}
+
+#[cfg(test)]
+impl Controller {
+    pub(super) fn detached(phase: Phase) -> (Self, ControllerProbe) {
+        let (sender, commands) = mpsc::sync_channel(4);
+        let (events, receiver) = mpsc::channel();
+        let selected = phase.selected();
+        let controller = Self {
+            target_id: "test-target".to_owned(),
+            sender,
+            receiver,
+            stop: Arc::new(AtomicBool::new(false)),
+            download_origin: Arc::new(RwLock::new(DownloadOrigin::default())),
+            expected_project_id: "project-current".to_owned(),
+            state: State {
+                connected: true,
+                phase,
+                page: "https://flow.google.com/project/current".to_owned(),
+                selection_ids: (selected > 0)
+                    .then(|| (1..=selected).map(|index| format!("test:{index}")).collect()),
+                selection_indexes: (selected > 0).then(|| (1..=selected).collect()),
+                ..State::default()
+            },
+        };
+        (controller, ControllerProbe { commands, events })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn controller_with_phase(phase: Phase) -> (Controller, mpsc::Sender<Event>) {
-        let (sender, _commands) = mpsc::sync_channel(4);
-        let (events, receiver) = mpsc::channel();
-        let selected = phase.selected();
-        (
-            Controller {
-                target_id: "test-target".to_owned(),
-                sender,
-                receiver,
-                stop: Arc::new(AtomicBool::new(false)),
-                download_origin: Arc::new(RwLock::new(DownloadOrigin::default())),
-                expected_project_id: "project-current".to_owned(),
-                state: State {
-                    connected: true,
-                    phase,
-                    page: "https://flow.google.com/project/current".to_owned(),
-                    selection_ids: (selected > 0).then(|| {
-                        (1..=selected)
-                            .map(|index| format!("test:{index}"))
-                            .collect()
-                    }),
-                    selection_indexes: (selected > 0).then(|| (1..=selected).collect()),
-                    ..State::default()
-                },
-            },
-            events,
-        )
+        let (controller, probe) = Controller::detached(phase);
+        (controller, probe.events)
     }
 
     #[test]

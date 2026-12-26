@@ -1,5 +1,11 @@
 import { bridge } from './ipc';
-import type { BrowserSnapshot, BrowserViewportRect } from './types';
+import { app } from './state.svelte';
+import type { BrowserPage, BrowserSnapshot, BrowserViewportRect } from './types';
+
+/** Une icône indisponible ne doit pas être redemandée à chaque état. */
+const MAX_FAVICON_ATTEMPTS = 3;
+
+export type BrowserRailTab = 'tabs' | 'bookmarks' | 'sessions';
 
 function safeHostname(url: string): string | null {
   try {
@@ -9,20 +15,33 @@ function safeHostname(url: string): string | null {
   }
 }
 
+interface ViewportPayload {
+  mode: 'screen' | 'dock' | 'hidden';
+  rect: BrowserViewportRect | null;
+  visible: boolean;
+  overlayOccluding: boolean;
+  occlusionRects: BrowserViewportRect[];
+}
+
 export class BrowserStore {
   snapshot = $state<BrowserSnapshot | null>(null);
-  railTab = $state<'tabs' | 'bookmarks'>('tabs');
+  railTab = $state<BrowserRailTab>('tabs');
   pendingSessionId = $state<string | null>(null);
-  sessionMenuOpen = $state(false);
   openPageMenuId = $state<number | null>(null);
-  nameEditorOpen = $state(false);
-  nameEditorValue = $state('');
   dockOverlayOpen = $state(false);
-  showReportDetails = $state(false);
-  mediaGalleryModal = $state<{ projectId: string; operationId: string | null } | null>(null);
+  faviconCache = $state<Record<string, string>>({});
+
   private started = false;
   private followUpTimer: number | null = null;
   private pendingSessionTimer: number | null = null;
+  private lastViewportSig = '';
+  private pendingViewportFrame: number | null = null;
+  private viewportOwner: 'screen' | 'dock' | null = null;
+  private viewportInFlight = false;
+  private pendingViewportPayload: ViewportPayload | null = null;
+  private faviconInFlight = new Set<string>();
+  private faviconAttempts = new Map<string, number>();
+  private lastSignals: BrowserSnapshot['signals'] | null = null;
 
   init(): void {
     if (this.started) return;
@@ -47,12 +66,59 @@ export class BrowserStore {
         this.clearPendingSession();
       }
     }
-    if (next.pendingSignals.openProjectSelector) {
-      window.dispatchEvent(new CustomEvent('track-content-open-project-selector'));
+    this.applySignals(next.signals);
+    this.syncFavicons(next.pages);
+  }
+
+  /** Le premier état reçu sert de référence; un compteur qui recule vient d’un hôte relancé. */
+  private applySignals(next: BrowserSnapshot['signals']): void {
+    const previous = this.lastSignals;
+    this.lastSignals = next;
+    if (!previous) return;
+    if (next.projectSelector > previous.projectSelector) app.openProjectsSidebar();
+    if (next.mediaImported > previous.mediaImported) {
+      void import('./studio.svelte')
+        .then(({ studio }) =>
+          studio.data?.projectId === next.importedProjectId ? studio.refreshHubMedia() : undefined,
+        )
+        .catch((error: unknown) => console.error('Actualisation des médias impossible.', error));
     }
-    if (next.pendingSignals.openProjectMedia) {
-      this.mediaGalleryModal = next.pendingSignals.openProjectMedia;
+  }
+
+  private syncFavicons(pages: BrowserPage[]): void {
+    const wanted = new Set(pages.map((page) => page.faviconKey).filter((key) => key !== null));
+    if (Object.keys(this.faviconCache).some((key) => !wanted.has(key))) {
+      this.faviconCache = Object.fromEntries(
+        Object.entries(this.faviconCache).filter(([key]) => wanted.has(key)),
+      );
     }
+    for (const key of this.faviconAttempts.keys()) {
+      if (!wanted.has(key)) this.faviconAttempts.delete(key);
+    }
+    for (const key of wanted) void this.loadFavicon(key);
+  }
+
+  private async loadFavicon(key: string): Promise<void> {
+    const attempts = this.faviconAttempts.get(key) ?? 0;
+    if (this.faviconCache[key] || this.faviconInFlight.has(key) || attempts >= MAX_FAVICON_ATTEMPTS) return;
+    this.faviconInFlight.add(key);
+    this.faviconAttempts.set(key, attempts + 1);
+    try {
+      const { dataUrl } = await bridge.call<{ dataUrl: string }>('browser.favicon.get', {
+        faviconKey: key,
+      });
+      if (this.snapshot?.pages.some((page) => page.faviconKey === key)) {
+        this.faviconCache = { ...this.faviconCache, [key]: dataUrl };
+      }
+    } catch {
+      // L’initiale du site reste affichée; le prochain état relance la demande.
+    } finally {
+      this.faviconInFlight.delete(key);
+    }
+  }
+
+  faviconForPage(page: BrowserPage): string | null {
+    return page.faviconKey ? this.faviconCache[page.faviconKey] ?? null : null;
   }
 
   private markPendingSession(sessionKey: string | null): void {
@@ -83,23 +149,69 @@ export class BrowserStore {
   }
 
   get overlayOccluding(): boolean {
-    return this.dockOverlayOpen || this.mediaGalleryModal !== null;
+    return this.dockOverlayOpen;
   }
 
+  /** Place la page Chromium dans l’emplacement affiché; `mode` en devient propriétaire. */
   syncViewport(
-    mode: 'screen' | 'dock' | 'hidden',
+    mode: 'screen' | 'dock',
     rect: BrowserViewportRect | null,
-    visible: boolean,
     externalOverlayOccluding = false,
+    occlusionRects: BrowserViewportRect[] = [],
   ): void {
-    void bridge
-      .call('browser.viewport.sync', {
-        mode,
-        visible,
-        rect,
-        overlayOccluding: this.overlayOccluding || externalOverlayOccluding,
-      })
-      .catch(() => undefined);
+    this.viewportOwner = mode;
+    this.pendingViewportPayload = {
+      mode,
+      rect,
+      visible: rect !== null,
+      overlayOccluding: this.overlayOccluding || externalOverlayOccluding,
+      occlusionRects,
+    };
+    this.pendingViewportFrame ??= window.requestAnimationFrame(() => {
+      this.pendingViewportFrame = null;
+      void this.flushViewport();
+    });
+  }
+
+  /**
+   * Masque aussitôt la page quand son emplacement disparaît. Sans effet si l’autre
+   * emplacement l’a déjà reprise : l’ordre de montage et de démontage n’est pas garanti.
+   */
+  releaseViewport(mode: 'screen' | 'dock'): void {
+    if (this.viewportOwner !== mode) return;
+    this.viewportOwner = null;
+    if (this.pendingViewportFrame !== null) {
+      window.cancelAnimationFrame(this.pendingViewportFrame);
+      this.pendingViewportFrame = null;
+    }
+    this.pendingViewportPayload = {
+      mode: 'hidden',
+      rect: null,
+      visible: false,
+      overlayOccluding: false,
+      occlusionRects: [],
+    };
+    void this.flushViewport();
+  }
+
+  /** Un seul envoi à la fois : deux requêtes simultanées peuvent arriver inversées. */
+  private async flushViewport(): Promise<void> {
+    if (this.viewportInFlight) return;
+    this.viewportInFlight = true;
+    while (this.pendingViewportPayload) {
+      const payload = this.pendingViewportPayload;
+      this.pendingViewportPayload = null;
+      const signature = JSON.stringify(payload);
+      if (signature === this.lastViewportSig) continue;
+      this.lastViewportSig = signature;
+      try {
+        await bridge.call('browser.viewport.sync', { ...payload });
+      } catch {
+        // Géométrie non reçue : la prochaine synchronisation doit la renvoyer.
+        this.lastViewportSig = '';
+      }
+    }
+    this.viewportInFlight = false;
   }
 
   call(method: string, params: Record<string, unknown> = {}): void {
@@ -112,12 +224,29 @@ export class BrowserStore {
           void this.refresh();
         }, 80);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) =>
+        app.notify(
+          'error',
+          error instanceof Error ? error.message : 'Le navigateur n’a pas reçu cette action.',
+        ),
+      );
+  }
+
+  toggleRail(): void {
+    this.call('browser.rail.toggle');
+  }
+
+  openRailTab(tab: BrowserRailTab): void {
+    this.railTab = tab;
+    if (this.snapshot?.railCollapsed) {
+      this.call('browser.rail.toggle');
+    }
   }
 
   selectSession(view: 'principal' | 'session', sessionId?: string): void {
     this.markPendingSession(view === 'principal' ? '__principal__' : sessionId ?? null);
     this.call('browser.session.select', sessionId ? { view, sessionId } : { view });
+    this.railTab = 'tabs';
     this.closeTransientMenus();
   }
 
@@ -178,15 +307,8 @@ export class BrowserStore {
     this.call('browser.page.reattach', { pageId });
   }
 
-  startNameEditor(name = ''): void {
-    this.nameEditorOpen = true;
-    this.nameEditorValue = name;
-  }
-
   closeTransientMenus(): void {
-    this.sessionMenuOpen = false;
     this.openPageMenuId = null;
-    this.nameEditorOpen = false;
   }
 }
 

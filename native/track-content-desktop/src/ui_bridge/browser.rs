@@ -1,6 +1,7 @@
 //! Browser bridge state and commands for the UI v2 Navigator surface.
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Default)]
@@ -16,12 +17,17 @@ pub struct BrowserViewportRequest {
     pub mode: String,
     pub visible: bool,
     pub rect: Option<BrowserViewportRect>,
+    /// Une fenêtre modale couvre la page : le navigateur entier est masqué.
     pub overlay_occluding: bool,
+    /// Surfaces flottantes à découper dans la page, en pixels logiques.
+    pub occlusion_rects: Vec<BrowserViewportRect>,
 }
 
 #[derive(Default)]
 pub struct UiV2BrowserHostState {
     pub snapshot: Value,
+    /// PNG base64 par `faviconKey`, servis à la demande pour alléger l’état.
+    pub favicons: Arc<HashMap<String, String>>,
     pub viewport: BrowserViewportRequest,
 }
 
@@ -30,7 +36,6 @@ pub type SharedBrowserHostState = Arc<Mutex<UiV2BrowserHostState>>;
 #[derive(Clone, Debug)]
 pub enum BrowserUiCommand {
     ViewportSync,
-    SurfaceSelect(String),
     RailToggle,
     DockOverlaySet(bool),
     SessionSelect(String, Option<String>),
@@ -82,6 +87,7 @@ pub fn initial_snapshot() -> Value {
             "navigationReady": false,
             "navigationLocked": false,
             "controlsReady": false,
+            "captureArming": false,
             "picking": false,
             "selectedCount": 0,
             "downloadRetryAvailable": false,
@@ -112,10 +118,10 @@ pub fn initial_snapshot() -> Value {
             "messages": [],
             "showRetryBrowser": false
         },
-        "pendingSignals": {
-            "openProjectSelector": false,
-            "openProjectMedia": null,
-            "switchToScreen": null
+        "signals": {
+            "projectSelector": 0,
+            "mediaImported": 0,
+            "importedProjectId": ""
         }
     })
 }

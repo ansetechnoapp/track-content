@@ -4,6 +4,18 @@ use super::BridgeContext;
 use crate::ui_bridge::browser::{BrowserUiCommand, BrowserViewportRect};
 use serde_json::{Value, json};
 
+/// Au-delà de quelques surfaces, l’hôte masque de toute façon la page entière.
+const MAX_OCCLUSION_RECTS: usize = 32;
+
+fn viewport_rect(value: &Value) -> Option<BrowserViewportRect> {
+    Some(BrowserViewportRect {
+        x: value.get("x")?.as_f64()?,
+        y: value.get("y")?.as_f64()?,
+        width: value.get("width")?.as_f64()?,
+        height: value.get("height")?.as_f64()?,
+    })
+}
+
 pub(super) fn dispatch(
     method: &str,
     params: &Value,
@@ -17,14 +29,18 @@ pub(super) fn dispatch(
             .snapshot
             .clone()),
         "browser.viewport.sync" => {
-            let rect = params.get("rect").and_then(|value| {
-                Some(BrowserViewportRect {
-                    x: value.get("x")?.as_f64()?,
-                    y: value.get("y")?.as_f64()?,
-                    width: value.get("width")?.as_f64()?,
-                    height: value.get("height")?.as_f64()?,
+            let rect = params.get("rect").and_then(viewport_rect);
+            let occlusion_rects = params
+                .get("occlusionRects")
+                .and_then(Value::as_array)
+                .map(|rects| {
+                    rects
+                        .iter()
+                        .take(MAX_OCCLUSION_RECTS)
+                        .filter_map(viewport_rect)
+                        .collect()
                 })
-            });
+                .unwrap_or_default();
             let mode = params
                 .get("mode")
                 .and_then(Value::as_str)
@@ -47,17 +63,24 @@ pub(super) fn dispatch(
                 state.viewport.visible = visible;
                 state.viewport.rect = rect;
                 state.viewport.overlay_occluding = overlay;
+                state.viewport.occlusion_rects = occlusion_rects;
             }
             let _ = context.browser_tx.send(BrowserUiCommand::ViewportSync);
             Ok(json!({"ok": true}))
         }
-        "browser.surface.select" => {
-            if let Some(surface) = params.get("surface").and_then(Value::as_str) {
-                let _ = context
-                    .browser_tx
-                    .send(BrowserUiCommand::SurfaceSelect(surface.to_owned()));
-            }
-            Ok(json!({"ok": true}))
+        "browser.favicon.get" => {
+            let key = params
+                .get("faviconKey")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            context
+                .browser_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .favicons
+                .get(key)
+                .map(|png| json!({"dataUrl": format!("data:image/png;base64,{png}")}))
+                .ok_or(("not_found", "Icône de page indisponible.".to_owned()))
         }
         "browser.rail.toggle" => {
             let _ = context.browser_tx.send(BrowserUiCommand::RailToggle);

@@ -40,6 +40,7 @@ Point d'entrée unique de la documentation technique dans `native/track-content-
 ## 3. Navigateur intégré, Runtimes & Packaging
 | Document | Rôle |
 | :--- | :--- |
+| [browser-ux-evolution/MASTER-PLAN.md](browser-ux-evolution/MASTER-PLAN.md) | Plan directeur consolidé Cloud + Local « Refonte Navigateur Intégré » (Option 1 : B0 maquettes, B1 rebranchement capture/import/médias, B2 refonte Titlebar + rail 224/48 px, B3 protocole CEF v11 favicons + raccourcis, B4 occlusion partielle optionnelle). |
 | [sites-integration.md](sites-integration.md) | Intégration navigateur CEF, onglets, sessions et capture média. |
 | [../browser-runtime/README.md](../browser-runtime/README.md) | Architecture du binaire isolé `track-content-browser.exe` (CEF, IPC, garde-fous Win32). |
 | [broll-browser-workflow.md](broll-browser-workflow.md) | Workflow de recherche et d'import B-roll via navigateur intégré. |

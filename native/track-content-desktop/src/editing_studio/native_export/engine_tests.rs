@@ -24,7 +24,7 @@ fn only_a_browser_built_for_capture_paints_the_scene_offscreen() {
     assert!(!supports_capture(&folder.0), "le programme manque");
     std::fs::write(folder.0.join("track-content-browser.exe"), b"exe").unwrap();
     assert!(supports_capture(&folder.0));
-    std::fs::write(folder.0.join("runtime.json"), br#"{"protocol_version":10}"#).unwrap();
+    std::fs::write(folder.0.join("runtime.json"), br#"{"protocol_version":11}"#).unwrap();
     assert!(!supports_capture(&folder.0), "un composant plus ancien passe par Edge");
 }
 

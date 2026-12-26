@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
+  import AsyncView from './AsyncView.svelte';
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
   import { studio } from '../lib/studio.svelte';
@@ -11,6 +12,8 @@
   import { STUDIO_PILLARS, workspaceLayout } from '../lib/workspaceLayout.svelte';
   import { isFixedRightDock, workPanelDockTooltip } from '../lib/catalog';
   import { tooltip } from '../lib/tooltip';
+
+  const loadNavigatorActions = () => import('./browser/NavigatorActions.svelte');
 
   const activeTasksCount = $derived.by(() => {
     const agentLeases = workspaceLeases.leases.filter(
@@ -256,21 +259,37 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<header class="titlebar" onpointerdown={onTitlebarPointerDown} ondblclick={onTitlebarDblClick}>
+<header
+  class="titlebar"
+  class:is-browser={app.isBrowser}
+  onpointerdown={onTitlebarPointerDown}
+  ondblclick={onTitlebarDblClick}
+>
   <div class="tb-left">
     <button
       type="button"
       class="icon-btn lg"
       class:active={app.sidebarOpen || app.sidebarHoverOpen}
       aria-label={app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale'}
-      use:tooltip={{
-        label: app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale',
-        shortcut: 'Ctrl+Maj+B',
-        detail: app.sidebarOpen ? 'Libère de la largeur pour le lecteur' : 'Survoler pour un aperçu rapide',
-      }}
+      title={app.isBrowser
+        ? app.sidebarOpen
+          ? 'Masquer la barre latérale (Ctrl+Maj+B)'
+          : 'Afficher la barre latérale (Ctrl+Maj+B)'
+        : undefined}
+      use:tooltip={app.isBrowser
+        ? null
+        : {
+            label: app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale',
+            shortcut: 'Ctrl+Maj+B',
+            detail: app.sidebarOpen ? 'Libère de la largeur pour le lecteur' : 'Survoler pour un aperçu rapide',
+          }}
       onclick={() => app.toggleSidebar()}
-      onmouseenter={() => app.onSidebarToggleEnter()}
-      onmouseleave={() => app.onSidebarToggleLeave()}
+      onmouseenter={() => {
+        if (!app.isBrowser) app.onSidebarToggleEnter();
+      }}
+      onmouseleave={() => {
+        if (!app.isBrowser) app.onSidebarToggleLeave();
+      }}
     >
       <Icon name="sidebar" size={15} />
     </button>
@@ -278,7 +297,8 @@
       type="button"
       class="tb-menu-btn"
       class:open={app.popover?.kind === 'app-menu'}
-      use:tooltip={app.popover?.kind === 'app-menu'
+      title={app.isBrowser ? 'Menu principal' : undefined}
+      use:tooltip={app.isBrowser || app.popover?.kind === 'app-menu'
         ? null
         : { label: 'Menu principal', detail: 'Fichier, Modifier, Affichage et Aide' }}
       onclick={(event) => app.openPopover('app-menu', event.currentTarget)}
@@ -291,7 +311,10 @@
       class="icon-btn"
       class:active={app.commandPaletteOpen}
       aria-label="Palette de commandes"
-      use:tooltip={{ label: 'Palette de commandes', shortcut: 'Ctrl+K', detail: 'Rechercher un écran, une vue Studio, un projet ou une action' }}
+      title={app.isBrowser ? 'Palette de commandes (Ctrl+K)' : undefined}
+      use:tooltip={app.isBrowser
+        ? null
+        : { label: 'Palette de commandes', shortcut: 'Ctrl+K', detail: 'Rechercher un écran, une vue Studio, un projet ou une action' }}
       onclick={() => app.toggleCommandPalette()}
     >
       <Icon name="search" size={14} />
@@ -304,7 +327,12 @@
           class="workspace-capsule"
           class:active={app.popover?.kind === 'workspace-switcher'}
           aria-label={`Compte ${workspaceHub.activeAccount.displayName}, chaîne ${workspaceHub.activeChannel.name}`}
-          use:tooltip={{ label: `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`, detail: 'Changer de compte ou de niche' }}
+          title={app.isBrowser
+            ? `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`
+            : undefined}
+          use:tooltip={app.isBrowser
+            ? null
+            : { label: `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`, detail: 'Changer de compte ou de niche' }}
           onclick={(event) => app.openPopover('workspace-switcher', event.currentTarget)}
         >
           <span class="workspace-dot" style={`--workspace-accent:${workspaceHub.activeChannel.accentColor}`}></span>
@@ -317,12 +345,15 @@
         type="button"
         class="project-capsule"
         class:mismatch={channelMismatch}
-        use:tooltip={{
-          label: projectTitle,
-          detail: channelMismatch
-            ? `Discordance niche : projet rattaché à ${projectChannel?.name ?? 'une autre chaîne'}`
-            : 'Changer de projet ou ouvrir le tiroir Projets',
-        }}
+        title={app.isBrowser ? projectTitle : undefined}
+        use:tooltip={app.isBrowser
+          ? null
+          : {
+              label: projectTitle,
+              detail: channelMismatch
+                ? `Discordance niche : projet rattaché à ${projectChannel?.name ?? 'une autre chaîne'}`
+                : 'Changer de projet ou ouvrir le tiroir Projets',
+            }}
         onclick={() => app.openProjectsSidebar()}
       >
         <span class="cap-icon"><Icon name="folder" size={13} /></span>
@@ -358,7 +389,10 @@
       <button
         type="button"
         class="tb-back-studio-btn"
-        use:tooltip={{ label: 'Revenir au Studio de montage', detail: 'Ouvrir immédiatement votre montage actif' }}
+        title={app.isBrowser ? 'Revenir au Studio de montage' : undefined}
+        use:tooltip={app.isBrowser
+          ? null
+          : { label: 'Revenir au Studio de montage', detail: 'Ouvrir immédiatement votre montage actif' }}
         onclick={() => app.openScreen('editing_studio')}
       >
         <Icon name="chevronLeft" size={12} />
@@ -369,17 +403,31 @@
   </div>
 
   <div class="tb-right">
+    {#if app.isBrowser}
+      <div class="tb-browser-group" role="group" aria-label="Actions du navigateur">
+        <AsyncView loader={loadNavigatorActions} props={{ variant: 'titlebar' }} compact />
+        <div class="tb-vdiv subtle"></div>
+      </div>
+    {/if}
+
     <button
       type="button"
       class="icon-btn"
       class:active={workspaceLeases.jobsTrayOpen}
       aria-label="Centre de tâches et agents"
-      use:tooltip={{
-        label:
-          activeTasksCount > 0
-            ? `Centre de tâches · ${activeTasksCount} actif${activeTasksCount > 1 ? 's' : ''}`
-            : 'Centre de tâches & Agents',
-      }}
+      title={app.isBrowser
+        ? activeTasksCount > 0
+          ? `Centre de tâches · ${activeTasksCount} actif(s)`
+          : 'Centre de tâches & Agents'
+        : undefined}
+      use:tooltip={app.isBrowser
+        ? null
+        : {
+            label:
+              activeTasksCount > 0
+                ? `Centre de tâches · ${activeTasksCount} actif${activeTasksCount > 1 ? 's' : ''}`
+                : 'Centre de tâches & Agents',
+          }}
       onclick={() => workspaceLeases.toggleJobsTray()}
     >
       <Icon name="layers" size={14} />
@@ -516,10 +564,13 @@
         class="icon-btn"
         class:active={app.isBrowser}
         aria-label={app.isBrowser ? 'Quitter le navigateur' : 'Ouvrir le navigateur intégré'}
-        use:tooltip={{
-          label: app.isBrowser ? 'Revenir à l’écran précédent' : 'Navigateur intégré',
-          detail: app.isBrowser ? 'Quitter le navigateur' : 'Recherche B-Roll et capture média isolée',
-        }}
+        title={app.isBrowser ? 'Revenir à l’écran précédent' : undefined}
+        use:tooltip={app.isBrowser
+          ? null
+          : {
+              label: 'Navigateur intégré',
+              detail: 'Recherche B-Roll et capture média isolée',
+            }}
         onclick={() => app.toggleBrowser()}
       >
         <Icon name="browser" size={14} />
@@ -596,7 +647,8 @@
         type="button"
         class="win-btn"
         aria-label="Réduire"
-        use:tooltip={{ label: 'Réduire' }}
+        title={app.isBrowser ? 'Réduire' : undefined}
+        use:tooltip={app.isBrowser ? null : { label: 'Réduire' }}
         onclick={() => windowAction('minimize')}
       >
         <Icon name="min" size={11.5} />
@@ -605,7 +657,8 @@
         type="button"
         class="win-btn"
         aria-label={app.windowMaximized ? 'Restaurer' : 'Agrandir'}
-        use:tooltip={{ label: app.windowMaximized ? 'Restaurer' : 'Agrandir' }}
+        title={app.isBrowser ? (app.windowMaximized ? 'Restaurer' : 'Agrandir') : undefined}
+        use:tooltip={app.isBrowser ? null : { label: app.windowMaximized ? 'Restaurer' : 'Agrandir' }}
         onclick={() => {
           app.windowMaximized = !app.windowMaximized;
           windowAction('toggle_maximize');
@@ -617,7 +670,8 @@
         type="button"
         class="win-btn close"
         aria-label="Fermer"
-        use:tooltip={{ label: 'Fermer' }}
+        title={app.isBrowser ? 'Fermer' : undefined}
+        use:tooltip={app.isBrowser ? null : { label: 'Fermer' }}
         onclick={() => windowAction('close')}
       >
         <Icon name="close" size={11.5} />

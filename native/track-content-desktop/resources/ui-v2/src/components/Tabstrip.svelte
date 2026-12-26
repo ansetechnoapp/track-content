@@ -3,8 +3,8 @@
   import { app } from '../lib/state.svelte';
   import { screenMeta } from '../lib/catalog';
 
-  // Bandeau d'onglets masqué uniquement dans EditingStudio (visible sur browser).
-  const hidden = $derived(app.screen === 'editing_studio');
+  // Bandeau d'onglets masqué dans EditingStudio et Navigateur pour libérer l'espace vertical.
+  const hidden = $derived(app.isStudio || app.isBrowser);
 
   function labelWithSuffix(tab: string, index: number): string {
     const base = screenMeta(tab).label;
@@ -18,42 +18,46 @@
   }
 </script>
 
-<div class="tabstrip" class:hidden>
-  {#each app.openTabs as tab, index (`${tab}-${index}`)}
-    {@const meta = screenMeta(tab)}
-    <div
-      class="ws-tab"
-      class:active={app.screen === tab}
-      role="tab"
-      tabindex="0"
-      aria-selected={app.screen === tab}
-      onclick={() => app.openScreen(tab)}
-      onkeydown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          app.openScreen(tab);
-        }
-      }}
-    >
-      <Icon name={meta.icon} size={13} />
-      <span>{labelWithSuffix(tab, index)}</span>
-      <button
-        class="ws-tab-close"
-        title="Fermer l’onglet"
-        onclick={(event) => {
-          event.stopPropagation();
-          app.closeTab(tab);
+{#if !hidden}
+  <div class="tabstrip" role="tablist" aria-label="Espaces ouverts">
+    {#each app.openTabs as tab, index (`${tab}-${index}`)}
+      {@const meta = screenMeta(tab)}
+      <div
+        class="ws-tab"
+        class:active={app.screen === tab}
+        role="tab"
+        tabindex="0"
+        aria-selected={app.screen === tab}
+        onclick={() => app.openScreen(tab)}
+        onkeydown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            app.openScreen(tab);
+          }
         }}
       >
-        <Icon name="close" size={10} />
-      </button>
-    </div>
-  {/each}
-  <button
-    class="icon-btn"
-    title="Ouvrir une vue ou un espace de travail"
-    onclick={(event) => app.openPopover('new-tab', event.currentTarget)}
-  >
-    <Icon name="plus" size={13} />
-  </button>
-</div>
+        <Icon name={meta.icon} size={13} />
+        <span>{labelWithSuffix(tab, index)}</span>
+        <button
+          type="button"
+          class="ws-tab-close"
+          title="Fermer l’onglet"
+          onclick={(event) => {
+            event.stopPropagation();
+            app.closeTab(tab);
+          }}
+        >
+          <Icon name="close" size={10} />
+        </button>
+      </div>
+    {/each}
+    <button
+      type="button"
+      class="icon-btn"
+      title="Ouvrir une vue ou un espace de travail"
+      onclick={(event) => app.openPopover('new-tab', event.currentTarget)}
+    >
+      <Icon name="plus" size={13} />
+    </button>
+  </div>
+{/if}

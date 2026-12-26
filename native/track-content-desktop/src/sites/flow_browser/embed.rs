@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     cell::Cell,
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -441,6 +441,10 @@ pub(super) struct Component {
     ipc_connected: Arc<AtomicBool>,
     pub page: String,
     pages: Vec<PageInfo>,
+    /// PNG base64 par clé, limités aux icônes des pages présentes.
+    favicons: Arc<HashMap<String, String>>,
+    notice: Option<String>,
+    capture_locked: bool,
     active_page_id: Option<PageId>,
     sender: mpsc::SyncSender<Command>,
     events: mpsc::Receiver<Event>,
@@ -470,6 +474,7 @@ pub(in crate::sites) struct PageInfo {
     pub target_id: Option<String>,
     pub discarded: bool,
     pub detached: bool,
+    pub favicon_key: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -477,6 +482,28 @@ pub(in crate::sites) struct BookmarkOperationResult {
     pub request_id: String,
     pub item_id: Option<String>,
     pub error: Option<String>,
+}
+
+/// Associe une icône à sa page et oublie celles qui ne servent plus.
+fn apply_favicon(
+    pages: &mut [PageInfo],
+    favicons: &mut HashMap<String, String>,
+    page_id: PageId,
+    favicon_key: Option<String>,
+    png_base64: Option<String>,
+) {
+    let Some(page) = pages.iter_mut().find(|page| page.id == page_id) else {
+        return;
+    };
+    page.favicon_key.clone_from(&favicon_key);
+    if let (Some(key), Some(png)) = (favicon_key, png_base64) {
+        favicons.insert(key, png);
+    }
+    favicons.retain(|key, _| {
+        pages
+            .iter()
+            .any(|page| page.favicon_key.as_ref() == Some(key))
+    });
 }
 
 // Own the config file and job handle through root-process supervision. Dropping
@@ -740,6 +767,9 @@ impl Component {
                 ipc_connected,
                 page: String::new(),
                 pages: Vec::new(),
+                favicons: Arc::default(),
+                notice: None,
+                capture_locked: false,
                 active_page_id: None,
                 sender,
                 events,
@@ -850,6 +880,23 @@ impl Component {
 
     pub fn take_surface_events(&mut self) -> Vec<Event> {
         self.surface_events.drain(..).collect()
+    }
+
+    pub fn favicons(&self) -> &Arc<HashMap<String, String>> {
+        &self.favicons
+    }
+
+    /// Refus expliqué par le runtime; la session reste utilisable.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// Applique le verrou des onglets aux raccourcis natifs de Chromium. Une file
+    /// pleine laisse l’ancienne valeur : l’appel suivant réessaie.
+    pub fn sync_capture_lock(&mut self, locked: bool) {
+        if self.capture_locked != locked && self.send(Command::SetCaptureLock { locked }).is_ok() {
+            self.capture_locked = locked;
+        }
     }
 
     pub fn pages(&self) -> &[PageInfo] {
@@ -1045,7 +1092,7 @@ impl Component {
                         .pages
                         .drain(..)
                         .map(|page| (page.id, page))
-                        .collect::<std::collections::HashMap<_, _>>();
+                        .collect::<HashMap<_, _>>();
                     let mut ordered = Vec::with_capacity(page_order.len() + pages.len());
                     let mut seen = std::collections::HashSet::new();
                     for (page_id, session_id) in page_order {
@@ -1090,9 +1137,7 @@ impl Component {
                                 title
                             },
                             url,
-                            target_id: None,
-                            discarded: false,
-                            detached: false,
+                            ..PageInfo::default()
                         });
                     }
                     if self.active_page_id == Some(page_id) {
@@ -1162,6 +1207,18 @@ impl Component {
                 }
                 Event::PresentationChanged { .. } | Event::PresentationError { .. } => {}
                 Event::Closed => self.window = None,
+                Event::FaviconUpdated {
+                    page_id,
+                    favicon_key,
+                    png_base64,
+                } => apply_favicon(
+                    &mut self.pages,
+                    Arc::make_mut(&mut self.favicons),
+                    page_id,
+                    favicon_key,
+                    png_base64,
+                ),
+                Event::Notice { message } => self.notice = Some(message),
                 Event::Error { message } => return Err(message),
                 event @ Event::OffscreenRendererAuthorizationResult { .. } => {
                     queue_surface_event(&mut self.surface_events, event);
@@ -1272,6 +1329,10 @@ impl Component {
             self.presentation_preparing_since = None;
         }
         self.presentation_phase = phase;
+    }
+
+    pub fn has_presentation_error(&self) -> bool {
+        self.presentation_error.is_some()
     }
 
     pub fn take_pending_presentation_error_notification(&mut self) -> Option<String> {
@@ -1545,11 +1606,11 @@ fn write_command(socket: &mut TcpStream, command: &Command) -> Result<(), String
 mod tests {
     use super::protocol::PROTOCOL_VERSION;
     use super::{
-        Command, Event, authenticated_hello_matches, communicate, configure_ipc_socket,
+        Command, Event, PageInfo, authenticated_hello_matches, communicate, configure_ipc_socket,
         hash_file, new_attempt_log_directory, validate_runtime,
     };
     use std::{
-        collections::VecDeque,
+        collections::{HashMap, VecDeque},
         fs,
         io::{BufRead, BufReader, Read, Write},
         net::{TcpListener, TcpStream},
@@ -1601,6 +1662,34 @@ mod tests {
         );
         assert!(started.elapsed() >= Duration::from_millis(25));
         drop(client);
+    }
+
+    #[test]
+    fn favicons_are_kept_only_while_a_page_shows_them() {
+        let page = |id| PageInfo {
+            id,
+            ..PageInfo::default()
+        };
+        let mut pages = vec![page(1), page(2)];
+        let mut favicons = HashMap::new();
+        let mut apply = |pages: &mut [PageInfo], id, icon: Option<&str>| {
+            super::apply_favicon(
+                pages,
+                &mut favicons,
+                id,
+                icon.map(str::to_owned),
+                icon.map(|key| format!("png-{key}")),
+            );
+            let mut keys = favicons.keys().cloned().collect::<Vec<_>>();
+            keys.sort();
+            keys
+        };
+        assert_eq!(apply(&mut pages, 1, Some("a")), ["a"]);
+        assert_eq!(apply(&mut pages, 2, Some("a")), ["a"], "icône partagée");
+        assert_eq!(apply(&mut pages, 1, Some("b")), ["a", "b"]);
+        assert_eq!(apply(&mut pages, 2, None), ["b"], "icône périmée retirée");
+        assert_eq!(apply(&mut pages, 9, Some("c")), ["b"], "page inconnue ignorée");
+        assert_eq!(pages[1].favicon_key, None);
     }
 
     #[test]
@@ -1731,7 +1820,7 @@ mod tests {
         }
         let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 10,
+            "protocol_version": 11,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

@@ -1,6 +1,7 @@
 pub(crate) mod agent_live;
 pub(crate) mod agent_live_osr;
 pub(crate) mod agent_live_studio;
+mod browser_occlusion;
 mod cef_compositor;
 pub mod screenshot;
 pub mod cef_idle_reaper;
@@ -225,10 +226,12 @@ impl UiV2HostApp {
         let web_context = crate::desktop_data::root()
             .ok()
             .map(|root| wry::WebContext::new(Some(root.join("ui-v2-webview"))));
+        let mut sites_workspace = crate::sites::Workspace::default();
+        sites_workspace.restore_rail_preference();
         Self {
             bridge,
             entry_url,
-            sites_workspace: crate::sites::Workspace::default(),
+            sites_workspace,
             webview_host: crate::webview_host::EmbeddedWebViewHost::default(),
             agent_live: agent_live::AgentLiveBridge::new(),
             last_active_project_id: String::new(),
@@ -400,7 +403,7 @@ impl UiV2HostApp {
             #[cfg(windows)]
             if self.webview.is_some() {
                 self.cef_compositor
-                    .sync(window, CefCompositorTarget::None);
+                    .sync(window, CefCompositorTarget::None, &[]);
             }
         }
         if project_changed {
@@ -463,6 +466,26 @@ impl UiV2HostApp {
         let sites_slot_handle = self.sites_slot.window_handle();
         #[cfg(windows)]
         let sites_parent = host_cef_slot::handle_or_parent(&sites_slot_handle, window);
+        // Les menus flottants découpent la page; seuls une fenêtre modale ou un
+        // recouvrement quasi total masquent le navigateur entier.
+        #[cfg(windows)]
+        let sites_cutout = host_rect_to_cutout(viewport_rect, pixels_per_point);
+        #[cfg(windows)]
+        let occlusions = match sites_cutout.map(|cutout| {
+            browser_occlusion::plan_viewport_occlusion(
+                cutout,
+                &viewport_request.occlusion_rects,
+                pixels_per_point,
+            )
+        }) {
+            Some(browser_occlusion::OcclusionPlan::Partial(rects)) => Some(rects),
+            Some(browser_occlusion::OcclusionPlan::FullMask) => None,
+            None => Some(Vec::new()),
+        };
+        #[cfg(windows)]
+        let overlay_occluding = viewport_request.overlay_occluding || occlusions.is_none();
+        #[cfg(windows)]
+        let occlusions = occlusions.unwrap_or_default();
         #[cfg(windows)]
         self.sites_workspace.sync_browser(
             wakeup,
@@ -470,7 +493,7 @@ impl UiV2HostApp {
             pixels_per_point,
             browser_surface_active,
             viewport_rect,
-            viewport_request.overlay_occluding,
+            overlay_occluding,
             &mut self.webview_host,
         );
         #[cfg(not(windows))]
@@ -527,7 +550,8 @@ impl UiV2HostApp {
             )
         {
             let snapshot = self.sites_workspace.browser_snapshot();
-            self.bridge.update_browser_snapshot(snapshot.clone());
+            self.bridge
+                .update_browser_snapshot(snapshot.clone(), self.sites_workspace.browser_favicons());
             if sites_phase_changed || had_browser_commands || browser_state_dirty {
                 self.bridge
                     .hub()
@@ -545,10 +569,9 @@ impl UiV2HostApp {
                 let _ = view.set_bounds(crate::webview_host::browser_bounds(host_rect));
                 self.last_rect = Some(host_rect);
             }
-            let sites_cutout = host_rect_to_cutout(viewport_rect, pixels_per_point);
             let sites_mode = resolve_sites_slot_mode(
                 browser_surface_active,
-                viewport_request.overlay_occluding,
+                overlay_occluding,
                 sites_phase == "visible",
                 host_cef_slot::parent_is_exposed(window),
                 sites_cutout.is_some(),
@@ -556,7 +579,7 @@ impl UiV2HostApp {
             let cef_target = match sites_mode {
                 SitesSlotMode::VisibleClipped => {
                     if let (Some(slot_hwnd), Some(cutout)) = (sites_slot_hwnd, sites_cutout) {
-                        self.sites_slot.show_clipped_sync(cutout);
+                        self.sites_slot.show_clipped_sync(cutout, &occlusions);
                         CefCompositorTarget::HostSlot {
                             slot_hwnd,
                             cutout_in_parent: cutout,
@@ -577,7 +600,7 @@ impl UiV2HostApp {
                     CefCompositorTarget::None
                 }
             };
-            self.cef_compositor.sync(window, cef_target);
+            self.cef_compositor.sync(window, cef_target, &occlusions);
             if let Some(error) = &self.init_error
                 && !self.init_error_reported
             {

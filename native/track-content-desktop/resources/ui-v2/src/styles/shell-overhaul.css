@@ -4,6 +4,7 @@
  * - 40px single-row Top Bar with 5-pillar Studio Mode Switcher & clean breadcrumb (M02, S1, S2)
  * - Overlay WorkPanel drawer in Studio below 1500px to guarantee Viewer supremacy (S6, M21)
  * - Viewport-clamped Popovers & native French Context Menu (M04, S8)
+ * - Browser-screen Titlebar compact center (96px) & rail-anchored toast (Lots B2-B4)
  */
 
 .titlebar {
@@ -132,7 +133,7 @@
   border: 0;
   padding: 0;
   margin: 0;
-  background: rgba(0, 0, 0, 0.36);
+  background: color-mix(in srgb, var(--bg-app) 45%, transparent);
   cursor: default;
 }
 
@@ -283,9 +284,28 @@
   margin: 4px 6px;
 }
 
+/* Browser Titlebar actions + compact center (Lot B2 — guarantees >= 404 px even at 980 px) */
+.tb-browser-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.titlebar.is-browser .tb-center {
+  flex: 1 1 96px;
+  min-width: 96px;
+}
+
+.titlebar.is-browser .tb-drag {
+  flex: 1 1 4px;
+  min-width: 4px;
+}
+
 /* Responsive Top Bar graceful degradation across XL / L / M / S tiers (zero overlap 980px..1920px) */
 @media (min-width: 1181px) {
-  .titlebar .tb-center {
+  .titlebar:not(.is-browser) .tb-center {
     min-width: 356px;
   }
 }

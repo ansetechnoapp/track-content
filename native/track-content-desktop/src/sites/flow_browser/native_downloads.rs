@@ -174,6 +174,7 @@ enum WorkerCommand {
         events: Vec<Event>,
         project_history: Vec<ProjectContextAtDownload>,
     },
+    RetryPending,
     Shutdown,
 }
 
@@ -348,6 +349,23 @@ impl NativeDownloads {
         self.busy.load(Ordering::Acquire)
     }
 
+    pub fn retry_available(&self) -> bool {
+        self.retry_available
+    }
+
+    pub fn retry_pending(&mut self) {
+        self.retry_available = false;
+        self.effects.retry_available = Some(false);
+        if self.worker_failed {
+            self.sender = None;
+            self.receiver = None;
+            self.worker_failed = false;
+            self.coalesce_pending(WorkerCommand::RetryPending);
+            return;
+        }
+        self.queue(WorkerCommand::RetryPending);
+    }
+
     fn merge_worker_effects(&mut self, effects: Effects) {
         if let Some(retry_available) = effects.retry_available {
             self.retry_available = retry_available;
@@ -395,6 +413,9 @@ impl NativeDownloads {
             WorkerCommand::ProjectContextAvailable { .. } => self
                 .pending_commands
                 .retain(|queued| !matches!(queued, WorkerCommand::ProjectContextAvailable { .. })),
+            WorkerCommand::RetryPending => self
+                .pending_commands
+                .retain(|queued| !matches!(queued, WorkerCommand::RetryPending)),
             WorkerCommand::Events { .. } | WorkerCommand::Shutdown => {}
         }
         self.pending_commands.push_back(command);
@@ -698,6 +719,7 @@ impl DownloadState {
                 events,
                 project_history,
             } => self.handle_events(events, &project_history),
+            WorkerCommand::RetryPending => self.retry_pending(),
             WorkerCommand::Shutdown => return true,
         }
         false
@@ -1129,6 +1151,47 @@ impl DownloadState {
         ));
     }
 
+    fn retry_pending(&mut self) {
+        let dirty = self.dirty_receipts.values().cloned().collect::<Vec<_>>();
+        for receipt in dirty {
+            if let Err(error) = self.persist_receipt(receipt) {
+                self.effects.error(error);
+                self.effects.retry_available = Some(true);
+                return;
+            }
+        }
+        let eligible = self
+            .records
+            .values()
+            .filter(|receipt| {
+                receipt.completed && !receipt.download_failed && receipt.project.is_some()
+            })
+            .map(|receipt| receipt.id.clone())
+            .collect::<Vec<_>>();
+        if eligible.is_empty() {
+            self.effects.retry_available = Some(false);
+            self.effects
+                .status("Aucun import conservé ne peut être repris.");
+            return;
+        }
+        for id in eligible {
+            if let Some(mut receipt) = self.records.get(&id).cloned()
+                && receipt.import_attempts > 0
+            {
+                receipt.import_attempts = 0;
+                if let Err(error) = self.persist_receipt(receipt) {
+                    self.effects.error(error);
+                    self.effects.retry_available = Some(true);
+                    return;
+                }
+            }
+            self.retry_after.remove(&id);
+        }
+        self.effects.retry_available = Some(false);
+        self.effects
+            .status("Reprise manuelle des imports conservés démarrée.");
+    }
+
     fn request_destination(&mut self, id: &str) {
         if self.destination_prompted.insert(id.to_owned()) {
             self.effects.destination_needed = true;
@@ -1491,6 +1554,11 @@ mod tests {
         let persisted: DownloadReceipt = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
         assert_eq!(persisted.import_attempts, MAX_IMPORT_ATTEMPTS);
         assert!(receipt_requires_manual_retry(&persisted));
+
+        state.retry_pending();
+        assert_eq!(state.effects.retry_available, Some(false));
+        assert_eq!(state.records[&id].import_attempts, 0);
+        assert!(!receipt_requires_manual_retry(&state.records[&id]));
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1551,6 +1619,32 @@ mod tests {
             manager.pending_commands.back(),
             Some(WorkerCommand::ProjectContextAvailable { active_project_id, .. })
                 if active_project_id == "project-b"
+        ));
+    }
+
+    #[test]
+    fn failed_worker_retry_keeps_queued_events_and_restarts_worker() {
+        let mut manager = NativeDownloads::new();
+        manager.worker_failed = true;
+        manager.retry_available = true;
+        manager.queue(WorkerCommand::Events {
+            events: vec![Event::DownloadRejected {
+                filename: "fixture.exe".to_owned(),
+            }],
+            project_history: vec![],
+        });
+
+        manager.retry_pending();
+
+        assert!(!manager.worker_failed);
+        assert!(!manager.retry_available());
+        assert!(matches!(
+            manager.pending_commands.front(),
+            Some(WorkerCommand::Events { .. })
+        ));
+        assert!(matches!(
+            manager.pending_commands.back(),
+            Some(WorkerCommand::RetryPending)
         ));
     }
 

@@ -16,7 +16,7 @@ use wry::raw_window_handle::{
 };
 
 #[cfg(windows)]
-use super::cef_compositor::PixelRect;
+use super::cef_compositor::{PixelRect, apply_visible_region};
 
 #[cfg(windows)]
 const HOST_CEF_SLOT_CLASS: &str = "TrackContent.HostCefSlot";
@@ -201,6 +201,7 @@ pub(crate) struct HostCefSlot {
     visible: bool,
     last_client_size: (i32, i32),
     last_clip: Option<PixelRect>,
+    last_occlusions: Vec<PixelRect>,
 }
 
 #[cfg(windows)]
@@ -362,25 +363,18 @@ impl HostCefSlot {
         self.visible = true;
     }
 
-    pub(crate) fn show_clipped_sync(&mut self, clip: PixelRect) {
+    /// Shows the slot inside `clip`, minus the floating WebView2 `occlusions`.
+    pub(crate) fn show_clipped_sync(&mut self, clip: PixelRect, occlusions: &[PixelRect]) {
         if self.hwnd == 0 {
             return;
         }
         let hwnd = self.hwnd as HWND;
         let was_masked = was_masked(self.last_clip);
-        if self.last_clip != Some(clip) {
-            let rgn = unsafe { CreateRectRgn(clip.left, clip.top, clip.right, clip.bottom) };
-            if !rgn.is_null() {
-                // SAFETY: SetWindowRgn takes ownership of `rgn` only when it returns non-zero.
-                let applied = unsafe { SetWindowRgn(hwnd, rgn, 1) };
-                if applied != 0 {
-                    self.last_clip = Some(clip);
-                } else {
-                    unsafe {
-                        let _ = DeleteObject(rgn);
-                    }
-                }
-            }
+        if (self.last_clip != Some(clip) || self.last_occlusions != occlusions)
+            && apply_visible_region(hwnd, clip, occlusions)
+        {
+            self.last_clip = Some(clip);
+            self.last_occlusions = occlusions.to_vec();
         }
         let was_visible = self.visible && unsafe { IsWindowVisible(hwnd) } != 0;
         if !was_visible || was_masked {

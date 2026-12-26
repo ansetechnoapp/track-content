@@ -109,6 +109,7 @@ mod tests {
             target_id: None,
             discarded: false,
             detached: false,
+            favicon_key: None,
         }
     }
 

@@ -480,6 +480,7 @@ export interface BrowserPage {
   subtitle: string;
   discarded: boolean;
   detached: boolean;
+  faviconKey: string | null;
 }
 
 export interface BrowserViewportRect {
@@ -516,6 +517,8 @@ export interface BrowserSnapshot {
     navigationReady: boolean;
     navigationLocked: boolean;
     controlsReady: boolean;
+    /** Le passage en mode capture est demandé, le sélecteur n’est pas encore prêt. */
+    captureArming: boolean;
     picking: boolean;
     selectedCount: number;
     downloadRetryAvailable: boolean;
@@ -534,7 +537,7 @@ export interface BrowserSnapshot {
     projectWarning: string | null;
     importBlockReason: string | null;
     pendingImport: { projectId: string; operationId: string } | null;
-    importReport: Record<string, unknown> | null;
+    importReport: { operation_id: string; saved_count: number; failed_count: number } | null;
   };
   bookmarks: {
     state: string;
@@ -550,10 +553,11 @@ export interface BrowserSnapshot {
     messages: Array<{ source: string; key: string; message: string }>;
     showRetryBrowser: boolean;
   };
-  pendingSignals: {
-    openProjectSelector: boolean;
-    openProjectMedia: { projectId: string; operationId: string | null } | null;
-    switchToScreen: string | null;
+  /** Compteurs croissants : relire l’état ne consomme jamais une demande. */
+  signals: {
+    projectSelector: number;
+    mediaImported: number;
+    importedProjectId: string;
   };
 }
 
