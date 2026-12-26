@@ -1,5 +1,7 @@
 # Mémoire opérationnelle du projet
 
+- 2026-12-26 — [Consignes des agents : tri, hooks actifs et contrôle automatique](2026-12-26/consignes-agents-tri-hooks-controle.md) : `AGENTS.md` et la règle 07 réduits aux règles en vigueur, hooks branchés dans Claude Code et consignes contrôlées par `scripts:doctor`.
+
 - 2026-12-25 — [Réforme du système de scripts, gouvernance et macros natives `editing-studio pipeline`](2026-12-25/reforme-systeme-scripts-et-pipeline-montage.md) : retrait de `bun`, modularisation de `tools/agent-script-registry.mjs` (8,1 Ko + 6 modules `tools/registry/`), débridage FFmpeg et cache worktree, `execute-route` multi-sources, 5 commandes natives Rust `editing-studio pipeline`, gouvernance stricte et hook `PreToolUse` `enforce-montage-workflows`.
 
 - 2026-12-24 — [Studio de montage : tests de bout en bout et quatre bugs corrigés](2026-12-24/studio-montage-bugs-e2e.md) : deux boucles d’appels, un push CLI effacé par une relecture en retard et une course de migration SQLite ; `pnpm run desktop:e2e` 31/31.

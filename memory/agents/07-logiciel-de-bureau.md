@@ -25,7 +25,7 @@ Pour changer une règle, remplacer le texte périmé au lieu d’ajouter une sec
 
 ## Écrans retirés : ne pas réintroduire
 
-L’utilisateur a retiré ces écrans. Ne les recréer ni comme écran, ni comme formulaire, script ou maquette dédiés.
+Ces écrans ont été retirés du logiciel. Ne les recréer ni comme écran, ni comme formulaire, script ou maquette dédiés.
 
 | Écran retiré | Fonction aujourd’hui | À conserver |
 |---|---|---|
