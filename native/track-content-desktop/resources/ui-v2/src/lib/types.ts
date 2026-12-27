@@ -91,6 +91,46 @@ export interface WorkspaceAccountSummary {
 }
 
 export type WorkspacePlatform = 'youtube' | 'tiktok';
+export type NicheLinkRole = 'core' | 'adjacent' | 'experiment';
+
+export interface ChannelNicheBinding {
+  nicheId: string;
+  nicheSlug: string;
+  nicheName: string;
+  nicheTopic: string;
+  accentColor: string;
+  role: NicheLinkRole;
+  sharePct: number;
+  isPrimary: boolean;
+  position: number;
+  notes: string;
+  projectCount: number;
+}
+
+export interface ChannelParentBinding {
+  channelId: string;
+  channelSlug: string;
+  channelName: string;
+  platform: WorkspacePlatform;
+  cefSessionId: string | null;
+  externalChannelId: string | null;
+  externalHandle: string | null;
+  role: NicheLinkRole;
+  sharePct: number;
+  isPrimary: boolean;
+}
+
+export interface ChannelNicheLinkRecord {
+  channelId: string;
+  nicheId: string;
+  accountId: string;
+  role: NicheLinkRole;
+  sharePct: number;
+  isPrimary: boolean;
+  position: number;
+  notes: string;
+  linkedAtMs: number;
+}
 
 export interface WorkspaceChannelSummary {
   channelId: string;
@@ -111,6 +151,8 @@ export interface WorkspaceChannelSummary {
   cefSessionId: string | null;
   externalChannelId: string | null;
   externalHandle: string | null;
+  linkedNiches?: ChannelNicheBinding[];
+  parentChannels?: ChannelParentBinding[];
 }
 
 export interface WorkspaceBootstrapSummary {
@@ -122,6 +164,7 @@ export interface WorkspaceBootstrapSummary {
     string,
     { channelId: string; accountId: string; role: 'production' | 'benchmark' }
   >;
+  channelNicheLinks?: ChannelNicheLinkRecord[];
   locked: boolean;
   accountCount: number;
   channelCount: number;
@@ -504,6 +547,22 @@ export interface BrowserBookmarkItem {
   folder?: string;
 }
 
+export interface BrowserExtensionItem {
+  id: string;
+  name: string;
+  version: string;
+  source: 'webstore' | 'local_dir' | 'local_crx';
+  enabled: boolean;
+  loaded: boolean;
+}
+
+export interface BrowserExtensionsState {
+  items: BrowserExtensionItem[];
+  pendingRestart: boolean;
+  busy: boolean;
+  lastError: string | null;
+}
+
 export interface BrowserSnapshot {
   surface: BrowserSurfaceKind;
   railCollapsed: boolean;
@@ -556,6 +615,7 @@ export interface BrowserSnapshot {
     migrationError: string | null;
     items?: BrowserBookmarkItem[];
   };
+  extensions?: BrowserExtensionsState;
   footerErrors: {
     messages: Array<{ source: string; key: string; message: string }>;
     showRetryBrowser: boolean;

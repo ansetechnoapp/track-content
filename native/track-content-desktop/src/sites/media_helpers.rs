@@ -999,6 +999,8 @@ pub struct Workspace {
     pending_address_page_selection: Option<i32>,
     #[cfg(windows)]
     pending_address_new_page: bool,
+    #[cfg(windows)]
+    pending_detach_session_id: Option<(String, std::time::Instant)>,
 }
 
 impl Default for Workspace {
@@ -1062,6 +1064,8 @@ impl Default for Workspace {
             pending_address_page_selection: None,
             #[cfg(windows)]
             pending_address_new_page: false,
+            #[cfg(windows)]
+            pending_detach_session_id: None,
         }
     }
 }
@@ -1451,6 +1455,30 @@ impl Workspace {
                 &mut self.last_error,
                 self.flow_browser.take_recovered_project_poll_error(),
             );
+            if let Some((target_session, started_at)) = self.pending_detach_session_id.clone() {
+                if started_at.elapsed() >= Duration::from_secs(10) {
+                    self.pending_detach_session_id = None;
+                } else if !self.flow_browser.tab_actions_locked()
+                    && let Some(page_id) = self
+                        .flow_browser
+                        .pages()
+                        .iter()
+                        .rev()
+                        .find(|page| page.session_id == target_session && !page.detached)
+                        .map(|page| page.id)
+                {
+                    self.pending_detach_session_id = None;
+                    if let Err(error) = self.flow_browser.detach_page(page_id) {
+                        self.flow_browser.set_error_feedback(error);
+                    }
+                }
+            }
+            if let Err(error) = self
+                .flow_browser
+                .sleep_other_sessions_if_needed(self.browser_principal_view)
+            {
+                self.last_error = Some(error);
+            }
         }
         if let Some(error) = self.rail_preference.poll(ctx, Database::open) {
             #[cfg(windows)]
@@ -1809,6 +1837,7 @@ impl Workspace {
                     "migrationError": migration["error"],
                     "items": bookmark_items
                 },
+                "extensions": self.flow_browser.extensions_snapshot(),
                 "footerErrors": {
                     "messages": footer_messages,
                     "showRetryBrowser": self.flow_browser.can_retry_open()
@@ -1866,6 +1895,12 @@ impl Workspace {
                     "migrationTotal": 0,
                     "migrationError": null,
                     "items": []
+                },
+                "extensions": {
+                    "items": [],
+                    "pendingRestart": false,
+                    "busy": false,
+                    "lastError": null
                 },
                 "footerErrors": {"messages": [], "showRetryBrowser": false},
                 "signals": {"projectSelector": 0, "mediaImported": 0, "importedProjectId": ""}
@@ -1941,9 +1976,23 @@ impl Workspace {
                 .rename_browser_session(&session_id, &name, ctx)
                 .map(|_| ()),
             BrowserUiCommand::SessionDelete(session_id) => {
+                if self
+                    .pending_detach_session_id
+                    .as_ref()
+                    .is_some_and(|(sid, _)| sid == &session_id)
+                {
+                    self.pending_detach_session_id = None;
+                }
                 if self.flow_browser.delete_browser_session(&session_id, ctx)? {
                     self.browser_principal_view = true;
                 }
+                Ok(())
+            }
+            BrowserUiCommand::SessionDetach(session_id) => {
+                let detached_now = self.flow_browser.detach_browser_session(&session_id)?;
+                self.browser_principal_view = false;
+                self.pending_detach_session_id =
+                    (!detached_now).then(|| (session_id, std::time::Instant::now()));
                 Ok(())
             }
             BrowserUiCommand::SessionRetryCatalog => {
@@ -1979,6 +2028,20 @@ impl Workspace {
                 self.migration_accept_retry_at = now;
                 self.migration_verify_retry_at = now;
                 self.legacy_bookmarks_migration.ensure_started()
+            }
+            BrowserUiCommand::ExtensionsSync => self.flow_browser.sync_extensions(ctx),
+            BrowserUiCommand::ExtensionsPickLocal(kind) => {
+                self.flow_browser.pick_and_install_local_extension(&kind, ctx)
+            }
+            BrowserUiCommand::ExtensionsInstallLocal(path) => {
+                self.flow_browser.install_local_extension(&path, ctx)
+            }
+            BrowserUiCommand::ExtensionsSetEnabled(id, enabled) => {
+                self.flow_browser.set_extension_enabled(&id, enabled)
+            }
+            BrowserUiCommand::ExtensionsRemove(id) => self.flow_browser.remove_extension(&id),
+            BrowserUiCommand::ExtensionsApplyRestart => {
+                self.flow_browser.apply_extensions_restart()
             }
             BrowserUiCommand::MediaTogglePicker => {
                 self.flow_browser.toggle_media_picker_for_user().map(|_| ())

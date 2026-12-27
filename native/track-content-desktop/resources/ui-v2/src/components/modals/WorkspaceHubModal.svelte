@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Icon from '../Icon.svelte';
+  import WorkspaceChannelNichesTab from './WorkspaceChannelNichesTab.svelte';
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import type {
@@ -304,12 +305,15 @@
       </div>
     {:else}
       <nav class="workspace-tabs" aria-label="Gestion workspace">
-        <button class:active={workspaceHub.modalTab === 'account'} onclick={() => (workspaceHub.modalTab = 'account')}>Compte & Collaboration</button>
-        <button class:active={workspaceHub.modalTab === 'channels'} onclick={() => (workspaceHub.modalTab = 'channels')}>Chaînes & ADN</button>
-        <button class:active={workspaceHub.modalTab === 'projects'} onclick={() => (workspaceHub.modalTab = 'projects')}>Projets de la niche</button>
+        <button class:active={workspaceHub.modalTab === 'niches'} onclick={() => (workspaceHub.modalTab = 'niches')}>Chaînes &amp; Multi-Niches</button>
+        <button class:active={workspaceHub.modalTab === 'channels'} onclick={() => (workspaceHub.modalTab = 'channels')}>ADN &amp; Réglages</button>
+        <button class:active={workspaceHub.modalTab === 'projects'} onclick={() => (workspaceHub.modalTab = 'projects')}>Projets par niche</button>
+        <button class:active={workspaceHub.modalTab === 'account'} onclick={() => (workspaceHub.modalTab = 'account')}>Compte &amp; Collaboration</button>
       </nav>
 
-      {#if workspaceHub.modalTab === 'account'}
+      {#if workspaceHub.modalTab === 'niches'}
+        <WorkspaceChannelNichesTab />
+      {:else if workspaceHub.modalTab === 'account'}
         <div class="workspace-content">
           <section class="workspace-card">
             <h3>Compte actif</h3>

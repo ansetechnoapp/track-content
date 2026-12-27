@@ -14,7 +14,7 @@ pub use offscreen_renderer_contract::{
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 pub type PageId = i32;
 
 fn is_false(value: &bool) -> bool {
@@ -130,6 +130,9 @@ pub struct Config {
     /// `"light"`, `"dark"`, or anything else to follow Windows.
     #[serde(default)]
     pub appearance: String,
+    /// Unpacked extension directories shared across every session in this profile.
+    #[serde(default)]
+    pub shared_extension_dirs: Vec<PathBuf>,
 }
 
 /// Runtime restrictions for local application pages embedded without the
@@ -274,7 +277,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 12);
+        assert_eq!(PROTOCOL_VERSION, 13);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -719,7 +722,7 @@ pub enum Event {
         message: String,
     },
     /// Raccourci global de Track Content frappé dans une page :
-    /// `command_palette`, `toggle_browser` ou `toggle_rail`.
+    /// `command_palette`, `toggle_browser`, `toggle_rail` ou `toggle_sessions`.
     ShellShortcut {
         shortcut: String,
     },

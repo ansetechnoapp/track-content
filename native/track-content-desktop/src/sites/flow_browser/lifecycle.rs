@@ -77,6 +77,112 @@ impl FlowBrowser {
         }
     }
 
+    /// Ouvre ou met au premier plan une fenêtre détachée autonome pour `session_id`.
+    /// Retourne `Ok(true)` si une page existante a été détachée ou réactivée,
+    /// ou `Ok(false)` lorsqu’un nouvel onglet vient d’être demandé (à détacher dès sa création).
+    pub(in crate::sites) fn detach_browser_session(&mut self, session_id: &str) -> Result<bool, String> {
+        if self.tab_actions_locked() || self.native_downloads.busy() {
+            return Err("Termine la sélection ou l’import Flow avant de détacher une session.".into());
+        }
+        if !self
+            .session_catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.contains(session_id))
+        {
+            return Err("Session navigateur inconnue; aucune fenêtre n’a été détachée.".into());
+        }
+
+        if let Some(detached_id) = self
+            .pages
+            .iter()
+            .rev()
+            .find(|page| page.session_id == session_id && page.detached)
+            .map(|page| page.id)
+        {
+            self.last_page_by_session
+                .insert(session_id.to_owned(), detached_id);
+            self.pending_activate_session_id = Some(session_id.to_owned());
+            self.state_push_pending = true;
+            self.activate_page(detached_id)?;
+            return Ok(true);
+        }
+
+        let target_page = self
+            .last_page_by_session
+            .get(session_id)
+            .copied()
+            .filter(|page_id| {
+                self.pages.iter().any(|page| {
+                    page.id == *page_id && page.session_id == session_id && !page.detached
+                })
+            })
+            .or_else(|| {
+                self.pages
+                    .iter()
+                    .rev()
+                    .find(|page| page.session_id == session_id && !page.detached)
+                    .map(|page| page.id)
+            });
+
+        if let Some(page_id) = target_page {
+            self.switch_browser_session(session_id)?;
+            if self.session.is_some() {
+                self.detach_page(page_id)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+
+        self.switch_browser_session(session_id)?;
+        Ok(false)
+    }
+
+    /// Met en veille les onglets des sessions inactives après le délai de grâce
+    /// lorsque l’utilisateur consulte une session dédiée (hors vue globale `Principal · Tous`).
+    pub(in crate::sites) fn sleep_other_sessions_if_needed(
+        &mut self,
+        principal_view: bool,
+    ) -> Result<(), String> {
+        if principal_view
+            || self.session.is_none()
+            || self.tab_actions_locked()
+            || self.native_downloads.busy()
+        {
+            return Ok(());
+        }
+        let Some(active_session_id) = self.active_session_id().map(str::to_owned) else {
+            return Ok(());
+        };
+        let protected_ids: Vec<i32> = self
+            .pages
+            .iter()
+            .filter_map(|page| page.detached.then_some(page.id))
+            .collect();
+        let page_sessions: Vec<(i32, &str)> = self
+            .pages
+            .iter()
+            .map(|page| (page.id, page.session_id.as_str()))
+            .collect();
+        let discard_pages = self.tab_suspender.select_other_session_pages_to_discard(
+            std::time::Instant::now(),
+            self.active_page_id,
+            Some(active_session_id.as_str()),
+            &page_sessions,
+            protected_ids.as_slice(),
+        );
+        if !discard_pages.is_empty()
+            && let Some(session) = self.session.as_mut()
+        {
+            for page_id in discard_pages {
+                if let Err(error) = session.component.discard_page(page_id) {
+                    self.tab_suspender.cancel_discard(page_id);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(in crate::sites) fn lifecycle_diagnostics(&self) -> Value {
         let session = self.session.as_ref();
@@ -281,6 +387,32 @@ mod tests {
         assert_eq!(browser.startup_pages[0].url, "https://example.org/kept");
         assert_eq!(browser.startup_pages[1].session_id, profile.id);
         assert_eq!(browser.startup_active_index, 1);
+    }
+
+    #[test]
+    fn detach_browser_session_rejects_unknown_session_and_schedules_empty_known_session() {
+        let mut catalog = browser_sessions::Catalog::default();
+        let profile = catalog.create("Chaîne B").unwrap();
+        let mut browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            saved_tabs_known: true,
+            ..FlowBrowser::default()
+        };
+
+        assert!(browser.detach_browser_session("unknown-session").is_err());
+        let detached_now = browser.detach_browser_session(&profile.id).unwrap();
+        assert!(!detached_now);
+        assert_eq!(
+            browser.pending_activate_session_id.as_deref(),
+            Some(profile.id.as_str())
+        );
+    }
+
+    #[test]
+    fn sleep_other_sessions_is_noop_when_principal_view_or_stopped() {
+        let mut browser = FlowBrowser::default();
+        assert!(browser.sleep_other_sessions_if_needed(true).is_ok());
+        assert!(browser.sleep_other_sessions_if_needed(false).is_ok());
     }
 }
 

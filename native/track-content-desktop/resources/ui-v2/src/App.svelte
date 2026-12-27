@@ -90,6 +90,10 @@
         browser.closeTransientMenus();
         return true;
       }
+      if (browser.sessionsPanelOpen) {
+        browser.closeSessionsPanel();
+        return true;
+      }
       if (browser.railTab !== 'tabs') {
         browser.railTab = 'tabs';
         return true;
@@ -374,6 +378,11 @@
         if (shifted === 'b' || shifted === 'e') {
           event.preventDefault();
           runShellShortcut(shifted === 'b' ? 'toggle_rail' : 'toggle_browser');
+          return;
+        }
+        if (shifted === 's' && app.isBrowser) {
+          event.preventDefault();
+          runShellShortcut('toggle_sessions');
           return;
         }
       }

@@ -137,6 +137,24 @@ pub(super) fn dispatch(
                 .send(BrowserUiCommand::SessionDelete(session_id));
             Ok(json!({"ok": true}))
         }
+        "browser.session.detach" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if session_id.is_empty() {
+                return Some(Err((
+                    "invalid_params",
+                    "Identifiant de session manquant.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::SessionDetach(session_id));
+            Ok(json!({"ok": true}))
+        }
         "browser.session.rename" => {
             let session_id = params
                 .get("sessionId")
@@ -285,6 +303,94 @@ pub(super) fn dispatch(
             let _ = context
                 .browser_tx
                 .send(BrowserUiCommand::BookmarksRetryMigration);
+            Ok(json!({"ok": true}))
+        }
+        "browser.extensions.sync" => {
+            let _ = context.browser_tx.send(BrowserUiCommand::ExtensionsSync);
+            Ok(json!({"ok": true}))
+        }
+        "browser.extensions.pick_local" => {
+            let kind = params
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("folder")
+                .trim()
+                .to_ascii_lowercase();
+            if !matches!(kind.as_str(), "folder" | "crx") {
+                return Some(Err((
+                    "invalid_params",
+                    "Le paramètre kind doit valoir folder ou crx.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::ExtensionsPickLocal(kind));
+            Ok(json!({"ok": true}))
+        }
+        "browser.extensions.install_local" => {
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if path.is_empty() {
+                return Some(Err((
+                    "invalid_params",
+                    "Le paramètre path est requis.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::ExtensionsInstallLocal(path));
+            Ok(json!({"ok": true}))
+        }
+        "browser.extensions.set_enabled" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            let Some(enabled) = params.get("enabled").and_then(Value::as_bool) else {
+                return Some(Err((
+                    "invalid_params",
+                    "Le paramètre booléen enabled est requis.".to_owned(),
+                )));
+            };
+            if id.is_empty() {
+                return Some(Err((
+                    "invalid_params",
+                    "Identifiant d’extension manquant.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::ExtensionsSetEnabled(id, enabled));
+            Ok(json!({"ok": true}))
+        }
+        "browser.extensions.remove" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if id.is_empty() {
+                return Some(Err((
+                    "invalid_params",
+                    "Identifiant d’extension manquant.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::ExtensionsRemove(id));
+            Ok(json!({"ok": true}))
+        }
+        "browser.extensions.apply_restart" => {
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::ExtensionsApplyRestart);
             Ok(json!({"ok": true}))
         }
         "browser.presentation.retry" => {

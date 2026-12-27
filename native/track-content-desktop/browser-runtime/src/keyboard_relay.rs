@@ -1,4 +1,4 @@
-//! Relais clavier Win32/CEF (Lot C1, protocole v12) : transmet une liste
+//! Relais clavier Win32/CEF (protocole v13) : transmet une liste
 //! blanche stricte de raccourcis globaux du Shell vers l'hôte Rust/WebView2
 //! avant que Chromium ne les consomme, tout en préservant AZERTY/AltGr et la
 //! saisie dans les champs éditables.
@@ -14,6 +14,7 @@ pub(crate) const LIGHT_BG_APP_ARGB: u32 = 0xFFEA_EDF2;
 const VK_B: i32 = 0x42;
 const VK_E: i32 = 0x45;
 const VK_K: i32 = 0x4B;
+const VK_S: i32 = 0x53;
 
 /// Drapeaux CEF (`cef_event_flags_t`) nécessaires au filtrage clavier.
 const FLAG_SHIFT_DOWN: u32 = 1 << 1;
@@ -28,6 +29,7 @@ pub enum ShellShortcut {
     CommandPalette,
     ToggleBrowser,
     ToggleRail,
+    ToggleSessions,
 }
 
 impl ShellShortcut {
@@ -37,6 +39,7 @@ impl ShellShortcut {
             Self::CommandPalette => "command_palette",
             Self::ToggleBrowser => "toggle_browser",
             Self::ToggleRail => "toggle_rail",
+            Self::ToggleSessions => "toggle_sessions",
         }
     }
 }
@@ -116,6 +119,7 @@ pub fn classify_shell_shortcut(
         (VK_K, false) if !focus_on_editable_field => Some(ShellShortcut::CommandPalette),
         (VK_E, true) => Some(ShellShortcut::ToggleBrowser),
         (VK_B, true) => Some(ShellShortcut::ToggleRail),
+        (VK_S, true) => Some(ShellShortcut::ToggleSessions),
         _ => None,
     }
 }
@@ -183,6 +187,25 @@ mod tests {
             classify_shell_shortcut(VK_B, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, false),
             Some(ShellShortcut::ToggleRail)
         );
+        // Ctrl+Maj+S bascule le panneau Sessions du Navigateur.
+        assert_eq!(
+            classify_shell_shortcut(VK_S, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, false),
+            Some(ShellShortcut::ToggleSessions)
+        );
+        // AltGr sur Ctrl+Alt+Maj+S reste protégé pour AZERTY.
+        assert_eq!(
+            classify_shell_shortcut(
+                VK_S,
+                FLAG_CONTROL_DOWN | FLAG_ALT_DOWN | FLAG_SHIFT_DOWN,
+                false
+            ),
+            None
+        );
+        // Ctrl+S (enregistrer la page) reste à Chromium.
+        assert_eq!(
+            classify_shell_shortcut(VK_S, FLAG_CONTROL_DOWN, false),
+            None
+        );
         // AltGr (Ctrl+Alt) sur clavier AZERTY ne doit jamais être intercepté.
         assert_eq!(
             classify_shell_shortcut(VK_K, FLAG_CONTROL_DOWN | FLAG_ALT_DOWN, false),
@@ -225,6 +248,7 @@ mod tests {
         assert_eq!(ShellShortcut::CommandPalette.token(), "command_palette");
         assert_eq!(ShellShortcut::ToggleBrowser.token(), "toggle_browser");
         assert_eq!(ShellShortcut::ToggleRail.token(), "toggle_rail");
+        assert_eq!(ShellShortcut::ToggleSessions.token(), "toggle_sessions");
     }
 
     #[test]

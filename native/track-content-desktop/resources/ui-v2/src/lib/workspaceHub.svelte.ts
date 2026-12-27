@@ -1,6 +1,10 @@
 import { bridge } from './ipc';
 import type {
   ChannelDna,
+  ChannelNicheBinding,
+  ChannelNicheLinkRecord,
+  ChannelParentBinding,
+  NicheLinkRole,
   WorkspaceAccountSummary,
   WorkspaceBootstrapSummary,
   WorkspaceChannelSummary,
@@ -8,7 +12,7 @@ import type {
   WorkspacePlatform,
 } from './types';
 
-export type WorkspaceTab = 'account' | 'channels' | 'projects';
+export type WorkspaceTab = 'account' | 'niches' | 'channels' | 'projects';
 export type WorkspaceProjectRole = 'production' | 'benchmark';
 
 export interface WorkspaceProjectBinding {
@@ -41,6 +45,7 @@ export interface ChannelRequest {
   platform?: WorkspacePlatform;
   /** Champ absent : lien conservé. `null` : lien retiré. */
   cefSessionId?: string | null;
+  externalChannelId?: string | null;
   externalHandle?: string | null;
 }
 
@@ -55,6 +60,7 @@ class WorkspaceHubStore {
   accounts = $state<WorkspaceAccountSummary[]>([]);
   channels = $state<WorkspaceChannelSummary[]>([]);
   projectChannelMap = $state<Record<string, WorkspaceProjectBinding>>({});
+  channelNicheLinks = $state<ChannelNicheLinkRecord[]>([]);
   locked = $state(false);
   accountCount = $state(0);
   channelCount = $state(0);
@@ -72,6 +78,7 @@ class WorkspaceHubStore {
     this.accounts = summary.accounts;
     this.channels = summary.channels;
     this.projectChannelMap = summary.projectChannelMap;
+    this.channelNicheLinks = summary.channelNicheLinks ?? [];
     this.locked = summary.locked;
     this.accountCount = summary.accountCount;
     this.channelCount = summary.channelCount;
@@ -146,6 +153,67 @@ class WorkspaceHubStore {
     role: WorkspaceProjectRole = 'production',
   ): Promise<void> {
     await this.mutate('workspace.channel.assign_project', { projectId, channelId, role });
+  }
+
+  async linkNiche(
+    channelId: string,
+    nicheId: string,
+    options: {
+      role?: NicheLinkRole;
+      sharePct?: number;
+      isPrimary?: boolean;
+      notes?: string;
+    } = {},
+  ): Promise<void> {
+    await this.mutate('workspace.channel.link_niche', {
+      channelId,
+      nicheId,
+      ...options,
+    });
+  }
+
+  async unlinkNiche(channelId: string, nicheId: string): Promise<void> {
+    await this.mutate('workspace.channel.unlink_niche', { channelId, nicheId });
+  }
+
+  async setChannelNiches(
+    channelId: string,
+    niches: Array<{
+      nicheId: string;
+      role?: NicheLinkRole;
+      sharePct?: number;
+      isPrimary?: boolean;
+      notes?: string;
+    }>,
+  ): Promise<void> {
+    await this.mutate('workspace.channel.set_niches', {
+      channelId,
+      request: { niches },
+    });
+  }
+
+  primaryParentFor(
+    channel: WorkspaceChannelSummary | null = this.activeChannel,
+  ): ChannelParentBinding | null {
+    const parents = channel?.parentChannels ?? [];
+    if (parents.length === 0) return null;
+    return parents.find((parent) => parent.isPrimary) ?? parents[0] ?? null;
+  }
+
+  siblingNichesForActive(): {
+    parentChannel: WorkspaceChannelSummary | null;
+    niches: ChannelNicheBinding[];
+  } {
+    const active = this.activeChannel;
+    if (!active) return { parentChannel: null, niches: [] };
+    if ((active.linkedNiches?.length ?? 0) > 0) {
+      return { parentChannel: active, niches: active.linkedNiches ?? [] };
+    }
+    const parentRef = this.primaryParentFor(active);
+    if (!parentRef) return { parentChannel: null, niches: [] };
+    const parent =
+      this.channels.find((channel) => channel.channelId === parentRef.channelId) ?? null;
+    return { parentChannel: parent, niches: parent?.linkedNiches ?? [] };
   }
 
   projectBelongsToActiveChannel(projectId: string): boolean {

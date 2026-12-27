@@ -2,8 +2,13 @@
 //! thème, place laissée aux onglets et raccourcis globaux frappés dans une page.
 use super::Workspace;
 
-/// Jetons du protocole CEF v12. Tout autre texte venu du moteur est ignoré.
-const SHELL_SHORTCUTS: [&str; 3] = ["command_palette", "toggle_browser", "toggle_rail"];
+/// Jetons du protocole CEF v13. Tout autre texte venu du moteur est ignoré.
+const SHELL_SHORTCUTS: [&str; 4] = [
+    "command_palette",
+    "toggle_browser",
+    "toggle_rail",
+    "toggle_sessions",
+];
 
 fn known_shortcut(raw: &str) -> Option<&'static str> {
     SHELL_SHORTCUTS.into_iter().find(|known| *known == raw)
@@ -37,11 +42,12 @@ mod tests {
     fn only_protocol_shortcuts_reach_the_shell() {
         let mut workspace = Workspace::default();
         workspace.flow_browser.shell_shortcuts.extend(
-            ["toggle_browser", "close_window", "", "command_palette"].map(str::to_owned),
+            ["toggle_browser", "close_window", "", "command_palette", "toggle_sessions"]
+                .map(str::to_owned),
         );
         assert_eq!(
             workspace.take_shell_shortcuts(),
-            ["toggle_browser", "command_palette"]
+            ["toggle_browser", "command_palette", "toggle_sessions"]
         );
         assert!(
             workspace.take_shell_shortcuts().is_empty(),

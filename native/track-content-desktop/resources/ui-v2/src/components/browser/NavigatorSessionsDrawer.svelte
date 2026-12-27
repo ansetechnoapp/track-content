@@ -1,7 +1,8 @@
 <script lang="ts">
   import { browser } from '../../lib/browser.svelte';
   import { navigatorActions, sessionColor } from '../../lib/navigatorActions.svelte';
-  import type { BrowserSession } from '../../lib/types';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import type { BrowserSession, WorkspaceChannelSummary } from '../../lib/types';
   import Icon from '../Icon.svelte';
 
   let {
@@ -18,6 +19,17 @@
 
   const sessions = $derived(browser.snapshot?.sessions ?? []);
   const effectiveSessionKey = $derived(navigatorActions.effectiveSessionKey);
+  const tabsLocked = $derived(navigatorActions.tabsLocked);
+
+  const channelBySessionId = $derived.by(() => {
+    const map = new Map<string, WorkspaceChannelSummary>();
+    for (const channel of workspaceHub.channels) {
+      if (channel.cefSessionId && !map.has(channel.cefSessionId)) {
+        map.set(channel.cefSessionId, channel);
+      }
+    }
+    return map;
+  });
 
   function selectPrincipal(): void {
     onResetPhaseTimer();
@@ -27,6 +39,12 @@
   function selectSessionById(sessionId: string): void {
     onResetPhaseTimer();
     browser.selectSession('session', sessionId);
+  }
+
+  function detachSessionById(sessionId: string): void {
+    if (tabsLocked) return;
+    onResetPhaseTimer();
+    browser.detachSession(sessionId);
   }
 
   function startCreateSession(): void {
@@ -70,6 +88,13 @@
       renamingSessionId = null;
     }
   }
+
+  function closeSessionsCard(): void {
+    browser.closeSessionsPanel();
+    if (browser.railTab === 'sessions') {
+      browser.railTab = 'tabs';
+    }
+  }
 </script>
 
 <div class="zen-drawer-panel" role="region" aria-label="Gestion des sessions">
@@ -88,11 +113,9 @@
       <button
         type="button"
         class="zen-icon-btn"
-        title="Revenir aux onglets (Échap)"
-        aria-label="Revenir aux onglets"
-        onclick={() => {
-          browser.railTab = 'tabs';
-        }}
+        title="Fermer Sessions (Échap)"
+        aria-label="Fermer Sessions"
+        onclick={closeSessionsCard}
       >
         ×
       </button>
@@ -136,7 +159,12 @@
       class:active={effectiveSessionKey === '__principal__'}
       style:--session-color="var(--text-muted)"
     >
-      <button type="button" class="zen-session-select" onclick={selectPrincipal}>
+      <button
+        type="button"
+        class="zen-session-select"
+        title="Afficher les onglets de toutes les sessions"
+        onclick={selectPrincipal}
+      >
         <span
           class="zen-session-dot"
           class:pending={browser.pendingSessionId === '__principal__'}
@@ -151,6 +179,7 @@
       {@const isSelected = effectiveSessionKey === session.id}
       {@const isCustom = session.id !== 'default'}
       {@const pageCount = navigatorActions.countPagesForSession(session.id)}
+      {@const linkedChannel = channelBySessionId.get(session.id) ?? null}
       {#if renamingSessionId === session.id}
         <form
           class="zen-inline-form"
@@ -181,7 +210,7 @@
         </form>
       {:else}
         <div
-          class="zen-session-row"
+          class="zen-session-row has-hover-actions"
           class:active={isSelected}
           class:confirming={confirmDeleteSessionId === session.id}
           style:--session-color={color}
@@ -189,6 +218,9 @@
           <button
             type="button"
             class="zen-session-select"
+            title={linkedChannel
+              ? `Basculer vers « ${session.name} » · Chaîne ${linkedChannel.name}`
+              : `Basculer vers « ${session.name} »`}
             onclick={() => selectSessionById(session.id)}
           >
             <span
@@ -196,29 +228,50 @@
               class:pending={browser.pendingSessionId === session.id}
             ></span>
             <span class="zen-session-name">{session.name}</span>
+            {#if linkedChannel}
+              <span
+                class="zen-channel-badge mono"
+                title={`Chaîne liée : ${linkedChannel.name}`}
+              >
+                {linkedChannel.platform === 'tiktok' ? 'TT' : 'YT'}
+              </span>
+            {/if}
             <span class="zen-session-count mono">{pageCount}</span>
           </button>
-          {#if isCustom}
-            <div class="zen-session-actions">
-              {#if confirmDeleteSessionId === session.id}
-                <button
-                  type="button"
-                  class="zen-confirm-del"
-                  onclick={() => handleDeleteClick(session.id)}
-                >
-                  Suppr ?
-                </button>
-                <button
-                  type="button"
-                  class="zen-icon-btn"
-                  title="Annuler"
-                  onclick={() => {
-                    confirmDeleteSessionId = null;
-                  }}
-                >
-                  ×
-                </button>
-              {:else}
+          <div class="zen-session-actions">
+            {#if confirmDeleteSessionId === session.id}
+              <button
+                type="button"
+                class="zen-confirm-del"
+                onclick={() => handleDeleteClick(session.id)}
+              >
+                Suppr ?
+              </button>
+              <button
+                type="button"
+                class="zen-icon-btn"
+                title="Annuler"
+                aria-label="Annuler la suppression"
+                onclick={() => {
+                  confirmDeleteSessionId = null;
+                }}
+              >
+                ×
+              </button>
+            {:else}
+              <button
+                type="button"
+                class="zen-icon-btn"
+                title={tabsLocked
+                  ? 'Termine la sélection ou l’import avant de détacher'
+                  : 'Ouvrir cette session dans une fenêtre détachée'}
+                aria-label={`Détacher la session ${session.name}`}
+                disabled={tabsLocked}
+                onclick={() => detachSessionById(session.id)}
+              >
+                ↗
+              </button>
+              {#if isCustom}
                 <button
                   type="button"
                   class="zen-icon-btn"
@@ -238,8 +291,8 @@
                   <Icon name="trash" size={13} />
                 </button>
               {/if}
-            </div>
-          {/if}
+            {/if}
+          </div>
         </div>
       {/if}
     {/each}

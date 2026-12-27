@@ -8,6 +8,7 @@
   "required": ["channel"],
   "properties": {
     "channel": { "$ref": "#/$defs/channel" },
+    "parentChannel": { "$ref": "#/$defs/parentChannel" },
     "activate": { "type": "boolean", "default": true },
     "restorePreviousChannel": { "type": "boolean", "default": false },
     "referenceBatches": {
@@ -42,6 +43,19 @@
     }
   },
   "$defs": {
+    "parentChannel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel"],
+      "properties": {
+        "channel": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "enum": ["core", "adjacent", "experiment"] },
+        "sharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "isPrimary": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "syncIdentity": { "type": "boolean" }
+      }
+    },
     "channel": {
       "type": "object",
       "additionalProperties": false,

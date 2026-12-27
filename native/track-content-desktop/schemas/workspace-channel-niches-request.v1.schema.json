@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workspace-channel-niches-request.v1",
+  "title": "Workspace channel niches batch request v1",
+  "description": "Définit ou remplace de manière déclarative et atomique l'ensemble des niches exploitées par une chaîne (1 chaîne -> N niches).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["niches"],
+  "properties": {
+    "syncIdentity": { "type": "boolean" },
+    "sync_identity": { "type": "boolean" },
+    "niches": {
+      "type": "array",
+      "maxItems": 24,
+      "items": { "$ref": "#/$defs/nicheEntry" }
+    }
+  },
+  "$defs": {
+    "nicheEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["niche"] },
+        { "required": ["nicheId"] },
+        { "required": ["niche_id"] }
+      ],
+      "properties": {
+        "niche": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nicheId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "niche_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "enum": ["core", "adjacent", "experiment"] },
+        "sharePct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "share_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "isPrimary": { "type": "boolean" },
+        "is_primary": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 }
+      }
+    }
+  }
+}

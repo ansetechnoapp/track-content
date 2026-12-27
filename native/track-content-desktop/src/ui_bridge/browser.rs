@@ -42,6 +42,7 @@ pub enum BrowserUiCommand {
     SessionCreate(String),
     SessionRename(String, String),
     SessionDelete(String),
+    SessionDetach(String),
     SessionRetryCatalog,
     PageCreate,
     PageActivate(i32),
@@ -60,6 +61,12 @@ pub enum BrowserUiCommand {
     MediaReleasePending,
     BookmarksRetry,
     BookmarksRetryMigration,
+    ExtensionsSync,
+    ExtensionsPickLocal(String),
+    ExtensionsInstallLocal(String),
+    ExtensionsSetEnabled(String, bool),
+    ExtensionsRemove(String),
+    ExtensionsApplyRestart,
     PresentationRetry,
     CloseRetry,
     ErrorsDismiss,
@@ -116,6 +123,12 @@ pub fn initial_snapshot() -> Value {
             "migrationTotal": 0,
             "migrationError": null,
             "items": []
+        },
+        "extensions": {
+            "items": [],
+            "pendingRestart": false,
+            "busy": false,
+            "lastError": null
         },
         "footerErrors": {
             "messages": [],

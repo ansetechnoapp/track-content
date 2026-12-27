@@ -132,7 +132,7 @@ impl ChannelScope {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or(&summary.active_channel.channel_id);
-        let channel = summary
+        let selected = summary
             .channels
             .iter()
             .find(|channel| channel.channel_id == wanted || channel.slug == wanted)
@@ -142,6 +142,20 @@ impl ChannelScope {
                     format!("La chaîne « {wanted} » n’appartient pas au compte actif."),
                 )
             })?;
+        // Lorsqu'une niche éditoriale est reliée à une chaîne parente, ses mesures
+        // d'audience et sa connexion OAuth YouTube appartiennent à cette chaîne parente.
+        let channel = selected
+            .parent_channels
+            .iter()
+            .find(|parent| parent.is_primary)
+            .or_else(|| selected.parent_channels.first())
+            .and_then(|parent| {
+                summary
+                    .channels
+                    .iter()
+                    .find(|candidate| candidate.channel_id == parent.channel_id)
+            })
+            .unwrap_or(selected);
         Ok(Self {
             account_id: summary.active_account.account_id.clone(),
             platform: AnalyticsPlatform::parse(&channel.platform)?,

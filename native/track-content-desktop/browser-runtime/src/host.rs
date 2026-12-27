@@ -79,6 +79,7 @@ struct State {
     last_presentation_event: Option<(u64, PresentationPhase)>,
     last_created_active: Option<i32>,
     favicons: crate::favicons::FaviconEpochs,
+    managed_downloads: HashSet<u32>,
     capture_locked: bool,
     closing: bool,
 }
@@ -321,6 +322,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
             last_presentation_event: None,
             last_created_active: None,
             favicons: crate::favicons::FaviconEpochs::default(),
+            managed_downloads: HashSet::new(),
             capture_locked: false,
             closing: false,
         })
@@ -348,7 +350,11 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
         config.parent_process_id,
     )?;
     let max_active_renderers = config.max_active_renderers.unwrap_or(6).clamp(2, 16);
-    let mut app = BrowserApp::new(config.controlled, max_active_renderers);
+    let mut app = BrowserApp::new(
+        config.controlled,
+        max_active_renderers,
+        config.shared_extension_dirs.clone(),
+    );
     if initialize(
         Some(&main_args),
         Some(&settings),
@@ -2342,8 +2348,127 @@ wrap_task! {
     }
 }
 
+const MAX_SHARED_EXTENSIONS: usize = 32;
+
+fn strip_windows_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{stripped}"))
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn sanitize_load_extension_dirs(dirs: &[std::path::PathBuf]) -> Option<String> {
+    let mut seen = HashSet::new();
+    let mut valid = Vec::new();
+    for dir in dirs {
+        if valid.len() >= MAX_SHARED_EXTENSIONS {
+            break;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(dir) else {
+            continue;
+        };
+        if !meta.file_type().is_dir() {
+            continue;
+        }
+        let Ok(canonical) = std::fs::canonicalize(dir) else {
+            continue;
+        };
+        let manifest = canonical.join("manifest.json");
+        let Ok(manifest_meta) = std::fs::symlink_metadata(&manifest) else {
+            continue;
+        };
+        if !manifest_meta.file_type().is_file() {
+            continue;
+        }
+        let display = strip_windows_verbatim_prefix(&canonical);
+        let text = display.to_string_lossy();
+        if text.is_empty() || text.contains(',') {
+            eprintln!("[cef-extensions] skipping extension directory (invalid or contains comma): {text}");
+            continue;
+        }
+        let key = text.to_ascii_lowercase();
+        if seen.insert(key) {
+            valid.push(text.into_owned());
+        }
+    }
+    (!valid.is_empty()).then(|| valid.join(","))
+}
+
+fn is_chrome_extension_download(
+    url: &str,
+    suggested_name: &str,
+    mime_type: &str,
+    policy: &SurfacePolicy,
+) -> bool {
+    if policy.navigation_origins.is_some() {
+        return false;
+    }
+    if mime_type
+        .trim()
+        .eq_ignore_ascii_case("application/x-chrome-extension")
+    {
+        return true;
+    }
+    if suggested_name
+        .trim()
+        .to_ascii_lowercase()
+        .ends_with(".crx")
+    {
+        return true;
+    }
+    if let Ok(parsed) = url::Url::parse(url)
+        && parsed.scheme() == "https"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && matches!(
+            parsed.host_str(),
+            Some("clients2.googleusercontent.com" | "clients2.google.com" | "chromewebstore.google.com")
+        )
+    {
+        let path = parsed.path().to_ascii_lowercase();
+        if path.contains("/crx") || path.ends_with(".crx") {
+            return true;
+        }
+    }
+    false
+}
+
+fn mark_managed_download(id: u32) {
+    STATE.with(|state| {
+        if let Some(state) = state.borrow_mut().as_mut() {
+            state.managed_downloads.insert(id);
+        }
+    });
+}
+
+fn is_managed_download(id: u32) -> bool {
+    STATE.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .is_some_and(|state| state.managed_downloads.contains(&id))
+    })
+}
+
+fn take_managed_download(id: u32) -> bool {
+    STATE.with(|state| {
+        state
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|state| state.managed_downloads.remove(&id))
+    })
+}
+
 wrap_app! {
-    struct BrowserApp { controlled: bool, max_active_renderers: usize }
+    struct BrowserApp {
+        controlled: bool,
+        max_active_renderers: usize,
+        shared_extension_dirs: Vec<std::path::PathBuf>,
+    }
     impl App {
         fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
             if process_type.is_none_or(|t| t.to_string().is_empty()) && let Some(line) = command_line {
@@ -2352,6 +2477,12 @@ wrap_app! {
                     Some(&CefString::from("renderer-process-limit")),
                     Some(&CefString::from(self.max_active_renderers.to_string().as_str())),
                 );
+                if let Some(joined) = sanitize_load_extension_dirs(&self.shared_extension_dirs) {
+                    line.append_switch_with_value(
+                        Some(&CefString::from("load-extension")),
+                        Some(&CefString::from(joined.as_str())),
+                    );
+                }
                 if self.controlled {
                     line.append_switch_with_value(Some(&CefString::from("remote-debugging-port")), Some(&CefString::from("0")));
                     line.append_switch_with_value(Some(&CefString::from("remote-debugging-address")), Some(&CefString::from("127.0.0.1")));
@@ -2848,7 +2979,11 @@ wrap_download_handler! {
         ) -> i32 {
             let Some(policy) = current_surface_policy() else { return 0; };
             let Some(url) = url else { return 0; };
-            if let Some(event) = download_blocked_event(&url.to_string(), &policy) {
+            let url_str = url.to_string();
+            if is_chrome_extension_download(&url_str, "", "", &policy) {
+                return 1;
+            }
+            if let Some(event) = download_blocked_event(&url_str, &policy) {
                 emit(event);
                 0
             } else {
@@ -2868,6 +3003,11 @@ wrap_download_handler! {
                 (download_item, suggested_name, callback) else { return 1; };
             let target = CefString::from(&item.url()).to_string();
             let suggested = suggested_name.to_string();
+            let mime = CefString::from(&item.mime_type()).to_string();
+            if is_chrome_extension_download(&target, &suggested, &mime, &policy) {
+                // Delegate .crx / Chrome Web Store packages natively to Chromium Chrome Runtime.
+                return 0;
+            }
             let decision = before_download_decision(&target, &suggested, &policy);
             let Some(path) = decision.path else {
                 emit(Event::DownloadRejected { filename: suggested });
@@ -2898,7 +3038,9 @@ wrap_download_handler! {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|duration| duration.as_micros().min(i64::MAX as u128) as i64)
                 .unwrap_or(0);
+            let download_id = item.id();
             callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
+            mark_managed_download(download_id);
             emit(Event::DownloadStarted {
                 filename,
                 page_id,
@@ -2915,7 +3057,14 @@ wrap_download_handler! {
             _callback: Option<&mut DownloadItemCallback>,
         ) {
             let Some(item) = download_item else { return; };
+            let download_id = item.id();
+            if !is_managed_download(download_id) {
+                return;
+            }
             if item.is_complete() == 0 && item.is_interrupted() == 0 && item.is_canceled() == 0 {
+                return;
+            }
+            if !take_managed_download(download_id) {
                 return;
             }
             let filename = CefString::from(&item.full_path()).to_string();
@@ -2923,6 +3072,9 @@ wrap_download_handler! {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if filename.is_empty() {
+                return;
+            }
             emit(Event::DownloadCompleted {
                 filename,
                 success: item.is_complete() != 0,
@@ -3606,11 +3758,12 @@ mod tests {
         ChildVisibilitySync, Event, FIRST_LOAD_PRESENTATION_GRACE, RestoreProgress, SurfacePolicy,
         assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
         download_blocked_event, first_load_grace_expired, holds_in_background,
-        is_meaningful_page_ready_title,
+        is_chrome_extension_download, is_managed_download, is_meaningful_page_ready_title,
         navigation_allowed, page_creation_allowed, offscreen_navigation_allowed, offscreen_render_url_active,
         offscreen_render_url_allowed, phase_for_unready_native_window,
-        presentation_phase_for_page, reconcile_native_child_visibility, surface_can_download,
-        surface_download_path, validate_surface_policy,
+        presentation_phase_for_page, reconcile_native_child_visibility,
+        sanitize_load_extension_dirs, surface_can_download, surface_download_path,
+        take_managed_download, validate_surface_policy,
     };
     use std::collections::HashSet;
     use std::time::{Duration, Instant};
@@ -4106,5 +4259,126 @@ mod tests {
         assert_eq!(page_order, vec![101, 202]);
         assert_eq!(active_page_id, Some(202));
         assert_eq!(restore_target, None);
+    }
+
+    #[test]
+    fn extension_download_is_delegated_on_navigator_surface() {
+        let policy = SurfacePolicy {
+            navigation_origins: None,
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: vec!["png".to_owned(), "mp4".to_owned()],
+            filename_prefix: "flow".to_owned(),
+            allow_data_downloads: true,
+            allow_blob_downloads: true,
+            download_origins: None,
+        };
+        assert!(is_chrome_extension_download(
+            "https://clients2.googleusercontent.com/crx/blobs/abc123",
+            "download",
+            "application/octet-stream",
+            &policy
+        ));
+        assert!(is_chrome_extension_download(
+            "https://clients2.google.com/service/update2/crx?response=redirect",
+            "",
+            "",
+            &policy
+        ));
+        assert!(is_chrome_extension_download(
+            "https://chromewebstore.google.com/detail/foo/bar.crx",
+            "",
+            "",
+            &policy
+        ));
+        assert!(is_chrome_extension_download(
+            "https://example.org/ext",
+            "ublock-lite.CRX",
+            "",
+            &policy
+        ));
+        assert!(is_chrome_extension_download(
+            "https://example.org/ext",
+            "bundle.bin",
+            "application/x-chrome-extension",
+            &policy
+        ));
+        assert!(!is_chrome_extension_download(
+            "https://evil.example/clients2.googleusercontent.com/crx/fake",
+            "image.png",
+            "image/png",
+            &policy
+        ));
+        assert!(!is_chrome_extension_download(
+            "https://user:pass@clients2.googleusercontent.com/crx/abc",
+            "",
+            "",
+            &policy
+        ));
+    }
+
+    #[test]
+    fn extension_download_stays_blocked_on_restricted_local_surface() {
+        let policy = SurfacePolicy {
+            navigation_origins: Some(vec!["http://127.0.0.1:3100".to_owned()]),
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: vec!["png".to_owned()],
+            filename_prefix: "tools".to_owned(),
+            allow_data_downloads: false,
+            allow_blob_downloads: false,
+            download_origins: Some(vec!["http://127.0.0.1:3100".to_owned()]),
+        };
+        assert!(!is_chrome_extension_download(
+            "https://clients2.googleusercontent.com/crx/blobs/abc123",
+            "ext.crx",
+            "application/x-chrome-extension",
+            &policy
+        ));
+    }
+
+    #[test]
+    fn non_extension_rejected_download_is_never_marked_managed() {
+        let policy = SurfacePolicy {
+            navigation_origins: None,
+            download_directory: std::env::temp_dir(),
+            allowed_download_extensions: vec!["png".to_owned()],
+            filename_prefix: "flow".to_owned(),
+            allow_data_downloads: true,
+            allow_blob_downloads: true,
+            download_origins: None,
+        };
+        let decision = before_download_decision("https://example.org/app.exe", "app.exe", &policy);
+        assert!(decision.path.is_none());
+        assert_eq!(decision.return_value, 1);
+        assert!(!is_managed_download(999_999));
+        assert!(!take_managed_download(999_999));
+    }
+
+    #[test]
+    fn sanitize_load_extension_dirs_filters_deduplicates_and_strips_verbatim_prefix() {
+        let base = std::env::temp_dir().join(format!("tc-ext-dirs-{}", uuid::Uuid::new_v4()));
+        let valid_a = base.join("ext-a");
+        let valid_b = base.join("ext-b");
+        let with_comma = base.join("ext,bad");
+        let no_manifest = base.join("no-manifest");
+        for d in [&valid_a, &valid_b, &with_comma, &no_manifest] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(valid_a.join("manifest.json"), "{}").unwrap();
+        std::fs::write(valid_b.join("manifest.json"), "{}").unwrap();
+        std::fs::write(with_comma.join("manifest.json"), "{}").unwrap();
+
+        let result = sanitize_load_extension_dirs(&[
+            valid_a.clone(),
+            valid_a.clone(),
+            with_comma,
+            no_manifest,
+            valid_b.clone(),
+        ])
+        .expect("at least two valid extension dirs");
+        let parts: Vec<&str> = result.split(',').collect();
+        assert_eq!(parts.len(), 2);
+        assert!(!result.starts_with(r"\\?\"));
+        assert!(!result.contains("ext,bad"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

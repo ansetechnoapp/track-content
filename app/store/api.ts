@@ -9,6 +9,7 @@ import type { RightsStatus, StudioPlan, StudioProjectSummary } from "../domain/s
 import type { TrackChannelResponse } from "../features/tracking/api-client";
 import type { ChannelAuditResponse } from "../features/insights/api-client";
 import type { ReferenceComparison } from "../features/niches/niche-api";
+import type { ChannelNicheLink, NicheDefinition, NicheLinkRole } from "../lib/channel-niches";
 import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../domain/tools-workspace";
 import type { ToolArtifact } from "../domain/tools-workspace";
 import { parseAgentScriptCatalogResponse, parseAgentScriptRunResponse } from "../domain/agent-scripts";
@@ -65,6 +66,8 @@ export const appApi = createApi({
     "CapCutProjects",
     "CapCutReuse",
     "NicheComparison",
+    "NichesCatalog",
+    "ChannelNiches",
     "ToolsArtifacts",
     "ContentMedia",
     "ToolsHealth",
@@ -176,6 +179,38 @@ export const appApi = createApi({
     referenceComparison: builder.mutation<ReferenceComparison, string[]>({
       query: (referenceIds) => ({ url: "api/niches/compare", method: "POST", body: { referenceIds }, headers: { "Content-Type": "application/json" } }),
       invalidatesTags: ["NicheComparison"],
+    }),
+    nichesCatalog: builder.query<{ niches: NicheDefinition[]; links: ChannelNicheLink[] }, void>({
+      query: () => ({ url: "api/niches", cache: "no-store" }),
+      providesTags: ["NichesCatalog", "ChannelNiches"],
+    }),
+    upsertCustomNiche: builder.mutation<NicheDefinition, { id?: string; label: string; description?: string; promise?: string; pillars?: string[]; editorialFit?: number; source?: "custom" | "desktop" }>({
+      query: (body) => ({
+        url: "api/niches",
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { niche: NicheDefinition }) => payload.niche,
+      invalidatesTags: ["NichesCatalog"],
+    }),
+    linkChannelNiche: builder.mutation<ChannelNicheLink[], { channelId: string; platform: Platform; nicheId: string; role?: NicheLinkRole; sharePct?: number; isPrimary?: boolean; notes?: string }>({
+      query: ({ channelId, platform, ...body }) => ({
+        url: `api/channels/${encodeURIComponent(channelId)}/niches?platform=${platform}`,
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/json" },
+      }),
+      transformResponse: (payload: { links?: ChannelNicheLink[] }) => payload.links || [],
+      invalidatesTags: ["NichesCatalog", "ChannelNiches", { type: "TrackedChannels", id: "LIST" }],
+    }),
+    unlinkChannelNiche: builder.mutation<ChannelNicheLink[], { channelId: string; platform: Platform; nicheId: string }>({
+      query: ({ channelId, platform, nicheId }) => ({
+        url: `api/channels/${encodeURIComponent(channelId)}/niches?platform=${platform}&nicheId=${encodeURIComponent(nicheId)}`,
+        method: "DELETE",
+      }),
+      transformResponse: (payload: { links?: ChannelNicheLink[] }) => payload.links || [],
+      invalidatesTags: ["NichesCatalog", "ChannelNiches", { type: "TrackedChannels", id: "LIST" }],
     }),
     studioProjects: builder.query<StudioProjectSummary[], void>({
       query: () => ({ url: "api/studio/projects", cache: "no-store" }),
@@ -564,6 +599,10 @@ export const {
   useResearchHistoryQuery,
   useAnalyzeVideoMutation,
   useReferenceComparisonMutation,
+  useNichesCatalogQuery,
+  useUpsertCustomNicheMutation,
+  useLinkChannelNicheMutation,
+  useUnlinkChannelNicheMutation,
   useStudioProjectsQuery,
   useProjectRegistryAuditQuery,
   useCreateCanonicalProjectMutation,

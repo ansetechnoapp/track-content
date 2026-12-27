@@ -1,16 +1,12 @@
 use super::*;
 
 impl WorkspaceHubStore {
-    pub fn list_channels(
+    pub(super) fn list_channels_raw(
         &self,
-        account_id: Option<&str>,
+        account_id: &str,
         include_archived: bool,
     ) -> HubResult<Vec<ChannelRecord>> {
-        let account_id = match account_id {
-            Some(id) if !id.trim().is_empty() => id.trim().to_owned(),
-            _ => self.active_ids()?.0,
-        };
-        if !self.account_exists(&account_id)? {
+        if !self.account_exists(account_id)? {
             return Err(HubError::new("account_not_found", "Compte introuvable."));
         }
         let mut statement = self
@@ -36,6 +32,20 @@ impl WorkspaceHubStore {
                 .filter(|binding| binding.channel_id == channel.channel_id)
                 .count();
         }
+        Ok(channels)
+    }
+
+    pub fn list_channels(
+        &self,
+        account_id: Option<&str>,
+        include_archived: bool,
+    ) -> HubResult<Vec<ChannelRecord>> {
+        let account_id = match account_id {
+            Some(id) if !id.trim().is_empty() => id.trim().to_owned(),
+            _ => self.active_ids()?.0,
+        };
+        let mut channels = self.list_channels_raw(&account_id, include_archived)?;
+        self.hydrate_niche_links(&account_id, &mut channels)?;
         Ok(channels)
     }
 
@@ -120,13 +130,16 @@ impl WorkspaceHubStore {
     pub fn activate_channel(&mut self, channel_id: &str) -> HubResult<Value> {
         self.ensure_unlocked()?;
         let account_id = self.active_ids()?.0;
-        if !self.channel_belongs_to(channel_id, &account_id, false)? {
-            return Err(HubError::new(
-                "channel_not_available",
-                "La chaîne n’existe pas dans le compte actif ou elle est archivée.",
-            ));
-        }
-        self.write_setting(ACTIVE_CHANNEL_KEY, channel_id)?;
+        let resolved_id = match self.resolve_channel_or_niche(&account_id, channel_id, false) {
+            Ok(record) => record.channel_id,
+            Err(_) => {
+                return Err(HubError::new(
+                    "channel_not_available",
+                    "La chaîne n’existe pas dans le compte actif ou elle est archivée.",
+                ));
+            }
+        };
+        self.write_setting(ACTIVE_CHANNEL_KEY, &resolved_id)?;
         self.status_json()
     }
 
@@ -135,13 +148,18 @@ impl WorkspaceHubStore {
         validate_payload(payload, CHANNEL_SCHEMA)?;
         let request: ChannelUpdateRequest = parse_payload(payload)?;
         let account_id = self.active_ids()?.0;
-        if !self.channel_belongs_to(channel_id, &account_id, true)? {
-            return Err(HubError::new(
-                "channel_not_available",
-                "La chaîne n’existe pas dans le compte actif.",
-            ));
-        }
-        let mut channel = self.channel_by_id(channel_id)?;
+        let resolved = match self.resolve_channel_or_niche(&account_id, channel_id, true) {
+            Ok(record) => record,
+            Err(_) => {
+                return Err(HubError::new(
+                    "channel_not_available",
+                    "La chaîne n’existe pas dans le compte actif.",
+                ));
+            }
+        };
+        let channel_id_owned = resolved.channel_id.clone();
+        let channel_id = channel_id_owned.as_str();
+        let mut channel = resolved;
         if let Some(name) = request.name {
             channel.name = required_name(&name, "name")?;
         }
@@ -238,6 +256,9 @@ impl WorkspaceHubStore {
         } else if channel.archived && channel.is_default {
             self.ensure_account_channel(&account_id)?;
         }
+        if !channel.archived {
+            self.sync_linked_niches_identity(&account_id, channel_id)?;
+        }
         let mut channel = self.channel_by_id(channel_id)?;
         channel.project_count = self
             .project_channel_map()?
@@ -265,12 +286,16 @@ impl WorkspaceHubStore {
             return Err(HubError::new("project_not_found", "Projet introuvable."));
         }
         let (account_id, _) = self.active_ids()?;
-        if !self.channel_belongs_to(channel_id, &account_id, false)? {
-            return Err(HubError::new(
-                "channel_not_available",
-                "La chaîne cible n’existe pas dans le compte actif ou elle est archivée.",
-            ));
-        }
+        let resolved_id = match self.resolve_channel_or_niche(&account_id, channel_id, false) {
+            Ok(record) => record.channel_id,
+            Err(_) => {
+                return Err(HubError::new(
+                    "channel_not_available",
+                    "La chaîne cible n’existe pas dans le compte actif ou elle est archivée.",
+                ));
+            }
+        };
+        let channel_id = resolved_id.as_str();
         self.database
             .connection
             .execute(

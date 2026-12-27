@@ -348,6 +348,18 @@ pub(super) fn run_session_worker(
             }
         }
     };
+    let synced_catalog = match super::super::browser_extensions::sync_webstore_extensions(
+        &profile,
+        &request.session_ids,
+    ) {
+        Ok(report) => Some(report.catalog),
+        Err(error) => {
+            eprintln!("[browser-extensions] startup sync skipped: {error}");
+            super::super::browser_extensions::load_catalog(&profile).ok()
+        }
+    };
+    let (shared_extension_dirs, loaded_extension_ids) =
+        super::super::browser_extensions::enabled_extension_dirs(&profile);
     let (component, mut child, executable, config_file) = match Component::start_with_surface_policy(
         request.parent_window,
         request.initial_bounds,
@@ -359,6 +371,7 @@ pub(super) fn run_session_worker(
         restore_plan,
         surface_policy,
         request.appearance,
+        shared_extension_dirs,
     ) {
         Ok(started) => started,
         Err(error) => {
@@ -474,6 +487,8 @@ pub(super) fn run_session_worker(
         record_sequence: 0,
         record_retry_at: None,
         record_flush_at: None,
+        loaded_extension_ids,
+        extensions_catalog: synced_catalog,
     };
     drop(worker_sender);
     send_start_result(
@@ -527,6 +542,8 @@ fn finish_failed_start(
         record_sequence: 0,
         record_retry_at: None,
         record_flush_at: None,
+        loaded_extension_ids: std::collections::HashSet::new(),
+        extensions_catalog: None,
     };
     send_start_result(
         &start_sender,

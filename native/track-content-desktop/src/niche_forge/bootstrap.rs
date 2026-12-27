@@ -17,6 +17,7 @@ pub struct NicheBootstrapReport {
     pub channel_id: String,
     pub channel_slug: String,
     pub created_channel: bool,
+    pub parent_channel_id: Option<String>,
     pub imported_creators_added: usize,
     pub imported_creators_existing: usize,
     pub imported_creators_failed: usize,
@@ -35,8 +36,21 @@ pub struct NicheBootstrapReport {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ParentChannelBootstrapLink {
+    channel: String,
+    role: Option<String>,
+    share_pct: Option<u32>,
+    is_primary: Option<bool>,
+    notes: Option<String>,
+    #[serde(default = "default_true")]
+    sync_identity: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BootstrapRequest {
     channel: Value,
+    parent_channel: Option<ParentChannelBootstrapLink>,
     #[serde(default = "default_true")]
     activate: bool,
     #[serde(default)]
@@ -222,10 +236,31 @@ impl NicheForgeStore {
             }
         }
 
+        let parent_channel_id = if let Some(parent) = request.parent_channel {
+            let linked_parent = self
+                .hub
+                .link_niche(
+                    &parent.channel,
+                    crate::workspace_hub::store::NicheLinkInput {
+                        niche_ref: channel_id.clone(),
+                        role: parent.role,
+                        share_pct: parent.share_pct,
+                        is_primary: parent.is_primary,
+                        notes: parent.notes,
+                    },
+                    parent.sync_identity,
+                )
+                .map_err(from_hub)?;
+            Some(linked_parent.channel_id)
+        } else {
+            None
+        };
+
         Ok(NicheBootstrapReport {
             channel_id,
             channel_slug: channel.slug,
             created_channel,
+            parent_channel_id,
             imported_creators_added,
             imported_creators_existing,
             imported_creators_failed,

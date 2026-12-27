@@ -419,38 +419,63 @@
         </button>
 
       {:else if pop.kind === 'workspace-switcher'}
+        {@const multiChannelParents = workspaceHub.channels.filter((c) => !c.archived && (c.linkedNiches?.length ?? 0) > 0)}
+        {@const standaloneChannels = workspaceHub.channels.filter((c) => !c.archived && (c.linkedNiches?.length ?? 0) === 0 && (c.parentChannels?.length ?? 0) === 0)}
         <div class="workspace-popover-head">
           <div class="workspace-popover-account">
             <strong>{workspaceHub.activeAccount?.displayName}</strong>
             <span>@{workspaceHub.activeAccount?.handle}</span>
           </div>
           <button type="button" class="menu-item" onclick={() => {
-            workspaceHub.openModal('account');
+            workspaceHub.openModal('niches');
             app.closePopover();
-          }}>Gérer comptes & ADN…</button>
+          }}>⇄ Relier des niches aux chaînes…</button>
         </div>
-        <div class="menu-sep"></div>
-        <div class="menu-section-label">Chaînes / Niches</div>
-        {#each workspaceHub.channels as channel (channel.channelId)}
-          <button
-            type="button"
-            class="menu-item workspace-channel-option"
-            class:active={channel.channelId === workspaceHub.activeChannel?.channelId}
-            onclick={() => {
-              void workspaceHub.activateChannel(channel.channelId).then(() => app.closePopover()).catch(() => workspaceHub.openModal('channels'));
-            }}
-          >
-            <span class="workspace-dot" style={`--workspace-accent:${channel.accentColor}`}></span>
-            <span class="workspace-channel-label">{channel.name}</span>
-            <span class="workspace-project-count tabular">{channel.projectCount}</span>
-            {#if channel.channelId === workspaceHub.activeChannel?.channelId}<Icon name="check" size={12} />{/if}
-          </button>
+        {#each multiChannelParents as brand (brand.channelId)}
+          <div class="menu-sep"></div>
+          <div class="menu-section-label">
+            {brand.name}{brand.externalHandle ? ` · ${brand.externalHandle}` : ''} ({brand.linkedNiches?.length ?? 0} niches)
+          </div>
+          {#each brand.linkedNiches ?? [] as niche (niche.nicheId)}
+            <button
+              type="button"
+              class="menu-item workspace-channel-option"
+              class:active={niche.nicheId === workspaceHub.activeChannel?.channelId}
+              onclick={() => {
+                void workspaceHub.activateChannel(niche.nicheId).then(() => app.closePopover()).catch(() => workspaceHub.openModal('niches'));
+              }}
+            >
+              <span class="workspace-dot" style={`--workspace-accent:${niche.accentColor}`}></span>
+              <span class="workspace-channel-label">{niche.isPrimary ? '★ ' : ''}{niche.nicheName}</span>
+              <span class="workspace-project-count tabular">{niche.sharePct > 0 ? `${niche.sharePct}%` : niche.projectCount}</span>
+              {#if niche.nicheId === workspaceHub.activeChannel?.channelId}<Icon name="check" size={12} />{/if}
+            </button>
+          {/each}
         {/each}
+        {#if standaloneChannels.length > 0}
+          <div class="menu-sep"></div>
+          <div class="menu-section-label">{multiChannelParents.length > 0 ? 'Autres entrées' : 'Chaînes / Niches'}</div>
+          {#each standaloneChannels as channel (channel.channelId)}
+            <button
+              type="button"
+              class="menu-item workspace-channel-option"
+              class:active={channel.channelId === workspaceHub.activeChannel?.channelId}
+              onclick={() => {
+                void workspaceHub.activateChannel(channel.channelId).then(() => app.closePopover()).catch(() => workspaceHub.openModal('channels'));
+              }}
+            >
+              <span class="workspace-dot" style={`--workspace-accent:${channel.accentColor}`}></span>
+              <span class="workspace-channel-label">{channel.name}</span>
+              <span class="workspace-project-count tabular">{channel.projectCount}</span>
+              {#if channel.channelId === workspaceHub.activeChannel?.channelId}<Icon name="check" size={12} />{/if}
+            </button>
+          {/each}
+        {/if}
         <div class="menu-sep"></div>
         <button type="button" class="menu-item" onclick={() => {
           workspaceHub.openModal('channels');
           app.closePopover();
-        }}><span>+ Nouvelle chaîne / niche…</span></button>
+        }}><span>Gérer ADN &amp; comptes…</span></button>
         {#if workspaceHub.activeAccount?.hasPin}
           <button type="button" class="menu-item" onclick={() => {
             void workspaceHub.lockAccount().then(() => app.closePopover()).catch(() => workspaceHub.openModal('account'));

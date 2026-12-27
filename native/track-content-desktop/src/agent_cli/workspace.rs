@@ -1,5 +1,5 @@
 use super::print_json;
-use crate::workspace_hub::store::WorkspaceHubStore;
+use crate::workspace_hub::store::{NicheLinkInput, WorkspaceHubStore};
 use serde_json::{Value, json};
 
 pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
@@ -93,6 +93,51 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             notify_workspace(&store)?;
             print_json(&binding)
         }
+        [group, action, rest @ ..] if group == "channel" && action == "niches" => {
+            let channel_ref = match rest {
+                [] => None,
+                [reference] if !reference.starts_with("--") => Some(reference.as_str()),
+                [flag, value] if flag == "--channel" || flag == "--channel-id" => {
+                    Some(value.as_str())
+                }
+                _ => {
+                    return Err(
+                        "Usage : workspace channel niches [<channel-id-ou-slug>]".to_owned(),
+                    );
+                }
+            };
+            let listing = store
+                .list_channel_niches(channel_ref)
+                .map_err(|error| error.to_string())?;
+            print_json(&listing)
+        }
+        [group, action, channel_ref, niche_ref, rest @ ..]
+            if group == "channel" && action == "link-niche" =>
+        {
+            let (input, sync_identity) = parse_link_niche_options(niche_ref, rest)?;
+            let channel = store
+                .link_niche(channel_ref, input, sync_identity)
+                .map_err(|error| error.to_string())?;
+            notify_workspace(&store)?;
+            print_json(&channel)
+        }
+        [group, action, channel_ref, niche_ref]
+            if group == "channel" && action == "unlink-niche" =>
+        {
+            let channel = store
+                .unlink_niche(channel_ref, niche_ref)
+                .map_err(|error| error.to_string())?;
+            notify_workspace(&store)?;
+            print_json(&channel)
+        }
+        [group, action, channel_ref, path] if group == "channel" && action == "set-niches" => {
+            let payload = read_request(path)?;
+            let channel = store
+                .set_channel_niches(channel_ref, &payload)
+                .map_err(|error| error.to_string())?;
+            notify_workspace(&store)?;
+            print_json(&channel)
+        }
         [group, rest @ ..] if group == "lease" => super::workspace_leases::dispatch(rest),
         _ => Err(
             "Commande workspace invalide. Consultez `workspace status`, `workspace account`, `workspace channel` ou `workspace lease`."
@@ -182,4 +227,73 @@ fn notify_workspace(store: &WorkspaceHubStore) -> Result<(), String> {
 
 fn notify_event(summary: &Value) {
     crate::events::cli_notify::notify_event("workspace.changed", summary.clone());
+}
+
+fn parse_link_niche_options(
+    niche_ref: &str,
+    args: &[String],
+) -> Result<(NicheLinkInput, bool), String> {
+    let mut role = None;
+    let mut share_pct = None;
+    let mut is_primary = None;
+    let mut notes = None;
+    let mut sync_identity = true;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--role" if role.is_none() => {
+                let value = args
+                    .get(index + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| "Une valeur est requise après --role.".to_owned())?;
+                role = Some(value.clone());
+                index += 2;
+            }
+            "--share-pct" if share_pct.is_none() => {
+                let value = args
+                    .get(index + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| "Un entier (0..100) est requis après --share-pct.".to_owned())?;
+                let parsed: u32 = value
+                    .parse()
+                    .map_err(|_| "--share-pct attend un entier entre 0 et 100.".to_owned())?;
+                share_pct = Some(parsed);
+                index += 2;
+            }
+            "--notes" if notes.is_none() => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "Un texte est requis après --notes.".to_owned())?;
+                notes = Some(value.clone());
+                index += 2;
+            }
+            "--primary" if is_primary.is_none() => {
+                is_primary = Some(true);
+                index += 1;
+            }
+            "--not-primary" if is_primary.is_none() => {
+                is_primary = Some(false);
+                index += 1;
+            }
+            "--no-sync-identity" => {
+                sync_identity = false;
+                index += 1;
+            }
+            other => {
+                return Err(format!(
+                    "Option inconnue ou dupliquée pour link-niche : {other}"
+                ));
+            }
+        }
+    }
+    Ok((
+        NicheLinkInput {
+            niche_ref: niche_ref.to_owned(),
+            role,
+            share_pct,
+            is_primary,
+            notes,
+        },
+        sync_identity,
+    ))
 }

@@ -103,6 +103,53 @@ pub struct AccountSummary {
     pub is_default: bool,
 }
 
+pub const NICHE_LINK_ROLES: [&str; 3] = ["core", "adjacent", "experiment"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelNicheBinding {
+    pub niche_id: String,
+    pub niche_slug: String,
+    pub niche_name: String,
+    pub niche_topic: String,
+    pub accent_color: String,
+    pub role: String,
+    pub share_pct: u32,
+    pub is_primary: bool,
+    pub position: u32,
+    pub notes: String,
+    pub project_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelParentBinding {
+    pub channel_id: String,
+    pub channel_slug: String,
+    pub channel_name: String,
+    pub platform: String,
+    pub cef_session_id: Option<String>,
+    pub external_channel_id: Option<String>,
+    pub external_handle: Option<String>,
+    pub role: String,
+    pub share_pct: u32,
+    pub is_primary: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelNicheLinkRecord {
+    pub channel_id: String,
+    pub niche_id: String,
+    pub account_id: String,
+    pub role: String,
+    pub share_pct: u32,
+    pub is_primary: bool,
+    pub position: u32,
+    pub notes: String,
+    pub linked_at_ms: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelRecord {
@@ -126,6 +173,12 @@ pub struct ChannelRecord {
     /// Identité publique sur la plateforme (`UC…`, `@pseudo`).
     pub external_channel_id: Option<String>,
     pub external_handle: Option<String>,
+    /// Niches exploitées par cette chaîne (relation 1 chaîne -> N niches).
+    #[serde(default)]
+    pub linked_niches: Vec<ChannelNicheBinding>,
+    /// Chaînes parentes qui exploitent cette niche.
+    #[serde(default)]
+    pub parent_channels: Vec<ChannelParentBinding>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +197,8 @@ pub struct WorkspaceBootstrapSummary {
     pub accounts: Vec<AccountSummary>,
     pub channels: Vec<ChannelRecord>,
     pub project_channel_map: BTreeMap<String, ProjectChannelBinding>,
+    #[serde(default)]
+    pub channel_niche_links: Vec<ChannelNicheLinkRecord>,
     pub locked: bool,
     pub account_count: usize,
     pub channel_count: usize,

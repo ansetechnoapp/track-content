@@ -1,7 +1,7 @@
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
 use crate::storage::Database;
-use crate::workspace_hub::store::WorkspaceHubStore;
+use crate::workspace_hub::store::{NicheLinkInput, WorkspaceHubStore};
 use serde_json::{Value, json};
 
 type RpcError = (&'static str, String);
@@ -130,6 +130,74 @@ pub fn dispatch(
                 })
             })
         }
+        "workspace.channel.niches" => {
+            optional_string(params, &["channelId", "channel_id", "channel"]).and_then(
+                |channel_ref| {
+                    store
+                        .list_channel_niches(channel_ref.as_deref())
+                        .map_err(rpc_error)
+                },
+            )
+        }
+        "workspace.channel.link_niche" => {
+            required_string(params, &["channelId", "channel_id", "channel"]).and_then(
+                |channel_ref| {
+                    required_string(params, &["nicheId", "niche_id", "niche"]).and_then(
+                        |niche_ref| {
+                            let role = optional_string(params, &["role"])?;
+                            let notes = optional_string(params, &["notes"])?;
+                            let share_pct = optional_u32(params, &["sharePct", "share_pct"])?;
+                            let is_primary =
+                                optional_tri_bool(params, &["isPrimary", "is_primary"])?;
+                            let sync_identity = optional_tri_bool(
+                                params,
+                                &["syncIdentity", "sync_identity"],
+                            )?
+                            .unwrap_or(true);
+                            store
+                                .link_niche(
+                                    &channel_ref,
+                                    NicheLinkInput {
+                                        niche_ref,
+                                        role,
+                                        share_pct,
+                                        is_primary,
+                                        notes,
+                                    },
+                                    sync_identity,
+                                )
+                                .and_then(to_json)
+                                .map_err(rpc_error)
+                        },
+                    )
+                },
+            )
+        }
+        "workspace.channel.unlink_niche" => {
+            required_string(params, &["channelId", "channel_id", "channel"]).and_then(
+                |channel_ref| {
+                    required_string(params, &["nicheId", "niche_id", "niche"]).and_then(
+                        |niche_ref| {
+                            store
+                                .unlink_niche(&channel_ref, &niche_ref)
+                                .and_then(to_json)
+                                .map_err(rpc_error)
+                        },
+                    )
+                },
+            )
+        }
+        "workspace.channel.set_niches" => {
+            required_string(params, &["channelId", "channel_id", "channel"]).and_then(
+                |channel_ref| {
+                    let payload = request_payload(method, params);
+                    store
+                        .set_channel_niches(&channel_ref, &payload)
+                        .and_then(to_json)
+                        .map_err(rpc_error)
+                },
+            )
+        }
         _ => return Some(Err(("unknown_method", format!("Méthode workspace inconnue : {method}")))),
     };
     let read_only = matches!(
@@ -137,6 +205,7 @@ pub fn dispatch(
         "workspace.status"
             | "workspace.account.list"
             | "workspace.channel.list"
+            | "workspace.channel.niches"
             | "workspace.browser_sessions"
     );
     if result.is_ok()
@@ -156,6 +225,7 @@ fn request_payload(method: &str, params: &Value) -> Value {
     if let Some(object) = payload.as_object_mut() {
         object.remove("channelId");
         object.remove("channel_id");
+        object.remove("channel");
         object.remove("activate");
         if method != "workspace.channel.create" {
             object.remove("accountId");
@@ -163,6 +233,49 @@ fn request_payload(method: &str, params: &Value) -> Value {
         }
     }
     payload
+}
+
+fn optional_u32(params: &Value, names: &[&str]) -> Result<Option<u32>, RpcError> {
+    let mut result = None;
+    for name in names {
+        if let Some(value) = params.get(*name) {
+            if result.is_some() {
+                return Err((
+                    "invalid_params",
+                    format!("Les paramètres {names:?} ne peuvent pas être combinés."),
+                ));
+            }
+            if value.is_null() {
+                continue;
+            }
+            let raw = value.as_u64().ok_or_else(|| {
+                ("invalid_params", format!("Le paramètre {name} doit être un entier positif."))
+            })?;
+            result = Some(u32::try_from(raw).unwrap_or(u32::MAX));
+        }
+    }
+    Ok(result)
+}
+
+fn optional_tri_bool(params: &Value, names: &[&str]) -> Result<Option<bool>, RpcError> {
+    let mut result = None;
+    for name in names {
+        if let Some(value) = params.get(*name) {
+            if result.is_some() {
+                return Err((
+                    "invalid_params",
+                    format!("Les paramètres {names:?} ne peuvent pas être combinés."),
+                ));
+            }
+            if value.is_null() {
+                continue;
+            }
+            result = Some(value.as_bool().ok_or_else(|| {
+                ("invalid_params", format!("Le paramètre {name} doit être booléen."))
+            })?);
+        }
+    }
+    Ok(result)
 }
 
 fn optional_string(params: &Value, names: &[&str]) -> Result<Option<String>, RpcError> {

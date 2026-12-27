@@ -16,6 +16,7 @@ import {
 } from "../features/tracking/formatters";
 import { useChannelTracker } from "../features/tracking/use-channel-tracker";
 import NicheLab from "./niche-lab";
+import { ChannelNichesCell } from "./channel-niche-linker";
 import InsightWorkspace, { type WorkspaceView } from "./insight-workspace";
 import type { ChannelAuditResponse } from "../features/insights/api-client";
 import { useAlertsQuery, useChannelAuditQuery, useMarkAlertsReadMutation, useUpdateTrackedChannelMutation } from "../store/api";
@@ -163,7 +164,7 @@ export default function TrackDashboard({ basePath = "/v1" }: { basePath?: "/v1" 
         <Metric label="Cadence récente" value={`${data.postsLast30Days} / 30 j`} detail={data.postingFrequency || (data.lastUploadAt ? `dernier dépôt ${formatDate(data.lastUploadAt)}` : "à calculer")} accent="lavender" />
       </section>
 
-      <NicheLab />
+      <NicheLab trackedChannels={trackedChannels} />
 
       <section className="content-grid">
         <div className="main-column">
@@ -229,7 +230,7 @@ function WatchlistPanel({ channels, activeChannelId, onSelect, onReload }: { cha
     } finally { setSaving(false); }
   }
 
-  return <section className="watchlist-panel panel" aria-labelledby="watchlist-title"><div className="section-heading compact-heading"><div><p className="eyebrow">WATCHLIST · 01</p><h3 id="watchlist-title">Profils sauvegardés</h3></div><span className="history-count">{channels.length} profil{channels.length > 1 ? "s" : ""}</span></div><div className="watchlist-list">{channels.map((channel) => <div key={`${channel.platform}-${channel.channelId}`} className={`watchlist-row ${channel.channelId === activeChannelId ? "active" : ""}`}><button className="watchlist-select" type="button" onClick={() => onSelect(channel)}><span className="watchlist-status" /><span><strong>{channel.channelName}</strong><small>{channel.platform.toUpperCase()} · {channel.groupName || "Sans groupe"} · {channel.lastTrackedAt ? `actualisée ${formatTrackedAge(channel.lastTrackedAt)}` : "jamais actualisée"}</small></span><span className="watchlist-error">{channel.lastError || "↗"}</span></button>{editingId === channel.channelId ? <div className="watchlist-edit"><input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Groupe" aria-label={`Groupe de ${channel.channelName}`} /><button type="button" onClick={() => void saveGroup(channel.channelId)} disabled={saving}>OK</button></div> : <button className="watchlist-edit-trigger" type="button" onClick={() => { setEditingId(channel.channelId); setGroupName(channel.groupName || ""); }}>Classer</button>}</div>)}</div>{!channels.length ? <p className="muted-copy">Analysez un profil pour l’ajouter à votre espace privé.</p> : null}<button className="text-button" type="button" onClick={() => void onReload()}>Actualiser la watchlist</button></section>;
+  return <section className="watchlist-panel panel" aria-labelledby="watchlist-title"><div className="section-heading compact-heading"><div><p className="eyebrow">WATCHLIST · 01</p><h3 id="watchlist-title">Profils sauvegardés</h3></div><span className="history-count">{channels.length} profil{channels.length > 1 ? "s" : ""}</span></div><div className="watchlist-list">{channels.map((channel) => <div key={`${channel.platform}-${channel.channelId}`} className={`watchlist-row ${channel.channelId === activeChannelId ? "active" : ""}`} style={{ flexWrap: "wrap" }}><button className="watchlist-select" type="button" onClick={() => onSelect(channel)}><span className="watchlist-status" /><span><strong>{channel.channelName}</strong><small>{channel.platform.toUpperCase()} · {channel.groupName || "Sans groupe"} · {channel.lastTrackedAt ? `actualisée ${formatTrackedAge(channel.lastTrackedAt)}` : "jamais actualisée"}</small></span><span className="watchlist-error">{channel.lastError || "↗"}</span></button>{editingId === channel.channelId ? <div className="watchlist-edit"><input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Groupe" aria-label={`Groupe de ${channel.channelName}`} /><button type="button" onClick={() => void saveGroup(channel.channelId)} disabled={saving}>OK</button></div> : <button className="watchlist-edit-trigger" type="button" onClick={() => { setEditingId(channel.channelId); setGroupName(channel.groupName || ""); }}>Classer</button>}<ChannelNichesCell channel={channel} /></div>)}</div>{!channels.length ? <p className="muted-copy">Analysez un profil pour l’ajouter à votre espace privé.</p> : null}<button className="text-button" type="button" onClick={() => void onReload()}>Actualiser la watchlist</button></section>;
 }
 
 function formatTrackedAge(value: string): string {

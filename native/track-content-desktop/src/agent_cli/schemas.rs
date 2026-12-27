@@ -108,6 +108,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("voice-tts-audition-batch-request.v1.schema.json"),
     schema!("voice-tts-request.v1.schema.json"),
     schema!("workspace-account-request.v1.schema.json"),
+    schema!("workspace-channel-niches-request.v1.schema.json"),
     schema!("workspace-channel-request.v1.schema.json"),
     schema!("workspace-lease-acquire-request.v1.schema.json"),
     schema!("workspace-lease-control-request.v1.schema.json"),

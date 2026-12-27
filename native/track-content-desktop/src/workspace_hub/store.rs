@@ -17,9 +17,12 @@ mod store_accounts;
 mod store_channel_links;
 #[path = "store_channels.rs"]
 mod store_channels;
+#[path = "store_niche_links.rs"]
+mod store_niche_links;
 #[path = "validation.rs"]
 mod validation;
 pub use store_channel_links::{CefSessionSummary, cef_sessions, cef_sessions_catalog_path};
+pub use store_niche_links::NicheLinkInput;
 pub use validation::valid_cef_session_id;
 use validation::*;
 
@@ -203,7 +206,8 @@ impl WorkspaceHubStore {
                     ON workspace_channel_projects(channel_id, role);",
             )
             .map_err(database_error)?;
-        store_channel_links::ensure_link_columns(&self.database.connection)
+        store_channel_links::ensure_link_columns(&self.database.connection)?;
+        store_niche_links::ensure_niche_links_schema(&self.database.connection)
     }
 
     fn ensure_default_workspace(&mut self) -> HubResult<()> {
@@ -324,14 +328,18 @@ impl WorkspaceHubStore {
     pub fn bootstrap_summary(&self) -> HubResult<WorkspaceBootstrapSummary> {
         let (account_id, channel_id) = self.active_ids()?;
         let active_account = self.account_by_id(&account_id)?;
-        let mut active_channel = self.channel_by_id(&channel_id)?;
         let accounts = self.list_accounts()?;
         let channels = self.list_channels(Some(&account_id), false)?;
         let project_channel_map = self.project_channel_map()?;
+        let mut active_channel = match channels.iter().find(|c| c.channel_id == channel_id) {
+            Some(found) => found.clone(),
+            None => self.channel_by_id(&channel_id)?,
+        };
         active_channel.project_count = project_channel_map
             .values()
             .filter(|binding| binding.channel_id == active_channel.channel_id)
             .count();
+        let channel_niche_links = self.list_account_niche_links(&account_id)?;
         let account_count = accounts.len();
         let channel_count: i64 = self
             .database
@@ -348,6 +356,7 @@ impl WorkspaceHubStore {
             accounts,
             channels,
             project_channel_map,
+            channel_niche_links,
             locked: self.is_locked()?,
             account_count,
             channel_count,
@@ -408,6 +417,7 @@ impl WorkspaceHubStore {
             .map_err(database_error)?
             .ok_or_else(|| HubError::new("channel_not_found", "Chaîne introuvable."))?;
         self.forget_missing_sessions(std::slice::from_mut(&mut channel));
+        self.hydrate_single_channel(&mut channel)?;
         Ok(channel)
     }
 
@@ -655,6 +665,8 @@ fn channel_from_row(row: &Row<'_>) -> rusqlite::Result<ChannelRecord> {
         cef_session_id: row.get(13)?,
         external_channel_id: row.get(14)?,
         external_handle: row.get(15)?,
+        linked_niches: Vec::new(),
+        parent_channels: Vec::new(),
     })
 }
 

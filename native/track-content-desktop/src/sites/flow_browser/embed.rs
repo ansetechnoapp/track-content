@@ -592,6 +592,7 @@ impl Component {
         restore_plan: Option<(Vec<PageState>, usize)>,
         surface_policy: Option<SurfacePolicy>,
         appearance: &'static str,
+        shared_extension_dirs: Vec<PathBuf>,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         Self::start_with_options(
             parent_window,
@@ -606,6 +607,7 @@ impl Component {
             surface_policy,
             false,
             appearance,
+            shared_extension_dirs,
         )
     }
 
@@ -631,6 +633,7 @@ impl Component {
             offscreen_renderer_enabled,
             // Le thème du Shell ne doit jamais changer les images rendues.
             "",
+            Vec::new(),
         )
     }
 
@@ -648,6 +651,7 @@ impl Component {
         surface_policy: Option<SurfacePolicy>,
         offscreen_renderer_enabled: bool,
         appearance: &'static str,
+        shared_extension_dirs: Vec<PathBuf>,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
         let attempt_log_directory = new_attempt_log_directory(&profile)?;
@@ -685,6 +689,7 @@ impl Component {
             offscreen_renderer_enabled,
             surface_policy,
             appearance: appearance.to_owned(),
+            shared_extension_dirs,
         };
         let config_path = profile.join(format!("component-{}.json", uuid::Uuid::new_v4()));
         let mut file = OpenOptions::new()
@@ -1875,7 +1880,7 @@ mod tests {
         }
         let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 12,
+            "protocol_version": 13,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

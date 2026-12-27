@@ -5,7 +5,7 @@ import type { BrowserPage, BrowserSnapshot, BrowserViewportRect } from './types'
 /** Une icône indisponible ne doit pas être redemandée à chaque état. */
 const MAX_FAVICON_ATTEMPTS = 3;
 
-export type BrowserRailTab = 'tabs' | 'bookmarks' | 'sessions';
+export type BrowserRailTab = 'tabs' | 'bookmarks' | 'sessions' | 'extensions';
 
 function safeHostname(url: string): string | null {
   try {
@@ -26,6 +26,7 @@ interface ViewportPayload {
 export class BrowserStore {
   snapshot = $state<BrowserSnapshot | null>(null);
   railTab = $state<BrowserRailTab>('tabs');
+  sessionsPanelOpen = $state(false);
   pendingSessionId = $state<string | null>(null);
   openPageMenuId = $state<number | null>(null);
   dockOverlayOpen = $state(false);
@@ -237,15 +238,53 @@ export class BrowserStore {
   }
 
   openRailTab(tab: BrowserRailTab): void {
+    if (tab === 'sessions') {
+      this.openSessionsPanel();
+      return;
+    }
+    this.sessionsPanelOpen = false;
     this.railTab = tab;
     if (this.snapshot?.railCollapsed) {
       this.call('browser.rail.toggle');
     }
   }
 
+  openSessionsPanel(): void {
+    this.railTab = 'tabs';
+    this.sessionsPanelOpen = true;
+    if (this.snapshot?.railCollapsed) {
+      this.call('browser.rail.toggle');
+    }
+  }
+
+  closeSessionsPanel(): void {
+    this.sessionsPanelOpen = false;
+  }
+
+  toggleSessionsPanel(): void {
+    if (this.snapshot?.railCollapsed) {
+      this.openSessionsPanel();
+      return;
+    }
+    if (this.railTab !== 'tabs') {
+      this.railTab = 'tabs';
+      this.sessionsPanelOpen = true;
+      return;
+    }
+    this.sessionsPanelOpen = !this.sessionsPanelOpen;
+  }
+
   selectSession(view: 'principal' | 'session', sessionId?: string): void {
     this.markPendingSession(view === 'principal' ? '__principal__' : sessionId ?? null);
     this.call('browser.session.select', sessionId ? { view, sessionId } : { view });
+    this.railTab = 'tabs';
+    this.closeTransientMenus();
+  }
+
+  detachSession(sessionId: string): void {
+    if (!sessionId) return;
+    this.markPendingSession(sessionId);
+    this.call('browser.session.detach', { sessionId });
     this.railTab = 'tabs';
     this.closeTransientMenus();
   }

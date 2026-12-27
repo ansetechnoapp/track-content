@@ -322,21 +322,23 @@
 
     <div class="tb-breadcrumb-group">
       {#if workspaceHub.activeAccount && workspaceHub.activeChannel}
+        {@const parentBrand = workspaceHub.primaryParentFor(workspaceHub.activeChannel)}
+        {@const capsuleLabel = parentBrand ? `${parentBrand.channelName} · ${workspaceHub.activeChannel.name}` : workspaceHub.activeChannel.name}
         <button
           type="button"
           class="workspace-capsule"
           class:active={app.popover?.kind === 'workspace-switcher'}
-          aria-label={`Compte ${workspaceHub.activeAccount.displayName}, chaîne ${workspaceHub.activeChannel.name}`}
+          aria-label={`Compte ${workspaceHub.activeAccount.displayName}, chaîne ${capsuleLabel}`}
           title={app.isBrowser
-            ? `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`
+            ? `${capsuleLabel} (${workspaceHub.activeAccount.displayName})`
             : undefined}
           use:tooltip={app.isBrowser
             ? null
-            : { label: `${workspaceHub.activeAccount.displayName} · ${workspaceHub.activeChannel.name}`, detail: 'Changer de compte ou de niche' }}
+            : { label: capsuleLabel, detail: 'Changer de chaîne ou de niche exploitée' }}
           onclick={(event) => app.openPopover('workspace-switcher', event.currentTarget)}
         >
           <span class="workspace-dot" style={`--workspace-accent:${workspaceHub.activeChannel.accentColor}`}></span>
-          <span class="workspace-channel-name">{workspaceHub.activeChannel.name}</span>
+          <span class="workspace-channel-name">{capsuleLabel}</span>
           <span class="workspace-account-name">{workspaceHub.activeAccount.displayName}</span>
           {#if workspaceHub.locked}<Icon name="lock" size={11} />{/if}
         </button>

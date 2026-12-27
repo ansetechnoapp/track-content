@@ -135,6 +135,12 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         rationale: "Gestionnaire Node canonique des dossiers-projets et d Index.md",
     },
     GovernedToolEntry {
+        rel_path: "tools/channel-niche-manager.mjs",
+        class: ToolGovernanceClass::ExposedSsot,
+        parent_command_id: None,
+        rationale: "Gestionnaire CLI unifie des liaisons Chaines <-> Multi-Niches (Desktop + Web /v1)",
+    },
+    GovernedToolEntry {
         rel_path: "tools/registry/dsl.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: None,

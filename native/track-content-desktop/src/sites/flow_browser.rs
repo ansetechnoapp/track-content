@@ -36,6 +36,7 @@ pub(in crate::sites) fn prewarm_runtime_validation() {
     embed::request_runtime_validation();
 }
 
+use super::browser_extensions;
 use super::browser_sessions::{self, BrowserSession, Catalog, DEFAULT_SESSION_ID};
 use super::tab_suspender::TabSuspender;
 use super::browser_tabs::PageState;
@@ -50,7 +51,7 @@ use embed::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -227,6 +228,15 @@ struct FlowSession {
     record_sequence: u64,
     record_retry_at: Option<Instant>,
     record_flush_at: Option<Instant>,
+    loaded_extension_ids: HashSet<String>,
+    extensions_catalog: Option<browser_extensions::Catalog>,
+}
+
+struct ExtensionIoResult {
+    catalog: Option<browser_extensions::Catalog>,
+    fingerprint: Option<u64>,
+    notice: Option<String>,
+    error: Option<String>,
 }
 
 enum SessionWorkerCommand {
@@ -467,6 +477,14 @@ pub(super) struct FlowBrowser {
     project_context_history: VecDeque<native_downloads::ProjectContextAtDownload>,
     native_downloads: native_downloads::NativeDownloads,
     resume_picker_after_mode_switch: bool,
+    extensions_catalog: browser_extensions::Catalog,
+    extensions_catalog_loaded: bool,
+    loaded_extension_ids: HashSet<String>,
+    extensions_busy: bool,
+    extensions_last_error: Option<String>,
+    extensions_dir_fingerprint: u64,
+    extensions_last_scan_at: Option<Instant>,
+    extensions_io_task: Option<super::jobs_poll::Task<ExtensionIoResult>>,
 }
 
 impl Default for FlowBrowser {
@@ -535,6 +553,14 @@ impl Default for FlowBrowser {
             project_context_history: VecDeque::new(),
             native_downloads: native_downloads::NativeDownloads::new(),
             resume_picker_after_mode_switch: false,
+            extensions_catalog: browser_extensions::Catalog::default(),
+            extensions_catalog_loaded: false,
+            loaded_extension_ids: HashSet::new(),
+            extensions_busy: false,
+            extensions_last_error: None,
+            extensions_dir_fingerprint: 0,
+            extensions_last_scan_at: None,
+            extensions_io_task: None,
         }
     }
 }
@@ -2212,6 +2238,295 @@ impl FlowBrowser {
         Ok(())
     }
 
+    fn ensure_extensions_catalog_loaded(&mut self) {
+        if self.extensions_catalog_loaded {
+            return;
+        }
+        self.extensions_catalog_loaded = true;
+        match profile().and_then(|dir| browser_extensions::load_catalog(&dir)) {
+            Ok(catalog) => {
+                self.extensions_catalog = catalog;
+                self.extensions_last_error = None;
+            }
+            Err(error) => {
+                self.extensions_last_error = Some(error);
+            }
+        }
+    }
+
+    pub fn extensions_snapshot(&self) -> serde_json::Value {
+        browser_extensions::extensions_snapshot(
+            &self.extensions_catalog,
+            &self.loaded_extension_ids,
+            self.extensions_busy,
+            self.extensions_last_error.as_deref(),
+        )
+    }
+
+    pub fn sync_extensions(&mut self, ctx: &HostWakeup) -> Result<(), String> {
+        if self.extensions_io_task.is_some() {
+            return Ok(());
+        }
+        let session_ids = self
+            .session_catalog
+            .as_ref()
+            .map(|catalog| {
+                catalog
+                    .sessions()
+                    .iter()
+                    .map(|session| session.id.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| vec![DEFAULT_SESSION_ID.to_owned()]);
+        self.extensions_busy = true;
+        self.extensions_last_error = None;
+        self.extensions_last_scan_at = Some(Instant::now());
+        self.state_push_pending = true;
+        let task = super::jobs_poll::Task::spawn("sites-browser-extensions-sync", ctx.clone(), move || {
+            let outcome = profile().and_then(|dir| {
+                let fp = browser_extensions::compute_extensions_dir_fingerprint(&dir, &session_ids);
+                let report = browser_extensions::sync_webstore_extensions(&dir, &session_ids)?;
+                Ok((report, fp))
+            });
+            Ok(match outcome {
+                Ok((report, fp)) => ExtensionIoResult {
+                    catalog: Some(report.catalog),
+                    fingerprint: Some(fp),
+                    notice: report.changed.then(|| {
+                        format!(
+                            "{} extension(s) Web Store synchronisée(s). Redémarre le navigateur pour les appliquer partout.",
+                            report.synced_count
+                        )
+                    }),
+                    error: None,
+                },
+                Err(error) => ExtensionIoResult {
+                    catalog: None,
+                    fingerprint: None,
+                    notice: None,
+                    error: Some(error),
+                },
+            })
+        })?;
+        self.extensions_io_task = Some(task);
+        Ok(())
+    }
+
+    pub fn pick_and_install_local_extension(
+        &mut self,
+        kind: &str,
+        ctx: &HostWakeup,
+    ) -> Result<(), String> {
+        if self.extensions_io_task.is_some() {
+            return Err("Une opération sur les extensions est déjà en cours.".into());
+        }
+        let kind_owned = kind.trim().to_ascii_lowercase();
+        if !matches!(kind_owned.as_str(), "folder" | "crx") {
+            return Err("Type d’import d’extension inconnu (folder ou crx attendu).".into());
+        }
+        self.extensions_busy = true;
+        self.extensions_last_error = None;
+        self.state_push_pending = true;
+        let task = super::jobs_poll::Task::spawn("sites-browser-extensions-pick", ctx.clone(), move || {
+            let picked = if kind_owned == "folder" {
+                rfd::FileDialog::new()
+                    .set_title("Choisir un dossier d’extension décompressé (manifest.json)")
+                    .pick_folder()
+            } else {
+                rfd::FileDialog::new()
+                    .set_title("Choisir un paquet d’extension Chrome (.crx)")
+                    .add_filter("Extension Chrome", &["crx"])
+                    .pick_file()
+            };
+            let Some(path) = picked else {
+                return Ok(ExtensionIoResult {
+                    catalog: None,
+                    fingerprint: None,
+                    notice: None,
+                    error: None,
+                });
+            };
+            let outcome = profile().and_then(|dir| {
+                let record = browser_extensions::install_local_path(&dir, &path)?;
+                let catalog = browser_extensions::load_catalog(&dir)?;
+                Ok((record, catalog))
+            });
+            Ok(match outcome {
+                Ok((record, catalog)) => ExtensionIoResult {
+                    catalog: Some(catalog),
+                    fingerprint: None,
+                    notice: Some(format!(
+                        "Extension « {} » ({}) ajoutée. Redémarre le navigateur pour l’activer partout.",
+                        record.name, record.version
+                    )),
+                    error: None,
+                },
+                Err(error) => ExtensionIoResult {
+                    catalog: None,
+                    fingerprint: None,
+                    notice: None,
+                    error: Some(error),
+                },
+            })
+        })?;
+        self.extensions_io_task = Some(task);
+        Ok(())
+    }
+
+    pub fn install_local_extension(&mut self, path: &str, ctx: &HostWakeup) -> Result<(), String> {
+        if self.extensions_io_task.is_some() {
+            return Err("Une opération sur les extensions est déjà en cours.".into());
+        }
+        let target = PathBuf::from(path.trim());
+        self.extensions_busy = true;
+        self.extensions_last_error = None;
+        self.state_push_pending = true;
+        let task = super::jobs_poll::Task::spawn("sites-browser-extensions-install", ctx.clone(), move || {
+            let outcome = profile().and_then(|dir| {
+                let record = browser_extensions::install_local_path(&dir, &target)?;
+                let catalog = browser_extensions::load_catalog(&dir)?;
+                Ok((record, catalog))
+            });
+            Ok(match outcome {
+                Ok((record, catalog)) => ExtensionIoResult {
+                    catalog: Some(catalog),
+                    fingerprint: None,
+                    notice: Some(format!(
+                        "Extension « {} » ({}) ajoutée. Redémarre le navigateur pour l’activer partout.",
+                        record.name, record.version
+                    )),
+                    error: None,
+                },
+                Err(error) => ExtensionIoResult {
+                    catalog: None,
+                    fingerprint: None,
+                    notice: None,
+                    error: Some(error),
+                },
+            })
+        })?;
+        self.extensions_io_task = Some(task);
+        Ok(())
+    }
+
+    pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
+        let dir = profile()?;
+        let catalog = browser_extensions::set_enabled(&dir, id, enabled)?;
+        self.extensions_catalog = catalog;
+        self.extensions_catalog_loaded = true;
+        self.extensions_last_error = None;
+        self.state_push_pending = true;
+        Ok(())
+    }
+
+    pub fn remove_extension(&mut self, id: &str) -> Result<(), String> {
+        let dir = profile()?;
+        let catalog = browser_extensions::remove_extension(&dir, id)?;
+        self.extensions_catalog = catalog;
+        self.extensions_catalog_loaded = true;
+        self.extensions_last_error = None;
+        self.state_push_pending = true;
+        Ok(())
+    }
+
+    pub fn apply_extensions_restart(&mut self) -> Result<(), String> {
+        if self.tab_actions_locked() {
+            return Err("Termine la sélection ou l’import avant de redémarrer le navigateur.".into());
+        }
+        if self.closing_started.is_some() {
+            self.pending_open = true;
+            return Ok(());
+        }
+        if self.session.is_none() {
+            return Ok(());
+        }
+        self.advance_session_generation();
+        self.startup_retry_used = false;
+        self.snapshot_restore_generation = None;
+        self.startup_pages.clear();
+        self.startup_active_index = 0;
+        let active_page_id = self.active_page_id;
+        for page in &self.pages {
+            if let Some(url) = saved_page_url(&page.url) {
+                if Some(page.id) == active_page_id {
+                    self.startup_active_index = self.startup_pages.len();
+                }
+                self.startup_pages.push(PageState {
+                    url,
+                    session_id: page.session_id.clone(),
+                });
+            }
+        }
+        if let Some(page) = self.startup_pages.get(self.startup_active_index) {
+            self.requested_url = page.url.clone();
+        }
+        if let Some(session) = &self.session {
+            session.component.send(Command::Close)?;
+            self.controller.take();
+            self.closing_started = Some(Instant::now());
+            self.pending_open = true;
+            self.set_status("Application des extensions · redémarrage du navigateur…");
+            self.state_push_pending = true;
+        }
+        Ok(())
+    }
+
+    fn poll_extensions_io(&mut self, ctx: &HostWakeup) {
+        self.ensure_extensions_catalog_loaded();
+        if let Some(task) = self.extensions_io_task.as_mut() {
+            match task.try_take() {
+                Ok(Some(Ok(result))) => {
+                    self.extensions_io_task = None;
+                    self.extensions_busy = false;
+                    if let Some(fp) = result.fingerprint {
+                        self.extensions_dir_fingerprint = fp;
+                    }
+                    if let Some(catalog) = result.catalog {
+                        self.extensions_catalog = catalog;
+                        self.extensions_catalog_loaded = true;
+                    }
+                    if let Some(notice) = result.notice {
+                        self.set_status(notice);
+                    }
+                    self.extensions_last_error = result.error;
+                    self.state_push_pending = true;
+                }
+                Ok(Some(Err(error))) | Err(error) => {
+                    self.extensions_io_task = None;
+                    self.extensions_busy = false;
+                    self.extensions_last_error = Some(error);
+                    self.state_push_pending = true;
+                }
+                Ok(None) => return,
+            }
+        }
+        if !self.controlled
+            && self.session.is_some()
+            && self
+                .extensions_last_scan_at
+                .is_none_or(|at| at.elapsed() >= Duration::from_secs(3))
+        {
+            self.extensions_last_scan_at = Some(Instant::now());
+            if let Ok(dir) = profile() {
+                let session_ids = self
+                    .session_catalog
+                    .as_ref()
+                    .map(|catalog| {
+                        catalog
+                            .sessions()
+                            .iter()
+                            .map(|session| session.id.clone())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_else(|| vec![DEFAULT_SESSION_ID.to_owned()]);
+                let fp = browser_extensions::compute_extensions_dir_fingerprint(&dir, &session_ids);
+                if fp != self.extensions_dir_fingerprint {
+                    let _ = self.sync_extensions(ctx);
+                }
+            }
+        }
+    }
+
     pub fn retry_close_transition(&mut self) -> Result<(), String> {
         let Some(started) = self.closing_started else {
             return Ok(());
@@ -2528,6 +2843,14 @@ impl FlowBrowser {
                             }
                             self.session = Some(session);
                         } else {
+                            let mut session = session;
+                            self.loaded_extension_ids = session.loaded_extension_ids.clone();
+                            if let Some(catalog) = session.extensions_catalog.take() {
+                                self.extensions_catalog = catalog;
+                                self.extensions_catalog_loaded = true;
+                            }
+                            self.extensions_last_scan_at = Some(Instant::now());
+                            self.state_push_pending = true;
                             let status: String = if self.controlled {
                                 "Ouverture du navigateur intégré…"
                             } else {
@@ -2676,6 +2999,7 @@ impl FlowBrowser {
         let presentation = lifecycle::Presentation::new(workspace_active, viewport_visible);
         self.presentation = presentation;
         self.poll_catalog_io(ctx);
+        self.poll_extensions_io(ctx);
         if self.session_catalog.is_some() {
             self.poll_snapshot_io(ctx);
         }

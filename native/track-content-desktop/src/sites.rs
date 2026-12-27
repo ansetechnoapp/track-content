@@ -19,6 +19,9 @@ mod agent_control;
 #[path = "sites/bookmarks.rs"]
 mod bookmarks;
 #[cfg(windows)]
+#[path = "sites/browser_extensions.rs"]
+mod browser_extensions;
+#[cfg(windows)]
 #[path = "sites/browser_sessions.rs"]
 mod browser_sessions;
 #[cfg(windows)]

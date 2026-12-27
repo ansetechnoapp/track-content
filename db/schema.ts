@@ -239,6 +239,52 @@ export const contentMediaProjection = sqliteTable("content_media_projection", {
   ownerProject: index("idx_content_media_projection_owner_project").on(table.ownerUserId, table.projectId),
 }));
 
+export const nicheDefinitions = sqliteTable("niche_definitions_v1", {
+  ownerUserId: text("owner_user_id").notNull(),
+  nicheId: text("niche_id").notNull(),
+  label: text("label").notNull(),
+  description: text("description").notNull().default(""),
+  promise: text("promise").notNull().default(""),
+  pillarsJson: text("pillars_json").notNull().default("[]"),
+  editorialFit: integer("editorial_fit").notNull().default(70),
+  source: text("source").notNull().default("custom"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  identity: primaryKey({ columns: [table.ownerUserId, table.nicheId] }),
+  ownerUpdated: index("idx_niche_definitions_v1_owner_updated").on(table.ownerUserId, table.updatedAt),
+}));
+
+export const channelNicheLinks = sqliteTable("channel_niche_links_v1", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  ownerUserId: text("owner_user_id").notNull(),
+  platform: text("platform").notNull().default("youtube"),
+  channelId: text("channel_id").notNull(),
+  nicheId: text("niche_id").notNull(),
+  role: text("role").notNull().default("core"),
+  sharePct: integer("share_pct").notNull().default(0),
+  isPrimary: integer("is_primary").notNull().default(0),
+  notes: text("notes").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  uniqueLink: uniqueIndex("idx_channel_niche_links_v1_unique").on(
+    table.ownerUserId,
+    table.platform,
+    table.channelId,
+    table.nicheId,
+  ),
+  ownerChannel: index("idx_channel_niche_links_v1_owner_channel").on(
+    table.ownerUserId,
+    table.platform,
+    table.channelId,
+  ),
+  ownerNiche: index("idx_channel_niche_links_v1_owner_niche").on(
+    table.ownerUserId,
+    table.nicheId,
+  ),
+}));
+
 export const cronRuns = sqliteTable("cron_runs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   startedAt: text("started_at").notNull(),

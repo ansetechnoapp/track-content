@@ -20,6 +20,7 @@
   const isForge = $derived(mode === 'forge');
   const showInspector = $derived(mode === 'plan' && activePlanner.selectedNodeId !== null);
   const channel = $derived(workspaceHub.activeChannel);
+  const siblingGroup = $derived(workspaceHub.siblingNichesForActive());
   const forgeCreatorCount = $derived(activePlanner.forgeSummary?.creatorCount ?? 0);
   const planStatusLabel = $derived(
     plan?.status === 'waiting_human'
@@ -111,8 +112,35 @@
         class="pc-niche-dot"
         style="--pc-channel-accent:{channel?.accentColor || 'var(--accent)'};"
       ></span>
-      <span class="pc-niche-name">{channel?.name || 'Aucune niche active'}</span>
+      <span class="pc-niche-name">
+        {#if siblingGroup.parentChannel && siblingGroup.parentChannel.channelId !== channel?.channelId}
+          {siblingGroup.parentChannel.name} · {channel?.name}
+        {:else}
+          {channel?.name || 'Aucune niche active'}
+        {/if}
+      </span>
       <span class="pc-chip">{plural(activePlanner.creators.length, 'chaîne')}</span>
+      {#if siblingGroup.niches.length > 1}
+        {#each siblingGroup.niches as sib (sib.nicheId)}
+          <button
+            type="button"
+            class="pc-pill-action"
+            class:active={sib.nicheId === channel?.channelId}
+            title={`Basculer vers la niche ${sib.nicheName} (${sib.role})`}
+            onclick={() => void workspaceHub.activateChannel(sib.nicheId)}
+          >
+            {sib.isPrimary ? '★ ' : ''}{sib.nicheName.split('—')[0]?.trim() || sib.nicheName}
+          </button>
+        {/each}
+      {/if}
+      <button
+        type="button"
+        class="pc-pill-action"
+        title="Relier plusieurs niches à cette chaîne"
+        onclick={() => workspaceHub.openModal('niches')}
+      >
+        Niches ({siblingGroup.niches.length || 1})
+      </button>
     </div>
 
     <div class="pc-segmented" role="group" aria-label="Mode de travail">

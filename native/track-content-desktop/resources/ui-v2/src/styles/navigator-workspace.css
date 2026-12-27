@@ -1,4 +1,4 @@
-/* Track Content UI v2 — Navigateur CEF (Lots B1-B4, 100 % tokens.css, clair & sombre) */
+/* Track Content UI v2 — Navigateur CEF (Lots B1-B4, S1-S2, 100 % tokens.css, clair & sombre) */
 
 .navigator-workspace {
   width: 100%;
@@ -99,7 +99,7 @@
   flex-shrink: 0;
 }
 
-/* Corps scrollable (Onglets / Tiroir Sessions / Favoris — 80 %+ de la hauteur) */
+/* Corps scrollable (Onglets + carte Sessions split bas / Extensions / Favoris) */
 .zen-rail-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -108,6 +108,169 @@
   gap: 6px;
   overflow: hidden;
   width: 100%;
+}
+
+/* En-tête de session active + recherche d’onglets (Lot S2) */
+.zen-session-header {
+  width: 100%;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 110ms var(--ease-smooth), border-color 110ms var(--ease-smooth);
+}
+
+.zen-session-header:hover,
+.zen-session-header.open {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-subtle);
+}
+
+.zen-session-header-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zen-session-header-count {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.zen-channel-badge {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-stroke);
+  flex-shrink: 0;
+}
+
+.zen-tab-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  padding: 0 2px 0 7px;
+  gap: 5px;
+  transition: border-color 110ms var(--ease-smooth);
+}
+
+.zen-tab-search-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+.zen-tab-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.zen-tab-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  padding: 0;
+}
+
+.zen-tab-search:focus {
+  outline: none;
+}
+
+.zen-tab-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.zen-tab-search-clear {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zen-tab-search-clear:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+/* Split vertical Onglets (haut ~55 %) + Carte Sessions (bas ~45 %, strictement dans les 224 px) */
+.zen-tabs-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.zen-tabs-pane {
+  flex: 1 1 auto;
+  min-height: 108px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.zen-tabs-split.has-sessions .zen-tabs-pane {
+  flex: 1 1 55%;
+}
+
+.zen-sessions-split-card {
+  flex: 0 1 45%;
+  min-height: 156px;
+  max-height: 48%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  animation: zen-sessions-reveal 150ms var(--ease-smooth);
+}
+
+@keyframes zen-sessions-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .zen-drawer-panel {
@@ -470,7 +633,7 @@
   cursor: not-allowed;
 }
 
-/* Pied de rail 1 ligne : Sélecteur session active + Favoris */
+/* Pied de rail 1 ligne : Sélecteur session active + Extensions + Favoris */
 .zen-footer-bar {
   flex-shrink: 0;
   display: flex;
@@ -527,9 +690,10 @@
 }
 
 .zen-footer-icon-btn {
-  width: 30px;
+  position: relative;
+  width: 28px;
   height: 30px;
-  flex: 0 0 30px;
+  flex: 0 0 28px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-capsule);
   background: var(--bg-panel);
@@ -539,6 +703,138 @@
   padding: 0;
   cursor: pointer;
   transition: background 110ms var(--ease-smooth), border-color 110ms var(--ease-smooth), color 110ms ease;
+}
+
+.zen-footer-pending-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Tiroir Extensions partagées du profil (strictement dans les 224 px du rail) */
+.zen-ext-restart {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-stroke);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  line-height: 1.3;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.zen-ext-add-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.zen-ext-add-bar .zen-mini-btn {
+  padding: 4px 2px;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zen-ext-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.zen-ext-row.disabled {
+  opacity: 0.62;
+}
+
+.zen-ext-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.zen-ext-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zen-ext-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.zen-ext-badge {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.zen-ext-badge.local {
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.zen-ext-pending-tag {
+  color: var(--accent);
+  font-weight: 900;
+}
+
+.zen-ext-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.zen-ext-toggle {
+  width: 26px;
+  height: 15px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  padding: 1px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  transition: background 120ms var(--ease-smooth), border-color 120ms var(--ease-smooth);
+}
+
+.zen-ext-toggle.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  justify-content: flex-end;
+}
+
+.zen-ext-toggle-knob {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--bg-panel);
 }
 
 .zen-footer-icon-btn:hover {
@@ -578,7 +874,7 @@
   flex-shrink: 0;
 }
 
-/* Lignes de sessions dans le tiroir interne */
+/* Lignes de sessions dans la carte split interne */
 .zen-session-row {
   height: 30px;
   display: grid;
@@ -595,7 +891,7 @@
 }
 
 .zen-session-row.active {
-  background: var(--bg-panel);
+  background: var(--bg-surface);
   box-shadow: inset 2px 0 0 var(--session-color, var(--accent));
 }
 
@@ -607,8 +903,8 @@
   color: var(--text-primary);
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 6px;
+  gap: 6px;
+  padding: 0 5px;
   font-size: 11.5px;
   text-align: left;
   cursor: pointer;
@@ -649,6 +945,8 @@
   display: flex;
   align-items: center;
   gap: 1px;
+  max-width: 0;
+  overflow: hidden;
   opacity: 0;
   transition: opacity 100ms var(--ease-smooth);
 }
@@ -656,7 +954,14 @@
 .zen-session-row:hover .zen-session-actions,
 .zen-session-row:focus-within .zen-session-actions,
 .zen-session-row.confirming .zen-session-actions {
+  max-width: 96px;
   opacity: 1;
+}
+
+.zen-session-row.has-hover-actions:hover .zen-session-count,
+.zen-session-row.has-hover-actions:focus-within .zen-session-count,
+.zen-session-row.confirming .zen-session-count {
+  display: none;
 }
 
 .zen-confirm-del {
@@ -1111,4 +1416,24 @@
 
 .dock-page:hover {
   background: var(--bg-surface-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zen-sessions-split-card,
+  .zen-session-dot.pending,
+  .spinner {
+    animation: none;
+  }
+  .zen-session-header,
+  .zen-tab-search-wrap,
+  .zen-session-actions,
+  .zen-tab-actions,
+  .zen-session-pill-btn,
+  .zen-footer-icon-btn,
+  .zen-essential-icon-btn,
+  .zen-collapse-top-btn,
+  .zen-new-tab-btn,
+  .zen-ext-toggle {
+    transition-duration: 0ms;
+  }
 }

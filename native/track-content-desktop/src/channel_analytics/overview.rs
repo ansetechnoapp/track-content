@@ -42,17 +42,43 @@ pub fn pulse(reference: Option<&str>) -> AnalyticsResult<AnalyticsPulseSummary> 
     let wanted = reference
         .map(|reference| ChannelScope::select(&summary, Some(reference)))
         .transpose()?;
+    let active_pulse_id = summary
+        .active_channel
+        .parent_channels
+        .iter()
+        .find(|parent| parent.is_primary)
+        .or_else(|| summary.active_channel.parent_channels.first())
+        .map(|parent| parent.channel_id.as_str())
+        .unwrap_or(summary.active_channel.channel_id.as_str());
+    let has_real_linked_channels = summary
+        .channels
+        .iter()
+        .any(|channel| !channel.archived && !channel.linked_niches.is_empty());
     let channels: Vec<_> = summary
         .channels
         .iter()
         .filter(|channel| match &wanted {
             Some(scope) => scope.channel.channel_id == channel.channel_id,
-            None => !channel.archived,
+            None => {
+                if channel.archived || !channel.parent_channels.is_empty() {
+                    return false;
+                }
+                if has_real_linked_channels
+                    && channel.is_default
+                    && channel.linked_niches.is_empty()
+                    && channel.cef_session_id.is_none()
+                    && channel.external_channel_id.is_none()
+                    && channel.channel_id != active_pulse_id
+                {
+                    return false;
+                }
+                true
+            }
         })
         .collect();
     ChannelAnalyticsStore::open()?.build_compact_pulse(
         &summary.active_account.account_id,
-        Some(&summary.active_channel.channel_id),
+        Some(active_pulse_id),
         &channels,
     )
 }
