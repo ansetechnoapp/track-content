@@ -2,13 +2,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { desktopRoot } from "./desktop-root.mjs";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const manifestPath = path.join(repositoryRoot, 'native', 'track-content-desktop', 'Cargo.toml');
-const debugBinary = path.join(
-  repositoryRoot,
-  'native',
-  'track-content-desktop',
+const manifestPath = path.join(desktopRoot(repositoryRoot), 'Cargo.toml');
+const debugBinary = path.join(desktopRoot(repositoryRoot),
   'target',
   'debug',
   process.platform === 'win32' ? 'track-content-desktop.exe' : 'track-content-desktop'

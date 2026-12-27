@@ -1,6 +1,19 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// Dossiers des sources Desktop dans un checkout ou un paquet : l'arborescence
+/// actuelle, puis l'ancienne (paquets installés et checkouts existants).
+pub const DESKTOP_DIRS: [&str; 2] = ["backend/desktop", "native/track-content-desktop"];
+
+/// `relative` sous le dossier Desktop de `root` qui le contient.
+pub fn desktop_path(root: &Path, relative: &str) -> PathBuf {
+    DESKTOP_DIRS
+        .iter()
+        .map(|directory| root.join(directory).join(relative))
+        .find(|candidate| candidate.exists())
+        .unwrap_or_else(|| root.join(DESKTOP_DIRS[0]).join(relative))
+}
+
 pub fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     if let Some(bundle_root) = executable
         .parent()
@@ -10,9 +23,7 @@ pub fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     }
     for candidate in executable.ancestors() {
         if candidate.join("tools/agent-script-registry.mjs").is_file()
-            && candidate
-                .join("native/track-content-desktop/script-bridge.mjs")
-                .is_file()
+            && desktop_path(candidate, "script-bridge.mjs").is_file()
         {
             return Ok(candidate.to_path_buf());
         }
@@ -46,9 +57,7 @@ fn read_development_bundle_root(directory: &Path) -> Result<Option<PathBuf>, Str
     let root = PathBuf::from(root);
     if !root.is_absolute()
         || !root.join("tools/agent-script-registry.mjs").is_file()
-        || !root
-            .join("native/track-content-desktop/script-bridge.mjs")
-            .is_file()
+        || !desktop_path(&root, "script-bridge.mjs").is_file()
     {
         return Err("Le dossier source du bundle Desktop ne contient pas le pont de scripts attendu.".to_owned());
     }
@@ -82,20 +91,18 @@ pub fn external_process_path(path: &Path) -> PathBuf {
 
 /// Dossier du runtime livré (Node, FFmpeg, CEF) : installation empaquetée, sinon arbre de développement.
 pub fn resolve_runtime_dir(distribution_root: &Path) -> Option<PathBuf> {
-    ["runtime", "native/track-content-desktop/runtime"]
+    [distribution_root.join("runtime"), desktop_path(distribution_root, "runtime")]
         .into_iter()
-        .map(|relative| distribution_root.join(relative))
         .find(|directory| directory.is_dir())
 }
 
 /// Dossier de la page et du moteur de scène : installation empaquetée, sinon arbre de développement.
 pub fn resolve_motion_runtimes_dir(distribution_root: &Path) -> Option<PathBuf> {
     [
-        "resources/motion-runtimes",
-        "native/track-content-desktop/resources/motion-runtimes",
+        distribution_root.join("resources/motion-runtimes"),
+        desktop_path(distribution_root, "resources/motion-runtimes"),
     ]
     .into_iter()
-    .map(|relative| distribution_root.join(relative))
     .find(|directory| directory.is_dir())
 }
 

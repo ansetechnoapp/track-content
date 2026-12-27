@@ -264,3 +264,17 @@ repomix-output*
 # Sauvegardes QA volumineuses de compositions.
 medias/*/qa/composition_*_before_*.json
 medias/*/qa/*_backup_*.json
+
+# Mêmes règles pour le dossier Desktop sous backend/
+/backend/desktop/target/
+/backend/desktop/target-*/
+/backend/desktop/runtime/
+/backend/desktop/runtime.staging-*/
+/backend/desktop/runtime.backup-*/
+/backend/desktop/dist/
+/backend/desktop/dist-native-*/
+/backend/desktop/**/*.zip
+/backend/desktop/packaging/*.tmp.*
+/backend/desktop/gui-diagnostics-*/
+/backend/desktop/work/
+/backend/desktop/*.log

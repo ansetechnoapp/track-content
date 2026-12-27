@@ -17,3 +17,8 @@ export function desktopRoot(repoRoot) {
 export function demosDirectory(repoRoot) {
   return path.join(desktopRoot(repoRoot), "resources", "demos");
 }
+
+export function uiRoot(repoRoot) {
+  const moved = path.join(repoRoot, "frontend", "desktop-ui");
+  return existsSync(path.join(moved, "package.json")) ? moved : path.join(desktopRoot(repoRoot), "resources", "ui-v2");
+}

@@ -393,7 +393,8 @@ fn discover_ui_dist_root() -> Option<PathBuf> {
             }
         }
     }
-    let manifest_candidate = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/ui-v2/dist");
+    let manifest_candidate =
+        tc_core::ui_root::ui_root(Path::new(env!("CARGO_MANIFEST_DIR"))).join("dist");
     if manifest_candidate.join("index.html").is_file() {
         return Some(manifest_candidate);
     }

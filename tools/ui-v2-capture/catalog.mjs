@@ -1,8 +1,11 @@
 // Les listes d'écrans, vues, panneaux et popovers sont lues dans les sources UI v2 :
 // les recopier ici les avait laissées prendre du retard sur l'application.
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { uiRoot } from "../desktop-root.mjs";
 
-const UI_LIB = new URL('../../native/track-content-desktop/resources/ui-v2/src/lib/', import.meta.url);
+const UI_LIB = pathToFileURL(path.join(uiRoot(fileURLToPath(new URL('../../', import.meta.url))), 'src', 'lib', path.sep));
 const CATALOG_TS = fs.readFileSync(new URL('catalog.ts', UI_LIB), 'utf8').replace(/\r\n/g, '\n');
 const TYPES_TS = fs.readFileSync(new URL('types.ts', UI_LIB), 'utf8').replace(/\r\n/g, '\n');
 

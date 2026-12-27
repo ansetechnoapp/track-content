@@ -11,6 +11,7 @@ import {
 } from "../../tools/resource-scheduler.mjs";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const DESKTOP_ROOT = fileURLToPath(new URL("./", import.meta.url));
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function parseArguments(argv) {
@@ -58,15 +59,15 @@ async function run() {
   const options = parseArguments(process.argv.slice(2));
   if (options.process) return runProcessWithLease(options);
   options.binary = await realpath(options.binary);
-  const installedBinary = path.resolve(REPOSITORY_ROOT, "native/track-content-desktop/track-content-desktop.exe");
+  const installedBinary = path.resolve(DESKTOP_ROOT, "track-content-desktop.exe");
   if (options.binary === installedBinary) {
     return runWithLease(options);
   }
-  const targetRoot = await realpath(path.resolve(REPOSITORY_ROOT, "native/track-content-desktop/target"));
+  const targetRoot = await realpath(path.resolve(DESKTOP_ROOT, "target"));
   const relativeBinary = path.relative(targetRoot, options.binary);
   const expectedName = process.platform === "win32" ? "track-content-desktop.exe" : "track-content-desktop";
   if (path.basename(options.binary) !== expectedName || !relativeBinary || relativeBinary.startsWith(`..${path.sep}`) || path.isAbsolute(relativeBinary)) {
-    throw new Error("Le superviseur n’accepte que le binaire Track Content installé à côté de lui ou construit sous native/track-content-desktop/target.");
+    throw new Error("Le superviseur n’accepte que le binaire Track Content installé à côté de lui ou construit sous son dossier target.");
   }
   return runWithLease(options);
 }

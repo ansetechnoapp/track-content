@@ -24,6 +24,7 @@ pub mod project_media_paths;
 #[path = "../../../src/project_root.rs"]
 pub mod project_root;
 pub mod runtime_paths;
+pub mod ui_root;
 #[path = "../../../src/storage/mod.rs"]
 pub mod storage;
 pub mod storage_maintenance {

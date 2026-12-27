@@ -152,7 +152,10 @@ foreach ($name in $names) {
   }
 }
 
-$uiRoot = Join-Path $desktopRoot "resources\ui-v2"
+$uiRoot = Join-Path $repoRoot "frontend\desktop-ui"
+if (-not (Test-Path -LiteralPath (Join-Path $uiRoot "package.json") -PathType Leaf)) {
+    $uiRoot = Join-Path $desktopRoot "resources\ui-v2"
+}
 $debugExe = Join-Path $desktopRoot "target\debug\track-content-desktop.exe"
 $releaseExe = Join-Path $desktopRoot "target\release\track-content-desktop.exe"
 $dataRoots = @()

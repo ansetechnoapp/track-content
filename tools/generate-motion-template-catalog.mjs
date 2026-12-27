@@ -19,9 +19,10 @@ import {
   TEMPLATE_MOTIONS,
   TEMPLATE_TRANSITIONS,
 } from "../backend/domain/motion-template-catalog.ts";
+import { desktopRoot } from "./desktop-root.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const destination = path.join(root, "native/track-content-desktop/resources/motion-template-catalog.v1.json");
+const destination = path.join(desktopRoot(root), "resources/motion-template-catalog.v1.json");
 const document = {
   schema_version: 1,
   source: "backend/domain/motion-template-catalog.ts",

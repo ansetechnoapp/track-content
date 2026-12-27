@@ -43,7 +43,10 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DesktopDir = Split-Path -Parent $ScriptDir
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $DesktopDir)
 $CargoToml = Join-Path $DesktopDir "Cargo.toml"
-$UiV2Dir = Join-Path $DesktopDir "resources\ui-v2"
+$UiV2Dir = Join-Path $DesktopDir "..\..\frontend\desktop-ui"
+if (-not (Test-Path -LiteralPath (Join-Path $UiV2Dir "package.json") -PathType Leaf)) {
+    $UiV2Dir = Join-Path $DesktopDir "resources\ui-v2"
+}
 
 if ([string]::IsNullOrWhiteSpace($ReportPath)) {
     $ReportPath = Join-Path $DesktopDir "docs\maintenance-gate-report.md"

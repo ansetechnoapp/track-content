@@ -610,7 +610,7 @@ impl RunnerContext {
             if packaged.is_dir() {
                 packaged
             } else {
-                self.root.join("native/track-content-desktop/resources")
+                crate::runtime_paths::desktop_path(&self.root, "resources")
             }
         };
         command

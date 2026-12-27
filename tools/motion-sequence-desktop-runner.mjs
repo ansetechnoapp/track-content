@@ -11,9 +11,10 @@ import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease, v
 import { resolveRuntime, resolveDesktopDataRoot } from "./desktop-runtime-paths.mjs";
 import { cleanupHyperFramesRender, createHyperFramesCompositionRender, getHyperFramesRender, getHyperFramesRenderFile, shouldCleanupHyperFramesRender } from "./hyperframes-render-service.mjs";
 import { assertMotionRequestFingerprint, buildMotionSequenceCompositionProps, motionSnapshotSha256, normalizeMotionSequenceRequest, validateMotionSequenceSnapshot } from "./motion-sequence-render-core.mjs";
+import { desktopRoot as desktopSourceRoot } from "./desktop-root.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const CATALOG_PATH = path.join(PROJECT_ROOT, "native", "track-content-desktop", "resources", "motion-catalog.v1.json");
+const CATALOG_PATH = path.join(desktopSourceRoot(PROJECT_ROOT), "resources", "motion-catalog.v1.json");
 const RENDER_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 4096, cpuThreads: 3, locks: ["heavy-render"] });
 const FPS = 30;
 const VIDEO_BITRATE = 10_000_000;

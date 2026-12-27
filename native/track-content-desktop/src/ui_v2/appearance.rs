@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn native_backgrounds_are_the_shell_design_tokens() {
-        let tokens = include_str!("../../resources/ui-v2/src/styles/tokens.css");
+        let tokens = include_str!(concat!(env!("TC_UI_ROOT"), "/src/styles/tokens.css"));
         let declared = tokens
             .lines()
             .filter_map(|line| line.trim().strip_prefix("--bg-app: #"))

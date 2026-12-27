@@ -6,6 +6,7 @@ import { runLocalCommand } from './local-process.mjs';
 import { acquireAsset, confinedPath, normalizeMediaHubAsset, parseSrt, planCuts, resolveMediaHubAssetPath, sha256File, validateAsset, verifyMediaHubAssetPath } from './media-research-core.mjs';
 import { ensureProjectMediaTree, getMediaRoot, getProjectMediaDir } from './media-path-resolver.mjs';
 import { resolvePrimaryWorktreeRoot } from './worktree-runtime.mjs';
+import { desktopRoot } from "./desktop-root.mjs";
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const primaryRoot = resolvePrimaryWorktreeRoot(repo);
@@ -132,7 +133,7 @@ if (acquireOnly) {
   console.log(JSON.stringify({ acquisitionOnly: true, manifest: path.relative(repo, realManifest).replaceAll('\\', '/'), assets: acquired }));
   process.exit(0);
 }
-const runtime = path.resolve(repo, 'native/track-content-desktop/runtime');
+const runtime = path.join(desktopRoot(repo), 'runtime');
 const ffprobe = process.env.TRACK_CONTENT_DESKTOP_FFPROBE_PATH || path.join(runtime, 'ffprobe.exe');
 const ffmpeg = process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH || path.join(runtime, 'ffmpeg.exe');
 await Promise.all([access(ffprobe), access(ffmpeg)]);

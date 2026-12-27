@@ -11,6 +11,7 @@ import {
 } from "../../tools/resource-scheduler.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const DESKTOP_ROOT = fileURLToPath(new URL("./", import.meta.url));
 const JOB_ID = /^[0-9a-f-]{36}$/i;
 
 function parseArgs(argv) {
@@ -28,8 +29,8 @@ function parseArgs(argv) {
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   const binary = await realpath(args["--binary"]);
-  const installBinary = path.resolve(ROOT, "native/track-content-desktop/track-content-desktop.exe");
-  const targetRoot = path.resolve(ROOT, "native/track-content-desktop/target");
+  const installBinary = path.resolve(DESKTOP_ROOT, "track-content-desktop.exe");
+  const targetRoot = path.resolve(DESKTOP_ROOT, "target");
   const relative = path.relative(targetRoot, binary);
   const expectedName = process.platform === "win32" ? "track-content-desktop.exe" : "track-content-desktop";
   if (binary !== installBinary && (path.basename(binary) !== expectedName || !relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))) {

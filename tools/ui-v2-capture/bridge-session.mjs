@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { desktopRelative, desktopRoot } from "../desktop-root.mjs";
 
 function candidateSessionFiles(repoRoot) {
   const candidates = [];
@@ -60,7 +61,7 @@ export function findDesktopExecutable(repoRoot, explicitExe) {
     }
     return explicitExe;
   }
-  const targetDir = path.join(repoRoot, 'native', 'track-content-desktop', 'target');
+  const targetDir = path.join(desktopRoot(repoRoot), 'target');
   const candidates = [
     path.join(targetDir, 'debug', 'track-content-desktop-agent-update.exe'),
     path.join(targetDir, 'debug', 'track-content-desktop.exe'),
@@ -73,7 +74,7 @@ export function findDesktopExecutable(repoRoot, explicitExe) {
 
   if (existing.length === 0) {
     throw new Error(
-      'Aucun binaire Track Content Desktop trouvé. Compilez avec : cargo build --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop-agent-update',
+      `Aucun binaire Track Content Desktop trouvé. Compilez avec : cargo build --manifest-path ${desktopRelative(repoRoot)}/Cargo.toml --bin track-content-desktop-agent-update`,
     );
   }
   return existing[0].path;

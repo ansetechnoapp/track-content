@@ -314,6 +314,13 @@ try {
     Copy-Item -LiteralPath (Join-Path $runtime 'runtime-provenance.json') -Destination $runtimeDestination
     $resourceDestination = Join-Path $stage 'resources'
     Copy-Tree (Join-Path $desktopRoot 'resources') $resourceDestination @((Join-Path $desktopRoot 'resources/demos'))
+    # L'interface deplacee sous frontend/ : ses sources servent au build du
+    # snapshot, et le paquet installe garde son dist sous resources/ui-v2.
+    $uiSource = Join-Path $repoRoot 'frontend/desktop-ui'
+    if (Test-Path -LiteralPath (Join-Path $uiSource 'package.json') -PathType Leaf) {
+        Copy-Tree $uiSource (Join-Path $stage 'frontend/desktop-ui') @((Join-Path $uiSource 'node_modules'))
+        Copy-Tree (Join-Path $uiSource 'dist') (Join-Path $resourceDestination 'ui-v2/dist')
+    }
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'packaging/Install-TrackContentDesktop.ps1') -Destination $stage

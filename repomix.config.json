@@ -7,16 +7,14 @@
   },
   "include": [
     "native/track-content-desktop/**/*",
+    "backend/desktop/**/*",
+    "frontend/desktop-ui/**/*",
     "scripts/bridge-watch.ps1"
   ],
   "ignore": {
     "useGitignore": true,
     "useDefaultPatterns": true,
     "customPatterns": [
-      "app/**",
-      "components/**",
-      "db/**",
-      "worker/**",
       "**/target/**",
       "**/node_modules/**",
       "**/dist/**",

@@ -11,6 +11,7 @@ import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease 
 import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";
 import { resolveRuntime } from "./desktop-runtime-paths.mjs";
+import { desktopRoot } from "./desktop-root.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const REQUIRED_RESOURCES = { profile: "render", memoryMiB: 2048, cpuThreads: 2, locks: ["heavy-render"] };
@@ -354,7 +355,7 @@ async function main() {
   const htmlTemplate = await readFile(new URL("./pixi-storyboard-render-page.html", import.meta.url), "utf8");
   const html = htmlTemplate.replaceAll("__TOKEN__", token);
   const client = await readFile(new URL("./pixi-storyboard-render-client.js", import.meta.url));
-  const pixiBundle = path.join(ROOT, "native", "track-content-desktop", "src", "editing_studio", "pixi-studio.bundle.js");
+  const pixiBundle = path.join(desktopRoot(ROOT), "src", "editing_studio", "pixi-studio.bundle.js");
   await access(pixiBundle);
   const createdAt = new Date().toISOString();
   let browserPreflight = null;

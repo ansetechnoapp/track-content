@@ -24,9 +24,18 @@ $script:WatcherVersion = "3.0.3"
 $script:WatcherPidOwned = $false
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$DesktopRoot = Join-Path $ProjectRoot "native\track-content-desktop"
+# Desktop and UI folders, relative to the repository root, in both layouts.
+$DesktopRel = "backend/desktop"
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "$DesktopRel/Cargo.toml") -PathType Leaf)) {
+    $DesktopRel = "native/track-content-desktop"
+}
+$UiRel = "frontend/desktop-ui"
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "$UiRel/package.json") -PathType Leaf)) {
+    $UiRel = "$DesktopRel/resources/ui-v2"
+}
+$DesktopRoot = Join-Path $ProjectRoot $DesktopRel.Replace("/", "\")
 $CargoManifest = Join-Path $DesktopRoot "Cargo.toml"
-$UiV2Root = Join-Path $DesktopRoot "resources\ui-v2"
+$UiV2Root = Join-Path $ProjectRoot $UiRel.Replace("/", "\")
 $ScopeFilePath = Join-Path $ProjectRoot ".bridge-scope.txt"
 $BackupRoot = Join-Path $ProjectRoot ".bridge-backups"
 $LegacyStatePath = Join-Path $ProjectRoot ".bridge-state.json"
@@ -85,18 +94,18 @@ foreach ($directory in @(
 }
 
 $AllowedPrefixes = @(
-    "native/track-content-desktop/src/",
-    "native/track-content-desktop/crates/",
-    "native/track-content-desktop/tests/",
-    "native/track-content-desktop/resources/",
-    "native/track-content-desktop/schemas/",
-    "native/track-content-desktop/docs/",
-    "native/track-content-desktop/packaging/",
-    "native/track-content-desktop/browser-runtime/",
-    "native/track-content-desktop/renderer-runtime/",
-    "native/track-content-desktop/resources/ui-v2/src/"
+    "$DesktopRel/src/",
+    "$DesktopRel/crates/",
+    "$DesktopRel/tests/",
+    "$DesktopRel/resources/",
+    "$DesktopRel/schemas/",
+    "$DesktopRel/docs/",
+    "$DesktopRel/packaging/",
+    "$DesktopRel/browser-runtime/",
+    "$DesktopRel/renderer-runtime/",
+    "$UiRel/"
 )
-$AllowedExact = @("native/track-content-desktop/build.rs")
+$AllowedExact = @("$DesktopRel/build.rs")
 $TrackedExtensions = @(
     ".rs", ".toml", ".json", ".md", ".ps1", ".mjs", ".js", ".ts",
     ".yaml", ".yml", ".txt", ".sql", ".css", ".html", ".svelte", ".svg"
@@ -334,7 +343,7 @@ function Test-AllowedBundlePath {
     $norm = Normalize-RelPath -Rel $RelPath
     if ([string]::IsNullOrWhiteSpace($norm)) { return $false }
     if ($norm.Contains("..") -or $norm.Contains(":")) { return $false }
-    if ($norm -eq "native/track-content-desktop/Cargo.toml") {
+    if ($norm -eq "$DesktopRel/Cargo.toml") {
         return [bool]$AllowCargoToml
     }
     if ($AllowedExact -contains $norm) { return $true }
@@ -485,9 +494,11 @@ function Set-ProcessedEntry {
 function Get-TrackedFiles {
     $results = New-Object System.Collections.Generic.List[string]
     $roots = @(
-        (Join-Path $ProjectRoot "native\track-content-desktop"),
+        $DesktopRoot,
         (Join-Path $ProjectRoot "scripts\bridge-watch.ps1")
     )
+    # The UI lives outside the desktop folder once moved to frontend/.
+    if ($UiRel -notlike "$DesktopRel/*") { $roots += $UiV2Root }
     $setup = Join-Path $ProjectRoot "scripts\setup-bridge.ps1"
     if (Test-Path -LiteralPath $setup) { $roots += $setup }
     foreach ($root in $roots) {
@@ -630,7 +641,7 @@ function Publish-ContextSnapshot {
     $scopeDescription = if ($ActiveScope.Count -gt 0) {
         "Target (.bridge-scope.txt / -Scope): " + ($ActiveScope -join ", ")
     } else {
-        "Full native/track-content-desktop/ plus bridge scripts"
+        "Full $DesktopRel/ and $UiRel/ plus bridge scripts"
     }
     $header = @(
         "# Codebase Snapshot - Track Content ($modeTitle)",
@@ -1343,7 +1354,7 @@ function Test-DocsOnlyBundle {
     if ($Paths.Count -eq 0) { return $false }
     foreach ($path in $Paths) {
         $normalized = Normalize-RelPath -Rel $path
-        if (-not $normalized.StartsWith("native/track-content-desktop/docs/", [System.StringComparison]::OrdinalIgnoreCase) -or
+        if (-not $normalized.StartsWith("$DesktopRel/docs/", [System.StringComparison]::OrdinalIgnoreCase) -or
             [System.IO.Path]::GetExtension($normalized).ToLowerInvariant() -ne ".md") {
             return $false
         }
@@ -1627,7 +1638,7 @@ function Process-IncomingBundle {
             if ($entry.FullName.EndsWith("/") -or $entry.FullName.EndsWith("\")) { continue }
             $rel = Normalize-RelPath -Rel $entry.FullName
             if ($rel -eq "release-manifest.json") { continue }
-            if ($rel -ieq "native/track-content-desktop/resources/ui-v2/dist/index.html") {
+            if ($rel -ieq "$UiRel/dist/index.html") {
                 $bundleContainsDistIndex = $true
             }
             $allChangedPaths.Add($rel)
@@ -1680,7 +1691,7 @@ function Process-IncomingBundle {
     $docsOnly = Test-DocsOnlyBundle -Paths $allChangedPaths.ToArray()
     $uiTouched = $false
     foreach ($path in $allChangedPaths) {
-        if ($path.StartsWith("native/track-content-desktop/resources/ui-v2/src/", [System.StringComparison]::OrdinalIgnoreCase)) {
+        if ($path.StartsWith("$UiRel/src/", [System.StringComparison]::OrdinalIgnoreCase)) {
             $uiTouched = $true
         }
     }

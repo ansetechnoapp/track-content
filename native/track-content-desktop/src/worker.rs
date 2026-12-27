@@ -81,7 +81,8 @@ fn run_scheduled_media_command_inner(
     let executable = std::env::current_exe()
         .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
     let install_root = distribution_root(&executable)?;
-    let supervisor = install_root.join("native/track-content-desktop/resource-supervisor.mjs");
+    let supervisor =
+        crate::runtime_paths::desktop_path(&install_root, "resource-supervisor.mjs");
     let node_executable = node_executable(&install_root, cfg!(debug_assertions))?;
     let desktop_data = crate::desktop_data::local_root_os()
         .map(PathBuf::from)
@@ -674,7 +675,8 @@ pub fn execute_local_checks(plan: RunPlan) -> Result<RunPlan, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("Impossible de localiser le worker natif : {error}"))?;
     let install_root = distribution_root(&executable)?;
-    let supervisor = install_root.join("native/track-content-desktop/resource-supervisor.mjs");
+    let supervisor =
+        crate::runtime_paths::desktop_path(&install_root, "resource-supervisor.mjs");
     if !supervisor.is_file() {
         return Err(format!(
             "Le superviseur de ressources partagé est introuvable : {}",
@@ -940,9 +942,7 @@ fn resource_scheduler_root(
 fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
     for candidate in executable.ancestors() {
         if candidate.join("tools/resource-scheduler.mjs").is_file()
-            && candidate
-                .join("native/track-content-desktop/resource-supervisor.mjs")
-                .is_file()
+            && crate::runtime_paths::desktop_path(candidate, "resource-supervisor.mjs").is_file()
         {
             return Ok(candidate.to_path_buf());
         }

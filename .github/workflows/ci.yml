@@ -29,6 +29,8 @@ jobs:
               - 'tsconfig.json'
             rust:
               - 'native/track-content-desktop/**'
+              - 'backend/desktop/**'
+              - 'frontend/desktop-ui/**'
 
   hygiene:
     runs-on: ubuntu-latest

@@ -1,4 +1,6 @@
 use serde_json::Value;
+pub use crate::runtime_paths::distribution_root;
+use crate::runtime_paths::desktop_path;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -31,7 +33,7 @@ impl LegacyNodeBridge {
         let executable = std::env::current_exe()
             .map_err(|error| format!("Impossible de localiser Track Content Desktop : {error}"))?;
         let root = distribution_root(&executable)?;
-        let bridge_script = root.join("native/track-content-desktop/script-bridge.mjs");
+        let bridge_script = desktop_path(&root, "script-bridge.mjs");
         if !bridge_script.is_file() {
             return Err(format!(
                 "Le pont du registre de scripts est introuvable : {}",
@@ -50,7 +52,7 @@ impl LegacyNodeBridge {
             format!("Impossible de créer le journal des scripts agents : {error}")
         })?;
         let packaged_resources = root.join("resources");
-        let repository_resources = root.join("native/track-content-desktop/resources");
+        let repository_resources = desktop_path(&root, "resources");
         let resources_dir = if packaged_resources.is_dir() {
             packaged_resources
         } else {
@@ -419,93 +421,6 @@ fn push_diagnostic_line(tail: &Mutex<VecDeque<String>>, line: String) {
     tail.push_back(line);
 }
 
-pub fn distribution_root(executable: &Path) -> Result<PathBuf, String> {
-    if let Some(bundle_root) = executable
-        .parent()
-        .and_then(|directory| read_development_bundle_root(directory).ok().flatten())
-    {
-        return Ok(bundle_root);
-    }
-    for candidate in executable.ancestors() {
-        if candidate.join("tools/agent-script-registry.mjs").is_file()
-            && candidate
-                .join("native/track-content-desktop/script-bridge.mjs")
-                .is_file()
-        {
-            return Ok(candidate.to_path_buf());
-        }
-    }
-    Err(
-        "Impossible de localiser le catalogue des scripts agents installé à côté de l’application."
-            .to_owned(),
-    )
-}
-
-fn read_development_bundle_root(directory: &Path) -> Result<Option<PathBuf>, String> {
-    let manifest_path = directory.join("bundle.json");
-    let bytes = match std::fs::read(&manifest_path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Manifeste du bundle Desktop illisible : {error}")),
-    };
-    if bytes.len() > 64 * 1024 {
-        return Err("Manifeste du bundle Desktop trop volumineux.".into());
-    }
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("Manifeste du bundle Desktop invalide : {error}"))?;
-    if value.get("schema_version").and_then(Value::as_u64) != Some(1)
-        || value.get("protocol_version").and_then(Value::as_u64) != Some(5)
-    {
-        return Err("Version de bundle Desktop incompatible avec le pont de scripts.".into());
-    }
-    let Some(root) = value
-        .get("development_distribution_root")
-        .and_then(Value::as_str)
-    else {
-        return Ok(None);
-    };
-    let root = PathBuf::from(root);
-    if !root.is_absolute()
-        || !root.join("tools/agent-script-registry.mjs").is_file()
-        || !root
-            .join("native/track-content-desktop/script-bridge.mjs")
-            .is_file()
-    {
-        return Err(
-            "Le dossier source du bundle Desktop ne contient pas le pont de scripts attendu."
-                .into(),
-        );
-    }
-    Ok(Some(external_process_path(
-        &root.canonicalize().unwrap_or(root),
-    )))
-}
-
-/// Node 22 cannot resolve its main module from Windows verbatim paths.
-/// Keep canonical paths for identity checks and normalize only process inputs.
-pub(crate) fn external_process_path(path: &Path) -> PathBuf {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        let mut components = path.components();
-        if let Some(Component::Prefix(prefix)) = components.next() {
-            let mut normal = match prefix.kind() {
-                Prefix::VerbatimDisk(letter) => PathBuf::from(format!("{}:\\", letter as char)),
-                Prefix::VerbatimUNC(server, share) => {
-                    let mut unc = PathBuf::from(r"\\");
-                    unc.push(server);
-                    unc.push(share);
-                    unc
-                }
-                _ => return path.to_path_buf(),
-            };
-            normal.extend(components);
-            return normal;
-        }
-    }
-    path.to_path_buf()
-}
-
 /// Runtime livré : à la racine du paquet, ou dans l'arbre de développement.
 fn runtime_dir(root: &Path) -> PathBuf {
     crate::runtime_paths::resolve_runtime_dir(root).unwrap_or_else(|| root.join("runtime"))
@@ -765,7 +680,7 @@ mod tests {
 
 #[cfg(all(test, windows))]
 mod process_path_tests {
-    use super::external_process_path;
+    use crate::runtime_paths::external_process_path;
     use std::path::Path;
 
     #[test]

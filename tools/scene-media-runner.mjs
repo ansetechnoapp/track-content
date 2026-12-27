@@ -29,6 +29,7 @@ import { ensureProjectMediaTree, getMediaRoot, getProjectMediaDir } from './medi
 import { acquireAsset, inferMediaExtension, sha256File, validateAsset } from './media-research-core.mjs';
 import { buildImportFromAcquisition } from './script-visuals-orchestrator.mjs';
 import { resolvePrimaryWorktreeRoot } from './worktree-runtime.mjs';
+import { desktopRoot } from "./desktop-root.mjs";
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('../', import.meta.url)));
@@ -72,10 +73,10 @@ async function resolveDesktopBinary() {
   const override = String(process.env.TRACK_CONTENT_DESKTOP_BIN || '').trim();
   const candidates = [
     ...(override ? [path.resolve(override)] : []),
-    path.join(REPO_ROOT, 'native', 'track-content-desktop', 'target', 'debug', 'track-content-desktop.exe'),
-    path.join(REPO_ROOT, 'native', 'track-content-desktop', 'target', 'release', 'track-content-desktop.exe'),
-    path.join(PRIMARY_ROOT, 'native', 'track-content-desktop', 'target', 'debug', 'track-content-desktop.exe'),
-    path.join(PRIMARY_ROOT, 'native', 'track-content-desktop', 'track-content-desktop.exe'),
+    path.join(desktopRoot(REPO_ROOT), 'target', 'debug', 'track-content-desktop.exe'),
+    path.join(desktopRoot(REPO_ROOT), 'target', 'release', 'track-content-desktop.exe'),
+    path.join(desktopRoot(PRIMARY_ROOT), 'target', 'debug', 'track-content-desktop.exe'),
+    path.join(desktopRoot(PRIMARY_ROOT), 'track-content-desktop.exe'),
   ];
   for (const bin of candidates) {
     try {

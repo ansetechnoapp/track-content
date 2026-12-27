@@ -1159,7 +1159,10 @@ fn resolve_runtime_and_renderer() -> Result<(PathBuf, PathBuf, PathBuf), String>
     .ok_or_else(|| "Dossier runtime local (node.exe + ffmpeg.exe) introuvable.".to_owned())?;
 
     let renderer = [
-        dist_root.join("native/track-content-desktop/resources/motion-runtimes/studio-motion-craft-render.mjs"),
+        crate::runtime_paths::desktop_path(
+            &dist_root,
+            "resources/motion-runtimes/studio-motion-craft-render.mjs",
+        ),
         dist_root.join("resources/motion-runtimes/studio-motion-craft-render.mjs"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("resources/motion-runtimes/studio-motion-craft-render.mjs"),

@@ -9,10 +9,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
 import { relativePathOnDisk, samePathOnDisk } from "./canonical-paths.mjs";
+import { desktopRoot } from "./desktop-root.mjs";
 
 const SOURCE_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const RESOURCE_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_RESOURCES_DIR || path.join(SOURCE_ROOT, "native", "track-content-desktop", "resources"));
-const PACKAGED_RUNTIME_ROOT = path.join(SOURCE_ROOT, "native", "track-content-desktop", "runtime");
+const RESOURCE_ROOT = path.resolve(process.env.TRACK_CONTENT_DESKTOP_RESOURCES_DIR || path.join(desktopRoot(SOURCE_ROOT), "resources"));
+const PACKAGED_RUNTIME_ROOT = path.join(desktopRoot(SOURCE_ROOT), "runtime");
 
 export function resolveRuntime({
   resourcesRoot = RESOURCE_ROOT,

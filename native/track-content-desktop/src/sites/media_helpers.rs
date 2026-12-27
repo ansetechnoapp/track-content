@@ -896,8 +896,7 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
         .ancestors()
         .find(|candidate| {
             candidate.join("tools/resource-scheduler.mjs").is_file()
-                && candidate
-                    .join("native/track-content-desktop/sites-resource-supervisor.mjs")
+                && crate::runtime_paths::desktop_path(candidate, "sites-resource-supervisor.mjs")
                     .is_file()
         })
         .ok_or_else(|| {
@@ -918,7 +917,10 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
         ));
     };
     let output = command
-        .arg(root.join("native/track-content-desktop/sites-resource-supervisor.mjs"))
+        .arg(crate::runtime_paths::desktop_path(
+            root,
+            "sites-resource-supervisor.mjs",
+        ))
         .arg("--binary")
         .arg(executable.as_os_str())
         .arg("--job-id")

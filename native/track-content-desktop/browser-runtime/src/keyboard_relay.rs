@@ -266,7 +266,10 @@ mod tests {
 
     #[test]
     fn backgrounds_are_the_shell_design_tokens() {
-        let tokens = include_str!("../../resources/ui-v2/src/styles/tokens.css");
+        include!("../../crates/tc-core/src/ui_root.rs");
+        let desktop_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let tokens = std::fs::read_to_string(ui_root(desktop_root).join("src/styles/tokens.css"))
+            .expect("tokens.css de l'interface");
         let declared = tokens
             .lines()
             .filter_map(|line| line.trim().strip_prefix("--bg-app: #"))

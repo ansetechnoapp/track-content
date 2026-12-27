@@ -2,6 +2,9 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "crates/tc-core/src/ui_root.rs"]
+mod ui_root;
+
 fn collect_paths(root: &Path, current: &Path, paths: &mut Vec<(String, PathBuf)>) {
     let entries = fs::read_dir(current)
         .unwrap_or_else(|error| panic!("Impossible de lire {} : {error}", current.display()));
@@ -23,19 +26,21 @@ fn collect_paths(root: &Path, current: &Path, paths: &mut Vec<(String, PathBuf)>
 fn main() {
     let manifest_dir =
         PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR manquant"));
-    let dist_dir = manifest_dir.join("resources/ui-v2/dist");
+    let ui_dir = ui_root::ui_root(&manifest_dir);
+    let ui = ui_dir.to_string_lossy().replace('\\', "/");
+    let dist_dir = ui_dir.join("dist");
     if !dist_dir.join("index.html").is_file() {
-        panic!(
-            "resources/ui-v2/dist/index.html manquant : exécutez `pnpm --dir native/track-content-desktop/resources/ui-v2 build`."
-        );
+        panic!("{ui}/dist/index.html manquant : exécutez `pnpm --dir {ui} build`.");
     }
 
-    println!("cargo:rerun-if-changed=resources/ui-v2/dist");
+    println!("cargo:rustc-env=TC_UI_ROOT={ui}");
+    println!("cargo:rerun-if-changed=crates/tc-core/src/ui_root.rs");
+    println!("cargo:rerun-if-changed={ui}/dist");
     let mut paths = Vec::new();
     collect_paths(&dist_dir, &dist_dir, &mut paths);
     paths.sort_by(|left, right| left.0.cmp(&right.0));
     for (relative, _) in &paths {
-        println!("cargo:rerun-if-changed=resources/ui-v2/dist/{relative}");
+        println!("cargo:rerun-if-changed={ui}/dist/{relative}");
     }
 
     let mut assets = paths
@@ -49,7 +54,7 @@ fn main() {
         String::from("pub(crate) const EMBEDDED_UI_ASSETS: &[(&str, &[u8])] = &[\n");
     for relative in assets {
         generated.push_str(&format!(
-            "    (\"{relative}\", include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/resources/ui-v2/dist/{relative}\"))),\n"
+            "    (\"{relative}\", include_bytes!(concat!(env!(\"TC_UI_ROOT\"), \"/dist/{relative}\"))),\n"
         ));
     }
     generated.push_str("];\n");

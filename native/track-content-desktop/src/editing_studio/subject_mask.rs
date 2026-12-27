@@ -103,6 +103,7 @@ fn detect_python_bin() -> Option<String> {
     }
     for rel in [
         "runtime/python/python.exe",
+        "backend/desktop/runtime/python/python.exe",
         "native/track-content-desktop/runtime/python/python.exe",
     ] {
         if let Some(p) = find_existing_rel(rel) {

@@ -36,6 +36,22 @@ native/**/benchmark-results/
 native/**/agent-control/
 native/**/*.log
 native/track-content-desktop/*.json
+backend/**/target*/
+backend/**/runtime*/
+backend/**/dist*/
+backend/**/node_modules/
+backend/**/resources/
+backend/**/packaging/
+backend/**/schemas/
+backend/**/docs/
+backend/**/work/
+backend/**/hub-images/
+backend/**/benchmark-results/
+backend/**/agent-control/
+backend/**/*.log
+backend/desktop/*.json
+frontend/**/dist*/
+frontend/**/node_modules/
 
 # Python / tool / agent / bridge state
 .agents/

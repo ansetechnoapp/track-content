@@ -3,11 +3,12 @@ import { createReadStream } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { desktopRoot } from "./desktop-root.mjs";
 
 const REPOSITORY_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const TEMPLATE_SCHEMAS = Object.freeze({
-  manifest: path.join(REPOSITORY_ROOT, "native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json"),
-  reference: path.join(REPOSITORY_ROOT, "native/track-content-desktop/resources/editing-studio/template-reference.v1.schema.json"),
+  manifest: path.join(desktopRoot(REPOSITORY_ROOT), "resources/editing-studio/template-manifest.v1.schema.json"),
+  reference: path.join(desktopRoot(REPOSITORY_ROOT), "resources/editing-studio/template-reference.v1.schema.json"),
 });
 const RIGHTS_STATUSES = new Set(["unverified", "licensed", "permission_granted", "public_domain", "restricted"]);
 

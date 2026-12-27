@@ -3,6 +3,7 @@ import os from "node:os";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { runLocalCommand } from "../../../tools/local-process.mjs";
+import { DESKTOP_DIR_CANDIDATES, desktopRoot } from "../../../tools/desktop-root.mjs";
 
 export function resolvePackageBuildResources(env = process.env) {
   const logicalThreads = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
@@ -20,7 +21,7 @@ export function resolvePackageBuildResources(env = process.env) {
 }
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
-const BUILD_SCRIPT = path.join(REPO_ROOT, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1");
+const BUILD_SCRIPT = path.join(desktopRoot(REPO_ROOT), "packaging", "Build-DesktopPackage.ps1");
 
 function pathIsWithin(candidate, parent) {
   const relative = path.relative(path.resolve(parent), path.resolve(candidate));
@@ -31,11 +32,14 @@ export function assertSafePackageOutputRoot(outputRoot, sourceRoot = REPO_ROOT, 
   if (!path.isAbsolute(outputRoot)) throw new Error("--output-root doit être un chemin absolu.");
   const output = path.resolve(outputRoot);
   const source = path.resolve(sourceRoot);
-  const runtime = path.resolve(runtimeRoot || path.join(source, "native", "track-content-desktop", "runtime"));
+  const runtime = path.resolve(runtimeRoot || path.join(desktopRoot(source), "runtime"));
   const recursiveCopyRoots = [
     ["tools", path.join(source, "tools")],
     ["backend/domain", path.join(source, "backend", "domain")],
-    ["resources", path.join(source, "native", "track-content-desktop", "resources")],
+    // Les deux dispositions : un instantané source peut précéder le déplacement.
+    ...DESKTOP_DIR_CANDIDATES.map((directory) => ["resources", path.join(source, directory, "resources")]),
+    ...DESKTOP_DIR_CANDIDATES.map((directory) => ["runtime", path.join(source, directory, "runtime")]),
+    ["frontend/desktop-ui", path.join(source, "frontend", "desktop-ui")],
     ["runtime", runtime],
   ];
   const unsafeSource = recursiveCopyRoots.find(([, root]) => pathIsWithin(output, root));

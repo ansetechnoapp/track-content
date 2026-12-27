@@ -8,9 +8,10 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveDesktopDataRoot, resolveRuntime } from "./desktop-runtime-paths.mjs";
 import { createHyperFramesMotionRender, getHyperFramesRender, getHyperFramesRenderFile } from "./hyperframes-render-service.mjs";
+import { desktopRoot as desktopSourceRoot } from "./desktop-root.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
-const CATALOG_PATH = path.join(PROJECT_ROOT, "native", "track-content-desktop", "resources", "motion-template-catalog.v1.json");
+const CATALOG_PATH = path.join(desktopSourceRoot(PROJECT_ROOT), "resources", "motion-template-catalog.v1.json");
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

@@ -12,9 +12,11 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { desktopRelative } from "./desktop-root.mjs";
 
 const DEMO_URL = "https://cloud.google.com/text-to-speech";
-const DEFAULT_CONTROL = "native/track-content-desktop/agent-control.mjs";
+const DEFAULT_CONTROL = `${desktopRelative(fileURLToPath(new URL("../", import.meta.url)))}/agent-control.mjs`;
 const DEFAULT_TIMEOUT_SECONDS = 120;
 const MAX_FIELD_BYTES = 4_000;
 const MAX_AUDIO_URL_BYTES = 32 * 1024 * 1024;
