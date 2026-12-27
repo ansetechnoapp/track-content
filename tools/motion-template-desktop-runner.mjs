@@ -294,9 +294,9 @@ async function render(request, preflight, dataRoot) {
     const outputDir = await safeDirectory(dataRoot, ["artifacts", "motion-template-renders", createHash("sha256").update(request.project_id).digest("hex").slice(0, 24), `render-${request.request_id}`], true);
     if (outputDir !== preflight.outputDir) throw new Error("La destination a changé depuis le précontrôle.");
     const [{ buildMotionHyperFramesComponent }, { motionHyperFramesDurationFor }, { getMotionTemplate }] = await Promise.all([
-      import("../app/domain/motion-hyperframes/component.ts"),
-      import("../app/domain/motion-hyperframes/timing.ts"),
-      import("../app/domain/motion-template-catalog.ts"),
+      import("../backend/domain/motion-hyperframes/component.ts"),
+      import("../backend/domain/motion-hyperframes/timing.ts"),
+      import("../backend/domain/motion-template-catalog.ts"),
     ]);
     const template = getMotionTemplate(request.draft.templateId);
     if (template.id !== request.draft.templateId) throw new Error("Le template HyperFrames demandé est absent du catalogue source.");

@@ -5,8 +5,8 @@ import { access, copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SVG_TREE } from "../app/domain/vectorization-hyperframes/vectorization-test-svg.ts";
-import { buildVectorizationTestHyperFramesComponent } from "../app/domain/vectorization-hyperframes/component.ts";
+import { SVG_TREE } from "../backend/domain/vectorization-hyperframes/vectorization-test-svg.ts";
+import { buildVectorizationTestHyperFramesComponent } from "../backend/domain/vectorization-hyperframes/component.ts";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));

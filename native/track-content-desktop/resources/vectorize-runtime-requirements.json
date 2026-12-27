@@ -17,12 +17,12 @@
     "tools/vectorize-render-job.mjs",
     "tools/hyperframes-render-service.mjs",
     "tools/desktop-runtime-paths.mjs",
-    "app/domain/vectorization-hyperframes/component.ts",
-    "app/domain/vectorization-hyperframes/animation.ts",
-    "app/domain/vectorization-hyperframes/markup.ts",
-    "app/domain/vectorization-hyperframes/styles.ts",
-    "app/domain/vectorization-hyperframes/timing.ts",
-    "app/domain/vectorization-hyperframes/types.ts"
+    "backend/domain/vectorization-hyperframes/component.ts",
+    "backend/domain/vectorization-hyperframes/animation.ts",
+    "backend/domain/vectorization-hyperframes/markup.ts",
+    "backend/domain/vectorization-hyperframes/styles.ts",
+    "backend/domain/vectorization-hyperframes/timing.ts",
+    "backend/domain/vectorization-hyperframes/types.ts"
   ],
   "policy": {
     "downloadOnLaunch": false,

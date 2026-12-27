@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
-import { buildVectorizeHyperFramesComponent } from "../app/domain/vectorization-hyperframes/component.ts";
+import { buildVectorizeHyperFramesComponent } from "../backend/domain/vectorization-hyperframes/component.ts";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const jobId = String(process.argv[2] || "");

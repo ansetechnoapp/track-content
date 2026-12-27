@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ffmpegStatic from "ffmpeg-static";
-import { buildOverlayHyperFramesComponent } from "../app/domain/overlay-illustrations-hyperframes/component.ts";
+import { buildOverlayHyperFramesComponent } from "../backend/domain/overlay-illustrations-hyperframes/component.ts";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 import { overlayPreviewCodecArgs, selectOverlayPreviewCodec } from "./overlay-preview-encoding.mjs";
 

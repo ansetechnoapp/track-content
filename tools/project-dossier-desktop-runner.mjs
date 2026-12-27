@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { makeBlankProductionProject } from "../app/domain/content-production.ts";
+import { makeBlankProductionProject } from "../backend/domain/content-production.ts";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { createEmptyCapcutProject } from "./capcut-comparison-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";

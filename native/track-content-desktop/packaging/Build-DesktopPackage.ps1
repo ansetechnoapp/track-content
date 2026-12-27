@@ -143,7 +143,7 @@ $outputFull = [IO.Path]::GetFullPath($OutputRoot)
 $runtimeFull = [IO.Path]::GetFullPath($runtime)
 $recursiveCopyRoots = @(
     [IO.Path]::GetFullPath((Join-Path $repoRoot 'tools')),
-    [IO.Path]::GetFullPath((Join-Path $repoRoot 'app/domain')),
+    [IO.Path]::GetFullPath((Join-Path $repoRoot 'backend/domain')),
     [IO.Path]::GetFullPath((Join-Path $desktopRoot 'resources')),
     [IO.Path]::GetFullPath((Join-Path $runtime 'python'))
 )
@@ -256,7 +256,7 @@ try {
     }
     $embeddedBuildAssets = @($embeddedBuildAssets | Select-Object -Unique)
     Copy-Tree (Join-Path $repoRoot 'tools') (Join-Path $stage 'tools')
-    Copy-Tree (Join-Path $repoRoot 'app/domain') (Join-Path $stage 'app/domain')
+    Copy-Tree (Join-Path $repoRoot 'backend/domain') (Join-Path $stage 'backend/domain')
     New-Item -ItemType Directory -Path (Join-Path $stage 'models') -Force | Out-Null
     foreach ($model in $modelFiles) {
         Copy-Item -LiteralPath $model.sourcePath -Destination (Join-Path $stage $model.path)

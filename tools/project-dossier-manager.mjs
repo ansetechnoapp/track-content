@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { PRODUCTION_CONTENT_TYPES } from "../app/domain/content-production.ts";
+import { PRODUCTION_CONTENT_TYPES } from "../backend/domain/content-production.ts";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
 import { runLocalCommand } from "./local-process.mjs";
 import { parseProjectInfo, PROJECT_FOLDER_ID } from "./project-canonical-registry.mjs";

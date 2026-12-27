@@ -2,9 +2,9 @@ import fs from "node:fs/promises";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import ffmpeg from "ffmpeg-static";
-import { makeDefaultProductionProject } from "../app/domain/content-production.ts";
+import { makeDefaultProductionProject } from "../backend/domain/content-production.ts";
 import { localServiceUrl } from "./local-service-urls.mjs";
-import { newThoughtTree } from "../app/domain/thought-tree.ts";
+import { newThoughtTree } from "../backend/domain/thought-tree.ts";
 const base = process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`;
 await fs.mkdir("work/production-verification", { recursive: true });
 const generated = spawnSync(

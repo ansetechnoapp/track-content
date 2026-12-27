@@ -123,7 +123,7 @@ async function rendererCapabilities(dataRoot) {
   if (manifest.version !== "0.8.41") throw new Error("HyperFrames Desktop 0.8.41 requis; version détectée : " + (manifest.version || "inconnue") + ".");
   await Promise.all([
     runtime.engineEntry, runtime.browser, runtime.ffmpeg,
-    path.join(PROJECT_ROOT, "app", "domain", "dynamic-text-hyperframes", "component.ts"),
+    path.join(PROJECT_ROOT, "backend", "domain", "dynamic-text-hyperframes", "component.ts"),
   ].map((file) => access(file)));
   const browserCheck = spawnSync(runtime.browser, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 });
   if (browserCheck.error || browserCheck.status !== 0 || !/(?:Chrome|Chromium)/iu.test((browserCheck.stdout || "") + (browserCheck.stderr || ""))) {
@@ -199,9 +199,9 @@ async function sha256File(filePath) {
 async function render(request, preflight, dataRoot) {
   process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataRoot;
   const [{ buildDynamicTextHyperFramesComponent }, { dynamicTextDuration }, { getDynamicTextTemplate }] = await Promise.all([
-    import("../app/domain/dynamic-text-hyperframes/component.ts"),
-    import("../app/domain/dynamic-text-hyperframes/timing.ts"),
-    import("../app/domain/dynamic-text.ts"),
+    import("../backend/domain/dynamic-text-hyperframes/component.ts"),
+    import("../backend/domain/dynamic-text-hyperframes/timing.ts"),
+    import("../backend/domain/dynamic-text.ts"),
   ]);
   const template = getDynamicTextTemplate(request.draft.templateId);
   const compositionHtml = buildDynamicTextHyperFramesComponent({

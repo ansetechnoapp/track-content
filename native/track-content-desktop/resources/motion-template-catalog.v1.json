@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source": "app/domain/motion-template-catalog.ts",
+  "source": "backend/domain/motion-template-catalog.ts",
   "template_version": 5,
   "fps": 30,
   "minimum_duration_seconds": 5,

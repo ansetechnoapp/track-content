@@ -200,7 +200,7 @@ async function checkRuntime(dataRoot, { transparent, audio }) {
   if (manifest.version !== "0.8.41") throw new Error("HyperFrames Desktop 0.8.41 requis; trouvé " + (manifest.version || "inconnu") + ".");
   await Promise.all([
     runtime.engineEntry, runtime.browser, runtime.ffmpeg,
-    path.join(PROJECT_ROOT, "app", "domain", "motion-sequence-hyperframes", "component.ts"),
+    path.join(PROJECT_ROOT, "backend", "domain", "motion-sequence-hyperframes", "component.ts"),
   ].map((file) => access(file)));
   const browser = spawnSync(runtime.browser, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 });
   if (browser.error || browser.status !== 0 || !/(?:Chrome|Chromium)/iu.test(String(browser.stdout || "") + String(browser.stderr || ""))) {
@@ -461,7 +461,7 @@ async function render(request, preflight, requestPath, dataRoot, expectedProject
         const media = selectedMedia(request, assets);
         mediaServer = await startMediaServer(media);
         const compositionRequest = buildMotionSequenceCompositionProps(request, catalog, mediaServer.urls);
-        const { buildMotionSequenceHyperFramesComponent } = await import("../app/domain/motion-sequence-hyperframes/component.ts");
+        const { buildMotionSequenceHyperFramesComponent } = await import("../backend/domain/motion-sequence-hyperframes/component.ts");
         const compositionHtml = buildMotionSequenceHyperFramesComponent({
           ...compositionRequest.props,
           width: compositionRequest.width,

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_ROOT = path.resolve(fileURLToPath(new URL("../work/tools-artifacts", import.meta.url)));
 const MAX_BODY_BYTES = 48 * 1024 * 1024;
 const reviewDecisionLocks = new Map();
-// Keep this runtime allowlist aligned with TOOL_IDS in app/domain/tool-catalog.ts.
+// Keep this runtime allowlist aligned with TOOL_IDS in backend/domain/tool-catalog.ts.
 // motion-hyperframes is a web origin backed by native motion. Retired origins remain readable as history.
 const TOOL_IDS = new Set(["speech", "captures", "voice", "audio", "capcut", "motion", "frame-animation", "hyperframes", "motion-hyperframes", "vectorize", "dossiers", "media"]);
 const ARTIFACT_KINDS = new Set(["image", "audio", "video", "subtitle", "text", "json", "report"]);

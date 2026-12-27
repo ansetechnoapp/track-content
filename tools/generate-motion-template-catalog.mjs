@@ -18,13 +18,13 @@ import {
   TEMPLATE_LAYOUTS,
   TEMPLATE_MOTIONS,
   TEMPLATE_TRANSITIONS,
-} from "../app/domain/motion-template-catalog.ts";
+} from "../backend/domain/motion-template-catalog.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const destination = path.join(root, "native/track-content-desktop/resources/motion-template-catalog.v1.json");
 const document = {
   schema_version: 1,
-  source: "app/domain/motion-template-catalog.ts",
+  source: "backend/domain/motion-template-catalog.ts",
   template_version: MOTION_TEMPLATE_VERSION,
   fps: MOTION_TEMPLATE_FPS,
   minimum_duration_seconds: MOTION_TEMPLATE_MIN_DURATION_SECONDS,

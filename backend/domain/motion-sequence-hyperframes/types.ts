@@ -1,4 +1,4 @@
-import type { MotionCanvasAnimationMode, MotionCanvasBackgroundMode, MotionCanvasPalette, MotionCanvasSequence } from "../../lib/motion-export-canvas.ts";
+import type { MotionCanvasAnimationMode, MotionCanvasBackgroundMode, MotionCanvasPalette, MotionCanvasSequence } from "../lib/motion-export-canvas.ts";
 
 export type MotionSequenceHyperFramesEntry = {
   sequence: MotionCanvasSequence;

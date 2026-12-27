@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { buildCodexTrainingHyperFramesComponent } from "../app/domain/codex-training-hyperframes/component.ts";
-import { CODEX_TRAINING_HYPERFRAMES } from "../app/domain/codex-training-hyperframes/types.ts";
+import { buildCodexTrainingHyperFramesComponent } from "../backend/domain/codex-training-hyperframes/component.ts";
+import { CODEX_TRAINING_HYPERFRAMES } from "../backend/domain/codex-training-hyperframes/types.ts";
 import ffmpegStatic from "ffmpeg-static";
 import { copyFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";

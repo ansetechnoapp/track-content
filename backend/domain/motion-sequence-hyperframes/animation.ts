@@ -1,4 +1,4 @@
-import { drawExportFrame, drawHouseExportFrame, drawHouseVideoOverlayFrame } from "../../lib/motion-export-canvas.ts";
+import { drawExportFrame, drawHouseExportFrame, drawHouseVideoOverlayFrame } from "../lib/motion-export-canvas.ts";
 import type { MotionSequenceHyperFramesProps } from "./types.ts";
 import { buildMotionSequenceSchedule, motionSequenceDuration } from "./timing.ts";
 

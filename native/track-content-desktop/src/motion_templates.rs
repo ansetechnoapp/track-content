@@ -799,7 +799,7 @@ mod tests {
     fn embedded_catalog_has_all_123_source_templates_and_categories() {
         let document = catalog().unwrap();
         assert_eq!(document["schema_version"], 1);
-        assert_eq!(document["source"], "app/domain/motion-template-catalog.ts");
+        assert_eq!(document["source"], "backend/domain/motion-template-catalog.ts");
         assert_eq!(templates().unwrap().len(), 123);
         assert_eq!(document["categories"].as_array().unwrap().len(), 15);
     }
