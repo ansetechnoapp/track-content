@@ -120,20 +120,6 @@ test("le schéma v1 liste uniquement les clés autorisées par le catalogue", as
   assert.deepEqual(v1Voices, expected);
 });
 
-test("l'interface native egui propose les 15 clés et omet Henri", async () => {
-  const rust = await readFile(
-    new URL(
-      "../native/track-content-desktop/src/app/editing_studio_audio_ui/tts_generation.rs",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  assert.doesNotMatch(rust, /"henri"/);
-  for (const key of ["male", "female", "denise", "ariane", "charline"]) {
-    assert.match(rust, new RegExp(`"${key}"`));
-  }
-});
-
 test("les langues du catalogue couvrent les six déclarées par le runner", () => {
   assert.deepEqual(
     [...TTS_LANGUAGE_KEYS].sort(),

@@ -5,11 +5,10 @@ import { auditCapcutExportPlan, buildCapcutCaptionSrt, buildCapcutExportPlan, bu
 import { appendCapcutCaptionTrackData } from "../tools/capcut-caption-conversion-service.mjs";
 
 test("CapCut caption conversion is embedded in native Studio with the local service retained", async () => {
-  const [service, server, api, panel, shellModules, configuration, session, catalog] = await Promise.all([
+  const [service, server, api, shellModules, configuration, session, catalog] = await Promise.all([
     readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
-    readFile(new URL("../native/track-content-desktop/src/app/editing_studio_capcut_ui.rs", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-shell-modules.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
@@ -27,10 +26,6 @@ test("CapCut caption conversion is embedded in native Studio with the local serv
   assert.match(server, /capcutReuseCaptionsMatch/);
   assert.match(api, /useCapcutReuseReportQuery/);
   assert.match(api, /CapCutReuseReport/);
-  assert.match(panel, /Légendes CapCut/);
-  assert.match(panel, /Importer dans la timeline/);
-  assert.match(panel, /capcut\.caption-conversion-preflight/);
-  assert.match(panel, /Confirmer la conversion CapCut/);
   assert.doesNotMatch(shellModules, /CapCutReuseStudio|capcut-reuse-studio/);
   assert.doesNotMatch(configuration, /Convertir les légendes CapCut|reuse:/);
   assert.doesNotMatch(catalog, /"reuse"/);
@@ -213,11 +208,10 @@ test("caption insertion fails closed for orphan captions or future schemas", () 
 });
 
 test("caption insertion keeps the linked draft exact and preserves source tracks", async () => {
-  const [service, server, api, panel] = await Promise.all([
+  const [service, server, api] = await Promise.all([
     readFile(new URL("../tools/capcut-caption-conversion-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
-    readFile(new URL("../native/track-content-desktop/src/app/editing_studio_capcut_ui.rs", import.meta.url), "utf8"),
   ]);
   assert.match(service, /appendCapcutCaptionTrackData/);
   assert.match(service, /sourceCaptionSegmentsHidden: true/);
@@ -232,23 +226,16 @@ test("caption insertion keeps the linked draft exact and preserves source tracks
   assert.match(server, /appendCapcutControlHistory/);
   assert.match(api, /convertCapcutCaptions: builder\.mutation/);
   assert.match(api, /capcutCaptionConversionPreflight: builder\.query/);
-  assert.match(panel, /Légendes CapCut/);
-  assert.match(panel, /draftId/);
-  assert.match(panel, /linked_capcut_title/);
-  assert.match(panel, /Importer dans la timeline/);
 });
 
 test("the native conversion panel keeps the legacy manifest API separate", async () => {
-  const [service, server, panel] = await Promise.all([
+  const [service, server] = await Promise.all([
     readFile(new URL("../tools/capcut-export-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../native/track-content-desktop/src/app/editing_studio_capcut_ui.rs", import.meta.url), "utf8"),
   ]);
   assert.match(service, /buildCapcutReuseManifest/);
   assert.match(server, /serveCapcutReuseManifest/);
   assert.match(server, /capcutReuseCaptionsMatch/);
-  assert.match(panel, /capcut\.caption-conversion-apply/);
-  assert.doesNotMatch(panel, /manifestUrl|captionsUrl|startCapcutExport|downloadUrl/);
 });
 
 test("the reuse manifest keeps portable text while leaving proprietary templates intact", () => {

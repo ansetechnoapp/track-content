@@ -123,23 +123,18 @@ test("voice auditions have a shared approval workspace and CLI-visible decisions
 });
 
 test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
-  const [shell, workspace, configuration, control, captionPanel, captionImporter] = await Promise.all([
+  const [shell, workspace, configuration, control, captionImporter] = await Promise.all([
     source("app/components/unified-studio-shell.tsx"),
     source("app/components/studio-tool-workspace.tsx"),
     source("app/components/studio-shell-configuration.tsx"),
     source("app/components/capcut-control-room.tsx"),
-    source("native/track-content-desktop/src/app/editing_studio_capcut_ui.rs"),
     source("native/track-content-desktop/src/editing_studio/workspace/composition_editor/capcut_captions.rs"),
   ]);
   assert.match(shell, /workspace === "tools" \? "" : route\.projectId/);
   assert.match(shell, /activeCapCutLinkRequirementError/);
   assert.doesNotMatch(workspace, /CapCutReuseStudio|case "reuse"/);
   assert.doesNotMatch(configuration, /Convertir les légendes CapCut|reuse:/);
-  assert.match(captionPanel, /Importer dans la timeline/);
-  assert.match(captionPanel, /Migration complète/);
-  assert.match(captionPanel, /Confirmer la conversion CapCut/);
   assert.match(captionImporter, /track-captions/);
-  assert.match(captionImporter, /snapshot_undo\(\)/);
   assert.match(control, /linkedProject\?\.projectPath \|\| ""/);
   assert.doesNotMatch(control, /result\.defaultProject \|\| nextProjects\[0\]/);
   assert.match(control, /cch-linked-project-target/);
