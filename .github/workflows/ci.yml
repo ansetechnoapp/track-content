@@ -27,9 +27,13 @@ jobs:
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'tsconfig.json'
+              - '.gitattributes'
+              - '.github/workflows/ci.yml'
             rust:
               - 'backend/desktop/**'
               - 'frontend/desktop-ui/**'
+              - '.gitattributes'
+              - '.github/workflows/ci.yml'
 
   hygiene:
     runs-on: ubuntu-latest
@@ -44,7 +48,9 @@ jobs:
   node-checks:
     needs: changes
     if: ${{ needs.changes.outputs.node == 'true' }}
-    runs-on: ubuntu-latest
+    # Windows: the tools under test drive CapCut, Audacity and .exe files, and use C:\ paths.
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -55,12 +61,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run scripts:doctor
       - run: pnpm run typecheck
+      - name: Install FFmpeg
+        run: choco install ffmpeg --version=8.1.2 --yes --no-progress
       - run: pnpm test
 
   rust-checks:
     needs: changes
     if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -92,9 +101,12 @@ jobs:
       - name: Clippy (whole workspace)
         working-directory: backend/desktop
         run: cargo clippy --workspace --bins --tests -- -D warnings
+      # ffprobe reads the size of imported images and videos.
+      - name: Install FFmpeg
+        run: choco install ffmpeg --version=8.1.2 --yes --no-progress
       - name: Test (whole workspace)
         working-directory: backend/desktop
         env:
           # The app rejects a data dir that does not end with TrackContent/Desktop.
           TRACK_CONTENT_DESKTOP_DATA_DIR: ${{ runner.temp }}\TrackContent\Desktop
-        run: cargo test --workspace --bins --tests -- --test-threads=1
+        run: cargo test --workspace --bins --tests --no-fail-fast -- --test-threads=1

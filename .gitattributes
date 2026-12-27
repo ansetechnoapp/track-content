@@ -1,0 +1,4 @@
+# Fins de ligne LF sur toutes les machines, quel que soit core.autocrlf.
+# Le logiciel compare l'empreinte SHA-256 de ses moteurs d'animation (GSAP, Three.js) :
+# une conversion en CRLF par Git les fait refuser.
+* text=auto eol=lf

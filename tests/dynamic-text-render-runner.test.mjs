@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -70,7 +71,10 @@ test("le budget disque reste une estimation conservatrice par qualité et durée
   assert.ok(outputEstimate("final", 30) > outputEstimate("preview", 30));
 });
 
-test("le renderer Desktop résout le runtime HyperFrames embarqué", async () => {
+// Le runtime HyperFrames vient du logiciel installé : une copie neuve du dépôt (CI) ne l’a pas.
+const skipRuntime = !existsSync(resolveRuntime().enginePackage) && "runtime HyperFrames non installé sur ce poste";
+
+test("le renderer Desktop résout le runtime HyperFrames embarqué", { skip: skipRuntime }, async () => {
   const runtime = resolveRuntime();
   const manifest = JSON.parse(await readFile(runtime.enginePackage, "utf8"));
   assert.equal(manifest.version, "0.8.41");
@@ -78,7 +82,7 @@ test("le renderer Desktop résout le runtime HyperFrames embarqué", async () =>
   assert.match(runtime.browser, /chrome-headless-shell\.exe$/i);
 });
 
-test("le vrai précontrôle vérifie le runtime sans créer le dossier du rendu", async () => {
+test("le vrai précontrôle vérifie le runtime sans créer le dossier du rendu", { skip: skipRuntime }, async () => {
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "track-content-dynamic-text-preflight-"));
   try {
     const receipt = await makePreflight(request(), dataRoot);

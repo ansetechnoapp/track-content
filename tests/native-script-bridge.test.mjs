@@ -19,7 +19,7 @@ function callBridge(requests, extraEnv = {}) {
     const timeout = setTimeout(() => {
       child.kill();
       reject(new Error("Le pont Node n’a pas fermé après la fin des requêtes."));
-    }, 5_000);
+    }, 30_000); // large : une machine chargée dépasse 5 s
     child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
     child.once("error", (error) => { clearTimeout(timeout); reject(error); });

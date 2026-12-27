@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,8 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (file) => readFile(path.join(root, file), "utf8");
 
 const PYTHON = path.join(root, ".venv-video-tools", "Scripts", "python.exe");
+// Environnement Python local, hors de Git : une copie neuve du dépôt (CI) ne l’a pas.
+const skipPython = !existsSync(PYTHON) && ".venv-video-tools absent de ce poste";
 const PIPELINE = path.join(root, "tools", "vectorize_pipeline.py");
 const TEST_IMAGE = path.join(root, "backend", "desktop", "resources", "demos", "vectorization-test", "image-source.png");
 const PHOTO = path.join(root, "backend", "desktop", "resources", "demos", "quiz-drapeaux-afrique-story-v2-01-accroche.png");
@@ -48,7 +51,7 @@ test("le service encapsule la chaîne validée avec jobs asynchrones persistés"
   assert.match(renderJob, /libopenh264/);
 });
 
-test("le filtre illustration plate refuse une photo et accepte une illustration", () => {
+test("le filtre illustration plate refuse une photo et accepte une illustration", { skip: skipPython }, () => {
   const temporary = path.join(os.tmpdir(), `vectorize-test-${Date.now()}`);
   // le refus est imprimé avec un code de sortie 0 (contrat JSON du pipeline)
   const photo = runPipeline(temporary, PHOTO, "illustration-couleur");
@@ -61,7 +64,7 @@ test("le filtre illustration plate refuse une photo et accepte une illustration"
   assert.ok(result.cleaned.paths < 100, "une illustration plate doit donner peu de chemins");
 });
 
-test("le regroupement conserve des identifiants animables uniques", () => {
+test("le regroupement conserve des identifiants animables uniques", { skip: skipPython }, () => {
   const temporary = path.join(os.tmpdir(), `vectorize-test-${Date.now()}-ids`);
   const result = runPipeline(temporary, TEST_IMAGE, "illustration-couleur");
   assert.equal(result.status, "completed");
@@ -75,7 +78,7 @@ test("le regroupement conserve des identifiants animables uniques", () => {
   assert.ok(result.cleaned.groups.includes("prop"));
 });
 
-test("l'image originale n'est jamais modifiée par le pipeline", async () => {
+test("l'image originale n'est jamais modifiée par le pipeline", { skip: skipPython }, async () => {
   const { createHash } = await import("node:crypto");
   const { statSync, readFileSync } = await import("node:fs");
   const beforeHash = createHash("sha256").update(readFileSync(TEST_IMAGE)).digest("hex");
@@ -86,7 +89,7 @@ test("l'image originale n'est jamais modifiée par le pipeline", async () => {
   assert.ok(statSync(TEST_IMAGE).size > 1000);
 });
 
-test("l'idempotence produit le même rapport pour le même profil", () => {
+test("l'idempotence produit le même rapport pour le même profil", { skip: skipPython }, () => {
   const temporary = path.join(os.tmpdir(), `vectorize-test-${Date.now()}-idem`);
   const first = runPipeline(temporary, TEST_IMAGE, "illustration-couleur");
   const second = runPipeline(temporary, TEST_IMAGE, "illustration-couleur");

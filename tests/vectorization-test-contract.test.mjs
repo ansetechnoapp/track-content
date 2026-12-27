@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../", import.meta.url);
@@ -75,10 +76,9 @@ test("le script HyperFrames contrôle la sortie avec FFprobe et écrit un rappor
 });
 
 test("les artefacts du test sont publiés pour l'interface (règle d'interface du projet)", async () => {
-  const [svg, report, mp4, source, compare] = await Promise.all([
+  const [svg, report, source, compare] = await Promise.all([
     read("backend/desktop/resources/demos/vectorization-test/optimized.svg"),
     read("backend/desktop/resources/demos/vectorization-test/report.json"),
-    read("backend/desktop/resources/demos/vectorization-test/vectorization-test-1080x1920.mp4"),
     read("backend/desktop/resources/demos/vectorization-test/image-source.png"),
     read("backend/desktop/resources/demos/vectorization-test/comparaison-original-svg.png"),
   ]);
@@ -87,7 +87,12 @@ test("les artefacts du test sont publiés pour l'interface (règle d'interface d
   assert.equal(reportData.etapes["4_animation_5s"].sortie.width, 1080);
   assert.equal(reportData.etapes["4_animation_5s"].sortie.height, 1920);
   assert.equal(reportData.etapes["4_animation_5s"].sortie.duration_seconds, 5);
-  assert.ok(mp4.length > 500_000, "MP4 final trop petit");
   assert.ok(source.length > 5_000, "image source absente");
   assert.ok(compare.length > 10_000, "comparaison absente");
+});
+
+// Git ignore les MP4 : une copie neuve du dépôt (CI) n’a pas la vidéo de démonstration.
+const demoVideo = new URL("backend/desktop/resources/demos/vectorization-test/vectorization-test-1080x1920.mp4", root);
+test("la vidéo de démonstration publiée est complète", { skip: !existsSync(demoVideo) && "vidéo de démonstration absente de ce poste" }, async () => {
+  assert.ok((await readFile(demoVideo)).length > 500_000, "MP4 final trop petit");
 });
