@@ -7,9 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { capcutRunning } from "./capcut-control-service.mjs";
 import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
-import { ensureProjectServices } from "./project-services.mjs";
 import { withResourceLease } from "./resource-scheduler.mjs";
-import { localAppUrl } from "./local-service-urls.mjs";
+import { requireLinkedProject } from "./project-canonical-registry.mjs";
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
@@ -259,13 +258,7 @@ async function verifyContext(options) {
     throw new Error("Le manifeste ne correspond pas exactement à Info.md.");
   }
   const sourcePath = path.resolve(ROOT, manifest.sourcePath);
-  const projectApi = await fetch(localAppUrl("/api/content-production/projects?includeArchived=true"), { signal: AbortSignal.timeout(20_000) });
-  if (!projectApi.ok) throw new Error("Studio/D1 ne peut pas vérifier le projet.");
-  const studioRows = (await projectApi.json()).projects.filter(project => project.projectId === identity.projectId);
-  if (studioRows.length !== 1 || studioRows[0].title !== identity.title
-    || studioRows[0].capcutDrafts?.length !== 1 || studioRows[0].capcutDrafts[0].draftId !== identity.draftId) {
-    throw new Error("Studio/D1 ne confirme pas l’unique liaison projectId/draftId.");
-  }
+  await requireLinkedProject(path.join(ROOT, "project"), identity);
   const matches = (await discoverCapcutProjects(defaultCapcutRoots())).filter(project => project.draftId === identity.draftId);
   if (matches.length !== 1 || matches[0].name !== identity.title) throw new Error("L’inventaire CapCut ne confirme pas un brouillon unique au titre exact.");
   const project = matches[0];
@@ -410,7 +403,6 @@ async function apply(context) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  await ensureProjectServices();
   const resources = options.action === "apply"
     ? { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-write"] }
     : { profile: "light", memoryMiB: 512, cpuThreads: 1, locks: ["capcut-control"] };

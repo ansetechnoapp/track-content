@@ -2177,7 +2177,7 @@ impl Database {
                     .draft_id
                     .as_deref()
                     .is_some_and(|draft| draft.trim().is_empty())
-                || (project.draft_id.is_none() && !project.archived)
+                || (project.draft_id.is_none() && !project.archived && project.link_status != "missing")
                 || !matches!(
                     project.link_status.as_str(),
                     "verified" | "blocked" | "missing" | "archived_unavailable"

@@ -2,31 +2,15 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
-import { localServiceUrl } from "./local-service-urls.mjs";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 import { DatabaseSync } from "node:sqlite";
-import { isCompatibleDesktopSession } from "./desktop-session-protocol.mjs";
-import { defaultCapcutRoots, normalizePath } from "./capcut-project-service.mjs";
+import { defaultCapcutRoots, discoverCapcutProjects } from "./capcut-project-service.mjs";
+import { PROJECT_FOLDER_ID, parseProjectInfo } from "./project-canonical-registry.mjs";
 import { resolveProjectRegistryAuditStatus } from "./project-registry-contract.mjs";
-import {
-  capcutInventoryUnavailableNotice,
-  readProjectRegistryApi,
-  validateCapcutInventoryResponse,
-} from "./project-registry-audit-api.mjs";
 
 const WORKTREE_RUNTIME = initializeWorktreeRuntime();
 
 const SOURCE_PROJECTS = WORKTREE_RUNTIME.projectRoot;
-const DEFAULT_APP_URL = process.env.TRACK_APP_URL || `http://127.0.0.1:${process.env.TRACK_APP_PORT || "3100"}`;
-const parsedAppUrl = new URL(DEFAULT_APP_URL);
-if (parsedAppUrl.protocol !== "http:" || !new Set(["localhost", "127.0.0.1", "[::1]", "::1"]).has(parsedAppUrl.hostname.toLowerCase())) {
-  throw new Error("TRACK_APP_URL doit désigner une origine HTTP loopback locale.");
-}
-const APP_URL = parsedAppUrl.origin;
-const WEB_SESSION_URL = new URL("/api/desktop/session", APP_URL).toString();
-const STUDIO_URL = new URL("/api/content-production/projects?includeArchived=true", APP_URL).toString();
-const CAPCUT_URL = localServiceUrl("speech", "/api/capcut/control/projects");
-const CAPCUT_HEALTH_URL = localServiceUrl("speech", "/health/liveness");
 const args = process.argv.slice(2);
 const jsonOutput = args.includes("--json");
 if (args.some((argument) => argument !== "--json")) {
@@ -48,19 +32,9 @@ function readIdentity(directory, folderId) {
       const reason = error instanceof Error ? error.message : String(error);
       unavailable.push(`${folderId}/Info.md illisible: ${reason}.`);
     }
-    return { folderId, projectId: "", title: "", draftId: "" };
+    return { folderId, projectId: "", title: "", draftId: "", archived: false, linkStatus: "", contentType: "" };
   }
-  const value = (prefix) => {
-    const line = text.split(/\r?\n/).find((candidate) => candidate.startsWith(prefix));
-    return line?.match(/:\s*`([^`]+)`\s*$/)?.[1] || "";
-  };
-  const identity = {
-    folderId,
-    title: value("- Titre exact du projet"),
-    projectId: value("- Identifiant Studio"),
-    draftId: value("- Identifiant CapCut"),
-    linkStatus: text.match(/^- État de la liaison\s*:\s*(.+)$/m)?.[1]?.trim() || "",
-  };
+  const identity = parseProjectInfo(folderId, text);
   for (const key of ["title", "projectId"]) {
     if (!identity[key]) findings.push(`${folderId}/Info.md ne contient pas ${key}.`);
   }
@@ -79,11 +53,11 @@ function readFolderInventory(root, label, allowedNonProjectDirectories = ["espac
     return null;
   }
   const unexpected = entries
-    .filter((entry) => entry.isDirectory() && !/^\d{8,}$/.test(entry.name) && !allowedNonProjectDirectories.includes(entry.name))
+    .filter((entry) => entry.isDirectory() && !PROJECT_FOLDER_ID.test(entry.name) && !allowedNonProjectDirectories.includes(entry.name))
     .map((entry) => entry.name);
   if (unexpected.length) findings.push(`${label}: dossiers inattendus ${unexpected.join(", ")}.`);
   return entries
-    .filter((entry) => entry.isDirectory() && /^\d{8,}$/.test(entry.name))
+    .filter((entry) => entry.isDirectory() && PROJECT_FOLDER_ID.test(entry.name))
     .sort((left, right) => left.name.localeCompare(right.name, "en", { numeric: true }))
     .map((entry) => readIdentity(path.join(root, entry.name), entry.name));
 }
@@ -155,7 +129,7 @@ function compareFolders(label, expected, actual) {
   }
 }
 
-function compareProjects(label, expected, actual, { allowArchivedMissingDraft = false } = {}) {
+function compareProjects(label, expected, actual) {
   if (!actual) return;
   const expectedById = new Map(expected.filter((project) => project.projectId).map((project) => [project.projectId, project]));
   const actualById = new Map(actual.map((project) => [project.projectId, project]));
@@ -165,31 +139,10 @@ function compareProjects(label, expected, actual, { allowArchivedMissingDraft = 
     const other = actualById.get(id);
     if (!other) continue;
     if (project.title !== other.title) findings.push(`${label}: le titre du projet ${id} diffère (registre « ${project.title} », projection « ${other.title} »).`);
-    const archivedWithoutDraft = allowArchivedMissingDraft && other.archived && !project.draftId && !other.draftId;
-    if (project.draftId !== other.draftId && !archivedWithoutDraft) findings.push(`${label}: le draftId du projet ${id} diffère.`);
+    if (project.draftId !== String(other.draftId || "")) findings.push(`${label}: le draftId du projet ${id} diffère.`);
+    if (project.archived !== Boolean(other.archived)) findings.push(`${label}: l’état actif/archivé du projet ${id} diffère d’Info.md.`);
     if (other.capcutTitle && other.capcutTitle !== project.title) findings.push(`${label}: le titre CapCut du projet ${id} diffère.`);
-    if (!other.draftId && !archivedWithoutDraft) findings.push(`${label}: le projet ${id} n’a pas de liaison CapCut.`);
   }
-}
-
-function compareArchiveStates(studioProjects, nativeProjects) {
-  if (!studioProjects || !nativeProjects) return;
-  const nativeById = new Map(nativeProjects.map((project) => [project.projectId, project]));
-  for (const studio of studioProjects) {
-    const native = nativeById.get(studio.projectId);
-    if (native && Boolean(studio.archived) !== Boolean(native.archived)) {
-      findings.push(`SQLite Desktop: l’état actif/archivé du projet ${studio.projectId} diffère de Studio/D1.`);
-    }
-  }
-}
-
-async function readApi(url, label, validate) {
-  const result = await readProjectRegistryApi({ url, validate });
-  if (result.status === "unavailable") {
-    const retryNote = result.attempts > 1 ? ` après ${result.attempts} tentatives` : "";
-    unavailable.push(`${label}: ${result.reason}${retryNote}.`);
-  }
-  return result;
 }
 
 function readNativeProjects() {
@@ -238,32 +191,6 @@ function readNativeCanonicalRoot() {
   }
 }
 
-function readArchiveStatus(project) {
-  return Boolean(project.archivedAt || project.archived_at_ms);
-}
-
-function studioIdentity(project) {
-  const capcutDrafts = Array.isArray(project.capcutDrafts) ? project.capcutDrafts : [];
-  const links = new Set([
-    ...capcutDrafts.map((link) => String(link.draftId || "").trim()),
-    String(project.comparison?.capcutDraftId || "").trim(),
-  ].filter(Boolean));
-  const archived = readArchiveStatus(project);
-  if (!String(project.projectId || "").trim()) findings.push("Studio: un projet n’a pas de projectId.");
-  if (!String(project.title || "").trim()) findings.push(`Studio: ${project.projectId || "projet sans identifiant"} n’a pas de titre.`);
-  if (capcutDrafts.length !== 1 && !(archived && capcutDrafts.length === 0)) {
-    findings.push(`Studio: ${project.projectId} a ${capcutDrafts.length} liaison(s) CapCut au lieu d’une.`);
-  }
-  if (links.size > 1) findings.push(`Studio: ${project.projectId} référence plusieurs draftId différents.`);
-  return {
-    projectId: String(project.projectId || ""),
-    title: String(project.title || ""),
-    draftId: links.size === 1 ? [...links][0] : "",
-    capcutTitle: capcutDrafts[0]?.label || "",
-    archived,
-  };
-}
-
 const sourceInventory = readFolderInventory(SOURCE_PROJECTS, "project/");
 const source = sourceInventory || [];
 const indexProjectRows = sourceInventory ? readIndexProjectRows() : null;
@@ -291,105 +218,57 @@ if (sourceInventory) compareFolders("Dossiers Desktop", source, desktopDossiers)
 
 const nativeProjects = readNativeProjects();
 const nativeProjectsHaveDuplicateIds = reportDuplicateKeys("SQLite Desktop", nativeProjects, ["projectId", "draftId"]);
-const [sessionResult, capcutHealthResult] = await Promise.all([
-  readApi(WEB_SESSION_URL, "Session Tools/D1", (body) => isCompatibleDesktopSession(body) ? body : null),
-  readApi(CAPCUT_HEALTH_URL, "Service CapCut local", (body) => (
-    body.service === "speech-removal" && body.processReady === true && body.capabilities?.includes("capcut.project-inventory.v1")
-  ) ? body : null),
-]);
-const capcutRoots = defaultCapcutRoots().map(normalizePath).filter(Boolean);
-const [studioResult, capcutResult] = await Promise.all([
-  sessionResult.value
-    ? readApi(STUDIO_URL, "Studio/D1", (body) => Array.isArray(body.projects) ? body.projects.map(studioIdentity) : null)
-    : Promise.resolve({ status: "unavailable", value: null }),
-  capcutHealthResult.value
-    ? readApi(CAPCUT_URL, "Inventaire CapCut", (body) => (
-      validateCapcutInventoryResponse(body, capcutRoots, normalizePath)
-    ))
-    : Promise.resolve({ status: "unavailable", value: null }),
-]);
-if (!sessionResult.value) unavailable.push("Studio/D1 non interrogé: la session Tools n’a pas confirmé le protocole local attendu.");
-const capcutInventoryNotice = capcutInventoryUnavailableNotice({
-  healthAvailable: Boolean(capcutHealthResult.value),
-  failureKind: capcutResult.failureKind,
-});
-if (capcutInventoryNotice) unavailable.push(capcutInventoryNotice);
-const studioProjects = studioResult.value;
-const capcutProjects = capcutResult.value;
-const studioHasDuplicateIds = reportDuplicateKeys("Studio/D1", studioProjects, ["projectId", "draftId"]);
+
+async function readCapcutInventory() {
+  const roots = defaultCapcutRoots().filter((root) => existsSync(root));
+  if (!roots.length) {
+    unavailable.push("Inventaire CapCut: aucun dossier de brouillons trouvé sur ce poste.");
+    return null;
+  }
+  try {
+    return (await discoverCapcutProjects(roots)).filter((project) => String(project.draftId || "").trim());
+  } catch (error) {
+    unavailable.push(`Inventaire CapCut: lecture impossible (${error instanceof Error ? error.message : String(error)}).`);
+    return null;
+  }
+}
+
+const capcutProjects = await readCapcutInventory();
 const capcutHasDuplicateIds = reportDuplicateKeys("CapCut", capcutProjects, ["draftId"]);
-const studioIdentityReady = Boolean(studioProjects)
-  && studioProjects.every((project) => project.projectId && project.title)
-  && !studioHasDuplicateIds;
 const nativeIdentityReady = Boolean(nativeProjects)
   && nativeProjects.every((project) => project.projectId && project.title)
   && !nativeProjectsHaveDuplicateIds;
-const studioById = new Map((studioProjects || []).map((project) => [project.projectId, project]));
-let archivedMissingDraftsDocumented = true;
-if (sourceIdentityFieldsReady) {
-  for (const project of source.filter((item) => !item.draftId)) {
-    const studio = studioById.get(project.projectId);
-    if (!studioProjects) {
-      archivedMissingDraftsDocumented = false;
-      continue;
-    }
-    if (!studio) {
-      findings.push(`CapCut: ${project.folderId} n’a pas de draftId; le projet Studio ${project.projectId} n’a pas pu confirmer l’exception archivée.`);
-      archivedMissingDraftsDocumented = false;
-      continue;
-    }
-    if (!studio.archived || studio.draftId || studio.title !== project.title) {
-      findings.push(`CapCut: ${project.folderId} n’a pas de draftId, mais Studio ne confirme pas un projet archivé sans liaison CapCut pour le même titre.`);
-      archivedMissingDraftsDocumented = false;
-      continue;
-    }
-    const indexStatus = indexProjectRows?.statusByFolderId.get(project.folderId) || "";
-    if (!indexProjectRows) {
-      archivedMissingDraftsDocumented = false;
-      continue;
-    }
-    if (!documentsArchivedMissingCapcutDraft(project.linkStatus) || !documentsArchivedMissingCapcutDraft(indexStatus)) {
-      findings.push(`CapCut: l’absence du brouillon pour ${project.folderId} doit être documentée dans Info.md et Index.md comme projet Studio archivé avec remplacement en attente.`);
-      archivedMissingDraftsDocumented = false;
-    }
-  }
-}
-const sourceIdentitiesReady = sourceIdentityFieldsReady && archivedMissingDraftsDocumented;
-if (sourceIdentityFieldsReady && studioIdentityReady) compareProjects("Studio/D1", source, studioProjects);
-if (sourceIdentityFieldsReady && nativeIdentityReady) compareProjects("SQLite Desktop", source, nativeProjects, { allowArchivedMissingDraft: true });
-if (studioIdentityReady && nativeIdentityReady) {
-  compareArchiveStates(studioProjects, nativeProjects);
+
+// Une création native n'a pas de brouillon CapCut : c'est un état normal. Seule
+// l'archive d'un projet sans brouillon présent demande une mention écrite.
+function archivedAbsenceDocumented(project) {
+  return documentsArchivedMissingCapcutDraft(project.linkStatus)
+    && documentsArchivedMissingCapcutDraft(indexProjectRows?.statusByFolderId.get(project.folderId));
 }
 
-if (sourceIdentitiesReady && capcutProjects && !capcutHasDuplicateIds && studioIdentityReady) {
+if (sourceIdentityFieldsReady && nativeIdentityReady) compareProjects("SQLite Desktop", source, nativeProjects);
+
+if (sourceIdentityFieldsReady && capcutProjects && !capcutHasDuplicateIds) {
   const capcutById = new Map(capcutProjects.map((project) => [String(project.draftId), project]));
-  const studioById = new Map((studioProjects || []).map((project) => [project.projectId, project]));
+  const nativeById = new Map((nativeProjects || []).map((project) => [project.projectId, project]));
   for (const project of source) {
-    const studio = studioById.get(project.projectId);
-    const capcut = capcutById.get(project.draftId);
-    if (!capcut && !studio?.archived) findings.push(`CapCut: le draft ${project.draftId} de ${project.folderId} est absent de l’inventaire local.`);
-    if (capcut && capcut.name !== project.title) findings.push(`CapCut: le draft ${project.draftId} expose « ${capcut.name} », alors que ${project.folderId} indique « ${project.title} ».`);
-  }
-  if (nativeProjects) {
-    const nativeById = new Map(nativeProjects.map((project) => [project.projectId, project]));
-    for (const project of source) {
-      const native = nativeById.get(project.projectId);
-      if (!native) continue;
-      const studio = studioById.get(project.projectId);
-      const liveDraft = project.draftId ? capcutById.get(project.draftId) : null;
-      let expectedLinkStatus = "blocked";
-      if (liveDraft) expectedLinkStatus = liveDraft.name === project.title ? "verified" : "blocked";
-      else if (studio?.archived && project.draftId) {
-        const documented = documentsArchivedMissingCapcutDraft(project.linkStatus)
-          && documentsArchivedMissingCapcutDraft(indexProjectRows?.statusByFolderId.get(project.folderId));
-        expectedLinkStatus = documented ? "archived_unavailable" : "blocked";
-      } else if (project.draftId) expectedLinkStatus = "missing";
-      if (native.linkStatus !== expectedLinkStatus) {
-        findings.push(`SQLite Desktop: le statut de liaison du projet ${project.projectId} diffère de l’inventaire CapCut observé.`);
-      }
-      if (expectedLinkStatus !== "verified" && !native.linkIssue) {
-        findings.push(`SQLite Desktop: le projet ${project.projectId} est bloqué sans motif de liaison.`);
-      }
+    const liveDraft = project.draftId ? capcutById.get(project.draftId) : null;
+    let expectedLinkStatus;
+    if (liveDraft) {
+      expectedLinkStatus = liveDraft.name === project.title ? "verified" : "blocked";
+      if (liveDraft.name !== project.title) findings.push(`CapCut: le draft ${project.draftId} expose « ${liveDraft.name} », alors que ${project.folderId} indique « ${project.title} ».`);
+    } else if (project.archived) {
+      expectedLinkStatus = archivedAbsenceDocumented(project) ? "archived_unavailable" : "blocked";
+    } else {
+      expectedLinkStatus = "missing";
+      if (project.draftId) findings.push(`CapCut: le draft ${project.draftId} de ${project.folderId} est absent de l’inventaire local.`);
+    }
+    const native = nativeById.get(project.projectId);
+    if (!native) continue;
+    if (native.linkStatus !== expectedLinkStatus) {
+      findings.push(`SQLite Desktop: le statut de liaison du projet ${project.projectId} diffère de l’inventaire CapCut observé.`);
+    } else if (project.draftId && expectedLinkStatus !== "verified" && !native.linkIssue) {
+      findings.push(`SQLite Desktop: le projet ${project.projectId} est bloqué sans motif de liaison.`);
     }
   }
 }
@@ -400,32 +279,30 @@ const count = (projects, hasArchiveState = false) => projects ? {
   archived: hasArchiveState ? projects.filter((project) => project.archived).length : null,
 } : { total: null, active: null, archived: null };
 const report = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   checkedAt: new Date().toISOString(),
   canonicalRegistry: {
     path: SOURCE_PROJECTS,
     status: sourceInventory ? "available" : "unavailable",
     total: sourceInventory ? source.length : null,
-    active: null,
-    archived: null,
-    identitiesReady: sourceInventory ? sourceIdentitiesReady : null,
+    active: sourceInventory ? source.filter((project) => !project.archived).length : null,
+    archived: sourceInventory ? source.filter((project) => project.archived).length : null,
+    identitiesReady: sourceInventory ? sourceIdentityFieldsReady : null,
   },
   index: { folderCount: indexProjectRows?.folderIds.length ?? null },
   desktopDossiers: { path: desktopCanonicalRoot, ...count(desktopDossiers) },
   desktopSqlite: { path: desktopRoot ? path.join(desktopRoot, "track-content.db") : null, ...count(nativeProjects, true) },
-  studioD1: { status: studioResult.status, ...count(studioProjects, true) },
   capcut: {
-    status: capcutResult.status,
-    serviceVersion: capcutHealthResult.value?.capabilities?.includes("capcut.project-inventory.v1") ? "capcut.project-inventory.v1" : null,
+    status: capcutProjects ? "available" : "unavailable",
+    serviceVersion: null,
     allDrafts: capcutProjects?.length ?? null,
-    linkedRegisteredDrafts: sourceIdentitiesReady && capcutProjects && !capcutHasDuplicateIds
+    linkedRegisteredDrafts: sourceIdentityFieldsReady && capcutProjects && !capcutHasDuplicateIds
       ? source.filter((project) => capcutProjects.some((draft) => String(draft.draftId) === project.draftId)).length
       : null,
   },
   syncSnapshot: {
-    schemaVersion: 1,
+    schemaVersion: 2,
     canonicalProjects: sourceInventory,
-    studioProjects,
     capcutProjects: capcutProjects?.map((project) => ({
       draftId: String(project.draftId || ""),
       name: String(project.name || ""),
@@ -454,7 +331,6 @@ if (jsonOutput) {
     `Index.md: ${report.index.folderCount ?? "indisponible"}`,
     summarize("Desktop Dossiers", report.desktopDossiers),
     summarize("SQLite Desktop", report.desktopSqlite),
-    summarize("Studio/D1", report.studioD1),
     `CapCut: ${report.capcut.linkedRegisteredDrafts ?? "indisponible"} brouillon(s) référencé(s) sur ${report.capcut.allDrafts ?? "?"}`,
   ].join("; "));
   for (const item of findings) console.error(`ÉCART: ${item}`);

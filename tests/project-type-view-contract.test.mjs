@@ -49,10 +49,8 @@ test("le gestionnaire calcule le type comme une vue et contrôle sa dérive", as
     source("tools/agent-script-registry.mjs"),
     source("package.json"),
   ]);
-  assert.match(manager, /contentType: value\("Type de contenu"\)/);
   assert.match(manager, /function typeDirectoryRows/);
   assert.match(manager, /## Répertoire par type/);
-  assert.match(manager, /le type de contenu diffère entre Info\.md/);
   assert.match(manager, /Type de contenu \| `projectId` Studio/);
   assert.match(registry, /"?id"?:\s*"project\.type-reconcile"/);
   assert.match(packageJson, /"project:type-reconcile": "node tools\/project-content-type-reconcile\.mjs"/);
@@ -64,10 +62,9 @@ test("la vue d'Index.md est contrôlée par l'audit et se régénère par comman
     source("project/Index.md"),
     source("tools/agent-script-registry.mjs"),
   ]);
-  // Une vue obsolète doit bloquer l'audit sans empêcher create de la réparer.
+  // Une vue obsolète doit bloquer l'audit et se régénérer par la commande index.
   assert.match(manager, /const VIEW_STALE_PREFIX = "Index\.md : les vues générées ";/);
-  assert.match(manager, /if \(stripRegistreDate\(expectedIndex\) !== stripRegistreDate\(index\.text\)\)/);
-  assert.match(manager, /\|\| isViewStaleError\(error\)/);
+  assert.match(manager, /comparableView\(view\.expected\) !== comparableView\(view\.text\)/);
   assert.match(manager, /async function refreshIndex\(\)/);
   assert.match(manager, /options\.command === "index"\) return withResourceLease\(PROJECT_INDEX_WRITE_RESOURCES, refreshIndex\)/);
   assert.match(registry, /"?id"?:\s*"project\.dossier-index"/);

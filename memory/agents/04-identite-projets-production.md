@@ -6,9 +6,8 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 ### Vocabulaire exact
 
-- Un **projet de production** est la ligne D1 de la table `content_production_projects`, servie par `/api/content-production/projects`. Elle porte le titre, le `projectId` (forme `projet-<uuid>`) et la liaison CapCut. C’est elle que le registre `project/` référence.
-- Les fichiers de données écrivent « projet Studio » et « Identifiant Studio (`projectId`) » : c’est un **libellé historique** de `Info.md`, d’`Index.md` et de l’analyse Rust qui les lit (`project_registry_sync.rs`, `dossiers.rs`). Il désigne le projet de production ci-dessus, jamais la route `/studio`. Ce libellé est un format de données : ne pas le renommer, et ne pas le comprendre comme une dépendance à `/studio`.
-- La **surface `/studio`** (route, `/api/studio/projects`, table `studio_projects`, `app/features/studio/`) est le flux en échec décrit dans [Budget, espace de travail et automatisation](./02-budget-automatisation.md). Elle n’est plus écrite et ne fonde aucune identité.
+- Un **projet de production** est un dossier numérique de `project/`, projeté dans la bibliothèque Desktop. Son `Info.md` porte le titre, le `projectId` (forme `projet-<uuid>`), l’état d’archive et, s’il y en a une, la liaison CapCut. La base web D1 qui le décrivait a été retirée le 27 décembre 2026.
+- Les fichiers de données écrivent « projet Studio » et « Identifiant Studio (`projectId`) » : c’est un **libellé historique** de `Info.md`, d’`Index.md` et de l’analyse Rust qui les lit (`project_registry_sync.rs`, `dossiers.rs`). Il désigne le projet de production ci-dessus, jamais le Studio de montage. Ce libellé est un format de données : ne pas le renommer.
 - Un **projet CapCut** est un projet local réel de CapCut Desktop contenant sa timeline, ses pistes, ses médias et un identifiant technique `draftId`.
 - Un **projet CapCut sélectionné** est le projet CapCut local explicitement choisi par l’utilisateur pour l’opération en cours. Sa sélection ne crée pas de liaison avec un projet de production.
 - Un **projet de production actif** est le projet actuellement ouvert dans Track Content et qui reçoit les associations et les données de travail de l’interface.

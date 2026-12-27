@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * Normalise le « type de contenu » d'un dossier-projet sur les deux faces du
- * registre : le projet Studio (autorité, base D1 locale) et la ligne canonique
- * `- Type de contenu :` de son Info.md.
+ * Normalise le « type de contenu » d'un dossier-projet : la ligne canonique
+ * `- Type de contenu :` de son Info.md, qui fait autorité.
  *
  * Le type reste une vue : aucun dossier n'est déplacé, renommé ou recréé, et
  * l'identifiant numérique du dossier ne change jamais.
@@ -21,7 +20,6 @@ import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
 const WORKTREE_RUNTIME = initializeWorktreeRuntime();
 
 const DOSSIERS = WORKTREE_RUNTIME.projectRoot;
-const APP_URL = localBaseUrl(process.env.TRACK_APP_URL || "http://localhost:3100");
 const FOLDER_ID = /^\d{8,}$/;
 const CANONICAL_TYPES = [
   "Tutoriel",
@@ -40,14 +38,6 @@ function fail(message) {
   throw new Error(message);
 }
 
-function localBaseUrl(value) {
-  const url = new URL(value);
-  if (!new Set(["localhost", "127.0.0.1", "[::1]", "::1"]).has(url.hostname.toLowerCase())) {
-    fail("TRACK_APP_URL doit rester local (localhost, 127.0.0.1 ou ::1).");
-  }
-  return url.origin;
-}
-
 function parseArgs(argv) {
   const [command = "help", ...rest] = argv[0] === "--" ? argv.slice(1) : argv;
   const options = { command, folder: "", type: "", from: CANONICAL_TYPE_LABEL, subjectTo: "", subjectValue: "" };
@@ -63,18 +53,18 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.log(`Normaliseur de type de contenu — Studio (autorité) ↔ ligne « ${CANONICAL_TYPE_LABEL} » d'Info.md
+  console.log(`Normaliseur de type de contenu — ligne « ${CANONICAL_TYPE_LABEL} » d'Info.md
 
 Usage:
   node tools/project-content-type-reconcile.mjs preview --folder <identifiant>
   node tools/project-content-type-reconcile.mjs apply --folder <identifiant> --type "<type>" [--from "<libellé actuel d'Info.md>"] [--subject-to "<libellé>" --subject-value "<description à préserver>"]
 
-preview  Lit Studio et Info.md, n'écrit rien et signale les écarts.
-apply    Écrit dans Studio par l'API locale, relit, puis réécrit Info.md.
+preview  Lit Info.md, n'écrit rien et signale les écarts.
+apply    Réécrit la ligne canonique d'Info.md.
 
-Le type doit être l'un des six types canoniques, ou assumé comme type personnalisé
-par une valeur courte déjà déclarée dans le projet Studio. La description libre
-actuelle n'est jamais supprimée : elle est déplacée vers le champ sujet indiqué.
+Le type doit être l'un des six types canoniques, ou reprendre exactement le type
+personnalisé déjà inscrit dans Info.md. La description libre actuelle n'est
+jamais supprimée : elle est déplacée vers le champ sujet indiqué.
 Aucun dossier n'est déplacé ni renommé.`);
 }
 
@@ -107,27 +97,15 @@ async function readLocalFolder(folderId) {
   };
 }
 
-async function jsonRequest(pathname, options = {}) {
-  const response = await fetch(`${APP_URL}${pathname}`, {
-    ...options,
-    headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers },
-    signal: AbortSignal.timeout(20_000),
-    cache: "no-store",
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) fail(`${options.method || "GET"} ${pathname} a échoué (${response.status}) : ${body.error || response.statusText}`);
-  return body;
-}
-
 // Le type canonique est vérifié contre la liste du domaine ; un type
 // personnalisé n'est accepté que s'il est déjà la valeur confirmée du projet.
-function validateTargetType(value, studioType) {
+function validateTargetType(value, declaredType) {
   const type = singleLine("--type", value);
   if (CANONICAL_TYPES.includes(type)) return { type, custom: false };
-  if (!PENDING_TYPES.has(String(studioType || "").trim().toLowerCase()) && studioType === type) {
+  if (!PENDING_TYPES.has(String(declaredType || "").trim().toLowerCase()) && declaredType === type) {
     return { type, custom: true };
   }
-  fail(`« ${type} » n'est pas un type canonique. Un type personnalisé doit reprendre exactement la valeur déjà confirmée dans Studio (${studioType || "aucune"}), puis être déclaré dans l'interface Studio (Bibliothèque · Types).`);
+  fail(`« ${type} » n'est pas un type canonique. Un type personnalisé doit reprendre exactement la valeur déjà inscrite dans Info.md (${declaredType || "aucune"}).`);
   return { type, custom: true };
 }
 
@@ -178,67 +156,41 @@ async function main() {
   }
 
   const folder = await readLocalFolder(options.folder);
-  const studio = await jsonRequest(`/api/content-production/projects/${encodeURIComponent(folder.projectId)}`);
-  const project = studio.project;
-  if (!project) fail(`Projet Studio introuvable pour ${folder.projectId}.`);
-  if (project.title !== folder.title) fail(`Le titre Info.md (${folder.title}) diffère du titre Studio (${project.title}); aucune écriture.`);
-  if ((project.capcutDrafts?.[0]?.draftId || "") !== folder.draftId) fail("La liaison CapCut d'Info.md ne correspond pas à l'unique liaison Studio; aucune écriture.");
+  if (!folder.title || !folder.projectId) fail("Info.md n’a pas de titre et de projectId confirmés; aucune écriture.");
 
   const target = options.command === "preview" && !options.type
     ? { type: "", custom: false }
-    : validateTargetType(options.type, project.contentType);
-  const studioType = (project.contentType || "").trim();
+    : validateTargetType(options.type, folder.declaredType);
   const report = {
     folderId: folder.folderId,
     title: folder.title,
     projectId: folder.projectId,
-    studioType: studioType || "(vide)",
     infoType: folder.declaredType || "(absente)",
     target: target.type || "(à préciser avec --type)",
     canonique: target.type ? CANONICAL_TYPES.includes(target.type) : false,
     typePersonnalise: Boolean(target.custom),
-    archivé: Boolean(project.archivedAt),
     action: !target.type
       ? "Fournir --type pour demander une normalisation."
-      : target.type === studioType && target.type === folder.declaredType
-        ? "Déjà conforme : Studio et Info.md portent la même valeur, rien à écrire."
-        : "Écrire dans Studio, relire, puis réécrire la ligne canonique d'Info.md.",
+      : target.type === folder.declaredType
+        ? "Déjà conforme : Info.md porte cette valeur, rien à écrire."
+        : "Réécrire la ligne canonique d'Info.md.",
   };
   if (options.command === "preview") {
     console.log(JSON.stringify({ ...report, mode: "prévisualisation; aucune écriture" }, null, 2));
     return;
   }
   if (!target.type) fail("La commande apply exige --type.");
-  if (target.type === studioType && target.type === folder.declaredType) {
+  if (target.type === folder.declaredType) {
     console.log(JSON.stringify({ status: "already-conform", ...report }, null, 2));
     return;
   }
 
-  const saved = await jsonRequest(`/api/content-production/projects/${encodeURIComponent(folder.projectId)}`, {
-    method: "PUT",
-    body: JSON.stringify({
-      project: { ...project, contentType: target.type },
-      requestId: `type-reconcile.${folder.folderId}.${hashTarget(folder.folderId, target.type)}`,
-    }),
-  });
-  if ((saved.project?.contentType || "") !== target.type) fail("Studio n'a pas confirmé la nouvelle valeur; Info.md n'a pas été modifié.");
-
-  const next = infoLines(folder, target.type, options);
-  await writeInfo(folder.infoPath, next);
+  await writeInfo(folder.infoPath, infoLines(folder, target.type, options));
   console.log(JSON.stringify({
     status: "completed",
     ...report,
-    revision: saved.project?.revision,
     note: "Contrôle final attendu : pnpm run project:dossiers -- index, puis audit (l’audit refuse une vue Index.md obsolète).",
   }, null, 2));
-}
-
-function hashTarget(folderId, type) {
-  // Identifiant court et stable pour rendre la commande idempotente (reçus D1).
-  const bytes = new TextEncoder().encode(`${folderId}:${type}`);
-  let hash = 5381;
-  for (const byte of bytes) hash = ((hash << 5) + hash + byte) >>> 0;
-  return hash.toString(36);
 }
 
 async function writeInfo(target, content) {

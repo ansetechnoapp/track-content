@@ -407,7 +407,7 @@ impl DossierStore {
         project: &NativeProjectSummary,
     ) -> Result<DossierCreatePreview, String> {
         if self.canonical_source {
-            return Err("Les nouveaux dossiers canoniques doivent être créés par tools/project-dossier-manager.mjs afin de synchroniser Studio, CapCut et project/.".to_owned());
+            return Err("Les nouveaux dossiers canoniques sont créés par « projects create », qui tient project/ et la bibliothèque Desktop ensemble.".to_owned());
         }
         validate_project_dossier_identity(project)?;
         let persisted = Database::open_at(&self.local_app_data_root)?
@@ -497,7 +497,7 @@ impl DossierStore {
         expected_registry_fingerprint: &str,
     ) -> Result<DossierCreateReport, String> {
         if self.canonical_source {
-            return Err("La création d’un dossier canonique doit passer par tools/project-dossier-manager.mjs afin de synchroniser Studio, CapCut et project/.".to_owned());
+            return Err("La création d’un dossier canonique passe par « projects create », qui tient project/ et la bibliothèque Desktop ensemble.".to_owned());
         }
         let root_info = fs::symlink_metadata(&self.project_root)
             .map_err(|error| format!("Impossible de vérifier le registre local : {error}"))?;

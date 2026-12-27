@@ -39,7 +39,6 @@ struct FingerprintMaterial {
     schema_version: u32,
     canonical_project_root: String,
     canonical_projects: Vec<serde_json::Value>,
-    studio_projects: Vec<serde_json::Value>,
     capcut_projects: Vec<serde_json::Value>,
     projection: Vec<ProjectRegistryProjection>,
 }
@@ -294,26 +293,16 @@ fn verify_projection_matches_material(
     material: &FingerprintMaterial,
     projects: &[ProjectRegistryProjection],
 ) -> Result<(), String> {
-    if material.canonical_projects.len() != projects.len()
-        || material.studio_projects.len() != projects.len()
-    {
-        return Err(
-            "Le snapshot du reçu n’a pas un nombre identique de dossiers et projets Studio."
-                .to_owned(),
-        );
+    if material.canonical_projects.len() != projects.len() {
+        return Err("Le snapshot du reçu n’a pas le même nombre de dossiers que la projection.".to_owned());
     }
     let canonical = material
         .canonical_projects
         .iter()
         .map(|value| Ok((text_field(value, "folderId")?.to_owned(), value)))
         .collect::<Result<std::collections::HashMap<_, _>, String>>()?;
-    let studio = material
-        .studio_projects
-        .iter()
-        .map(|value| Ok((text_field(value, "projectId")?.to_owned(), value)))
-        .collect::<Result<std::collections::HashMap<_, _>, String>>()?;
-    if canonical.len() != projects.len() || studio.len() != projects.len() {
-        return Err("Le snapshot du reçu contient des folderId ou projectId en double.".to_owned());
+    if canonical.len() != projects.len() {
+        return Err("Le snapshot du reçu contient des folderId en double.".to_owned());
     }
     let mut capcut = std::collections::HashMap::new();
     for draft in &material.capcut_projects {
@@ -330,26 +319,16 @@ fn verify_projection_matches_material(
                 project.folder_id
             )
         })?;
-        let studio_project = studio.get(&project.project_id).ok_or_else(|| {
-            format!(
-                "Le projet {} est absent du snapshot Studio du reçu.",
-                project.project_id
-            )
-        })?;
         let source_project_id = text_field(source, "projectId")?;
         let source_title = text_field(source, "title")?;
         let source_draft_id = text_field(source, "draftId")?;
-        let studio_title = text_field(studio_project, "title")?;
-        let studio_draft_id = text_field(studio_project, "draftId")?;
-        let archived = studio_project
+        let archived = source
             .get("archived")
             .and_then(serde_json::Value::as_bool)
-            .ok_or_else(|| "Le snapshot Studio ne contient pas l’état d’archive.".to_owned())?;
+            .ok_or_else(|| "Le snapshot canonique ne contient pas l’état d’archive.".to_owned())?;
         if source_project_id != project.project_id
             || source_title != project.title
             || source_draft_id != project.draft_id.as_deref().unwrap_or("")
-            || studio_title != project.title
-            || studio_draft_id != project.draft_id.as_deref().unwrap_or("")
             || archived != project.archived
         {
             return Err(format!(
@@ -406,12 +385,8 @@ fn verify_projection_matches_material(
                 }
                 project.link_status.as_str()
             }
-            _ => {
-                return Err(format!(
-                    "Le projet actif {} n’a pas de draftId CapCut.",
-                    project.folder_id
-                ));
-            }
+            // Une création native n'a pas encore de brouillon CapCut.
+            (None, _) => "missing",
         };
         if project.link_status != expected_status {
             return Err(format!(
@@ -505,7 +480,7 @@ pub fn apply_request(request: ProjectionRequest) -> Result<ProjectRegistrySyncRe
     }
     let material: FingerprintMaterial = serde_json::from_str(&request.fingerprint_material)
         .map_err(|error| format!("Le matériau d’empreinte est invalide : {error}"))?;
-    if material.schema_version != 1
+    if material.schema_version != 2
         || PathBuf::from(&material.canonical_project_root)
             .canonicalize()
             .ok()
@@ -513,7 +488,6 @@ pub fn apply_request(request: ProjectionRequest) -> Result<ProjectRegistrySyncRe
             != Some(root.as_path())
         || material.projection != request.projects
         || material.canonical_projects.is_empty()
-        || material.studio_projects.is_empty()
     {
         return Err(
             "Le reçu ne correspond pas au snapshot complet des sources vérifiées.".to_owned(),

@@ -10,15 +10,12 @@ const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const AUDIT_SCRIPT = path.join(ROOT, "tools", "project-registry-audit.mjs");
 
-/** @param {{ appUrl?: string; timeoutMs?: number }} options */
-export async function readProjectRegistryAudit({ appUrl, timeoutMs = 25_000 } = {}) {
-  const env = { ...process.env };
-  if (appUrl) env.TRACK_APP_URL = appUrl;
+/** @param {{ timeoutMs?: number }} options */
+export async function readProjectRegistryAudit({ timeoutMs = 25_000 } = {}) {
   let stdout = "";
   try {
     ({ stdout } = await execFileAsync(desktopNodeExecutable(), [AUDIT_SCRIPT, "--json"], {
       cwd: ROOT,
-      env,
       timeout: timeoutMs,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,

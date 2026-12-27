@@ -4,7 +4,6 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { desktopDataRoot } from "./desktop-data-root.mjs";
-import { ensureProjectServices } from "./project-services.mjs";
 import { fileURLToPath } from "node:url";
 import { runLocalCommand } from "./local-process.mjs";
 import { initializeWorktreeRuntime } from "./worktree-runtime.mjs";
@@ -15,9 +14,8 @@ const PROJECT_ROOT = WORKTREE_RUNTIME.projectRoot;
 const RESOURCES = { profile: "write", memoryMiB: 512, cpuThreads: 1, locks: ["project-registry-write"] };
 
 function requireArrays(snapshot) {
-  if (snapshot?.schemaVersion !== 1
+  if (snapshot?.schemaVersion !== 2
     || !Array.isArray(snapshot.canonicalProjects)
-    || !Array.isArray(snapshot.studioProjects)
     || !Array.isArray(snapshot.capcutProjects)
     || !snapshot.canonicalProjects.length) {
     throw new Error("Une source de synchronisation est indisponible ou son snapshot n’est pas compatible.");
@@ -68,63 +66,43 @@ async function archivedDraftAbsenceDocumented(folderId) {
 
 function makeProjection(snapshot, canonicalRoot) {
   const canonical = [...snapshot.canonicalProjects].sort((a, b) => a.folderId.localeCompare(b.folderId, "en", { numeric: true }));
-  const studio = [...snapshot.studioProjects].sort((a, b) => a.projectId.localeCompare(b.projectId));
   const capcut = [...snapshot.capcutProjects].sort((a, b) => a.draftId.localeCompare(b.draftId));
-  const sourceByProject = uniqueBy(canonical, "projectId", "project/");
-  const studioByProject = uniqueBy(studio, "projectId", "Studio/D1");
   const capcutByDraft = uniqueBy(capcut, "draftId", "CapCut");
+  uniqueBy(canonical, "projectId", "project/");
   uniqueBy(canonical, "folderId", "project/");
   uniqueBy(canonical, "draftId", "project/", { allowEmpty: true });
-  uniqueBy(studio, "draftId", "Studio/D1", { allowEmpty: true });
-
-  if (sourceByProject.size !== studioByProject.size) throw new Error("Le nombre de projets dans project/ et Studio/D1 diffère; synchronisation suspendue.");
-  for (const [projectId, source] of sourceByProject) {
-    const remote = studioByProject.get(projectId);
-    if (!remote) throw new Error(`Studio/D1 ne contient pas le projectId canonique ${projectId}.`);
-    if (source.title !== remote.title || String(source.draftId || "") !== String(remote.draftId || "")) {
-      throw new Error(`L’identité ${projectId} diffère entre project/ et Studio/D1 (titre, draftId ou archive).`);
-    }
-    if (!source.title || (!source.draftId && !remote.archived)) throw new Error(`L’identité ${projectId} n’est pas assez complète pour être projetée.`);
+  for (const source of canonical) {
+    if (!source.title) throw new Error(`L’identité ${source.projectId} n’est pas assez complète pour être projetée.`);
   }
 
   return Promise.all(canonical.map(async (source) => {
-    const remote = studioByProject.get(source.projectId);
     const draftId = source.draftId || null;
     const liveDraft = draftId ? capcutByDraft.get(draftId) : null;
     let linkStatus;
     let linkIssue = null;
-    if (!draftId) {
-      if (!remote.archived || !await archivedDraftAbsenceDocumented(source.folderId)) {
-        linkStatus = "blocked";
-        linkIssue = "Brouillon CapCut absent; l’exception d’archive n’est pas documentée à la fois dans Info.md et Index.md.";
-      } else {
-        linkStatus = "archived_unavailable";
-        linkIssue = "Projet Studio archivé sans brouillon CapCut; remplacement documenté en attente.";
-      }
-    } else if (liveDraft && liveDraft.name === source.title) {
+    if (liveDraft && liveDraft.name === source.title) {
       linkStatus = "verified";
     } else if (liveDraft) {
       linkStatus = "blocked";
       linkIssue = `Le titre CapCut observé « ${liveDraft.name} » ne correspond pas exactement au titre canonique « ${source.title} ».`;
-    } else if (remote.archived) {
+    } else if (source.archived) {
       const documented = await archivedDraftAbsenceDocumented(source.folderId);
       linkStatus = documented ? "archived_unavailable" : "blocked";
       linkIssue = documented
-        ? "Projet Studio archivé; le brouillon lié est absent de l’inventaire CapCut et son remplacement documenté est en attente."
-        : "Projet Studio archivé; le brouillon lié est absent de l’inventaire CapCut, mais Info.md et Index.md ne documentent pas encore cette absence. Liaison bloquée.";
+        ? "Projet archivé sans brouillon CapCut présent; remplacement documenté en attente."
+        : "Projet archivé sans brouillon CapCut présent, et Info.md et Index.md ne documentent pas cette absence. Liaison bloquée.";
     } else {
       linkStatus = "missing";
-      linkIssue = "Le draftId Studio est absent de l’inventaire CapCut local.";
-    }
-    if (remote.archived && !draftId && linkStatus === "blocked") {
-      linkIssue = `${linkIssue} Aucun identifiant de liaison ne sera créé automatiquement.`;
+      linkIssue = draftId
+        ? "Le draftId inscrit dans Info.md est absent de l’inventaire CapCut local."
+        : "Création native sans brouillon CapCut.";
     }
     return {
       folder_id: source.folderId,
       project_id: source.projectId,
       title: source.title,
       draft_id: draftId,
-      archived: Boolean(remote.archived),
+      archived: Boolean(source.archived),
       link_status: linkStatus,
       observed_capcut_title: liveDraft?.name || null,
       link_issue: linkIssue,
@@ -148,7 +126,7 @@ async function readAuditSnapshot() {
     throw new Error(`La sortie JSON de l’audit du registre est illisible : ${error instanceof Error ? error.message : String(error)}.`);
   }
   if (report.canonicalRegistry?.status !== "available" || !report.canonicalRegistry.identitiesReady
-    || report.studioD1?.status !== "available" || report.capcut?.status !== "available") {
+    || report.capcut?.status !== "available") {
     throw new Error(`une source requise est indisponible ou incomplète. ${(report.unavailable || []).join(" ")}`);
   }
   const snapshot = requireArrays(report.syncSnapshot);
@@ -187,10 +165,9 @@ async function readAuditSnapshot() {
 
 function fingerprintMaterial({ canonicalRoot, snapshot, projection }) {
   return JSON.stringify({
-    schema_version: 1,
+    schema_version: 2,
     canonical_project_root: canonicalRoot,
     canonical_projects: [...snapshot.canonicalProjects].sort((a, b) => a.folderId.localeCompare(b.folderId, "en", { numeric: true })),
-    studio_projects: [...snapshot.studioProjects].sort((a, b) => a.projectId.localeCompare(b.projectId)),
     capcut_projects: [...snapshot.capcutProjects].sort((a, b) => a.draftId.localeCompare(b.draftId)),
     projection,
   });
@@ -263,7 +240,6 @@ async function applyProjection(request) {
 }
 
 async function main() {
-  await ensureProjectServices();
   const first = await readAuditSnapshot();
   const projection = await makeProjection(first.snapshot, first.canonicalRoot);
   const firstMaterial = fingerprintMaterial({ ...first, projection });

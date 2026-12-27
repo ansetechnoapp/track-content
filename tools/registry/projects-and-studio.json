@@ -808,7 +808,7 @@
     "name": "Auditer les dossiers Studio / CapCut",
     "type": "utility",
     "family": "Dossiers de production",
-    "description": "Vérifie les identifiants, les titres exacts, la parité des dossiers avec Studio et les liaisons uniques avec CapCut, sans écriture.",
+    "description": "Vérifie la parité entre project/, le Desktop et les brouillons CapCut ainsi que la fraîcheur d’Index.md, sans écriture.",
     "agentRole": "audit des projets",
     "language": "node",
     "risk": "read",
@@ -832,10 +832,10 @@
   },
   {
     "id": "project.registry-audit",
-    "name": "Auditer la parité des projets entre dossiers, web et Desktop",
+    "name": "Auditer la parité des projets entre dossiers, Desktop et CapCut",
     "type": "utility",
     "family": "Dossiers de production",
-    "description": "Compare en lecture seule les identités projectId/titre/draftId entre project/, Index.md, Studio/D1, SQLite Desktop, les dossiers Desktop importés et l’inventaire CapCut. Signale explicitement les services indisponibles; ne modifie aucune source.",
+    "description": "Compare en lecture seule les identités projectId/titre/draftId et l’état d’archive entre project/, Index.md, SQLite Desktop, les dossiers Desktop et l’inventaire des brouillons CapCut lu sur le disque. Aucun serveur requis; ne modifie aucune source.",
     "agentRole": "contrôle de synchronisation du registre projet",
     "language": "node",
     "risk": "read",
@@ -872,7 +872,7 @@
     "name": "Synchroniser automatiquement les identités des projets",
     "type": "utility",
     "family": "Dossiers de production",
-    "description": "Projette sous bail partagé les identités exactes de project/ et Studio/D1 dans la bibliothèque Desktop. Vérifie l’inventaire CapCut et marque toute liaison absente ou au titre différent comme bloquée; ne touche pas aux données métier ni à CapCut.",
+    "description": "Projette sous bail partagé les identités exactes de project/ dans la bibliothèque Desktop. Vérifie l’inventaire CapCut et marque toute liaison absente ou au titre différent; ne touche pas aux données métier ni à CapCut.",
     "agentRole": "synchronisation automatique des identités projet",
     "language": "node",
     "risk": "write",
@@ -908,7 +908,7 @@
     "name": "Régénérer les vues du registre de dossiers",
     "type": "utility",
     "family": "Dossiers de production",
-    "description": "Recalcule project/Index.md (table des dossiers, répertoire par type, mesures, compteurs) à partir des Info.md et de l’inventaire local Studio/CapCut. À lancer après tout changement de type de contenu.",
+    "description": "Recalcule project/Index.md (table des dossiers, répertoire par type, mesures, compteurs) à partir des Info.md et de l’inventaire CapCut. À lancer après tout changement de type de contenu.",
     "agentRole": "tenue du registre project/Index.md",
     "language": "node",
     "risk": "write",
@@ -935,7 +935,7 @@
     "name": "Normaliser le type de contenu d’un dossier",
     "type": "task",
     "family": "Dossiers de production",
-    "description": "Aligne le type de contenu d’un dossier-projet sur la typologie : écrit dans le projet Studio par l’API locale, relit la valeur, puis réécrit la ligne canonique d’Info.md. Le type reste une vue : aucun dossier n’est déplacé ni renommé.",
+    "description": "Aligne le type de contenu d’un dossier-projet sur la typologie en réécrivant la ligne canonique d’Info.md, qui fait autorité. Le type reste une vue : aucun dossier n’est déplacé ni renommé.",
     "agentRole": "classement éditorial des projets",
     "language": "node",
     "risk": "write",
@@ -973,8 +973,8 @@
     ],
     "steps": [],
     "outputs": [
-      "Projet Studio avec son type de contenu normalisé",
-      "Ligne « Type de contenu » d’Info.md alignée sur Studio",
+      "Type de contenu validé contre la typologie",
+      "Ligne « Type de contenu » d’Info.md réécrite",
       "Description libre repliée sur la ligne sujet du dossier"
     ],
     "estimatedDurationSeconds": 15,
@@ -985,7 +985,7 @@
     "name": "Créer un nouveau projet de production",
     "type": "task",
     "family": "Dossiers de production",
-    "description": "Crée un projet Studio et un brouillon CapCut liés au titre exact, attribue le prochain identifiant numérique et prépare un dossier générique que l’agent complète avec les informations connues.",
+    "description": "Crée un projet par la commande native « projects create » (dossier project/ et bibliothèque Desktop, sans brouillon CapCut). Seul le titre est pris en compte.",
     "agentRole": "orchestration locale des projets",
     "language": "node",
     "risk": "write",
@@ -1014,7 +1014,7 @@
     "inputs": [
       {
         "id": "title",
-        "label": "Titre exact du nouveau projet Studio / CapCut",
+        "label": "Titre exact du nouveau projet",
         "type": "text",
         "required": true,
         "placeholder": "Titre du nouveau projet"
@@ -1022,10 +1022,10 @@
     ],
     "steps": [],
     "outputs": [
-      "Projet CapCut vide",
-      "Projet Studio lié au titre exact",
-      "Dossier numérique avec Info, plan, prompts génériques et users vierge",
-      "Index recalculé et parité auditée"
+      "Dossier numérique avec Info, plan, prompts et users",
+      "Projet enregistré dans la bibliothèque Desktop",
+      "Ligne ajoutée à project/Index.md",
+      "Aucun brouillon CapCut créé"
     ],
     "estimatedDurationSeconds": 30,
     "reversible": false
@@ -1039,7 +1039,7 @@
     "risk": "write",
     "desktopApprovalOnly": true,
     "conversationApprovalAllowed": true,
-    "description": "Corrige explicitement un titre divergent après vérification du dossier, de D1 et du draftId; CapCut fermé, sauvegarde des JSON et contrôle des miroirs.",
+    "description": "Corrige explicitement un titre divergent après vérification de project/ et du draftId; CapCut fermé, sauvegarde des JSON et contrôle des miroirs.",
     "agentRole": "réconciliation explicite du registre",
     "resources": {
       "profile": "write",
