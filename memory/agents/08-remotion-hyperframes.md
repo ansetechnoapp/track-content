@@ -18,7 +18,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
    - **A** : FFmpeg seul (plan vidéo, recadrage, vitesse, étalonnage par LUT 3D);
    - **B** : FFmpeg dessine le plan, la page de scène ne peint que les calques transparents;
    - **C** : la page de scène peint l’image complète (transitions, caméra 2.5D, effets WebGL 2).
-2. La **page de scène** (`resources/motion-runtimes/tc-osr-stage.html` + `tc-scene-engine.js`) utilise le même code que l’aperçu : `resources/ui-v2/src/lib/scene-engine/`. Elle est peinte par le composant CEF hors écran, ou par Edge isolé en repli. `tc-scene-engine.js` est généré par `pnpm build`, versionné, et ne se modifie jamais à la main.
+2. La **page de scène** (`resources/motion-runtimes/tc-osr-stage.html` + `tc-scene-engine.js`) utilise le même code que l’aperçu : `frontend/desktop-ui/src/lib/scene-engine/`. Elle est peinte par le composant CEF hors écran, ou par Edge isolé en repli. `tc-scene-engine.js` est généré par `pnpm build`, versionné, et ne se modifie jamais à la main.
 3. FFmpeg encode en H.264 avec le premier encodeur qui fonctionne : `h264_qsv`, `h264_mf`, `libx264`, puis `libopenh264`. Les segments partagent exactement les mêmes réglages et sont réunis sans réencodage.
 4. L’audio est mixé une seule fois, puis normalisé en deux passes à **−14 LUFS / −1 dBTP**, AAC 48 kHz stéréo.
 5. Chaque segment est gardé dans `<composition>/.cache/spans/` sous une clé SHA-256. Après une petite modification, seuls les segments touchés sont recalculés.

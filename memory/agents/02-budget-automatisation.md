@@ -93,4 +93,4 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 - Pour les scripts Node du dépôt, `pnpm@10.25.0` est le gestionnaire et le point d’entrée canoniques (`package.json` et `pnpm-lock.yaml`). Ne jamais utiliser `npm` ni `bun` (retiré le 25 décembre 2026).
 - Le registre `tools/agent-script-registry.mjs` et `tools/agent-script-manager.mjs` pilotent les tâches agent. `pnpm` lance ces commandes; il ne remplace pas les runtimes spécialisés Node, Python ou PowerShell appelés par les scripts.
 - Ne pas ajouter un autre gestionnaire Python au workflow actuel sans mettre à jour cette règle et les consignes d’installation correspondantes.
-- Le logiciel natif Rust utilise Cargo : ne pas envelopper ses commandes dans `package.json`. Son interface (`native/track-content-desktop/resources/ui-v2/`) utilise `pnpm`, selon [07](./07-logiciel-de-bureau.md).
+- Le logiciel natif Rust utilise Cargo : ne pas envelopper ses commandes dans `package.json`. Son interface (`frontend/desktop-ui/`) utilise `pnpm`, selon [07](./07-logiciel-de-bureau.md).

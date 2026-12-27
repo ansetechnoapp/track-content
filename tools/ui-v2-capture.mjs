@@ -283,7 +283,7 @@ async function waitForCaptureApi(cdp, timeoutMs = 20_000) {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error('window.__TC_CAPTURE__ introuvable. Reconstruisez UI v2 (pnpm build dans native/track-content-desktop/resources/ui-v2).');
+  throw new Error('window.__TC_CAPTURE__ introuvable. Reconstruisez UI v2 (pnpm build dans frontend/desktop-ui).');
 }
 
 async function captureOne(cdp, { viewport, state, selector, padding = 0, clip, outPath, receipt = false }) {

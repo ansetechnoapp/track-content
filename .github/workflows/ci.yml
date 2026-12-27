@@ -69,17 +69,17 @@ jobs:
         with:
           node-version: '22'
           cache: 'pnpm'
-          cache-dependency-path: native/track-content-desktop/resources/ui-v2/pnpm-lock.yaml
+          cache-dependency-path: frontend/desktop-ui/pnpm-lock.yaml
       # One command per step: a multi-line pwsh step only reports the last exit code.
       # --ignore-workspace: ui-v2 has its own lockfile, outside the root pnpm workspace.
       - name: Install UI v2 dependencies
-        working-directory: native/track-content-desktop/resources/ui-v2
+        working-directory: frontend/desktop-ui
         run: pnpm install --frozen-lockfile --ignore-workspace
       - name: Check UI v2
-        working-directory: native/track-content-desktop/resources/ui-v2
+        working-directory: frontend/desktop-ui
         run: pnpm check
       - name: Build UI v2
-        working-directory: native/track-content-desktop/resources/ui-v2
+        working-directory: frontend/desktop-ui
         run: pnpm build
       # Same toolchain as the local maintenance gate, so -D warnings reports the same lints.
       # No `cargo fmt --check` step: the sources are not rustfmt-formatted yet, and the

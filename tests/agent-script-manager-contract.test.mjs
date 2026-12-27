@@ -153,7 +153,7 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
     source("native/track-content-desktop/script-bridge.mjs"),
     source("native/track-content-desktop/src/ui_bridge/scripts.rs"),
     source("tools/agent-script-manager.mjs"),
-    source("native/track-content-desktop/resources/ui-v2/src/components/screens/scripts/AgentScriptsInspector.svelte"),
+    source("frontend/desktop-ui/src/components/screens/scripts/AgentScriptsInspector.svelte"),
   ]);
   const registrySync = await source("tools/project-registry-sync.mjs");
   const readOnly = getAgentScript("video.preflight");

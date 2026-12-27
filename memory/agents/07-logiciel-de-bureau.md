@@ -8,10 +8,10 @@ Pour changer une règle, remplacer le texte périmé au lieu d’ajouter une sec
 
 - UI v2 est la seule interface graphique, lancée sans option : `cargo run --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`. La fenêtre Rust (`tao` + `wry`) affiche l’interface Svelte dans WebView2; CEF affiche les pages de l’écran **Navigateur**.
 - `egui` a été supprimé le 8 décembre 2026. Ne chercher aucune parité avec lui et ne pas recréer ses écrans.
-- **API d’abord :** exposer chaque capacité métier en Rust (`src/agent_cli/`, `src/agent_runtime/`, `src/ui_bridge/`) avant son écran dans `resources/ui-v2/src/`, ou en même temps.
+- **API d’abord :** exposer chaque capacité métier en Rust (`src/agent_cli/`, `src/agent_runtime/`, `src/ui_bridge/`) avant son écran dans `frontend/desktop-ui/src/`, ou en même temps.
 - **Zéro code mort :** après le retrait d’une surface, supprimer aussi ses modules, endpoints et composants orphelins.
-- **Frontend synchronisé :** après toute modification de `resources/ui-v2/src/`, lancer `pnpm --dir native/track-content-desktop/resources/ui-v2 check`, puis `pnpm --dir native/track-content-desktop/resources/ui-v2 build`, pour que `resources/ui-v2/dist/` corresponde aux sources.
-- Les écrans et les vues du Studio sont déclarés dans `resources/ui-v2/src/lib/catalog.ts`.
+- **Frontend synchronisé :** après toute modification de `frontend/desktop-ui/src/`, lancer `pnpm --dir frontend/desktop-ui check`, puis `pnpm --dir frontend/desktop-ui build`, pour que `frontend/desktop-ui/dist/` corresponde aux sources.
+- Les écrans et les vues du Studio sont déclarés dans `frontend/desktop-ui/src/lib/catalog.ts`.
 - Builds et tests : [02 — vitesse d’exécution](./02-budget-automatisation.md). Découpage du code : [09](./09-modularite.md) et [réforme Rust](../../native/track-content-desktop/docs/rust-quality-reform.md).
 - Plans : [architecture agent-first](../../native/track-content-desktop/docs/agent-first-evolution/MASTER-PLAN.md) (clos), [navigateur](../../native/track-content-desktop/docs/browser-ux-evolution/MASTER-PLAN.md). La [référence d’interface](../../native/track-content-desktop/docs/interface-ui-ux-reference.md) pèse 800 Ko : y chercher un mot, ne pas la lire en entier.
 
@@ -21,7 +21,7 @@ Pour changer une règle, remplacer le texte périmé au lieu d’ajouter une sec
 - Un clic extérieur ferme le voile sans activer le contrôle placé dessous.
 - Un voile sur toute l’application est réservé à une décision bloquante : suppression ou écrasement irréversible, perte d’édition, urgence de sécurité, erreur globale. Il explique la situation et propose une sortie sûre.
 - Une erreur s’affiche dans le panneau concerné.
-- Toute surface flottante qui peut recouvrir le Navigateur est déclarée dans `resources/ui-v2/src/lib/viewportOcclusion.ts`; sinon, la page Chromium la cache.
+- Toute surface flottante qui peut recouvrir le Navigateur est déclarée dans `frontend/desktop-ui/src/lib/viewportOcclusion.ts`; sinon, la page Chromium la cache.
 
 ## Écrans retirés : ne pas réintroduire
 

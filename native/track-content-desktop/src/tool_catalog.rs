@@ -241,7 +241,7 @@ pub const MODULES: &[ToolModule] = &[
         "CapCut",
         "Convertir les légendes Pro en textes standards sur une nouvelle piste idempotente.",
         "native://editing-studio/text",
-        "native/track-content-desktop/resources/ui-v2/src/components/studio/text/CapcutCaptionsTab.svelte",
+        "frontend/desktop-ui/src/components/studio/text/CapcutCaptionsTab.svelte",
         true,
         [
             "Brouillon CapCut lié/sélectionné",
@@ -932,7 +932,7 @@ mod tests {
         assert_eq!(reuse.source_route, "native://editing-studio/text");
         assert_eq!(
             reuse.source_component,
-            "native/track-content-desktop/resources/ui-v2/src/components/studio/text/CapcutCaptionsTab.svelte"
+            "frontend/desktop-ui/src/components/studio/text/CapcutCaptionsTab.svelte"
         );
         assert_eq!(execution_status("reuse"), "native_adapter_partial");
         assert_eq!(

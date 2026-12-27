@@ -50,7 +50,7 @@ Deux ouvertures simultanées ont ajouté la même colonne. Relancer la commande 
 
 ## Version
 
-Les correctifs d'interface sont dans `resources/ui-v2/dist`, les correctifs Rust exigent un exécutable reconstruit après le commit `fix(studio)` du 24 décembre 2026. Un exécutable `release` plus ancien ne les a pas.
+Les correctifs d'interface sont dans `frontend/desktop-ui/dist`, les correctifs Rust exigent un exécutable reconstruit après le commit `fix(studio)` du 24 décembre 2026. Un exécutable `release` plus ancien ne les a pas.
 
 ## Vérifier le Studio après une correction
 

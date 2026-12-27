@@ -18,7 +18,7 @@ Le code web historique (`app/`, `components/`, `db/`, `worker/` à la racine du 
                         | Shell UI v2 (unique)   |
                         | src/ui_v2/ (wry)       |
                         | src/ui_bridge/ (RPC/WS)|
-                        | resources/ui-v2/src/   |
+                        | frontend/desktop-ui/   |
                         +-----------+------------+
                                     |
                                     v
@@ -62,7 +62,7 @@ Le code web historique (`app/`, `components/`, `db/`, `worker/` à la racine du 
 | `src/ui_v2/cef_compositor.rs` | Compositeur Win32 GDI (`SetWindowRgn` + `RGN_DIFF` + Z-order) pour afficher CEF au-dessus de WebView2 sans écran noir ni masquage des menus. |
 | `src/ui_v2/window_drag.rs` | Déplacement natif Win32 de la fenêtre sans bordure malgré la capture souris inter-processus de WebView2. |
 | `src/ui_bridge/` (25 modules) | Serveur HTTP/WebSocket local, contrat JSON-RPC v1 (`protocol.rs`), dispatch (`handlers.rs`) et adaptateurs par domaine (`studio_*`, `browser.rs`, `drive.rs`, `home.rs`, `motion.rs`, `production.rs`, `scripts.rs`, `workspace_data.rs`). |
-| `resources/ui-v2/src/` | Sources Svelte 5 / TypeScript / CSS compilées via `pnpm build` (Vite) en un bundle autonome dans `resources/ui-v2/dist/` (exclu des snapshots). |
+| `frontend/desktop-ui/src/` | Sources Svelte 5 / TypeScript / CSS compilées via `pnpm build` (Vite) en un bundle autonome dans `frontend/desktop-ui/dist/` (exclu des snapshots). |
 
 ### 2.3 Studio de montage & Lecture native
 | Fichier / Dossier | Rôle principal |
@@ -103,7 +103,7 @@ Le code web historique (`app/`, `components/`, `db/`, `worker/` à la racine du 
 
 ## 3. Règles d'ingénierie et garde-fous
 
-1. **UI v2 unique & Agent-First :** toute nouvelle capacité métier est exposée en Rust (CLI / JSON-RPC + WebSocket) avant ou avec son exposition Svelte ; `resources/ui-v2/src/` et `dist/` restent synchronisés via `pnpm --dir native/track-content-desktop/resources/ui-v2 check && build`. Plan directeur : [docs/agent-first-evolution/MASTER-PLAN.md](agent-first-evolution/MASTER-PLAN.md).
+1. **UI v2 unique & Agent-First :** toute nouvelle capacité métier est exposée en Rust (CLI / JSON-RPC + WebSocket) avant ou avec son exposition Svelte ; `frontend/desktop-ui/src/` et `dist/` restent synchronisés via `pnpm --dir frontend/desktop-ui check && build`. Plan directeur : [docs/agent-first-evolution/MASTER-PLAN.md](agent-first-evolution/MASTER-PLAN.md).
 2. **Modularité obligatoire :** ne jamais grossir les monolithes existants (`composition_editor.rs`, `timeline_edit.rs`, `storage.rs`, `sites.rs`). Toute nouvelle responsabilité va dans un sous-module dédié.
 3. **Pipeline qualité local :**
    - `cargo check --manifest-path native/track-content-desktop/Cargo.toml --all-targets`

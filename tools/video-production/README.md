@@ -264,7 +264,7 @@ Depuis le 18 novembre 2026, le module autonome **Quiz vidéo** n’existe plus :
 
 Le quiz se conçoit maintenant uniquement dans le **Studio de montage**. Le panneau gauche **Quiz** expose le gabarit groupé `quiz-scanner-dynamic` du manifeste `TemplateManifest` (catégorie `quiz`) ; le déposer crée un `QuizClip` dont le contenu est un `crate::quiz_video::Draft`, et l’Inspecteur édite le pays, le template, la question, les trois réponses, la bonne réponse, l’explication, le CTA et la durée, bornée de 5 à 15 secondes. Le rendu suit le montage lui-même — export de la timeline puis version ajoutée à **Bibliothèque → Rendus** — et non une action dédiée à un module quiz.
 
-Dans une composition du Studio, le quiz est dessiné par `native/track-content-desktop/resources/ui-v2/src/lib/scene-engine/quizAndPatterns.ts`, à l’aperçu comme à l’export.
+Dans une composition du Studio, le quiz est dessiné par `frontend/desktop-ui/src/lib/scene-engine/quizAndPatterns.ts`, à l’aperçu comme à l’export.
 
 ## Extraire le style d’une vidéo de référence pour un gabarit motion
 

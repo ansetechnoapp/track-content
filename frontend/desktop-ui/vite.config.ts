@@ -53,7 +53,12 @@ function buildSceneEngine(): Plugin {
       root = config.root;
     },
     async closeBundle() {
-      const outDir = resolve(root, '../motion-runtimes');
+      // Le moteur de scène est livré avec le Desktop, hors du dossier de l’interface.
+      const desktopRoot = ['../../backend/desktop', '../../native/track-content-desktop']
+        .map((candidate) => resolve(root, candidate))
+        .find((candidate) => existsSync(join(candidate, 'Cargo.toml')));
+      if (!desktopRoot) throw new Error('[ui-v2] dossier Desktop introuvable à côté de l’interface.');
+      const outDir = join(desktopRoot, 'resources', 'motion-runtimes');
       await build({
         configFile: false,
         root,
@@ -74,7 +79,7 @@ function buildSceneEngine(): Plugin {
         },
       });
       const bytes = statSync(join(outDir, 'tc-scene-engine.js')).size;
-      console.log(`[ui-v2] moteur de scène partagé: ${bytes} octets dans resources/motion-runtimes/tc-scene-engine.js`);
+      console.log(`[ui-v2] moteur de scène partagé: ${bytes} octets dans motion-runtimes/tc-scene-engine.js`);
     },
   };
 }
