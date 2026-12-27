@@ -4,17 +4,8 @@ import test from "node:test";
 import { shouldCleanupHyperFramesRender } from "../tools/hyperframes-render-service.mjs";
 
 test("Motion HyperFrames keeps the same 121 classic templates and 2 specialized recipes", async () => {
-  const [shell, workspace] = await Promise.all([
-    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/motion-template-workspace.tsx", import.meta.url), "utf8"),
-  ]);
   const { MOTION_TEMPLATE_CATALOG } = await import("../backend/domain/motion-template-catalog.ts");
   const specialized = new Set(["Chaîne multi-outils", "Audio & cartes animées"]);
-  assert.match(shell, /"motion-hyperframes":\s*\{\s*label:\s*"Motion HyperFrames/);
-  assert.match(workspace, /Templates Motion classiques/);
-  assert.match(workspace, /effet HyperFrames/);
-  assert.match(workspace, /useCreateHyperFramesMotionRenderMutation/);
-  assert.doesNotMatch(workspace, /Remotion|motion-remotion-preview/);
   assert.equal(MOTION_TEMPLATE_CATALOG.filter((template) => !specialized.has(template.categoryName)).length, 121);
   assert.equal(MOTION_TEMPLATE_CATALOG.filter((template) => specialized.has(template.categoryName)).length, 2);
 });

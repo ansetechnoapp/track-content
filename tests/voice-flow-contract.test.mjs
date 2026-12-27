@@ -2,19 +2,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-test("le parcours voix web ne propose que l’import et la source Audacity", async () => {
-  const panel = await readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8");
-
-  assert.match(panel, /type VoiceFlow = "choose" \| "polish" \| "audacity"/);
-  assert.match(panel, /useState<VoiceFlow>\("choose"\)/);
-  assert.match(panel, /flow === "choose"/);
-  assert.match(panel, /flow === "audacity"/);
-  assert.match(panel, /flow === "polish"/);
-  assert.match(panel, /2 parcours/);
-  assert.match(panel, /Importer ma voix/);
-  assert.match(panel, /Utiliser un projet Audacity/);
-});
-
 test("les scripts vocaux suivent le port configuré de l’application Desktop", async () => {
   const [manager, auditions, reviewStatus, services, localUrls] = await Promise.all([
     readFile(new URL("../tools/agent-script-manager.mjs", import.meta.url), "utf8"),
@@ -85,16 +72,8 @@ test("le service TTS expose un audit du texte et de l’audio", async () => {
   assert.match(server, /readStoredTtsWordCount/);
 });
 
-test("la vérification du moteur de nettoyage vocal ne peut pas rester bloquée indéfiniment", async () => {
-  const panel = await readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8");
-
-  assert.match(panel, /LOCAL_HEALTH_TIMEOUT_MS = 8000/);
-  assert.match(panel, /controller\.abort\(\)/);
-});
-
 test("la génération expose un timecode exact pour chaque mot et une sortie SRT", async () => {
-  const [panel, server, runner, subtitles] = await Promise.all([
-    readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
+  const [server, runner, subtitles] = await Promise.all([
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/edge-tts-word-sync.py", import.meta.url), "utf8"),
     readFile(new URL("../tools/word-subtitles.mjs", import.meta.url), "utf8"),
@@ -104,8 +83,6 @@ test("la génération expose un timecode exact pour chaque mot et une sortie SRT
   assert.match(server, /supportsWordTiming: true/);
   assert.match(server, /subtitleUrl/);
   assert.match(server, /voicePolishJobMatch.*subtitles/);
-  assert.match(panel, /voice-sync\/preflight/);
-  assert.match(panel, /Ajouter voix \+ mots dans une copie CapCut/);
   assert.match(subtitles, /buildWordSrt/);
   assert.match(subtitles, /word-boundary-exact/);
 });

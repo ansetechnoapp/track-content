@@ -13,7 +13,6 @@ Ce dossier rassemble les consignes transversales qui étaient développées dans
 | Recherche de médias, B-roll et repérage timecodé | [10-recherche-medias-broll.md](./10-recherche-medias-broll.md) | Recherche via Sites, provenance et licences, références YouTube/Clip.Cafe, transcription locale et points de coupe |
 | Identité et liaison des projets de production | [04-identite-projets-production.md](./04-identite-projets-production.md) | Vocabulaire, unicité et titre exact pour la liaison CapCut |
 | Mémoire et notes | [05-memoire-et-notes.md](./05-memoire-et-notes.md) | Lecture de mémoire, rapports, propriété des règles et notes éditoriales |
-| Application web | [06-application-web.md](./06-application-web.md) | React, Redux Toolkit, RTK Query et persistance |
 | Logiciel de bureau | [07-logiciel-de-bureau.md](./07-logiciel-de-bureau.md) | Interface unique UI v2 (WebView2 + Svelte 5), doctrine Agent-First, zéro code mort, outils autorisés, flux agents et mesures |
 | Moteur vidéo unique `NativeUnified`; scènes LiveScene HTML/GSAP | [08-remotion-hyperframes.md](./08-remotion-hyperframes.md) | Rendu déterministe, qualification GPU, critères de parité et provenance historique |
 | Motion design | [11-motion-design.md](./11-motion-design.md) | Toute conception, animation, correction ou revue de scènes vidéo graphiques; méthode et bibliothèque du skill local |

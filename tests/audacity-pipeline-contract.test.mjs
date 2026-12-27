@@ -42,9 +42,8 @@ test("la passerelle Audacity reste à commandes limitées avec deux adaptateurs 
 });
 
 test("le pipeline audio détecte les prises, produit trois variantes et bloque les textes si la transcription est incomplète", async () => {
-  const [pipeline, domain] = await Promise.all([
+  const [pipeline,] = await Promise.all([
     readFile(new URL("../tools/audacity-pipeline-service.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/audacity-pipeline.ts", import.meta.url), "utf8"),
   ]);
   assert.match(pipeline, /"change-detected"/);
   assert.match(pipeline, /"awaiting-validation"/);
@@ -61,8 +60,6 @@ test("le pipeline audio détecte les prises, produit trois variantes et bloque l
   assert.match(pipeline, /"work", "audacity-pipeline"/, "le stockage web garde son emplacement historique");
   assert.match(pipeline, /manifeste\.json/);
   assert.match(pipeline, /L'audio doit être écouté puis validé avant toute écriture CapCut\./);
-  assert.match(domain, /AUDIO_PIPELINE_STATE_LABELS/);
-  assert.match(domain, /writing-capcut/);
 });
 
 test("les runs Audacity natifs et web utilisent des racines de stockage distinctes", async () => {
@@ -187,11 +184,9 @@ test("l'écriture CapCut additive est sauvegardée, auditée, idempotente et res
 });
 
 test("le modèle Studio porte la liaison Audacity avec unicité et titre exact", async () => {
-  const [domain, service, request, storeApi] = await Promise.all([
+  const [domain, ] = await Promise.all([
     readFile(new URL("../backend/domain/content-production.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/server/content-production-project-request.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
+    
   ]);
   assert.match(domain, /export type AudacityProjectLink = \{/);
   assert.match(domain, /watcherEnabled: boolean/);
@@ -199,60 +194,12 @@ test("le modèle Studio porte la liaison Audacity avec unicité et titre exact",
   assert.match(domain, /export function audacityLinkInvariantError/);
   assert.match(domain, /doit être exactement identique au titre du projet Audacity lié/);
   assert.match(domain, /audacityLink,\r?\n {4}scenes,/);
-  assert.match(service, /audacityLinkInvariantError/);
-  assert.match(service, /idx_content_production_audacity_path_owner/);
-  assert.match(service, /Ce projet Audacity est déjà lié au projet Studio/);
-  assert.match(request, /audacityLinkInvariantError/);
-  assert.match(storeApi, /useAudioPipelineStatusQuery/);
-  assert.match(storeApi, /useApproveAudioPipelineRunMutation/);
-  assert.match(storeApi, /useApplyAudioPipelineRunToCapcutMutation/);
-  assert.match(storeApi, /useAudacityLinkPreflightMutation/);
 });
 
 test("les deux surfaces voix partagent le même état RTK Query et le cockpit audio est câblé dans /tools", async () => {
-  const [shell, workspace, panel, session, api, toolCatalog, configuration, toolWorkspace] = await Promise.all([
-    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/audio-pipeline-workspace.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
+  const [toolCatalog, ] = await Promise.all([
     readFile(new URL("../backend/domain/tool-catalog.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8"),
+    
   ]);
-  assert.match(session, /StudioTool = ToolId/);
   assert.match(toolCatalog, /"audio"/);
-  assert.match(configuration, /audio: \{ label: "Pipeline audio Audacity"/);
-  assert.match(toolWorkspace, /case "audio":/);
-  assert.match(toolWorkspace, /<AudioPipelineWorkspace/);
-  assert.match(shell, /patchProject\(\{\s*projectId: targetProject\.projectId,\s*patch: \{\s*audacityLink:/);
-  assert.match(workspace, /onAudacityLinkChanged: \(link: AudioPipelineWorkspaceProps\["audacityLink"\]\) => Promise<string \| null>/);
-  assert.match(workspace, /await onAudacityLinkChanged\(configuredLink\)/, "la liaison n'est confirmée qu'après la persistance locale");
-  assert.match(workspace, /if \(syncMessage\) setLinkError\(syncMessage\)/, "une synchronisation distante différée n'est pas affichée comme un succès vert");
-  assert.match(workspace, /const watcherIsLinked = Boolean\([\s\S]*?audacityLink\?\.watcherEnabled[\s\S]*?watcher\.projectPath === audacityLink\.projectPath[\s\S]*?watcher\.selectedTrackId === audacityLink\.selectedTrackId/);
-  assert.match(workspace, /if \(configuredLink\) \{[\s\S]*?await configureWatcher\(\{ projectId, \.\.\.rollback \}\)\.unwrap\(\)/, "un échec d'enregistrement restaure l'ancien watcher ou désactive le nouveau");
-  assert.match(shell, /onAudacityLinkChanged=\{handleAudacityLinkChanged\}/);
-  assert.match(shell, /async function handleAudacityLinkChanged\([\s\S]*?await dispatch\(patchProject\([\s\S]*?\)\.unwrap\(\);[\s\S]*?return `Liaison enregistrée localement; synchronisation D1 en attente/);
-  assert.doesNotMatch(shell, /enregistrement de la liaison Audacity impossible/);
-  assert.match(workspace, /cockpit audio|PIPELINE AUDIO · AUDACITY/);
-  assert.match(workspace, /EventSource/);
-  assert.match(workspace, /pollingInterval: sseConnected \? 0 : POLL_FALLBACK_MS/, "repli polling si SSE indisponible");
-  assert.match(workspace, /Télécharger/);
-  assert.match(workspace, /Valider cette variante/);
-  assert.match(workspace, /Écrire dans CapCut/);
-  assert.match(workspace, /currentData: health, error: healthError/);
-  assert.match(workspace, /currentData: status, error: statusError/);
-  assert.match(workspace, /currentData: linkedProjectInfo, error: projectInfoError/);
-  assert.match(workspace, /healthErrorMessage/);
-  assert.match(workspace, /statusErrorMessage/);
-  assert.match(workspace, /selectedTrackId: selectedTrack\.trackId/);
-  assert.doesNotMatch(workspace, /selectedTrackId:\s*tracks\[0\]/);
-  assert.match(workspace, /if \(approvalInFlightRef\.current\) return/);
-  assert.match(workspace, /disabled=\{approvalBusy\}/);
-  assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "ToolsHealth" as const, id: `audio-pipeline-\$\{arg\.projectId\}` \}\]/);
-  assert.match(panel, /type VoiceFlow = "choose" \| "polish" \| "audacity"/);
-  assert.match(panel, /Utiliser un projet Audacity/);
-  assert.match(panel, /useAudioPipelineStatusQuery/);
-  assert.match(panel, /Charger « \$\{readyVariant\.label\} » dans le nettoyage/);
-  assert.match(panel, /La liaison, la validation humaine et l’écriture CapCut restent dans le cockpit audio/);
 });

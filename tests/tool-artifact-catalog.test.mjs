@@ -70,21 +70,6 @@ test("artifact API accepts every active web origin while the native catalog rema
   const serviceIds = [...serviceIdsBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(new Set(webToolIds), new Set(serviceIds), "service allowlist and typed web catalog must stay aligned");
 
-  const sessionSource = await readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8");
-  assert.match(sessionSource, /export type StudioTool = ToolId/);
-  assert.match(sessionSource, /new Set<StudioTool>\(TOOL_IDS\)/);
-
-  for (const [fileName, declaration] of [
-    ["tools-result-center.tsx", "ARTIFACT_LABELS"],
-    ["tools-operations-panel.tsx", "LABELS"],
-  ]) {
-    const source = await readFile(new URL(`../app/components/${fileName}`, import.meta.url), "utf8");
-    const block = source.match(new RegExp(`const ${declaration}:[\\s\\S]*?= \\{([\\s\\S]*?)\\n\\};`))?.[1] || "";
-    const labelIds = [...block.matchAll(/^\s*(?:"([^"]+)"|([a-z][a-z-]*))\s*:/gm)]
-      .map((match) => match[1] || match[2]);
-    assert.ok(webToolIds.every((id) => labelIds.includes(id)), `${fileName} must label every registered result module`);
-  }
-
   for (const [index, toolId] of webToolIds.entries()) {
     const res = response();
     const handled = await handleToolArtifacts(request("POST", "/api/tools/artifacts?projectId=parity-check", {

@@ -15,4 +15,4 @@ Ces règles s’appliquent à tout code du dépôt : Rust, TypeScript/JavaScript
 - Avant une extraction, repérer les responsabilités, appelants, propriétaires d’état, contrats et invariants concernés. Extraire progressivement, en conservant le comportement et les contrats visibles.
 - Ne pas ajouter de nouvelle fonctionnalité à un module manifestement surchargé sans examiner si elle appartient à un module existant plus ciblé ou à une nouvelle frontière cohérente.
 - Quand le découpage reste incomplet, poursuivre depuis le plan de réforme concerné et mettre à jour son état, ses mesures et les tâches suivantes. Ne pas déclarer une zone « modularisée » après l’extraction d’un seul sous-ensemble si le reste demeure concentré.
-- Utiliser les consignes spécialisées pour les choix propres à chaque pile : [application web](./06-application-web.md), [logiciel de bureau](./07-logiciel-de-bureau.md) et les autres thèmes du dépôt.
+- Utiliser les consignes spécialisées pour les choix propres à chaque pile : [logiciel de bureau](./07-logiciel-de-bureau.md) et les autres thèmes du dépôt.

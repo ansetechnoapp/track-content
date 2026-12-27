@@ -22,12 +22,10 @@ function runPipeline(directory, imagePath, profile) {
 }
 
 test("le service encapsule la chaîne validée avec jobs asynchrones persistés", async () => {
-  const [service, renderJob, routes, sourceRoute, workspace] = await Promise.all([
+  const [service, renderJob, ] = await Promise.all([
     read("tools/vectorize-service.mjs"),
     read("tools/vectorize-render-job.mjs"),
-    read("app/api/vectorize/jobs/route.ts"),
-    read("app/api/vectorize/source/route.ts"),
-    read("app/components/vectorize-workspace.tsx"),
+    
   ]);
   // états du contrat
   assert.match(service, /queued/);
@@ -48,19 +46,6 @@ test("le service encapsule la chaîne validée avec jobs asynchrones persistés"
   assert.doesNotMatch(renderJob, /@remotion|Remotion/);
   assert.match(renderJob, /pose-\$\{index \+ 1\}/);
   assert.match(renderJob, /libopenh264/);
-  assert.match(routes, /requireRequestUser/);
-  // le projet est validé contre le vrai magasin de production (content_production_projects),
-  // pas l'ancienne table studio_projects qui provoquait un 404 systématique
-  assert.match(routes, /getStudioContentProject/);
-  assert.match(routes, /content-production-project-service|studio-content-project/);
-  assert.match(sourceRoute, /L.import externe est désactivé/);
-  assert.doesNotMatch(sourceRoute, /createVectorizeSource/);
-  assert.doesNotMatch(workspace, /type="file"/);
-  assert.match(workspace, /Ressources internes du projet CapCut lié/);
-  assert.match(workspace, /pollingInterval: 300_000/);
-  assert.match(workspace, /toutes les 5 minutes/);
-  assert.match(workspace, /Actualiser maintenant/);
-  assert.match(workspace, /Exporter dans une nouvelle piste CapCut/);
 });
 
 test("le filtre illustration plate refuse une photo et accepte une illustration", () => {
@@ -123,16 +108,4 @@ test("le MP4 de référence du test est en 1080×1920, 30 fps, 5 s", async () =>
   assert.equal(mp4.height, 1920);
   assert.equal(mp4.duration_seconds, 5);
   assert.ok(report.artifacts["images_reference_9"]);
-});
-
-test("les routes RTK Query n'exposent que des métadonnées sérialisables", async () => {
-  const api = await read("app/store/api.ts");
-  assert.doesNotMatch(api, /createVectorizeSource: builder\.mutation/);
-  assert.match(api, /createVectorizeSourceFromCapcut: builder\.mutation/);
-  assert.match(api, /createVectorizeJob: builder\.mutation/);
-  assert.match(api, /vectorizeJob: builder\.query/);
-  // aucune donnée binaire dans le contrat VectorizeJob (extrait borné)
-  const contract = api.slice(api.indexOf("export type VectorizeJob = {"), api.indexOf("export type FrameAnimationOccurrence"));
-  assert.ok(contract.length > 100);
-  assert.doesNotMatch(contract, /dataUrl|blob|File|ArrayBuffer/);
 });

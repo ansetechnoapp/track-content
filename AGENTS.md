@@ -24,7 +24,6 @@ Des hooks appliquent une partie de ces règles dans Claude Code et Antigravity, 
 | Code, tous langages | [09](memory/agents/09-modularite.md) |
 | Logiciel de bureau, navigateur intégré, CLI des agents | [07](memory/agents/07-logiciel-de-bureau.md) |
 | Écrans du logiciel : maquette, interface, animation | [native-ui-ux-motion](.agents/skills/native-ui-ux-motion/SKILL.md) |
-| Application web : React, Redux, D1 | [06](memory/agents/06-application-web.md) |
 | Script → vidéo complète, 7 étapes | [13](memory/agents/13-pipeline-script-vers-video.md) |
 | Montage, CapCut, images, voix, finition | [03](memory/agents/03-video-capcut-medias.md) |
 | Motion design | [11](memory/agents/11-motion-design.md) |

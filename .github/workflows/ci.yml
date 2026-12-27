@@ -10,7 +10,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      web: ${{ steps.filter.outputs.web }}
+      node: ${{ steps.filter.outputs.node }}
       rust: ${{ steps.filter.outputs.rust }}
     steps:
       - uses: actions/checkout@v4
@@ -18,19 +18,14 @@ jobs:
         id: filter
         with:
           filters: |
-            web:
-              - 'app/**'
-              - 'db/**'
-              - 'drizzle/**'
-              - 'worker/**'
+            node:
+              - 'backend/**'
               - 'tools/**'
               - 'scripts/**'
               - 'templates-hub/**'
               - 'tests/**'
-              - 'types/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
-              - 'vite.config.ts'
               - 'tsconfig.json'
             rust:
               - 'native/track-content-desktop/**'
@@ -45,9 +40,9 @@ jobs:
           test ! -f package-lock.json || (echo "package-lock.json is forbidden, use pnpm" && exit 1)
           ! git ls-files | grep -E '(_probe\.png|-chat-.*\.md)$' || (echo "Debug/chat artifact tracked" && exit 1)
 
-  web-checks:
+  node-checks:
     needs: changes
-    if: ${{ needs.changes.outputs.web == 'true' }}
+    if: ${{ needs.changes.outputs.node == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

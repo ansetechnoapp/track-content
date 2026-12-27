@@ -14,15 +14,10 @@ async function source(file) {
 }
 
 test("the agent script registry declares tasks, workflows, templates and utilities and retires the web screen", async () => {
-  const [registry, runner, manager, domain, operations, shellModules, shellConfiguration, workspace, packageJson] = await Promise.all([
+  const [registry, runner, manager, packageJson] = await Promise.all([
     source("tools/agent-script-registry.mjs"),
     source("tools/agent-script-runner.mjs"),
     source("tools/agent-script-manager.mjs"),
-    source("app/domain/agent-scripts.ts"),
-    source("app/components/tools-operations-panel.tsx"),
-    source("app/components/studio-shell-modules.tsx"),
-    source("app/components/studio-shell-configuration.tsx"),
-    source("app/components/studio-tool-workspace.tsx"),
     source("package.json"),
   ]);
   assert.match(registry, /export const AGENT_SCRIPTS/);
@@ -36,25 +31,7 @@ test("the agent script registry declares tasks, workflows, templates and utiliti
   assert.match(runner, /status = "failed"/);
   assert.match(manager, /agent:scripts/);
   assert.match(manager, /startAgentScriptWorker\(/);
-  assert.match(domain, /AgentScriptRun/);
-  assert.match(operations, /useAgentScriptsQuery/);
-  assert.doesNotMatch(shellModules, /AgentScriptManager|agent-script-manager/);
-  assert.doesNotMatch(shellConfiguration, /scripts:\s*\{\s*label:/);
-  assert.doesNotMatch(workspace, /AgentScriptManager|case "scripts"/);
-  await assert.rejects(source("app/components/agent-script-manager.tsx"));
   assert.match(packageJson, /"agent:scripts": "node tools\/agent-script-manager\.mjs"/);
-});
-
-test("the shared operations panel keeps live CLI run visibility with explicit error and refresh controls", async () => {
-  const [operations, api] = await Promise.all([
-    source("app/components/tools-operations-panel.tsx"),
-    source("app/store/api.ts"),
-  ]);
-  assert.match(operations, /useAgentScriptsQuery/);
-  assert.match(operations, /Suivi CLI indisponible/);
-  assert.match(operations, /onClick=\{\(\) => void refetch\(\)\}/);
-  assert.match(api, /providesTags: \(_result, _error, arg\) => \[\{ type: "AgentScripts", id: "LIST:" \+ arg\.projectId \}\]/);
-  assert.match(api, /invalidatesTags: \(_result, _error, arg\) => \[\{ type: "AgentScripts", id: "LIST:" \+ arg\.projectId \}\]/);
 });
 
 test("the terminal manager exposes a registry plan without executing a command", async () => {
@@ -172,8 +149,7 @@ test("unbound CapCut and web audio contracts are hidden from Web and rejected by
 });
 
 test("authorization classes distinguish Web user starts, CLI guards, Desktop receipts and exact exceptions", async () => {
-  const [webRoute, desktopBridge, nativeUi, cli, nativeInspectorUi] = await Promise.all([
-    source("app/api/agent-scripts/route.ts"),
+  const [desktopBridge, nativeUi, cli, nativeInspectorUi] = await Promise.all([
     source("native/track-content-desktop/script-bridge.mjs"),
     source("native/track-content-desktop/src/ui_bridge/scripts.rs"),
     source("tools/agent-script-manager.mjs"),
@@ -197,10 +173,6 @@ test("authorization classes distinguish Web user starts, CLI guards, Desktop rec
   assert.ok(legacyVoiceContract.executionDisabledReason);
   assert.equal(agentScriptNeedsHumanApproval(studioVoiceContract.id), true);
   assert.equal(studioVoiceContract.desktopApprovalOnly, true);
-  assert.match(webRoute, /assertSameOriginProductionRequest\(request\)/);
-  assert.match(webRoute, /requireOwnedContentProductionProject\(user\.userId, projectId, \{ allowArchived: false \}\)/);
-  assert.match(webRoute, /same-origin, authenticated POST is Web's explicit user start request/);
-  assert.doesNotMatch(webRoute, /agentScriptNeedsHumanApproval/);
   assert.match(cli, /agentScriptNeedsHumanApproval\(script\.id\)/);
   assert.match(desktopBridge, /approvalId/);
   assert.match(desktopBridge, /expiresAt: Date\.now\(\) \+ 10 \* 60 \* 1000/);

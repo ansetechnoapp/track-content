@@ -3,10 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("la synchronisation CapCut refuse les écritures ambiguës et crée une copie avec deux pistes", async () => {
-  const [service, server, shell] = await Promise.all([
+  const [service, server,] = await Promise.all([
     readFile(new URL("../tools/capcut-voice-sync-service.mjs", import.meta.url), "utf8"),
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(service, /preflightCapcutVoiceSync/);
   assert.match(service, /voiceSyncOperations/);
@@ -29,7 +28,4 @@ test("la synchronisation CapCut refuse les écritures ambiguës et crée une cop
   assert.match(server, /capcutVoiceSyncActionMatch/);
   assert.match(server, /safeCopy: true/);
   assert.match(server, /operationId/);
-  assert.match(shell, /replaceCapcutDraft/);
-  assert.match(shell, /target\.comparison\?\.capcutDraftId === previousDraftId/);
-  assert.match(shell, /titre exact/);
 });

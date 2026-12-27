@@ -20,14 +20,6 @@ import { normalizeSegments } from "../tools/speech-detection.mjs";
 import { visualSampleCoverageIsComplete } from "../tools/visual-human-detection.mjs";
 
 test("native analysis defaults and speech normalization match the former web workflow", async () => {
-  const legacyUis = await Promise.all([
-    readFile(new URL("../app/components/speech-remover.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
-  ]);
-  for (const legacyUi of legacyUis) {
-    assert.match(legacyUi, /useState<Sensitivity>\("normal"\)/u);
-    assert.match(legacyUi, /useState\(false\);\s*const \[mergeShortGaps, setMergeShortGaps\] = useState\(true\)/u);
-  }
   assert.deepEqual(DEFAULT_COMPOSITION_SPEECH_OPTIONS, {
     sensitivity: "normal",
     keepAmbiguous: false,

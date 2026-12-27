@@ -37,7 +37,7 @@ Ces écrans ont été retirés du logiciel. Ne les recréer ni comme écran, ni 
 | Variations visuelles (18 nov. 2026) | Inspecteur du clip (`ClipVisualVariations`, `TimelineEdit::SetClipVariation`) | Table `visual_variation_watchers` |
 | Assembler Vidéo A + Vidéo B (19 nov. 2026) | Assemblage A/B de `src/editing_studio/timeline_edit.rs` | Fonctions partagées de `tools/capcut-comparison-service.mjs` |
 | Conversion des légendes CapCut, écran séparé (21 nov. 2026) | Studio, vue **Texte** | Identifiant CLI `reuse` et ses rapports |
-| Outils web dans le logiciel (22 nov. 2026) | `/tools` dans le navigateur de l’utilisateur, après `pnpm dev` | Route web, modules et services |
+| Outils web (`/tools`, `/studio`) | Retirés le 27 déc. 2026 avec l’application web | Étiquette Git `archive-web-app` |
 | HyperFrames Studio (21 déc. 2026) | Moteur [NativeUnified](./08-remotion-hyperframes.md) | Réalisations historiques |
 
 - Effacer un historique pour faire disparaître un écran retiré est une erreur : garder les bases, opérations, artefacts et identifiants déjà enregistrés.
@@ -71,7 +71,6 @@ Contrats : [Sites et médias](../../native/track-content-desktop/docs/sites-inte
 ## Processus, services et recettes
 
 - Avant de démarrer un service, attacher celui qui tourne déjà s’il est compatible. Vérifier son identité, sa version et ses chemins de données : un port ouvert ou une réponse HTTP 200 ne suffit pas. Le logiciel n’arrête que ses propres processus, après sauvegarde.
-- Ne jamais lancer une seconde copie détachée de `tools/dev-local.mjs`. L’utilisateur démarre la pile web avec `pnpm dev`.
 - `project/` est l’autorité des identités : suivre [project/AGENTS.md](../../project/AGENTS.md). Une navigation peut transmettre un identifiant vérifié, jamais créer une liaison ou un import.
 - Toute commande destinée aux agents est déclarée dans un registre contrôlé. L’agent intégré reçoit un plan structuré validé par le catalogue, pas un shell libre, et son modèle reste interchangeable sans API payante par défaut.
 - Une recette est un manifeste versionné : entrées, dépendances, contrôles, reprise, RAM, CPU et verrous. Sérialiser les écritures sur un même brouillon CapCut.
@@ -129,5 +128,5 @@ Contrats : [Sites et médias](../../native/track-content-desktop/docs/sites-inte
 
 ## Transition et protection des données
 
-- Préserver le produit web et ses données. Pour une demande de logiciel de bureau, limiter les changements de `/tools` à la maintenance et à l’interopérabilité; les nouvelles fonctions métier vont dans le logiciel.
+- L’application web est retirée : toute nouvelle fonction métier va dans le logiciel. Ne pas recréer de route ni de base web.
 - Ne supprimer ni convertir aucun projet CapCut, dossier de production, base ou média sans demande explicite.

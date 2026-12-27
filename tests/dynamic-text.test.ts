@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { configureStore } from "@reduxjs/toolkit";
 import {
   buildDynamicTextSrt,
   createDynamicTextCues,
@@ -14,7 +13,6 @@ import {
   switchDynamicTextTemplate,
   updateDynamicTextDuration,
 } from "../backend/domain/dynamic-text.ts";
-import { dynamicTextReducer, dynamicTextSnapshotHydrated, dynamicTextSnapshotHydrateRequested, dynamicTextSnapshotLoaded, selectDynamicTextHydrated, selectDynamicTextSnapshot } from "../app/store/dynamic-text-slice.ts";
 
 test("le texte dynamique crée des cues déterministes et couvre toute la durée", () => {
   const cues = createDynamicTextCues("Voici 3 repères et une méthode simple", 6);
@@ -35,22 +33,6 @@ test("la normalisation borne le draft sans introduire de données non sérialisa
   assert.equal(normalized.durationSeconds, DYNAMIC_TEXT_MAX_DURATION_SECONDS);
   assert.equal(normalized.showProgress, false);
   assert.doesNotThrow(() => JSON.stringify(normalized));
-});
-
-test("la persistance Redux distingue l’hydratation et reste isolée par projet", () => {
-  const store = configureStore({ reducer: { dynamicText: dynamicTextReducer } });
-  const draft = createDynamicTextDraft(undefined, "Projet A");
-  store.dispatch(dynamicTextSnapshotHydrateRequested({ projectId: "project-a" }));
-  assert.equal(selectDynamicTextHydrated(store.getState(), "project-a"), false);
-  store.dispatch(dynamicTextSnapshotLoaded({ projectId: "project-a", snapshot: { version: 1, draft } }));
-  store.dispatch(dynamicTextSnapshotHydrateRequested({ projectId: "project-b" }));
-  store.dispatch(dynamicTextSnapshotHydrated({ projectId: "project-b" }));
-  assert.equal(selectDynamicTextHydrated(store.getState(), "project-a"), true);
-  assert.equal(selectDynamicTextHydrated(store.getState(), "project-b"), true);
-  assert.equal(selectDynamicTextSnapshot(store.getState(), "project-a")?.draft.text, "Projet A");
-  assert.notEqual(selectDynamicTextSnapshot(store.getState(), "project-b"), undefined);
-  assert.notEqual(selectDynamicTextSnapshot(store.getState(), "project-b")?.draft.text, "Projet A");
-  assert.doesNotThrow(() => JSON.stringify(store.getState()));
 });
 
 test("le preflight bloque le vide et accepte le draft par défaut", () => {

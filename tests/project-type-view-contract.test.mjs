@@ -91,16 +91,11 @@ test("le registre reste plat : aucun dossier de type et une vue cohérente", asy
 });
 
 test("le service et l'interface exposent le type sans déplacer les dossiers", async () => {
-  const [server, panel] = await Promise.all([
+  const [server,] = await Promise.all([
     source("tools/project-dossier-server.mjs"),
-    source("app/components/project-dossier-panel.tsx"),
   ]);
   assert.match(server, /contentType: dossierType\(info\)/);
   assert.match(server, /contentType: dossierType\(files\["Info\.md"\]\)/);
-  assert.match(panel, /function groupByType/);
-  assert.match(panel, /UNCLASSIFIED_TYPE_LABEL/);
-  assert.match(panel, /Par type/);
   // Le type n'est jamais utilisé pour construire un chemin de dossier.
   assert.doesNotMatch(server, /path\.resolve\(PROJECT_ROOT, [^\n]*contentType/);
-  assert.doesNotMatch(panel, /fetch\([^\n]*\$\{[^\n]*contentType/);
 });

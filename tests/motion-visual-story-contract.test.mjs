@@ -6,11 +6,8 @@ const root = new URL("../", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
 test("Motion et Texte dynamique utilisent les compositions HyperFrames modulaires", async () => {
-  const [motion, workspace, route, service, mediaService, server, catalog, styles, markup, animation,
+  const [service, mediaService, server, catalog, styles, markup, animation,
     dynamicComponent, dynamicAnimation, sequenceComponent, sequenceAnimation] = await Promise.all([
-    read("app/components/motion-studio.tsx"),
-    read("app/components/motion-template-workspace.tsx"),
-    read("app/api/hyperframes/motion-template/render/route.ts"),
     read("tools/hyperframes-render-service.mjs"),
     read("tools/motion-media-service.mjs"),
     read("tools/video-render-server.mjs"),
@@ -23,19 +20,8 @@ test("Motion et Texte dynamique utilisent les compositions HyperFrames modulaire
     read("backend/domain/motion-sequence-hyperframes/component.ts"),
     read("backend/domain/motion-sequence-hyperframes/animation.ts"),
   ]);
-  assert.match(motion, /MotionTemplateWorkspace/);
-  assert.match(workspace, /Templates vidéo/);
-  assert.match(workspace, /Éditeur du template/);
-  assert.match(workspace, /Templates Motion classiques/);
-  assert.match(workspace, /Chaînes multi-outils/);
-  assert.match(workspace, /toolId: "motion-hyperframes"/);
-  assert.match(workspace, /Aperçu HyperFrames seekable/);
-  assert.doesNotMatch(workspace, /Remotion/i);
   assert.equal((catalog.match(/MOTION_TEMPLATE_CATALOG/g) || []).length > 0, true);
   assert.match(catalog, /export const MOTION_TEMPLATE_CATALOG/);
-  assert.match(route, /requireRequestUser/);
-  assert.match(route, /buildMotionHyperFramesComponent/);
-  assert.match(route, /createHyperFramesMotionRender/);
   assert.match(service, /export async function createHyperFramesCompositionRender/);
   assert.match(service, /job\.checkContrast === false \? \["--no-contrast"\]/);
   assert.match(service, /window\.__timelines/); // Composition contract is validated before enqueue.

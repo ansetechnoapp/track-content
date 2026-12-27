@@ -86,8 +86,6 @@ test("appendVectorizeTrackData refuse un conflit de piste, un mauvais schéma et
 test("le service d'export et la UI respectent le contrat : verrou, snapshots, médias internes, pas de chemin client", async () => {
   const service = await read("tools/capcut-track-export-service.mjs");
   const server = await read("tools/speech-removal-server.mjs");
-  const workspace = await read("app/components/vectorize-workspace.tsx");
-  const api = await read("app/store/api.ts");
   // écriture sûre
   assert.match(service, /EXPORT_LOCKS/);
   assert.match(service, /restoreSnapshots/);
@@ -119,21 +117,11 @@ test("le service d'export et la UI respectent le contrat : verrou, snapshots, m�
   assert.match(service, /ownerUserId/);
   assert.match(service, /ne vous appartient pas/);
   assert.match(server, /x-track-owner/);
-  assert.doesNotMatch(api, /mediaPath: string; fileName: string; durationSeconds: number/);
-  // les appels client passent par le proxy même origine (fiabilité CORS + X-Track-Owner)
-  assert.doesNotMatch(api.slice(api.indexOf("vectorizeDraftImages"), api.indexOf("exportVectorizeTrack") + 800), /http:\/\/127\.0\.0\.1:8789/);
   // routes 8789 + source interne CapCut (les regex du routeur contiennent \/)
   assert.match(server, /export-track/);
   assert.match(server, /exportVectorizeToCapcutTrack/);
   assert.match(server, /listCapcutDraftImages/);
   assert.match(server, /listCapcutDraftImages/);
-  assert.match(workspace, /importFromCapcut/);
-  assert.match(workspace, /exportToCapcut/);
-  assert.match(api, /createVectorizeSourceFromCapcut/);
-  const capcutRoute = await read("app/api/vectorize/source-capcut/route.ts");
-  assert.match(capcutRoute, /getStudioContentProject/);
-  assert.match(capcutRoute, /LOCAL_CAPCUT_URL|127\.0\.0\.1:8789/);
-  assert.match(capcutRoute, /X-Track-Owner/);
 });
 
 test("le nom de piste d'export est dérivé du jobId et borné", () => {

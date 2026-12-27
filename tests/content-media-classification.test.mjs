@@ -14,11 +14,6 @@ import {
   parseMediaList,
 } from "../backend/domain/content-media.ts";
 import {
-  unionWorkflowRequirements,
-  workflowRequirementsForTreatment,
-  isAssemblyTreatment,
-} from "../app/domain/production-workflow-rules.ts";
-import {
   makeBlankProductionProject,
   parseContentProductionProject,
 } from "../backend/domain/content-production.ts";
@@ -272,98 +267,6 @@ test("le catalogue ajoute les médias des outils du projet et retire les référ
     [{ artifactId: "artifact-1", projectId: "project-1", toolId: "motion", name: "rendu.mp4", kind: "video", mimeType: "video/mp4", data: {}, metadata: {}, createdAt: now, updatedAt: now }],
   );
   assert.equal(withArtifact.find((media) => media.mediaId === "tool-artifact:artifact-1")?.kind, "video");
-});
-
-/* ------------------------------------------------------------------ */
-/* Règles de workflow adaptatives                                      */
-/* ------------------------------------------------------------------ */
-
-test("les traitements d'assemblage priviligient CapCut et masquent la génération", () => {
-  for (const treatment of ["montage-improvement", "compilation", "mashup", "template-reusable", "satisfying-loop", "before-after"]) {
-    assert.equal(isAssemblyTreatment(treatment), true, `${treatment} doit être un assemblage`);
-    const rule = workflowRequirementsForTreatment(treatment);
-    assert.equal(rule.stages.capcut, true);
-    assert.equal(rule.stages.quality, true);
-    assert.equal(rule.stages.publication, true);
-    assert.equal(rule.stages.prompts, false);
-    assert.equal(rule.stages.images, false);
-    assert.equal(rule.stages.animation, false);
-    assert.equal(rule.stages.script, false);
-    assert.equal(rule.voice, "hidden");
-  }
-});
-
-test("derivative-generation active prompts, images et animation", () => {
-  const rule = workflowRequirementsForTreatment("derivative-generation");
-  assert.equal(rule.stages.prompts, true);
-  assert.equal(rule.stages.images, true);
-  assert.equal(rule.stages.animation, true);
-  assert.equal(rule.stages.capcut, true);
-  assert.equal(rule.stages.publication, true);
-  assert.equal(rule.voice, "optional");
-});
-
-test("les traitements narratifs activent le script avec voix optionnelle", () => {
-  for (const treatment of ["reuse-adaptation", "narrative-adaptation", "reaction", "listicle", "quote-cards"]) {
-    const rule = workflowRequirementsForTreatment(treatment);
-    assert.equal(rule.stages.script, true, `${treatment} doit exiger le script`);
-    assert.equal(rule.stages.voice, true);
-    assert.equal(rule.voice, "optional");
-    assert.equal(rule.stages.prompts, false);
-  }
-});
-
-test("la voix est requise pour voiceover-addition et ai-voicing", () => {
-  for (const treatment of ["voiceover-addition", "ai-voicing"]) {
-    const rule = workflowRequirementsForTreatment(treatment);
-    assert.equal(rule.voice, "required", `${treatment} doit exiger la voix`);
-    assert.equal(rule.stages.voice, true);
-    assert.equal(rule.stages.script, true);
-    assert.equal(rule.stages.capcut, true);
-  }
-});
-
-test("le traitement other conserve le workflow conservateur complet", () => {
-  const rule = workflowRequirementsForTreatment("other");
-  assert.equal(Object.values(rule.stages).every(Boolean), true);
-  assert.equal(rule.voice, "optional");
-});
-
-test("les médias non classés conservent le workflow conservateur complet", () => {
-  const conservative = unionWorkflowRequirements(["montage-improvement"], false);
-  assert.equal(Object.values(conservative.stages).every(Boolean), true);
-  // Aucun traitement déclaré mais projet classé => conservateur par prudence.
-  const empty = unionWorkflowRequirements([], true);
-  assert.equal(Object.values(empty.stages).every(Boolean), true);
-});
-
-test("un seul média non classé conserve le workflow conservateur du projet", () => {
-  const conservative = unionWorkflowRequirements(["montage-improvement"], false);
-  assert.equal(Object.values(conservative.stages).every(Boolean), true);
-  assert.equal(conservative.voice, "optional");
-});
-
-test("le workflow global est l'union des besoins de tous les médias", () => {
-  const union = unionWorkflowRequirements(["montage-improvement", "ai-voicing"], true);
-  // ai-voicing impose script + voix requise ; montage ajoute CapCut/qualité/publication.
-  assert.equal(union.stages.script, true);
-  assert.equal(union.stages.voice, true);
-  assert.equal(union.voice, "required");
-  assert.equal(union.stages.capcut, true);
-  assert.equal(union.stages.publication, true);
-  // Aucun des deux traitements n'active la génération : elle reste masquée.
-  assert.equal(union.stages.prompts, false);
-  assert.equal(union.stages.images, false);
-  assert.equal(union.stages.animation, false);
-});
-
-test("l'union combinant génération et assemblage active la génération sans forcer la voix", () => {
-  const union = unionWorkflowRequirements(["derivative-generation", "narrative-adaptation"], true);
-  assert.equal(union.stages.prompts, true);
-  assert.equal(union.stages.animation, true);
-  assert.equal(union.stages.script, true);
-  assert.equal(union.stages.capcut, true);
-  assert.equal(union.voice, "optional");
 });
 
 /* ------------------------------------------------------------------ */

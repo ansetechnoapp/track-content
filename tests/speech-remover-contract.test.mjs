@@ -3,26 +3,11 @@ import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 
 test("speech remover exports a multi-editor handoff pack", async () => {
-  const [component, server, packageJson, readme] = await Promise.all([
-    readFile(new URL("../app/components/speech-remover.tsx", import.meta.url), "utf8"),
+  const [server, packageJson, readme] = await Promise.all([
     readFile(new URL("../tools/speech-removal-server.mjs", import.meta.url), "utf8"),
     readFile(new URL("../package.json", import.meta.url), "utf8"),
     readFile(new URL("../README.md", import.meta.url), "utf8"),
   ]);
-
-  assert.match(component, /Exporter le pack \(\.zip\)/);
-  assert.match(component, /speech-export-format/);
-  assert.match(component, /exportFormat/);
-  assert.match(component, /OTIOZ portable/);
-  assert.match(component, /OTIO portable/);
-  assert.match(component, /aperçu MP4/);
-  assert.match(component, /SRT/);
-  assert.match(component, /aperçu non modifiable/);
-  assert.match(component, /éditeur choisi/);
-  assert.doesNotMatch(component, /api\/speech\/remove/);
-  assert.doesNotMatch(component, /Créer la vidéo finale/);
-  assert.doesNotMatch(component, /Découpe manuelle/);
-  assert.doesNotMatch(component, /Télécharger le MP4/);
 
   assert.match(server, /pathname === "\/api\/speech\/timeline"/);
   assert.doesNotMatch(server, /async function removeSpeech/);

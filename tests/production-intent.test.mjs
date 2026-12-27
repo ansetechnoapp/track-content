@@ -8,7 +8,6 @@ import {
   requiredOperationsForObjective,
 } from "../backend/domain/production-intent.ts";
 import { makeBlankProductionProject, parseContentProductionProject } from "../backend/domain/content-production.ts";
-import { mergeDocuments } from "../app/features/production/merge-documents.ts";
 import { listAgentScripts } from "../tools/agent-script-registry.mjs";
 
 function intent(objective = "custom", overrides = {}) {
@@ -235,30 +234,4 @@ test("le contrat v5 est sérialisable et conserve l’intention lors du remplace
   const restored = parseContentProductionProject(JSON.parse(JSON.stringify(replacement)));
   assert.deepEqual(restored?.productionIntent, savedIntent);
   assert.equal(restored?.capcutDrafts[0]?.draftId, "new");
-});
-
-test("l’intention survit à une fusion hors ligne avec une modification éditoriale indépendante", () => {
-  const base = makeBlankProductionProject("offline-intent", "Projet hors ligne");
-  const savedIntent = createProductionIntent(intent("adapt-story", { targetDurationSeconds: 45 }));
-  const local = { ...base, productionIntent: savedIntent };
-  const remote = { ...base, publicationChannel: "YouTube Shorts" };
-  const merged = mergeDocuments(base, local, remote);
-  assert.deepEqual(merged.conflicts, []);
-  const restored = parseContentProductionProject(merged.merged);
-  assert.deepEqual(restored?.productionIntent, savedIntent);
-  assert.equal(restored?.publicationChannel, "YouTube Shorts");
-});
-
-test("deux modifications concurrentes de l’intention produisent un conflit explicite", () => {
-  const base = makeBlankProductionProject("intent-conflict", "Projet en conflit");
-  const original = createProductionIntent(intent("adapt-story", { targetDurationSeconds: 40 }));
-  const localIntent = { ...original, targetDurationSeconds: 45 };
-  const remoteIntent = { ...original, targetDurationSeconds: 60 };
-  const merged = mergeDocuments(
-    { ...base, productionIntent: original },
-    { ...base, productionIntent: localIntent },
-    { ...base, productionIntent: remoteIntent },
-  );
-  assert.ok(merged.conflicts.some((conflict) => conflict.path === "productionIntent.targetDurationSeconds"));
-  assert.equal(merged.merged.productionIntent.targetDurationSeconds, 45);
 });

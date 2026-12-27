@@ -7,7 +7,6 @@ import {
   MAX_AGENT_RUN_LOG_LINES,
   MAX_AGENT_RUN_LOG_STRUCTURED_LINE_CHARACTERS,
 } from "../tools/agent-run-log.mjs";
-import { parseAgentScriptRunResponse } from "../app/domain/agent-scripts.ts";
 
 function makeRun(overrides = {}) {
   return {
@@ -82,36 +81,4 @@ test("runner helper preserves bounded Audacity run-file JSON above the ordinary 
   assert.equal(run.logs[0].message, message);
   assert.equal(run.droppedLogCharacters, undefined);
   assert.equal(run.logsTruncated, undefined);
-});
-
-test("old run snapshots without truncation metadata remain readable and unmarked until a loss is observed", () => {
-  const oldRun = makeRun({ logs: [{ timestamp: "2026-10-24T00:00:00.000Z", stream: "system", message: "legacy" }] });
-
-  const parsed = parseAgentScriptRunResponse({ run: oldRun });
-  appendAgentRunLog(parsed, "system", "continued", { now: () => "2026-10-24T01:00:00.000Z" });
-
-  assert.equal(parsed.logs.length, 2);
-  assert.equal(parsed.logsTruncated, undefined);
-  assert.equal(parsed.droppedLogLines, undefined);
-  assert.equal(parsed.droppedLogCharacters, undefined);
-  assert.equal(parsed.logs[0].message, "legacy");
-});
-
-test("old run snapshots accept the optional counters when a new truncation is observed", () => {
-  const oldRun = makeRun({
-    logs: Array.from({ length: MAX_AGENT_RUN_LOG_LINES }, (_, index) => ({
-      timestamp: "2026-10-24T00:00:00.000Z",
-      stream: "stdout",
-      message: `line-${index}`,
-    })),
-  });
-  const parsed = parseAgentScriptRunResponse({ run: oldRun });
-
-  appendAgentRunLog(parsed, "system", "new line", { now: () => "2026-10-24T01:00:00.000Z" });
-  const updated = parseAgentScriptRunResponse({ run: parsed });
-
-  assert.equal(updated.logs.length, MAX_AGENT_RUN_LOG_LINES);
-  assert.equal(updated.logsTruncated, true);
-  assert.equal(updated.droppedLogLines, 1);
-  assert.equal(updated.droppedLogCharacters, undefined);
 });
