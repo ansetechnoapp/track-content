@@ -63,7 +63,15 @@ jobs:
       - run: pnpm run typecheck
       - name: Install FFmpeg
         run: choco install ffmpeg --version=8.1.2 --yes --no-progress
-      - run: pnpm test
+      # GitHub's bash uses pipefail: tee does not hide a failure.
+      - name: Test
+        id: test
+        shell: bash
+        run: pnpm test 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Show failing tests in the run summary
+        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        shell: bash
+        run: node tools/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
 
   rust-checks:
     needs: changes
@@ -105,8 +113,14 @@ jobs:
       - name: Install FFmpeg
         run: choco install ffmpeg --version=8.1.2 --yes --no-progress
       - name: Test (whole workspace)
+        id: test
+        shell: bash
         working-directory: backend/desktop
         env:
           # The app rejects a data dir that does not end with TrackContent/Desktop.
           TRACK_CONTENT_DESKTOP_DATA_DIR: ${{ runner.temp }}\TrackContent\Desktop
-        run: cargo test --workspace --bins --tests --no-fail-fast -- --test-threads=1
+        run: cargo test --workspace --bins --tests --no-fail-fast -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      - name: Show failing tests in the run summary
+        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        shell: bash
+        run: node tools/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
