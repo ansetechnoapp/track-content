@@ -44,11 +44,13 @@ En mode `controlled`, un agent peut lire et utiliser toute page où tu es connec
 
 ### 3.3 Le changement de session redémarre tout le moteur
 
-Quand une extension est à appliquer, toutes les sessions redémarrent. Un téléchargement en cours ou une sélection de médias bloque ce redémarrage. **Un envoi de vidéo vers YouTube ou une génération Google Flow ne le bloque pas** : le code ne les voit pas. Conseil : reporter aussi le redémarrage quand une page a un envoi en cours. Non fait ici, car un autre chantier modifie ces mêmes fichiers (3.6).
+Quand une extension est à appliquer, toutes les sessions redémarrent. Un téléchargement en cours ou une sélection de médias bloque ce redémarrage. Depuis le commit `05346ddc` (27 décembre 2026, chantier 3.6), une page ouverte sur YouTube Studio, `flow.google.com` ou TikTok Studio le bloque aussi, qu’un envoi soit en cours ou non.
 
-### 3.4 Erreurs de page masquées
+Les autres adresses de Flow, `flow.google` et `labs.google/fx/…/tools/flow`, sont protégées aussi depuis la correction demandée par l’utilisateur le 27 décembre 2026. La protection se fie à l’adresse : un autre site d’envoi n’est pas couvert.
 
-Le changement qui supprime le bandeau rouge, déjà présent avant ce travail, retire le message affiché quand une page est refusée. Les fausses alertes disparaissent, mais les vraies aussi.
+### 3.4 Erreurs de page masquées : réglé
+
+Le commit `05346ddc` trie ces messages : les fausses alertes restent muettes, les vrais refus de page passent en avis discret.
 
 ### 3.5 Mises à jour automatiques
 
@@ -81,6 +83,4 @@ La source est limitée aux serveurs de Google en HTTPS. L’empreinte est vérif
 
 ## 5. Décisions à prendre
 
-1. Faut-il bloquer le redémarrage pendant un envoi ou une génération en cours ? **Conseillé.**
-2. Faut-il interdire certains sites ou certaines sessions aux agents ? À décider selon tes comptes.
-3. Faut-il réafficher les vrais refus de page dans un message discret ? **Conseillé.**
+1. Faut-il interdire certains sites ou certaines sessions aux agents ? À décider selon tes comptes.

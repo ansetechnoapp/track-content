@@ -47,7 +47,9 @@ fn is_active_creation_or_upload_url(url: &str) -> bool {
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
     let path = parsed.path().to_ascii_lowercase();
     host == "studio.youtube.com"
-        || host == "flow.google.com"
+        || matches!(host.as_str(), "flow.google.com" | "flow.google")
+        // Flow insère parfois la langue : /fx/fr/tools/flow.
+        || (host == "labs.google" && path.starts_with("/fx/") && path.contains("/tools/flow"))
         || ((host == "tiktok.com" || host.ends_with(".tiktok.com"))
             && (path.starts_with("/tiktokstudio") || path.starts_with("/creator-center")))
 }
@@ -878,6 +880,13 @@ mod tests {
             "https://studio.youtube.com/channel/UC123/videos"
         ));
         assert!(is_active_creation_or_upload_url("https://flow.google.com/project/abc"));
+        assert!(is_active_creation_or_upload_url("https://flow.google/project/current"));
+        assert!(is_active_creation_or_upload_url("https://labs.google/fx/tools/flow"));
+        assert!(is_active_creation_or_upload_url(
+            "https://labs.google/fx/fr/tools/flow/project/123"
+        ));
+        assert!(!is_active_creation_or_upload_url("https://labs.google/fx/tools/whisk"));
+        assert!(!is_active_creation_or_upload_url("https://flow.google.example.com/project/abc"));
         assert!(is_active_creation_or_upload_url("https://www.tiktok.com/tiktokstudio/upload"));
         assert!(is_active_creation_or_upload_url(
             "https://www.tiktok.com/creator-center/upload"
