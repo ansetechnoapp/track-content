@@ -1,1 +1,0 @@
-export const SEEKABLE_FRAME_HYPERFRAMES_CSS = `html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}*{box-sizing:border-box}#root{position:relative;width:100%;height:100%;overflow:hidden}#frame-stage{position:relative;width:100%;height:100%;overflow:hidden}`;
