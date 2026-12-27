@@ -3,11 +3,15 @@
 //! Chaque refus est une phrase affichable : l’appelant la publie dans
 //! `footerErrors`, aucun clic ne disparaît en silence.
 
-use super::{FlowBrowser, controller, media_import};
+use super::{FlowBrowser, PageState, controller, media_import, saved_page_url};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const MISSING_CONTROLLER: &str = "Active d’abord « Capturer des médias ».";
 const NOTHING_SELECTED: &str = "Sélectionne au moins un média sur la page avant d’importer.";
+/// Délai minimal avant qu’un clic utilisateur sur « Relancer la session »
+/// n’interrompe un processus CEF bloqué en fermeture.
+const FORCE_CLOSE_RETRY_AFTER: Duration = Duration::from_secs(2);
 
 /// Résultat d’un clic sur « Capturer des médias ».
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,13 +239,76 @@ impl FlowBrowser {
         self.native_downloads.retry_available() || self.controlled_download_retry_available()
     }
 
-    /// Relance la vue après un échec, ou explique pourquoi il faut patienter.
+    fn preserve_live_pages_for_relaunch(&mut self) {
+        if !self.startup_pages.is_empty() || self.pages.is_empty() {
+            return;
+        }
+        let active_page_id = self.active_page_id;
+        let mut next_active_index = 0;
+        let mut pages = Vec::new();
+        for page in &self.pages {
+            if let Some(url) = saved_page_url(&page.url) {
+                if Some(page.id) == active_page_id {
+                    next_active_index = pages.len();
+                }
+                pages.push(PageState {
+                    url,
+                    session_id: page.session_id.clone(),
+                });
+            }
+        }
+        if !pages.is_empty() {
+            self.requested_url = pages[next_active_index].url.clone();
+            self.startup_pages = pages;
+            self.startup_active_index = next_active_index;
+            self.restore_on_next_open = false;
+        }
+    }
+
+    /// Relance la vue après un échec, ou débloque immédiatement une fermeture CEF figée.
     pub(in crate::sites) fn retry_presentation_for_user(&mut self) -> Result<(), String> {
-        if self.closing_started.is_some() {
-            return self.retry_close_transition();
+        if let Some(started) = self.closing_started {
+            self.preserve_live_pages_for_relaunch();
+            self.pending_open = true;
+            self.state_push_pending = true;
+            if self.session.is_none() {
+                self.closing_started = None;
+                self.closing_error = None;
+                self.error_feedback = None;
+                self.startup_retry_used = false;
+                self.set_status("Relance du navigateur…");
+                return Ok(());
+            }
+            if started.elapsed() < FORCE_CLOSE_RETRY_AFTER {
+                if let Some(session) = self.session.as_ref() {
+                    session.component.ensure_parent_enabled();
+                    let _ = session.component.send(super::Command::Close);
+                }
+                self.set_status("Fermeture en cours · relance automatique dans un instant…");
+                return Ok(());
+            }
+            if let Some(mut session) = self.session.take() {
+                let executable = session.record.as_ref().map(|record| record.executable.clone());
+                session
+                    .component
+                    .force_terminate_and_release_parent(executable.as_deref());
+            }
+            self.controller.take();
+            self.closing_started = None;
+            self.closing_error = None;
+            self.error_feedback = None;
+            self.startup_retry_used = false;
+            self.snapshot_restore_generation = None;
+            self.advance_session_generation();
+            self.pending_open = true;
+            self.set_status("Session CEF réinitialisée · relance du navigateur…");
+            return Ok(());
         }
         if !self.can_retry_open() {
             return if self.has_page_view() {
+                if let Some(session) = self.session.as_ref() {
+                    session.component.ensure_parent_enabled();
+                }
                 self.clear_error_feedback();
                 Ok(())
             } else {

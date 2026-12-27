@@ -20,6 +20,13 @@ pub(super) const AGENT_CONTROLLED_IDLE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(300);
 const AGENT_RECENT_ACTIVITY_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
 
+fn is_extension_management_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("chrome://extensions")
+        || lower.starts_with("https://chromewebstore.google.com/")
+        || lower.starts_with("https://chrome.google.com/webstore")
+}
+
 impl FlowBrowser {
     pub(in crate::sites) fn is_process_running(&self) -> bool {
         self.session.is_some() || self.startup_task.is_some()
@@ -145,8 +152,10 @@ impl FlowBrowser {
     ) -> Result<(), String> {
         if principal_view
             || self.session.is_none()
+            || self.pending_activate_session_id.is_some()
             || self.tab_actions_locked()
             || self.native_downloads.busy()
+            || self.current_page().is_some_and(is_extension_management_url)
         {
             return Ok(());
         }
@@ -277,7 +286,7 @@ impl FlowBrowser {
 #[cfg(test)]
 mod tests {
     use super::super::{FlowBrowser, PageInfo, SessionStartTask, browser_sessions};
-    use super::Presentation;
+    use super::{Presentation, is_extension_management_url};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -413,6 +422,52 @@ mod tests {
         let mut browser = FlowBrowser::default();
         assert!(browser.sleep_other_sessions_if_needed(true).is_ok());
         assert!(browser.sleep_other_sessions_if_needed(false).is_ok());
+        assert!(is_extension_management_url(
+            "https://chromewebstore.google.com/detail/bitwarden/nngceckbapebfimnlniiiahkandclblb"
+        ));
+        assert!(is_extension_management_url("chrome://extensions/"));
+        assert!(!is_extension_management_url("https://www.youtube.com/"));
+    }
+
+    #[test]
+    fn retry_presentation_recovers_closing_state_and_preserves_open_tabs() {
+        let mut browser = FlowBrowser {
+            pages: vec![
+                PageInfo {
+                    id: 1,
+                    title: "Google".into(),
+                    url: "https://www.google.com/".into(),
+                    session_id: "default".into(),
+                    target_id: None,
+                    discarded: false,
+                    detached: false,
+                    favicon_key: None,
+                },
+                PageInfo {
+                    id: 2,
+                    title: "Web Store".into(),
+                    url: "https://chromewebstore.google.com/".into(),
+                    session_id: "default".into(),
+                    target_id: None,
+                    discarded: false,
+                    detached: false,
+                    favicon_key: None,
+                },
+            ],
+            active_page_id: Some(2),
+            closing_started: Some(std::time::Instant::now()),
+            closing_error: Some("Index de restauration CEF dupliqué".into()),
+            error_feedback: Some("Index de restauration CEF dupliqué".into()),
+            ..FlowBrowser::default()
+        };
+        browser.retry_presentation_for_user().unwrap();
+        assert!(browser.closing_started.is_none());
+        assert!(browser.closing_error.is_none());
+        assert!(browser.error_feedback.is_none());
+        assert!(browser.pending_open);
+        assert_eq!(browser.startup_pages.len(), 2);
+        assert_eq!(browser.startup_active_index, 1);
+        assert_eq!(browser.requested_url, "https://chromewebstore.google.com/");
     }
 }
 

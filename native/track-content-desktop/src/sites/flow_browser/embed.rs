@@ -30,13 +30,15 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, RECT},
-    System::Threading::{CREATE_SUSPENDED, GetCurrentThreadId},
+    Foundation::{CloseHandle, HWND, RECT},
+    System::Threading::{
+        CREATE_SUSPENDED, GetCurrentThreadId, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+    },
     UI::{
         HiDpi::GetDpiForWindow,
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON, VK_MBUTTON,
-            VK_RBUTTON,
+            EnableWindow, GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON,
+            VK_MBUTTON, VK_RBUTTON,
         },
         WindowsAndMessaging::{
             GetClientRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -48,6 +50,16 @@ const MAX_QUEUED_EVENTS: usize = 256;
 const MAX_SURFACE_EVENTS: usize = 64;
 /// Au-delà, la fenêtre ne répond plus : rejouer ces frappes surprendrait.
 const MAX_PENDING_SHELL_SHORTCUTS: usize = 4;
+
+/// Un refus portant sur une seule page (ex. onglet d’extension ou slot de
+/// restauration rejeté) ne doit jamais fermer toute la session navigateur.
+fn is_non_fatal_page_rejection(message: &str) -> bool {
+    let trimmed = message.trim();
+    trimmed.starts_with("Index de restauration CEF dupliqué ou inattendu")
+        || trimmed.starts_with("Page de restauration CEF inattendue")
+        || trimmed.starts_with("La page Chromium a un contexte de session inconnu")
+        || trimmed.starts_with("Adresse refusée dans la restauration des pages CEF")
+}
 
 fn preserve_surface_event(event: &Event) -> bool {
     matches!(
@@ -529,6 +541,50 @@ impl Drop for ConfigFile {
 }
 
 impl Component {
+    /// Réactive la fenêtre parente si un dialogue modal Chromium (ex. installation
+    /// d’extension) l’a laissée désactivée pendant une transition ou une fermeture.
+    pub fn ensure_parent_enabled(&self) {
+        let parent = self.parent as HWND;
+        // SAFETY: `parent` was verified as the owner HWND when this component started.
+        unsafe {
+            if !parent.is_null() && IsWindow(parent) != 0 {
+                let _ = EnableWindow(parent, 1);
+            }
+        }
+    }
+
+    /// Met fin à un processus CEF vérifié bloqué en fermeture après demande explicite
+    /// de relance utilisateur, et libère la fenêtre parente.
+    pub fn force_terminate_and_release_parent(&mut self, expected_executable: Option<&Path>) -> bool {
+        self.set_local_tools_menu_mouse_capture(false);
+        self.ensure_parent_enabled();
+        let _ = self.sender.try_send(Command::Close);
+        let exe_path = expected_executable
+            .map(Path::to_path_buf)
+            .or_else(|| executable().ok());
+        let verified_alive = exe_path.as_deref().is_some_and(|exe| {
+            matches!(
+                windows::BrowserProcess::open(self.pid, exe),
+                Ok(Some(process)) if process.is_alive().unwrap_or(false)
+            )
+        });
+        let mut terminated = false;
+        if verified_alive && self.pid != 0 {
+            // SAFETY: The PID and executable image were just verified above.
+            let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, self.pid) };
+            if !handle.is_null() {
+                terminated = unsafe { TerminateProcess(handle, 1) } != 0;
+                unsafe {
+                    CloseHandle(handle);
+                }
+            }
+        }
+        self.alive.store(false, Ordering::Release);
+        self.window = None;
+        self.ensure_parent_enabled();
+        terminated
+    }
+
     pub fn set_local_tools_menu_mouse_capture(&self, capture: bool) {
         let parent = self.parent as HWND;
         // SAFETY: The parent HWND was verified when this component started.
@@ -825,6 +881,7 @@ impl Component {
     }
 
     pub fn discard_pending_events(&mut self) {
+        self.ensure_parent_enabled();
         let _ = self.events.try_iter().take(128).count();
     }
 
@@ -1279,7 +1336,15 @@ impl Component {
                         self.shell_shortcuts.push_back(shortcut);
                     }
                 }
-                Event::Error { message } => return Err(message),
+                Event::Error { message } => {
+                    if is_non_fatal_page_rejection(&message) {
+                        eprintln!("[cef-non-fatal-error] {message}");
+                        self.restore_pending = false;
+                        self.notice = Some(message);
+                        continue;
+                    }
+                    return Err(message);
+                }
                 event @ Event::OffscreenRendererAuthorizationResult { .. } => {
                     queue_surface_event(&mut self.surface_events, event);
                 }
@@ -1430,6 +1495,7 @@ fn new_attempt_log_directory(profile: &Path) -> Result<PathBuf, String> {
 
 impl Drop for Component {
     fn drop(&mut self) {
+        self.ensure_parent_enabled();
         if self.local_tools_menu_capture_owned.get() {
             let parent = self.parent as HWND;
             // SAFETY: Inspecting capture is process-wide; ReleaseCapture must run
@@ -1667,7 +1733,7 @@ mod tests {
     use super::protocol::PROTOCOL_VERSION;
     use super::{
         Command, Event, PageInfo, authenticated_hello_matches, communicate, configure_ipc_socket,
-        hash_file, new_attempt_log_directory, validate_runtime,
+        hash_file, is_non_fatal_page_rejection, new_attempt_log_directory, validate_runtime,
     };
     use std::{
         collections::{HashMap, VecDeque},
@@ -1682,6 +1748,25 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn non_fatal_page_rejection_is_classified_as_recoverable_notice() {
+        assert!(is_non_fatal_page_rejection(
+            "Index de restauration CEF dupliqué ou inattendu; cette page est refusée."
+        ));
+        assert!(is_non_fatal_page_rejection(
+            "Page de restauration CEF inattendue."
+        ));
+        assert!(is_non_fatal_page_rejection(
+            "La page Chromium a un contexte de session inconnu; aucune session par défaut ne sera supposée."
+        ));
+        assert!(!is_non_fatal_page_rejection(
+            "Connexion CEF interrompue : broken pipe"
+        ));
+        assert!(!is_non_fatal_page_rejection(
+            "Création du composant Chromium impossible."
+        ));
+    }
 
     #[test]
     fn accepted_ipc_socket_is_blocking_and_respects_read_timeout() {
