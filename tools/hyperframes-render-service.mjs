@@ -5,11 +5,12 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { registerResourceProcess, resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
 import { terminateProcessTree } from "./local-process.mjs";
+import { demosDirectory } from "./desktop-root.mjs";
 
 const ROOT = path.join(process.cwd(), "work", "hyperframes-renders");
 const LAB = path.join(process.cwd(), "work", "hyperframes-lab");
-const PUBLIC_ROOT = path.join(process.cwd(), "public", "demos", "hyperframes-renders");
-const PUBLIC_MOTION_ROOT = path.join(process.cwd(), "public", "demos", "motion-hyperframes");
+const PUBLIC_ROOT = path.join(demosDirectory(process.cwd()), "hyperframes-renders");
+const PUBLIC_MOTION_ROOT = path.join(demosDirectory(process.cwd()), "motion-hyperframes");
 const HYPERFRAMES_VERSION = "0.8.41";
 const HYPERFRAMES_WORKERS = Math.max(1, Math.min(3, Number.parseInt(process.env.HYPERFRAMES_RENDER_WORKERS || "2", 10) || 2));
 const HYPERFRAMES_RESOURCES = Object.freeze({ profile: "render", memoryMiB: 2304, cpuThreads: HYPERFRAMES_WORKERS + 1, locks: ["heavy-render"] });

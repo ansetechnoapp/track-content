@@ -8,7 +8,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $package = (Resolve-Path -LiteralPath $PackageRoot).Path
 $node = Join-Path $package 'runtime/node.exe'
-$launcher = Join-Path $package 'native/track-content-desktop/track-content-desktop.exe'
+$desktopRel = if ($PSScriptRoot -match '[\\/]backend[\\/]desktop[\\/]packaging$') { 'backend/desktop' } else { 'native/track-content-desktop' }
+$launcher = Join-Path $package "$desktopRel/track-content-desktop.exe"
 $test = Join-Path $PSScriptRoot 'test-project-dossier-create.test.mjs'
 foreach ($required in @($node, $launcher, $test)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Fichier du smoke test absent : $required" }

@@ -18,12 +18,13 @@ $identityLength = [uint32]0
 $identityStatus = [TrackContentPackageIdentity]::GetCurrentPackageFullName([ref]$identityLength, $null)
 if ($identityStatus -ne 15700) { throw 'Ce helper doit etre lance par Windows hors du contexte AppX pour reparer le raccourci reel.' }
 $repository = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
-$binary = Join-Path $repository 'native/track-content-desktop/target/debug/track-content-desktop.exe'
+$desktopRel = if (Test-Path -LiteralPath (Join-Path $repository 'backend/desktop/Cargo.toml')) { 'backend/desktop' } else { 'native/track-content-desktop' }
+$binary = Join-Path $repository "$desktopRel/target/debug/track-content-desktop.exe"
 if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Le binaire source corrige est absent.' }
 $shortcutPath = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Track Content Desktop.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-$expectedLegacy = Join-Path $env:LOCALAPPDATA 'Programs/Track Content Desktop/native/track-content-desktop/track-content-desktop.exe'
+$expectedLegacy = Join-Path $env:LOCALAPPDATA "Programs/Track Content Desktop/$desktopRel/track-content-desktop.exe"
 if ($shortcut.TargetPath -and $shortcut.TargetPath -ne $expectedLegacy -and $shortcut.TargetPath -ne $binary) { throw 'Le raccourci a une cible inattendue; elle est conservee.' }
 $reportRoot = Join-Path $repository 'work/desktop-project-validation'
 New-Item -ItemType Directory -Force -Path $reportRoot | Out-Null

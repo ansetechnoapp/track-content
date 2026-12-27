@@ -20,6 +20,8 @@ foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $OutputEncoding
 $packageInput = (Resolve-Path -LiteralPath $PackageRoot).Path
+# Le paquet garde la disposition du checkout qui l'a construit, comme ce script.
+$desktopRel = if ($PSScriptRoot -match '[\\/]backend[\\/]desktop[\\/]packaging$') { 'backend/desktop' } else { 'native/track-content-desktop' }
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('track-content-runtime-package-test-' + [guid]::NewGuid().ToString('N'))
 $smokeUserProfileRoot = Join-Path $tempRoot 'UserProfile'
 $smokeProjectRoot = Join-Path $tempRoot 'ProjectRoot'
@@ -722,7 +724,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
     if ($sitesOpen.schema_version -ne 1 -or $sitesOpen.provider -ne 'meta-ai' -or $sitesOpen.status -ne 'waiting_for_desktop') {
         throw 'La commande Sites open doit deposer la navigation pour la GUI installee.'
     }
-    foreach ($relative in @('native/track-content-desktop/sites-resource-supervisor.mjs', 'native/track-content-desktop/docs/sites-integration.md')) {
+    foreach ($relative in @("$desktopRel/sites-resource-supervisor.mjs", "$desktopRel/docs/sites-integration.md")) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le paquet Sites installe ne contient pas son superviseur ou sa documentation : $relative"
         }
@@ -807,7 +809,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         $scriptIds -notcontains 'project.dossier-create' -or $scriptIds -contains 'desktop.project-dossier-create') {
         throw 'Le registre installe ne contient pas les commandes audio et synchronisation CapCut attendues, ou republie la voie historique de creation autonome.'
     }
-    $voiceTtsV1Path = Join-Path $installRoot 'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json'
+    $voiceTtsV1Path = Join-Path $installRoot "$desktopRel/schemas/voice-tts-request.v1.schema.json"
     if (-not (Test-Path -LiteralPath $voiceTtsV1Path -PathType Leaf)) {
         throw 'Le schema TTS individuel v1 doit etre present dans le paquet installe.'
     }
@@ -815,7 +817,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
     if ($voiceTtsV1Schema.properties.schema_version.const -ne 1) {
         throw 'Le contrat TTS empaquete doit accepter uniquement le schema individuel v1.'
     }
-    $entrypointAuditPath = Join-Path $installRoot 'native/track-content-desktop/packaging/agent-script-package-audit.mjs'
+    $entrypointAuditPath = Join-Path $installRoot "$desktopRel/packaging/agent-script-package-audit.mjs"
     if (-not (Test-Path -LiteralPath $entrypointAuditPath -PathType Leaf)) {
         throw 'The packaged agent script auditor is missing.'
     }
@@ -882,7 +884,7 @@ process.stdout.write(JSON.stringify({ project, projectCount, revisionCount, link
         }
     }
 
-    foreach ($relative in @('tools/capcut-voice-sync-native-service.mjs', 'tools/capcut-append-transaction-service.mjs', 'native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json')) {
+    foreach ($relative in @('tools/capcut-voice-sync-native-service.mjs', 'tools/capcut-append-transaction-service.mjs', "$desktopRel/schemas/capcut-voice-sync-request.v1.schema.json")) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le service de synchronisation vocale CapCut natif est absent du paquet installe : $relative"
         }
@@ -1086,7 +1088,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         }
     }
     if ((Get-FileHash -LiteralPath $workerSource -Algorithm SHA256).Hash -ne $workerSourceHash) { throw 'Le worker a modifie le CSV source.' }
-    $dossierCreateTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-project-dossier-create.test.mjs'
+    $dossierCreateTest = Join-Path $installRoot "$desktopRel/packaging/test-project-dossier-create.test.mjs"
     $dossierCreateTestOutput = & $node --test $dossierCreateTest 2>&1
     $dossierCreateTestExitCode = $LASTEXITCODE
     $dossierCreateTestOutputText = $dossierCreateTestOutput -join "`n"
@@ -1114,13 +1116,13 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
 
     foreach ($relative in @(
         'tools/capcut-frame-animation-service.mjs', 'tools/capcut-frame-animation-native-runner.mjs',
-        'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs'
+        "$desktopRel/packaging/test-capcut-append-runtime.mjs"
     )) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $relative) -PathType Leaf)) {
             throw "Le parcours d'ajout de piste CapCut est absent du paquet installe : $relative"
         }
     }
-    $capcutAppendTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs'
+    $capcutAppendTest = Join-Path $installRoot "$desktopRel/packaging/test-capcut-append-runtime.mjs"
     $capcutAppendStdout = Join-Path $tempRoot 'capcut-append.stdout.txt'
     $capcutAppendStderr = Join-Path $tempRoot 'capcut-append.stderr.txt'
     $capcutAppendProcess = Start-Process -FilePath $node -ArgumentList @('--disable-warning=ExperimentalWarning', ('"' + $capcutAppendTest + '"')) `
@@ -1134,7 +1136,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
         throw "L'ajout empaquete de la piste Animation des captures a echoue sur le brouillon synthetique (code $capcutAppendExitCode) : $($capcutAppendOutput -join ' ')"
     }
 
-    $speechSeparationTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs'
+    $speechSeparationTest = Join-Path $installRoot "$desktopRel/packaging/test-speech-separation-runtime.mjs"
     if (-not (Test-Path -LiteralPath $speechSeparationTest -PathType Leaf)) { throw 'Le test de separation Paroles sur copie est absent.' }
     & $node --disable-warning=ExperimentalWarning $speechSeparationTest
     if ($LASTEXITCODE -ne 0) { throw 'La separation Paroles sur copie synthetique a echoue dans le paquet installe.' }
@@ -1155,7 +1157,7 @@ await writeFile(path.join(draftDirectory,"draft_meta_info.json"),JSON.stringify(
     if ($LASTEXITCODE -ne 0) { throw 'Le FFmpeg embarque ne peut pas encoder un segment de repli H.264/AAC.' }
 
     Write-Output 'Test du paquet : modeles Whisper et VAD embarques, chargement CPU hors depot.'
-    $whisperRuntimeTest = Join-Path $installRoot 'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs'
+    $whisperRuntimeTest = Join-Path $installRoot "$desktopRel/packaging/test-whisper-runtime.test.mjs"
     if (-not (Test-Path -LiteralPath $whisperRuntimeTest -PathType Leaf)) { throw 'Le test des modeles Whisper embarques est absent.' }
     & $node --test $whisperRuntimeTest
     if ($LASTEXITCODE -ne 0) { throw 'Le chargement des modeles Whisper/VAD depuis le paquet installe a echoue.' }

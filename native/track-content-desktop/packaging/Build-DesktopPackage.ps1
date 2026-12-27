@@ -23,17 +23,25 @@ foreach ($moduleName in @('Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.
 . (Join-Path $PSScriptRoot 'Invoke-PackageProcess.ps1')
 $desktopRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = (Resolve-Path (Join-Path $desktopRoot '..\..')).Path
+function Get-DesktopRelative([string] $Root) {
+    foreach ($candidate in @('backend/desktop', 'native/track-content-desktop')) {
+        if (Test-Path -LiteralPath (Join-Path $Root "$candidate/Cargo.toml") -PathType Leaf) { return $candidate }
+    }
+    return 'backend/desktop'
+}
+$desktopRel = Get-DesktopRelative $repoRoot
 if (-not [string]::IsNullOrWhiteSpace($SourceRoot)) {
     $repoRoot = (Resolve-Path -LiteralPath $SourceRoot -ErrorAction Stop).Path
-    $desktopRoot = Join-Path $repoRoot 'native/track-content-desktop'
-    foreach ($sourceFile in @('package.json', 'pnpm-lock.yaml', 'native/track-content-desktop/Cargo.toml', 'native/track-content-desktop/Cargo.lock')) {
+    $desktopRel = Get-DesktopRelative $repoRoot
+    $desktopRoot = Join-Path $repoRoot $desktopRel
+    foreach ($sourceFile in @('package.json', 'pnpm-lock.yaml', "$desktopRel/Cargo.toml", "$desktopRel/Cargo.lock")) {
         if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $sourceFile) -PathType Leaf)) { throw "Snapshot source incomplet : $sourceFile" }
     }
 }
-$requiredBuildAssets = @('public/demos/hyperframes-lab.vtt')
+$requiredBuildAssets = @("$desktopRel/resources/demos/hyperframes-lab.vtt")
 # Only explicitly declared demo resources belong in the distribution. Other
-# files in public/demos can be user previews or project outputs.
-$optionalVideoAssets = @('public/demos/hyperframes-lab.mp4', 'public/demos/hyperframes-lab.webm')
+# files in resources/demos can be user previews or project outputs.
+$optionalVideoAssets = @("$desktopRel/resources/demos/hyperframes-lab.mp4", "$desktopRel/resources/demos/hyperframes-lab.webm")
 $embeddedBuildAssets = @($requiredBuildAssets)
 foreach ($asset in $requiredBuildAssets) {
     if (-not (Test-Path -LiteralPath (Join-Path $repoRoot $asset) -PathType Leaf)) { throw "Ressource integree Rust absente du snapshot source : $asset" }
@@ -244,11 +252,11 @@ try {
         }
         if (Test-Path -LiteralPath $assetDestination -PathType Leaf) { $embeddedBuildAssets += $asset }
     }
-    $stagedDemoRoot = Join-Path $stage 'public/demos'
+    $stagedDemoRoot = Join-Path $stage "$desktopRel/resources/demos"
     if (Test-Path -LiteralPath $stagedDemoRoot -PathType Container) {
         $stagedDemoRootFull = [IO.Path]::GetFullPath($stagedDemoRoot).TrimEnd('\') + '\'
         foreach ($video in @(Get-ChildItem -LiteralPath $stagedDemoRoot -Recurse -File | Where-Object { $_.Extension.ToLowerInvariant() -in @('.mp4', '.webm') })) {
-            $relativeVideo = 'public/demos/' + $video.FullName.Substring($stagedDemoRootFull.Length).Replace('\', '/')
+            $relativeVideo = "$desktopRel/resources/demos/" + $video.FullName.Substring($stagedDemoRootFull.Length).Replace('\', '/')
             if ($optionalVideoAssets -notcontains $relativeVideo) {
                 throw "Video non declaree dans le staging repris : $relativeVideo. Choisir un staging verifie sans sortie de projet."
             }
@@ -291,10 +299,11 @@ try {
         (Join-Path $desktopRoot 'target'),
         (Join-Path $desktopRoot 'benchmark-results'),
         (Join-Path $desktopRoot 'dist'),
+        (Join-Path $desktopRoot 'resources/demos'),
         $runtime,
         $outputFull
     ) + $staleRuntimeStages + $previousPackageOutputs + $diagnosticSnapshotDirectories
-    Copy-Tree $desktopRoot (Join-Path $stage 'native/track-content-desktop') $excludedDesktopDirectories
+    Copy-Tree $desktopRoot (Join-Path $stage $desktopRel) $excludedDesktopDirectories
     $runtimeDestination = Join-Path $stage 'runtime'
     New-Item -ItemType Directory -Path $runtimeDestination -Force | Out-Null
     foreach ($runtimeFile in @('node.exe', 'bun.exe', 'ffmpeg.exe', 'ffprobe.exe')) {
@@ -304,7 +313,7 @@ try {
     Copy-Tree (Join-Path $runtime "cef/$cefVersion") (Join-Path $runtimeDestination "cef/$cefVersion")
     Copy-Item -LiteralPath (Join-Path $runtime 'runtime-provenance.json') -Destination $runtimeDestination
     $resourceDestination = Join-Path $stage 'resources'
-    Copy-Tree (Join-Path $desktopRoot 'resources') $resourceDestination
+    Copy-Tree (Join-Path $desktopRoot 'resources') $resourceDestination @((Join-Path $desktopRoot 'resources/demos'))
     Copy-Item -LiteralPath (Join-Path $repoRoot 'package.json') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $repoRoot 'pnpm-lock.yaml') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $desktopRoot 'packaging/Install-TrackContentDesktop.ps1') -Destination $stage
@@ -346,7 +355,7 @@ try {
     if (-not $cargoPath) { $cargoPath = (Get-Command cargo.exe -ErrorAction Stop).Source }
     # Compile the same immutable source snapshot that is shipped. Building from
     # the live checkout can otherwise mix later edits with staged dependencies.
-    $cargoArguments = @('build', '--release', '--locked', '--jobs', [string]$cpuThreads, '--target-dir', ('"' + $buildTargetRoot + '"'), '--manifest-path', ('"' + (Join-Path $stage 'native/track-content-desktop/Cargo.toml') + '"'))
+    $cargoArguments = @('build', '--release', '--locked', '--jobs', [string]$cpuThreads, '--target-dir', ('"' + $buildTargetRoot + '"'), '--manifest-path', ('"' + (Join-Path $stage "$desktopRel/Cargo.toml") + '"'))
     Write-Output "Compilation Cargo Release avec $cpuThreads processeurs logiques; les journaux sont conserves dans le dossier de sortie."
     $cargoExitCode = Invoke-PackageProcess -FilePath $cargoPath -Arguments $cargoArguments -WorkingDirectory $repoRoot -StdoutPath $cargoStdout -StderrPath $cargoStderr
     $cargoOutput = @()
@@ -360,7 +369,7 @@ try {
         throw "Cargo a reussi mais le binaire Release est absent : $releaseBinary"
     }
     Write-Output 'Compilation Release reussie; journaux conserves hors du paquet.'
-    $launcher = 'native/track-content-desktop/track-content-desktop.exe'
+    $launcher = "$desktopRel/track-content-desktop.exe"
     $launcherPath = Join-Path $stage $launcher
     New-Item -ItemType Directory -Path (Split-Path $launcherPath) -Force | Out-Null
     Copy-Item -LiteralPath $releaseBinary -Destination $launcherPath
@@ -375,34 +384,34 @@ try {
         'runtime/cef/154.0.34/track-content-browser.exe', 'runtime/cef/154.0.34/track-content-browser.dll',
         'runtime/cef/154.0.34/libcef.dll', 'runtime/cef/154.0.34/icudtl.dat', 'runtime/cef/154.0.34/resources.pak',
         'runtime/cef/154.0.34/runtime.json', 'runtime/cef/154.0.34/CREDITS.html', 'runtime/cef/154.0.34/locales/en-US.pak',
-        'native/track-content-desktop/script-bridge.mjs',
-        'native/track-content-desktop/agent-control.mjs',
-        'native/track-content-desktop/agent-control/core.mjs',
-        'native/track-content-desktop/agent-control/cdp.mjs',
-        'native/track-content-desktop/docs/agent-first/live-control.md',
-        'native/track-content-desktop/schemas/desktop-command.v1.schema.json',
-        'native/track-content-desktop/resource-supervisor.mjs',
-        'native/track-content-desktop/sites-resource-supervisor.mjs',
-        'native/track-content-desktop/docs/sites-integration.md',
-        'native/track-content-desktop/docs/agent-first-cli.md',
-        'native/track-content-desktop/packaging/Install-TrackContentDesktop.ps1',
-        'native/track-content-desktop/packaging/Uninstall-TrackContentDesktop.ps1',
-        'native/track-content-desktop/packaging/README.md',
-        'native/track-content-desktop/packaging/test-project-dossier-create.test.mjs',
+        "$desktopRel/script-bridge.mjs",
+        "$desktopRel/agent-control.mjs",
+        "$desktopRel/agent-control/core.mjs",
+        "$desktopRel/agent-control/cdp.mjs",
+        "$desktopRel/docs/agent-first/live-control.md",
+        "$desktopRel/schemas/desktop-command.v1.schema.json",
+        "$desktopRel/resource-supervisor.mjs",
+        "$desktopRel/sites-resource-supervisor.mjs",
+        "$desktopRel/docs/sites-integration.md",
+        "$desktopRel/docs/agent-first-cli.md",
+        "$desktopRel/packaging/Install-TrackContentDesktop.ps1",
+        "$desktopRel/packaging/Uninstall-TrackContentDesktop.ps1",
+        "$desktopRel/packaging/README.md",
+        "$desktopRel/packaging/test-project-dossier-create.test.mjs",
         'Install-TrackContentDesktop.ps1',
         'Uninstall-TrackContentDesktop.ps1',
         'INSTALL-README.md',
-        'native/track-content-desktop/resources/motion-template-catalog.v1.json',
-        'native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-context.v1.schema.json',
-          'native/track-content-desktop/schemas/agent-artifact-text.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-projects.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-history-pages.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-next-task.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-run-summary.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json',
-        'native/track-content-desktop/schemas/agent-cli-error.v1.schema.json',
-        'native/track-content-desktop/schemas/voice-tts-request.v1.schema.json',
+        "$desktopRel/resources/motion-template-catalog.v1.json",
+        "$desktopRel/schemas/capcut-voice-sync-request.v1.schema.json",
+        "$desktopRel/schemas/agent-context.v1.schema.json",
+          "$desktopRel/schemas/agent-artifact-text.v1.schema.json",
+        "$desktopRel/schemas/agent-projects.v1.schema.json",
+        "$desktopRel/schemas/agent-history-pages.v1.schema.json",
+        "$desktopRel/schemas/agent-next-task.v1.schema.json",
+        "$desktopRel/schemas/agent-run-summary.v1.schema.json",
+        "$desktopRel/schemas/agent-task-accepted.v1.schema.json",
+        "$desktopRel/schemas/agent-cli-error.v1.schema.json",
+        "$desktopRel/schemas/voice-tts-request.v1.schema.json",
         'tools/agent-script-registry.mjs',
         'tools/canvas-desktop-browser.mjs',
         'tools/desktop-runtime-paths.mjs',
@@ -412,20 +421,20 @@ try {
         'tools/desktop-data-root.mjs',
         'tools/resource-scheduler.mjs',
         'tools/local-process.mjs',
-        'native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js',
+        "$desktopRel/resources/motion-runtimes/native-scene-bridge.js",
         'resources/motion-runtimes/tc-scene-engine.js',
         'resources/motion-runtimes/tc-osr-stage.html',
         'resources/motion-runtimes/tc-osr-overlay-worker.mjs',
         'resources/motion-runtimes/tc-browser-session.mjs',
-        'native/track-content-desktop/resources/motion-runtimes/tc-scene-engine.js',
-        'native/track-content-desktop/resources/motion-runtimes/tc-osr-stage.html',
-        'native/track-content-desktop/resources/motion-runtimes/tc-osr-overlay-worker.mjs',
-        'native/track-content-desktop/resources/motion-runtimes/tc-browser-session.mjs',
-        'native/track-content-desktop/resources/motion-runtimes/studio-motion-craft-render.mjs',
-        'native/track-content-desktop/resources/motion-runtimes/live-scene-runtime.js',
-        'native/track-content-desktop/resources/motion-runtimes/motion-craft-stage.html',
-        'native/track-content-desktop/resources/motion-runtimes/gsap-3.14.2/gsap.min.js',
-        'native/track-content-desktop/resources/editing-studio/text-audio-creative-catalog.json',
+        "$desktopRel/resources/motion-runtimes/tc-scene-engine.js",
+        "$desktopRel/resources/motion-runtimes/tc-osr-stage.html",
+        "$desktopRel/resources/motion-runtimes/tc-osr-overlay-worker.mjs",
+        "$desktopRel/resources/motion-runtimes/tc-browser-session.mjs",
+        "$desktopRel/resources/motion-runtimes/studio-motion-craft-render.mjs",
+        "$desktopRel/resources/motion-runtimes/live-scene-runtime.js",
+        "$desktopRel/resources/motion-runtimes/motion-craft-stage.html",
+        "$desktopRel/resources/motion-runtimes/gsap-3.14.2/gsap.min.js",
+        "$desktopRel/resources/editing-studio/text-audio-creative-catalog.json",
         'tools/project-dossier-manager.mjs',
         'tools/project-dossier-desktop-runner.mjs',
         'tools/motion-template-desktop-runner.mjs',
@@ -447,10 +456,10 @@ try {
         'tools/speech-removal-server.mjs', 'tools/speech-composition-runner.mjs', 'tools/speech-composition-analysis.mjs',
         'tools/speech-detection.mjs', 'tools/visual-human-detection.mjs', 'tools/visual-human-detection.py', 'tools/subject-mask-onnx.py', 'tools/models/yolov8n.onnx',
         'tools/capcut_split.py', 'tools/capcut_adapters.py', 'tools/tts-voice-catalog.mjs',
-        'native/track-content-desktop/packaging/test-capcut-append-runtime.mjs',
-        'native/track-content-desktop/packaging/test-speech-separation-runtime.mjs',
-        'native/track-content-desktop/packaging/test-runtime-package.ps1',
-        'native/track-content-desktop/packaging/test-whisper-runtime.test.mjs',
+        "$desktopRel/packaging/test-capcut-append-runtime.mjs",
+        "$desktopRel/packaging/test-speech-separation-runtime.mjs",
+        "$desktopRel/packaging/test-runtime-package.ps1",
+        "$desktopRel/packaging/test-whisper-runtime.test.mjs",
         'models/models-provenance.json'
     )
     $entrypointListText = & $node (Join-Path $desktopRoot 'packaging/agent-script-package-audit.mjs') --paths
@@ -460,7 +469,7 @@ try {
         throw 'Agent script entrypoint audit failed.'
     }
     $whisperCriticalFiles = @($whisperFiles + @($whisperCpuLibraries | ForEach-Object Name) | ForEach-Object { "tools/whisper/Release/$_" })
-    $criticalFiles = @($criticalFiles + $embeddedBuildAssets + @($modelFiles | ForEach-Object path) + $whisperCriticalFiles + $runtimeValidationTests + @($entrypointList.files) + 'native/track-content-desktop/packaging/agent-script-package-audit.mjs' | Select-Object -Unique)
+    $criticalFiles = @($criticalFiles + $embeddedBuildAssets + @($modelFiles | ForEach-Object path) + $whisperCriticalFiles + $runtimeValidationTests + @($entrypointList.files) + "$desktopRel/packaging/agent-script-package-audit.mjs" | Select-Object -Unique)
     $manifestFiles = foreach ($relative in $criticalFiles) {
         $path = Join-Path $stage $relative
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Fichier d'application requis absent : $relative" }
@@ -469,7 +478,7 @@ try {
     @{ schemaVersion = 1; version = $version; launcher = $launcher; files = @($manifestFiles) } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'desktop-package.json') -Encoding utf8
     Write-Output "Manifeste ecrit : $($manifestFiles.Count) empreinte(s) critique(s)."
-    $entrypointAuditPath = Join-Path $stage 'native/track-content-desktop/packaging/agent-script-package-audit.mjs'
+    $entrypointAuditPath = Join-Path $stage "$desktopRel/packaging/agent-script-package-audit.mjs"
     $entrypointAuditText = & $node $entrypointAuditPath --verify $stage
     if ($LASTEXITCODE -ne 0) { throw 'Agent script entrypoint audit failed.' }
     $entrypointAudit = ($entrypointAuditText -join "`n") | ConvertFrom-Json

@@ -12,19 +12,17 @@ pub fn demos_directory() -> PathBuf {
         && let Some(parent) = executable.parent()
     {
         for ancestor in parent.ancestors() {
-            candidates.push(ancestor.join("public").join("demos"));
+            candidates.push(ancestor.join("resources").join("demos"));
         }
     }
 
     candidates.push(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("public")
+            .join("resources")
             .join("demos"),
     );
     if let Ok(current_directory) = std::env::current_dir() {
-        candidates.push(current_directory.join("public").join("demos"));
+        candidates.push(current_directory.join("resources").join("demos"));
     }
 
     candidates
@@ -32,7 +30,7 @@ pub fn demos_directory() -> PathBuf {
         .find(|candidate| candidate.is_dir())
         .cloned()
         .or_else(|| candidates.into_iter().next())
-        .unwrap_or_else(|| PathBuf::from("public").join("demos"))
+        .unwrap_or_else(|| PathBuf::from("resources").join("demos"))
 }
 
 pub fn video_path(name: &str) -> Result<PathBuf, String> {

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { assertSafePackageOutputRoot, parseBuildArguments, resolvePackageBuildResources } from "./build-desktop-package.mjs";
+import { desktopRelative } from '../../../tools/desktop-root.mjs';
 
 const root = path.resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 
@@ -114,7 +115,8 @@ test("the packaging scripts are valid PowerShell and stay pure ASCII", { skip: p
 test("every repository file the package marks as critical exists in the sources", async () => {
   const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
   const block = buildScript.slice(buildScript.indexOf("$criticalFiles = @("), buildScript.indexOf("$entrypointListText ="));
-  const listed = [...block.matchAll(/'((?:tools|native\/track-content-desktop)\/[^']+)'/gu)].map((match) => match[1]);
+  const listed = [...block.matchAll(/["']((?:tools|\$desktopRel)\/[^"']+)["']/gu)]
+    .map((match) => match[1].replace("$desktopRel", desktopRelative(root)));
   assert.ok(listed.length > 40);
   for (const relativePath of listed.filter((entry) => !entry.endsWith(".exe") && !entry.endsWith(".onnx"))) {
     await assert.doesNotReject(readFile(path.join(root, relativePath)), `fichier critique absent des sources : ${relativePath}`);
@@ -127,9 +129,9 @@ test("the package smoke runs the dossier test and installation scripts from its 
   assert.match(buildScript, /Join-Path \$desktopRoot 'packaging\/Install-TrackContentDesktop\.ps1'/u);
   assert.match(buildScript, /Join-Path \$desktopRoot 'packaging\/Uninstall-TrackContentDesktop\.ps1'/u);
   assert.match(buildScript, /Join-Path \$desktopRoot 'packaging\/README\.md'/u);
-  assert.match(buildScript, /'native\/track-content-desktop\/packaging\/test-project-dossier-create\.test\.mjs'/u);
+  assert.match(buildScript, /"\$desktopRel\/packaging\/test-project-dossier-create\.test\.mjs"/u);
   assert.match(buildScript, /'Install-TrackContentDesktop\.ps1'.*'Uninstall-TrackContentDesktop\.ps1'.*'INSTALL-README\.md'/su);
-  assert.match(runtimeSmoke, /Join-Path \$installRoot 'native\/track-content-desktop\/packaging\/test-project-dossier-create\.test\.mjs'/u);
+  assert.match(runtimeSmoke, /Join-Path \$installRoot "\$desktopRel\/packaging\/test-project-dossier-create\.test\.mjs"/u);
   assert.doesNotMatch(runtimeSmoke, /Join-Path \$PSScriptRoot 'test-project-dossier-create\.test\.mjs'/u);
   assert.match(runtimeSmoke, /'TRACK_CONTENT_PROJECT_ROOT'/u);
   assert.match(runtimeSmoke, /\$env:TRACK_CONTENT_PROJECT_ROOT = \$smokeProjectRoot/u);

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { AGENT_SCRIPTS } from "../../../tools/agent-script-registry.mjs";
 
-const ENTRYPOINT_PATTERN = /(?:^|[\s"'`])((?:tools|native\/track-content-desktop)\/[A-Za-z0-9_./-]+\.(?:mjs|js|cjs|py|ps1|cmd|bat|exe))/g;
+const ENTRYPOINT_PATTERN = /(?:^|[\s"'`])((?:tools|native\/track-content-desktop|backend\/desktop)\/[A-Za-z0-9_./-]+\.(?:mjs|js|cjs|py|ps1|cmd|bat|exe))/g;
 
 export function registeredAgentEntrypointPaths(scripts = AGENT_SCRIPTS) {
   const files = new Set();
@@ -16,7 +16,7 @@ export function registeredAgentEntrypointPaths(scripts = AGENT_SCRIPTS) {
     for (const field of fields) {
       for (const [, candidate] of field.matchAll(ENTRYPOINT_PATTERN)) {
         const normalized = path.posix.normalize(candidate);
-        if (!normalized.startsWith("tools/") && !normalized.startsWith("native/track-content-desktop/")) {
+        if (!["tools/", "native/track-content-desktop/", "backend/desktop/"].some((prefix) => normalized.startsWith(prefix))) {
           throw new Error(`Chemin d’entrée agent hors périmètre : ${candidate}`);
         }
         files.add(normalized);

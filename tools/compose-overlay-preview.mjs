@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { demosDirectory } from "./desktop-root.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 
@@ -45,7 +46,7 @@ const draftRoot = argValue(args, "--draft-root", `C:/Users/kevin/AppData/Local/C
 const draft = JSON.parse(readFileSync(path.join(draftRoot, "draft_content.json"), "utf8"));
 const sourcePath = argValue(args, "--source", (draft.materials.videos || []).find((v) => Number(v.width) > 0)?.path || "");
 if (!sourcePath) throw new Error("Vidéo source introuvable dans le brouillon CapCut.");
-const outputPath = argValue(args, "--out", path.join(ROOT, "public", "demos", `${localProjectId}-overlay-preview.mp4`));
+const outputPath = argValue(args, "--out", path.join(demosDirectory(ROOT), `${localProjectId}-overlay-preview.mp4`));
 const limit = Number(argValue(args, "--limit", "15") || 0);
 
 const canvas = manifest.canvas || { width: 1920, height: 1080, fps: 30 };

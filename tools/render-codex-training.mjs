@@ -8,11 +8,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { resourceLeaseEnvironment, withResourceLease } from "./resource-scheduler.mjs";
+import { demosDirectory } from "./desktop-root.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("../", import.meta.url)));
 const LOCAL_PROJECT = path.join(ROOT, "project", "00000004");
 const PRODUCTION = path.join(LOCAL_PROJECT, "production");
-const PUBLIC_ROOT = path.join(ROOT, "public");
+const PUBLIC_ROOT = demosDirectory(ROOT);
 const STATIC_AUDIO = path.join(PUBLIC_ROOT, "codex-training-60s", "audio");
 const PIPER = path.join(ROOT, ".venv-video-tools", "Scripts", "piper.exe");
 const VOICE_ROOT = path.join(ROOT, "work", "all-tools-content-2026-09-13", "audio", "piper");
@@ -53,7 +54,7 @@ const LOW_OUTPUT = path.join(OUTPUT_ROOT, "rendered");
 const HYPERFRAMES_RENDER_TIMEOUT_MS = 70 * 60 * 1000;
 const PREVIEW_OUTPUT = validationRun
   ? path.join(OUTPUT_ROOT, "codex-formation-60s-preview.mp4")
-  : path.join(PUBLIC_ROOT, "demos", "codex-formation-60s-preview.mp4");
+  : path.join(PUBLIC_ROOT, "codex-formation-60s-preview.mp4");
 const MANIFEST_OUTPUT = path.join(OUTPUT_ROOT, "capcut-manifest.json");
 const RENDERED_WEBM = validationRun
   ? path.join(OUTPUT_ROOT, "codex-training-hyperframes-render.webm")

@@ -36,7 +36,7 @@ const RESOURCES: &[Resource] = &[
         name: "hyperframes-lab.vtt",
         mime: "text/vtt",
         source: ResourceSource::Embedded(include_bytes!(
-            "../../../public/demos/hyperframes-lab.vtt"
+            "../resources/demos/hyperframes-lab.vtt"
         )),
     },
 ];

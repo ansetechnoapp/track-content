@@ -8,12 +8,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runLocalCommand } from '../../../tools/local-process.mjs';
 import { getResourceSchedulerStatus, withResourceLease } from '../../../tools/resource-scheduler.mjs';
+import { desktopRoot } from '../../../tools/desktop-root.mjs';
 import { purgeOldBundles } from './agent-update-retention.mjs';
 import { grantCefRuntimeSandboxReadAccess } from './cef-runtime-sandbox-acl.mjs';
 
 const execFile = promisify(execFileCallback);
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const desktop = path.join(root, 'native/track-content-desktop');
+const desktop = desktopRoot(root);
 const updatesRoot = path.resolve(desktop, 'target/agent-updates');
 const cliArgs = process.argv.slice(2);
 let runtimeDirectory;
@@ -29,7 +30,7 @@ for (let index = 0; index < cliArgs.length; index += 1) {
   throw new Error('Options : --activate, --runtime-dir <runtime CEF sous target/agent-updates>.');
 }
 if (runtimeDirectory && !runtimeDirectory.toLowerCase().startsWith(`${updatesRoot}${path.sep}`.toLowerCase())) {
-  throw new Error('--runtime-dir doit rester sous native/track-content-desktop/target/agent-updates/.');
+  throw new Error(`--runtime-dir doit rester sous ${updatesRoot}.`);
 }
 const protocolVersion = 5;
 const cefRuntimeProtocolVersion = 14;
