@@ -1,6 +1,6 @@
 # Contrat d’utilisation agent-first
 
-> **État au 22 novembre 2026 :** Outils web n’est pas une surface Desktop. Utiliser `/tools` en navigateur après un lancement manuel de `pnpm dev`; les commandes et le catalogue natifs restent indépendants. Les mentions ci-dessous d’un écran ou d’un démarrage Outils sont historiques.
+> **27 décembre 2026 :** l’application web (`/tools`, `pnpm dev`) est retirée ; le logiciel de bureau est la seule application. Les mentions ci-dessous d’un écran ou d’un démarrage Outils sont historiques.
 
 Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `desktop`, le helper CLI partagé par les agents, les événements techniques, les entrées natives et les captures. La conversation intégrée a été retirée; le Studio prépare maintenant des références de contexte locales que l’utilisateur colle lui-même dans son agent. Les commandes métier ci-dessous restent complémentaires.
 
@@ -8,7 +8,7 @@ Le [guide de pilotage live](agent-first/live-control.md) décrit le canal `deskt
 
 Sur ce poste de développement, le raccourci Windows « Track Content Desktop » est activé vers un bundle versionné sous `backend/desktop/target/agent-updates/<bundle-id>/`. Le helper utilise le même bundle via `latest.json`. Après un nouveau build, fermer normalement l’ancienne fenêtre et lancer le raccourci pour charger le code publié. Le bundle contient aussi le runtime CEF correspondant; `--activate` met à jour le raccourci après validation.
 
-`projects preview-create "Titre exact"` vérifie les sources et montre le prochain dossier. `projects create "Titre exact" --confirm` réalise une création autorisée via le gestionnaire canonique, journalise la reprise et vérifie Desktop. Les faits éditoriaux connus peuvent être fournis avec `pnpm run project:dossiers -- create --title "Titre exact"` et ses options de brief. Après interruption, reprendre le même titre; le gestionnaire réutilise l’identité enregistrée et ne crée pas un autre brouillon.
+`projects preview-create "Titre exact"` vérifie les sources et montre le prochain dossier. `projects create "Titre exact" --confirm` réalise une création autorisée via le gestionnaire canonique, journalise la reprise et vérifie Desktop. Les faits éditoriaux connus se complètent ensuite dans `Info.md` ; `pnpm run project:dossiers -- create` ne fait que transmettre à cette commande et n’accepte pas d’options de brief. Après interruption, reprendre le même titre; le gestionnaire réutilise l’identité enregistrée et ne crée pas un autre brouillon.
 
 Le profil commun est `%USERPROFILE%\.track-content\TrackContent\Desktop`; la CLI retourne son chemin dans `synchronization.data_dir`. L’ancien AppData peut être redirigé par Codex AppX. Les listes lisent directement `project/`, y compris quand `synchronization.verified=false`; aucun lien CapCut ne doit alors être traité comme vérifié. Les services locaux sont démarrés/attachés automatiquement. Les changements d’archive ou de liaison gardent leurs parcours dédiés, et l’import métier natif reste explicite.
 

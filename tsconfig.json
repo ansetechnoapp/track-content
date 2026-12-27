@@ -12,7 +12,6 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "incremental": true,
     "types": ["node"]
   },
   "include": ["backend/domain/**/*.ts", "tests/**/*.ts"]

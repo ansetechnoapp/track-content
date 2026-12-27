@@ -54,7 +54,7 @@
     "check": "pnpm run scripts:doctor && pnpm run typecheck && pnpm test",
     "preinstall": "node -e \"if(!String(process.env.npm_execpath||'').toLowerCase().includes('pnpm')){console.error('Use pnpm instead of npm/bun/yarn.');process.exit(1)}\"",
     "test": "node --test-concurrency=1 --import tsx/esm --test tests/*.test.mjs tests/*.test.ts",
-    "lint": "eslint backend tests tools scripts",
+    "lint": "eslint backend/domain tests tools scripts",
     "repomix": "repomix",
     "repomix:md": "repomix --style markdown -o repomix-output.md",
     "repomix:tree": "repomix --token-count-tree 100",

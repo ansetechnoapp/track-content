@@ -5,11 +5,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const now = "2026-09-20T12:00:00.000Z";
-function treatment(name) {
-  return { id: `traitement-${name}`, treatment: name, note: "", addedAt: now };
-}
-
 test("réinitialisation locale : refus d'agir hors d'une base Miniflare identifiée", () => {
   const scriptPath = path.join(process.cwd(), "tools", "reset-local-db.mjs");
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "tc-reset-guard-"));
