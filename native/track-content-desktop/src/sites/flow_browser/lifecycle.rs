@@ -1,6 +1,7 @@
 //! Workspace activity controls lifetime; overlays only mask the native viewport.
 use super::{
     BROWSER_HOME_URL, Command, FlowBrowser, PageId, PageState,
+    embed::protocol::MAX_PAGES,
     page_recovery::{StartupPage, build_page_states_from_live},
     saved_page_url,
 };
@@ -32,6 +33,48 @@ fn is_extension_management_url(url: &str) -> bool {
     lower.starts_with("chrome://extensions")
         || lower.starts_with("https://chromewebstore.google.com/")
         || lower.starts_with("https://chrome.google.com/webstore")
+}
+
+/// Surfaces de création ou de mise en ligne où un redémarrage automatique du
+/// moteur CEF risquerait d’interrompre un envoi YouTube/TikTok ou une génération Flow.
+fn is_active_creation_or_upload_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let path = parsed.path().to_ascii_lowercase();
+    host == "studio.youtube.com"
+        || host == "flow.google.com"
+        || ((host == "tiktok.com" || host.ends_with(".tiktok.com"))
+            && (path.starts_with("/tiktokstudio") || path.starts_with("/creator-center")))
+}
+
+/// Ajoute une page cible en respectant strictement `MAX_PAGES` (32) afin de ne
+/// jamais dépasser le contrat `StartupRestore` lors d’un redémarrage d’extensions.
+fn push_bounded_startup_page(
+    startup_pages: &mut Vec<StartupPage>,
+    page: StartupPage,
+    mut protected_index: Option<usize>,
+) -> usize {
+    while startup_pages.len() >= MAX_PAGES {
+        let evict_idx = (0..startup_pages.len())
+            .find(|&idx| Some(idx) != protected_index)
+            .unwrap_or(0);
+        startup_pages.remove(evict_idx);
+        if let Some(protected) = protected_index.as_mut() {
+            if evict_idx < *protected {
+                *protected -= 1;
+            } else if evict_idx == *protected {
+                protected_index = None;
+            }
+        }
+    }
+    let idx = startup_pages.len();
+    startup_pages.push(page);
+    idx
 }
 
 impl FlowBrowser {
@@ -173,6 +216,12 @@ impl FlowBrowser {
             )
     }
 
+    pub(super) fn has_live_creation_or_upload_page(&self) -> bool {
+        self.pages
+            .iter()
+            .any(|page| !page.discarded && is_active_creation_or_upload_url(&page.url))
+    }
+
     pub(super) fn plan_extensions_restart_pages(
         &self,
         target_session_id: &str,
@@ -180,15 +229,23 @@ impl FlowBrowser {
         opening_url: Option<&str>,
     ) -> (Vec<StartupPage>, usize) {
         if let Some(url) = opening_url.and_then(saved_page_url) {
-            let (states, _) = build_page_states_from_live(
+            let (states, active_idx) = build_page_states_from_live(
                 &self.pages,
                 self.active_page_id,
                 &self.last_page_by_session,
             );
+            let (states, active_idx) = if states.is_empty() {
+                (states, 0)
+            } else {
+                self.filter_startup_pages_by_catalog(states, active_idx)
+            };
             let mut startup_pages: Vec<StartupPage> =
                 states.into_iter().map(StartupPage::lazy).collect();
-            let active_index = startup_pages.len();
-            startup_pages.push(StartupPage::eager(PageState::new(url, target_session_id)));
+            let active_index = push_bounded_startup_page(
+                &mut startup_pages,
+                StartupPage::eager(PageState::new(url, target_session_id)),
+                Some(active_idx),
+            );
             return (startup_pages, active_index);
         }
 
@@ -221,6 +278,11 @@ impl FlowBrowser {
             target_page_id.or(self.active_page_id),
             &self.last_page_by_session,
         );
+        let (states, active_idx) = if states.is_empty() {
+            (states, 0)
+        } else {
+            self.filter_startup_pages_by_catalog(states, active_idx)
+        };
         let matched_target = target_page_id.is_some()
             && states
                 .get(active_idx)
@@ -230,12 +292,11 @@ impl FlowBrowser {
         let active_index = if matched_target {
             active_idx
         } else {
-            let idx = startup_pages.len();
-            startup_pages.push(StartupPage::eager(PageState::new(
-                BROWSER_HOME_URL,
-                target_session_id,
-            )));
-            idx
+            push_bounded_startup_page(
+                &mut startup_pages,
+                StartupPage::eager(PageState::new(BROWSER_HOME_URL, target_session_id)),
+                Some(active_idx),
+            )
         };
         (startup_pages, active_index)
     }
@@ -258,6 +319,7 @@ impl FlowBrowser {
             || self.closing_started.is_some()
             || self.tab_actions_locked()
             || self.native_downloads.busy()
+            || self.has_live_creation_or_upload_page()
             || current_page_session == Some(target_session_id)
             || !self
                 .session_catalog
@@ -336,7 +398,7 @@ impl FlowBrowser {
     }
 
     /// Met en veille les onglets des sessions inactives après le délai de grâce
-    /// lorsque l’utilisateur consulte une session dédiée (hors vue globale `Principal · Tous`).
+    /// lorsque l’utilisateur consulte une session dédiée (hors vue globale `Toutes les sessions`).
     pub(in crate::sites) fn sleep_other_sessions_if_needed(
         &mut self,
         principal_view: bool,
@@ -477,7 +539,9 @@ impl FlowBrowser {
 #[cfg(test)]
 mod tests {
     use super::super::{FlowBrowser, PageInfo, SessionStartTask, browser_sessions};
-    use super::{Presentation, is_extension_management_url};
+    use super::{
+        MAX_PAGES, Presentation, is_active_creation_or_upload_url, is_extension_management_url,
+    };
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -741,6 +805,104 @@ mod tests {
             .loaded_extension_ids
             .insert("nngceckbapebfimnlniiiahkandclblb".into());
         assert!(!browser.extensions_pending_restart());
+    }
+
+    #[test]
+    fn plan_extensions_restart_caps_at_max_pages_and_filters_deleted_sessions() {
+        let mut catalog = browser_sessions::Catalog::default();
+        let kept_session = catalog.create("Active").unwrap();
+        let deleted_session_id = "11111111-2222-4333-8444-555555555599";
+
+        let mut pages: Vec<PageInfo> = (0..MAX_PAGES)
+            .map(|idx| PageInfo {
+                id: idx as i32 + 1,
+                title: format!("Tab {idx}"),
+                url: format!("https://example.org/{idx}"),
+                session_id: "default".into(),
+                target_id: None,
+                discarded: idx > 0,
+                detached: false,
+                favicon_key: None,
+            })
+            .collect();
+        pages[1].session_id = deleted_session_id.into();
+
+        let browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            pages,
+            active_page_id: Some(1),
+            ..FlowBrowser::default()
+        };
+
+        // 32 pages dont 1 supprimée du catalogue -> 31 retenues + 1 nouvelle = 32 (jamais 33).
+        let (planned, active_idx) = browser.plan_extensions_restart_pages(
+            &kept_session.id,
+            None,
+            Some("https://example.org/opened"),
+        );
+        assert_eq!(planned.len(), MAX_PAGES);
+        assert_eq!(active_idx, MAX_PAGES - 1);
+        assert_eq!(planned[active_idx].state.url, "https://example.org/opened");
+        assert!(planned.iter().all(|p| p.state.session_id != deleted_session_id));
+
+        // 32 pages toutes valides -> éviction d’un onglet non actif, jamais > MAX_PAGES.
+        let all_valid_pages: Vec<PageInfo> = (0..MAX_PAGES)
+            .map(|idx| PageInfo {
+                id: idx as i32 + 1,
+                title: format!("Valid {idx}"),
+                url: format!("https://example.org/v/{idx}"),
+                session_id: "default".into(),
+                target_id: None,
+                discarded: idx > 0,
+                detached: false,
+                favicon_key: None,
+            })
+            .collect();
+        let browser_full = FlowBrowser {
+            session_catalog: browser.session_catalog,
+            pages: all_valid_pages,
+            active_page_id: Some(1),
+            ..FlowBrowser::default()
+        };
+        let (capped, capped_idx) =
+            browser_full.plan_extensions_restart_pages(&kept_session.id, None, None);
+        assert_eq!(capped.len(), MAX_PAGES);
+        assert_eq!(capped_idx, MAX_PAGES - 1);
+        assert_eq!(capped[capped_idx].state.session_id, kept_session.id);
+        assert!(capped.iter().any(|p| p.state.url == "https://example.org/v/0"));
+    }
+
+    #[test]
+    fn live_creation_or_upload_pages_defer_automatic_extension_restarts() {
+        assert!(is_active_creation_or_upload_url(
+            "https://studio.youtube.com/channel/UC123/videos"
+        ));
+        assert!(is_active_creation_or_upload_url("https://flow.google.com/project/abc"));
+        assert!(is_active_creation_or_upload_url("https://www.tiktok.com/tiktokstudio/upload"));
+        assert!(is_active_creation_or_upload_url(
+            "https://www.tiktok.com/creator-center/upload"
+        ));
+        assert!(!is_active_creation_or_upload_url("https://www.youtube.com/watch?v=123"));
+        assert!(!is_active_creation_or_upload_url("https://www.tiktok.com/@creator"));
+
+        let mut browser = FlowBrowser {
+            pages: vec![PageInfo {
+                id: 1,
+                title: "YouTube Studio".into(),
+                url: "https://studio.youtube.com/channel/UC123/videos/upload".into(),
+                session_id: "default".into(),
+                target_id: None,
+                discarded: false,
+                detached: false,
+                favicon_key: None,
+            }],
+            ..FlowBrowser::default()
+        };
+        assert!(browser.has_live_creation_or_upload_page());
+
+        // Un onglet Studio en veille ne bloque plus le redémarrage d’extensions.
+        browser.pages[0].discarded = true;
+        assert!(!browser.has_live_creation_or_upload_page());
     }
 }
 

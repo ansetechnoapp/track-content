@@ -51,14 +51,28 @@ const MAX_SURFACE_EVENTS: usize = 64;
 /// Au-delà, la fenêtre ne répond plus : rejouer ces frappes surprendrait.
 const MAX_PENDING_SHELL_SHORTCUTS: usize = 4;
 
-/// Un refus portant sur une seule page (ex. onglet d’extension ou slot de
-/// restauration rejeté) ne doit jamais fermer toute la session navigateur.
-fn is_non_fatal_page_rejection(message: &str) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NonFatalPageRejection {
+    /// Faux positif interne (popup/onglet d’extension ou slot déjà attribué).
+    Silent,
+    /// Vrai refus sur une page isolée : la session reste ouverte et un avis discret remonte.
+    Notice,
+}
+
+/// Classe un refus portant sur une seule page sans fermer toute la session navigateur.
+fn classify_non_fatal_page_rejection(message: &str) -> Option<NonFatalPageRejection> {
     let trimmed = message.trim();
-    trimmed.starts_with("Index de restauration CEF dupliqué ou inattendu")
+    if trimmed.starts_with("Index de restauration CEF dupliqué ou inattendu")
         || trimmed.starts_with("Page de restauration CEF inattendue")
-        || trimmed.starts_with("La page Chromium a un contexte de session inconnu")
+    {
+        Some(NonFatalPageRejection::Silent)
+    } else if trimmed.starts_with("La page Chromium a un contexte de session inconnu")
         || trimmed.starts_with("Adresse refusée dans la restauration des pages CEF")
+    {
+        Some(NonFatalPageRejection::Notice)
+    } else {
+        None
+    }
 }
 
 fn preserve_surface_event(event: &Event) -> bool {
@@ -1418,8 +1432,11 @@ impl Component {
                     }
                 }
                 Event::Error { message } => {
-                    if is_non_fatal_page_rejection(&message) {
+                    if let Some(kind) = classify_non_fatal_page_rejection(&message) {
                         eprintln!("[cef-non-fatal-error] {message}");
+                        if kind == NonFatalPageRejection::Notice {
+                            self.notice = Some(message);
+                        }
                         self.restore_pending = false;
                         continue;
                     }
@@ -1825,7 +1842,8 @@ mod tests {
     use super::protocol::PROTOCOL_VERSION;
     use super::{
         Command, Event, PageInfo, authenticated_hello_matches, communicate, configure_ipc_socket,
-        hash_file, is_non_fatal_page_rejection, new_attempt_log_directory, validate_runtime,
+        NonFatalPageRejection, classify_non_fatal_page_rejection, hash_file,
+        new_attempt_log_directory, validate_runtime,
     };
     use std::{
         collections::{HashMap, VecDeque},
@@ -1980,22 +1998,37 @@ mod tests {
     }
 
     #[test]
-    fn non_fatal_page_rejection_is_classified_as_recoverable_notice() {
-        assert!(is_non_fatal_page_rejection(
-            "Index de restauration CEF dupliqué ou inattendu; cette page est refusée."
-        ));
-        assert!(is_non_fatal_page_rejection(
-            "Page de restauration CEF inattendue."
-        ));
-        assert!(is_non_fatal_page_rejection(
-            "La page Chromium a un contexte de session inconnu; aucune session par défaut ne sera supposée."
-        ));
-        assert!(!is_non_fatal_page_rejection(
-            "Connexion CEF interrompue : broken pipe"
-        ));
-        assert!(!is_non_fatal_page_rejection(
-            "Création du composant Chromium impossible."
-        ));
+    fn non_fatal_page_rejection_distinguishes_silent_slots_from_user_notices() {
+        assert_eq!(
+            classify_non_fatal_page_rejection(
+                "Index de restauration CEF dupliqué ou inattendu; cette page est refusée."
+            ),
+            Some(NonFatalPageRejection::Silent)
+        );
+        assert_eq!(
+            classify_non_fatal_page_rejection("Page de restauration CEF inattendue."),
+            Some(NonFatalPageRejection::Silent)
+        );
+        assert_eq!(
+            classify_non_fatal_page_rejection(
+                "La page Chromium a un contexte de session inconnu; aucune session par défaut ne sera supposée."
+            ),
+            Some(NonFatalPageRejection::Notice)
+        );
+        assert_eq!(
+            classify_non_fatal_page_rejection(
+                "Adresse refusée dans la restauration des pages CEF."
+            ),
+            Some(NonFatalPageRejection::Notice)
+        );
+        assert_eq!(
+            classify_non_fatal_page_rejection("Connexion CEF interrompue : broken pipe"),
+            None
+        );
+        assert_eq!(
+            classify_non_fatal_page_rejection("Création du composant Chromium impossible."),
+            None
+        );
     }
 
     #[test]

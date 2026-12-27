@@ -224,8 +224,8 @@ impl WorkspaceHubStore {
                 .connection
                 .execute(
                     "INSERT INTO workspace_accounts
-                     (account_id,handle,display_name,email,avatar_color,pin_salt,pin_hash,
-                      collab_preferences_json,is_default,created_at_ms,updated_at_ms,last_login_at_ms)
+                        (account_id,handle,display_name,email,avatar_color,pin_salt,pin_hash,
+                         collab_preferences_json,is_default,created_at_ms,updated_at_ms,last_login_at_ms)
                      VALUES(?1,'principal','Créateur Principal','','#4E9AF1',NULL,NULL,?2,1,?3,?3,?3)",
                     params![DEFAULT_ACCOUNT_ID, preferences, now],
                 )
@@ -316,8 +316,8 @@ impl WorkspaceHubStore {
             .connection
             .execute(
                 "INSERT INTO workspace_channels
-                 (channel_id,account_id,slug,name,niche_topic,language,target_format,description,
-                  accent_color,dna_json,is_default,archived,created_at_ms,updated_at_ms)
+                    (channel_id,account_id,slug,name,niche_topic,language,target_format,description,
+                     accent_color,dna_json,is_default,archived,created_at_ms,updated_at_ms)
                  VALUES(?1,?2,'principale','Chaîne Principale','Général','fr','16:9','','#7AC8C5',?3,1,0,?4,?4)",
                 params![channel_id, account_id, dna, now],
             )
@@ -432,9 +432,9 @@ impl WorkspaceHubStore {
             .connection
             .query_row(
                 "SELECT EXISTS(
-                   SELECT 1 FROM workspace_channels
-                   WHERE account_id=?1 AND slug=?2 AND (?3 IS NULL OR channel_id<>?3)
-                 )",
+                    SELECT 1 FROM workspace_channels
+                    WHERE account_id=?1 AND slug=?2 AND (?3 IS NULL OR channel_id<>?3)
+                )",
                 params![account_id, slug, except_channel],
                 |row| row.get(0),
             )
@@ -458,9 +458,9 @@ impl WorkspaceHubStore {
             .connection
             .query_row(
                 "SELECT EXISTS(
-                   SELECT 1 FROM workspace_channels
-                   WHERE channel_id=?1 AND account_id=?2 AND (?3=1 OR archived=0)
-                 )",
+                    SELECT 1 FROM workspace_channels
+                    WHERE channel_id=?1 AND account_id=?2 AND (?3=1 OR archived=0)
+                )",
                 params![channel_id, account_id, i64::from(include_archived)],
                 |row| row.get(0),
             )
@@ -483,10 +483,10 @@ impl WorkspaceHubStore {
             .connection
             .query_row(
                 "SELECT EXISTS(
-                   SELECT 1 FROM projects WHERE project_id=?1
-                   UNION ALL
-                   SELECT 1 FROM project_registry WHERE project_id=?1
-                 )",
+                    SELECT 1 FROM projects WHERE project_id=?1
+                    UNION ALL
+                    SELECT 1 FROM project_registry WHERE project_id=?1
+                )",
                 [project_id],
                 |row| row.get(0),
             )
@@ -755,11 +755,33 @@ mod tests {
         let second_record = store.account_record(&second.account_id).expect("second record");
         assert_ne!(first_record.pin_salt, second_record.pin_salt);
         assert_ne!(first_record.pin_hash, second_record.pin_hash);
-        assert!(auth::verify_secret("2468", first_record.pin_salt.as_deref().unwrap(), first_record.pin_hash.as_deref().unwrap()));
-        assert!(!auth::verify_secret("wrong", first_record.pin_salt.as_deref().unwrap(), first_record.pin_hash.as_deref().unwrap()));
-        let json = serde_json::to_string(&first).expect("account summary serializes");
-        assert!(!json.contains("2468"));
-        assert!(!json.contains(first_record.pin_hash.as_deref().unwrap()));
+        assert!(auth::verify_secret(
+            "2468",
+            first_record.pin_salt.as_deref().unwrap(),
+            first_record.pin_hash.as_deref().unwrap(),
+        ));
+        assert!(!auth::verify_secret(
+            "wrong",
+            first_record.pin_salt.as_deref().unwrap(),
+            first_record.pin_hash.as_deref().unwrap(),
+        ));
+        let mut summary = serde_json::to_value(&first).expect("account summary serializes");
+        let raw_json = serde_json::to_string(&summary).expect("account summary encodes");
+        assert!(!raw_json.contains(first_record.pin_hash.as_deref().unwrap()));
+        assert!(!raw_json.contains(first_record.pin_salt.as_deref().unwrap()));
+        if let Some(obj) = summary.as_object_mut() {
+            for forbidden in ["pin", "pinHash", "pin_hash", "pinSalt", "pin_salt"] {
+                assert!(
+                    obj.get(forbidden).is_none(),
+                    "unexpected secret field {forbidden}"
+                );
+            }
+            // A random hex UUID in `accountId` can legitimately contain "2468".
+            obj.remove("accountId");
+            obj.remove("account_id");
+        }
+        let redacted_json = serde_json::to_string(&summary).expect("redacted summary encodes");
+        assert!(!redacted_json.contains("2468"));
         drop(store);
         let _ = std::fs::remove_dir_all(root);
     }
