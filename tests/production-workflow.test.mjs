@@ -5,16 +5,16 @@ import {
   makeDefaultProductionProject,
   makeBlankProductionProject,
   parseContentProductionProject,
-} from "../app/domain/content-production.ts";
-import { COMPARISON_TIMELINE_PROFILE } from "../app/domain/video-comparison.ts";
-import { initialThoughtTree } from "../app/domain/thought-tree.ts";
+} from "../backend/domain/content-production.ts";
+import { COMPARISON_TIMELINE_PROFILE } from "../backend/domain/video-comparison.ts";
+import { initialThoughtTree } from "../backend/domain/thought-tree.ts";
 import {
   applyProductionCommand,
   acceptedClip,
   attemptIsCurrent,
   reconcileProduction,
   stageReadiness,
-} from "../app/domain/production-workflow.ts";
+} from "../backend/domain/production-workflow.ts";
 import { mergeDocuments } from "../app/features/production/merge-documents.ts";
 import { createProjectRepository } from "../app/server/content-production-project-service.ts";
 import { readContentProductionProjectBody } from "../app/server/content-production-project-request.ts";

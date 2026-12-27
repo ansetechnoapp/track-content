@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createProjectRepository } from "../app/server/content-production-project-service.ts";
-import { makeBlankProductionProject } from "../app/domain/content-production.ts";
+import { makeBlankProductionProject } from "../backend/domain/content-production.ts";
 
 const now = "2026-09-20T12:00:00.000Z";
 

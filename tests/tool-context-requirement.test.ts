@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TOOL_IDS, toolContextRequirement } from "../app/domain/tool-catalog.ts";
+import { TOOL_IDS, toolContextRequirement } from "../backend/domain/tool-catalog.ts";
 
 test("local project tools do not require a CapCut draft", () => {
   for (const tool of ["media", "vectorize", "hyperframes", "motion-hyperframes"] as const) {

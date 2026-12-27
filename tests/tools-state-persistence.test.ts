@@ -8,7 +8,7 @@ import {
   localPersistenceOperationSucceeded,
 } from "../app/store/local-persistence-slice.ts";
 import { getLocalPersistenceRetryAction } from "../app/components/local-persistence-status-model.ts";
-import type { ToolRun } from "../app/domain/tools-workspace.ts";
+import type { ToolRun } from "../backend/domain/tools-workspace.ts";
 import { readLocalStorageValue } from "../app/store/local-persistence-storage.ts";
 import { selectLocalPersistenceRecord } from "../app/store/local-persistence-slice.ts";
 import { store } from "../app/store/store.ts";

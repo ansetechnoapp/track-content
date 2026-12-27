@@ -4,8 +4,8 @@ import { after, test } from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../app/domain/tools-workspace.ts";
-import { TOOL_IDS } from "../app/domain/tool-catalog.ts";
+import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../backend/domain/tools-workspace.ts";
+import { TOOL_IDS } from "../backend/domain/tool-catalog.ts";
 
 const artifactRoot = await mkdtemp(path.join(os.tmpdir(), "track-content-artifacts-"));
 const originalRoot = process.env.TRACK_TOOLS_ARTIFACT_ROOT;
@@ -61,7 +61,7 @@ test("artifact API accepts every active web origin while the native catalog rema
   assert.equal(catalogIds.length, 12, "the native catalog must expose 12 modules through module! invocations");
   assert.deepEqual(new Set(nativeToolIds), new Set(catalogIds), "the declared native inventory must match its Rust catalog");
 
-  const domainSource = await readFile(new URL("../app/domain/tools-workspace.ts", import.meta.url), "utf8");
+  const domainSource = await readFile(new URL("../backend/domain/tools-workspace.ts", import.meta.url), "utf8");
   assert.match(domainSource, /\(TOOL_IDS as readonly string\[\]\)\.includes/);
   const webToolIds = [...TOOL_IDS];
   assert.equal(new Set(webToolIds).size, 12, "the shared web catalog must contain 12 active tool origins");

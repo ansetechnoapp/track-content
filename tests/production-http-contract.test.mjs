@@ -7,7 +7,7 @@ import { normalizeChannelUrl, normalizeVideoUrl } from "../app/domain/youtube-ur
 import { normalizeTikTokProfileUrl, normalizeTikTokVideoUrl } from "../app/domain/tiktok-url.ts";
 import { parseAlertReadRequest } from "../app/server/alert-request.ts";
 import { assertSameOriginProductionRequest, productionFailure, readPlatform, readProductionJsonObject, readProductionRequestText, optionalStringArray } from "../app/server/production-http.ts";
-import { ProductionError } from "../app/domain/production-workflow.ts";
+import { ProductionError } from "../backend/domain/production-workflow.ts";
 import { RevisionConflict } from "../app/server/production-database.ts";
 
 const unavailableMessage = "Le service demandé est temporairement indisponible.";

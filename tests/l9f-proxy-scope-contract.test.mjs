@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ProductionError } from "../app/domain/production-workflow.ts";
+import { ProductionError } from "../backend/domain/production-workflow.ts";
 import { bindAgentScriptInputsToProject } from "../app/server/agent-script-request.ts";
 import { requireOwnedContentProductionProject } from "../app/server/owned-content-production-project.ts";
 import { bindSpeechJobOwner, speechJobBelongsTo } from "../tools/speech-job-ownership.mjs";

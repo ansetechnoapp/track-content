@@ -11,10 +11,10 @@ import {
   getMotionTemplate,
   motionTemplateDimensions,
   type TemplateVideoDraft,
-} from "../app/domain/motion-template-catalog.ts";
-import { buildMotionHyperFramesComponent } from "../app/domain/motion-hyperframes/component.ts";
-import { buildMotionHyperFramesSchedule, motionHyperFramesDuration } from "../app/domain/motion-hyperframes/timing.ts";
-import { escapeHtml } from "../app/domain/motion-hyperframes/markup.ts";
+} from "../backend/domain/motion-template-catalog.ts";
+import { buildMotionHyperFramesComponent } from "../backend/domain/motion-hyperframes/component.ts";
+import { buildMotionHyperFramesSchedule, motionHyperFramesDuration } from "../backend/domain/motion-hyperframes/timing.ts";
+import { escapeHtml } from "../backend/domain/motion-hyperframes/markup.ts";
 
 /**
  * Oracle indépendant : formule temporelle Remotion figée avant suppression du
@@ -129,7 +129,7 @@ test("les textes saisis par l'utilisateur restent échappés dans le markup", ()
 });
 
 test("toute utilitaire Tailwind du markup existe dans le CSS compilé", async () => {
-  const css = await readFile(new URL("../public/demos/motion-hyperframes/tailwind.css", import.meta.url), "utf8");
+  const css = await readFile(new URL("../native/track-content-desktop/resources/demos/motion-hyperframes/tailwind.css", import.meta.url), "utf8");
   const generated = new Set<string>();
   for (const match of css.matchAll(/\.((?:\\.|[-\w])+)/g)) generated.add(match[1].replace(/\\/g, ""));
   const tokens = new Set<string>();
@@ -147,10 +147,10 @@ test("toute utilitaire Tailwind du markup existe dans le CSS compilé", async ()
 
 test("la séparation props / markup / styles / animation est respectée", async () => {
   const [timing, markup, styles, animation] = await Promise.all([
-    readFile(new URL("../app/domain/motion-hyperframes/timing.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/motion-hyperframes/markup.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/motion-hyperframes/styles.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/motion-hyperframes/animation.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/motion-hyperframes/timing.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/motion-hyperframes/markup.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/motion-hyperframes/styles.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/motion-hyperframes/animation.ts", import.meta.url), "utf8"),
   ]);
   assert.ok(!/<div|<section/u.test(timing), "le planning ne produit pas de HTML");
   assert.ok(!/gsap|timeline\(/u.test(markup), "le markup ne pilote pas la timeline");

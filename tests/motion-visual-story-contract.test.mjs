@@ -14,14 +14,14 @@ test("Motion et Texte dynamique utilisent les compositions HyperFrames modulaire
     read("tools/hyperframes-render-service.mjs"),
     read("tools/motion-media-service.mjs"),
     read("tools/video-render-server.mjs"),
-    read("app/domain/motion-template-catalog.ts"),
-    read("app/domain/motion-hyperframes/styles.ts"),
-    read("app/domain/motion-hyperframes/markup.ts"),
-    read("app/domain/motion-hyperframes/animation.ts"),
-    read("app/domain/dynamic-text-hyperframes/component.ts"),
-    read("app/domain/dynamic-text-hyperframes/animation.ts"),
-    read("app/domain/motion-sequence-hyperframes/component.ts"),
-    read("app/domain/motion-sequence-hyperframes/animation.ts"),
+    read("backend/domain/motion-template-catalog.ts"),
+    read("backend/domain/motion-hyperframes/styles.ts"),
+    read("backend/domain/motion-hyperframes/markup.ts"),
+    read("backend/domain/motion-hyperframes/animation.ts"),
+    read("backend/domain/dynamic-text-hyperframes/component.ts"),
+    read("backend/domain/dynamic-text-hyperframes/animation.ts"),
+    read("backend/domain/motion-sequence-hyperframes/component.ts"),
+    read("backend/domain/motion-sequence-hyperframes/animation.ts"),
   ]);
   assert.match(motion, /MotionTemplateWorkspace/);
   assert.match(workspace, /Templates vidéo/);
@@ -57,11 +57,11 @@ test("Motion et Texte dynamique utilisent les compositions HyperFrames modulaire
   assert.match(sequenceAnimation, /window\.__timelines/);
   assert.match(sequenceAnimation, /drawExportFrame/);
   assert.doesNotMatch(sequenceAnimation, /Remotion/i);
-  const sequenceMarkup = await read("app/domain/motion-sequence-hyperframes/markup.ts");
+  const sequenceMarkup = await read("backend/domain/motion-sequence-hyperframes/markup.ts");
   assert.match(sequenceMarkup, /id="motion-sequence-root"/);
   assert.match(sequenceComponent, /id="root" data-composition-id="motion-sequence"/);
   assert.match(sequenceComponent, /data-width="\$\{props\.width\}" data-height="\$\{props\.height\}"/);
-  assert.match(await read("app/domain/motion-sequence-hyperframes/styles.ts"), /@font-face\{font-family:"Apple Color Emoji"/);
+  assert.match(await read("backend/domain/motion-sequence-hyperframes/styles.ts"), /@font-face\{font-family:"Apple Color Emoji"/);
   const sequenceRunner = await read("tools/motion-sequence-desktop-runner.mjs");
   assert.match(sequenceRunner, /checkContrast: false/);
   for (const file of [

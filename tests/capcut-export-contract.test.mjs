@@ -12,7 +12,7 @@ test("CapCut caption conversion is embedded in native Studio with the local serv
     readFile(new URL("../app/components/studio-shell-modules.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/tool-catalog.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/tool-catalog.ts", import.meta.url), "utf8"),
   ]);
 
   assert.match(service, /export function buildCapcutReuseManifest/);

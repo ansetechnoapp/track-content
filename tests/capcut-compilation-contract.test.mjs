@@ -11,7 +11,7 @@ test("l’écran Compilation rapide et son traitement ne sont plus présents", a
     read("app/components/studio-shell-configuration.tsx"),
     read("app/components/studio-shell-modules.tsx"),
     read("app/components/studio-tool-workspace.tsx"),
-    read("app/domain/tool-catalog.ts"),
+    read("backend/domain/tool-catalog.ts"),
     read("native/track-content-desktop/src/tool_catalog.rs"),
     read("app/store/preferences-slice.ts"),
     read("app/store/api.ts"),

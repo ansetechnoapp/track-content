@@ -8,7 +8,7 @@ test("Motion HyperFrames keeps the same 121 classic templates and 2 specialized 
     readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/motion-template-workspace.tsx", import.meta.url), "utf8"),
   ]);
-  const { MOTION_TEMPLATE_CATALOG } = await import("../app/domain/motion-template-catalog.ts");
+  const { MOTION_TEMPLATE_CATALOG } = await import("../backend/domain/motion-template-catalog.ts");
   const specialized = new Set(["Chaîne multi-outils", "Audio & cartes animées"]);
   assert.match(shell, /"motion-hyperframes":\s*\{\s*label:\s*"Motion HyperFrames/);
   assert.match(workspace, /Templates Motion classiques/);

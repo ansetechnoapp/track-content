@@ -8,7 +8,7 @@ async function source(path) {
 
 test("the tools cockpit exposes explicit independent context and durable surfaces", async () => {
   const [domain, slice, shell, dashboard, capture, operations, results, health] = await Promise.all([
-    source("app/domain/tools-workspace.ts"),
+    source("backend/domain/tools-workspace.ts"),
     source("app/store/tools-slice.ts"),
     source("app/components/unified-studio-shell.tsx"),
     source("app/components/studio-tools-dashboard.tsx"),
@@ -67,7 +67,7 @@ test("the tools home separates historical tools while preserving the complete ro
   const [dashboard, configuration, catalog, workspace] = await Promise.all([
     source("app/components/studio-tools-dashboard.tsx"),
     source("app/components/studio-shell-configuration.tsx"),
-    source("app/domain/tool-catalog.ts"),
+    source("backend/domain/tool-catalog.ts"),
     source("app/components/studio-tool-workspace.tsx"),
   ]);
   const optionsBlock = configuration.match(/const TOOL_OPTION_DETAILS: Record<StudioTool,[\s\S]*?\n};/)?.[0] || "";

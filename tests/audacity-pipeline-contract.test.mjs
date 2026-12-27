@@ -188,7 +188,7 @@ test("l'écriture CapCut additive est sauvegardée, auditée, idempotente et res
 
 test("le modèle Studio porte la liaison Audacity avec unicité et titre exact", async () => {
   const [domain, service, request, storeApi] = await Promise.all([
-    readFile(new URL("../app/domain/content-production.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/content-production.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/server/content-production-project-request.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
@@ -216,7 +216,7 @@ test("les deux surfaces voix partagent le même état RTK Query et le cockpit au
     readFile(new URL("../app/components/voice-polish-panel.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/features/studio/studio-session.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/store/api.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/tool-catalog.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/tool-catalog.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-shell-configuration.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/studio-tool-workspace.tsx", import.meta.url), "utf8"),
   ]);

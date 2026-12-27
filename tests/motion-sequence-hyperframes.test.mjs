@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildMotionSequenceAnimation } from "../app/domain/motion-sequence-hyperframes/animation.ts";
-import { buildMotionSequenceMarkup } from "../app/domain/motion-sequence-hyperframes/markup.ts";
-import { buildMotionSequenceSchedule, motionSequenceDuration } from "../app/domain/motion-sequence-hyperframes/timing.ts";
+import { buildMotionSequenceAnimation } from "../backend/domain/motion-sequence-hyperframes/animation.ts";
+import { buildMotionSequenceMarkup } from "../backend/domain/motion-sequence-hyperframes/markup.ts";
+import { buildMotionSequenceSchedule, motionSequenceDuration } from "../backend/domain/motion-sequence-hyperframes/timing.ts";
 
 const entry = (key, durationSeconds) => ({
   sequence: { key, title: key, family: "Test", description: "Test scene" },

@@ -6,7 +6,7 @@ const root = new URL("../", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
 test("la chaîne de vectorisation produit un SVG groupé avec identifiants animables", async () => {
-  const svg = await read("public/demos/vectorization-test/optimized.svg");
+  const svg = await read("native/track-content-desktop/resources/demos/vectorization-test/optimized.svg");
   const expectedGroups = [
     "background",
     "character",
@@ -34,11 +34,11 @@ test("la chaîne de vectorisation produit un SVG groupé avec identifiants anima
 
 test("la composition HyperFrames garde les props, le markup SVG et le timing modulaires", async () => {
   const [component, renderer, animation, timing, types] = await Promise.all([
-    read("app/domain/vectorization-hyperframes/component.ts"),
-    read("app/domain/vectorization-hyperframes/markup.ts"),
-    read("app/domain/vectorization-hyperframes/animation.ts"),
-    read("app/domain/vectorization-hyperframes/timing.ts"),
-    read("app/domain/vectorization-hyperframes/types.ts"),
+    read("backend/domain/vectorization-hyperframes/component.ts"),
+    read("backend/domain/vectorization-hyperframes/markup.ts"),
+    read("backend/domain/vectorization-hyperframes/animation.ts"),
+    read("backend/domain/vectorization-hyperframes/timing.ts"),
+    read("backend/domain/vectorization-hyperframes/types.ts"),
   ]);
   assert.match(component, /buildVectorizationTestHyperFramesComponent/);
   assert.match(component, /data-composition-id=/);
@@ -76,11 +76,11 @@ test("le script HyperFrames contrôle la sortie avec FFprobe et écrit un rappor
 
 test("les artefacts du test sont publiés pour l'interface (règle d'interface du projet)", async () => {
   const [svg, report, mp4, source, compare] = await Promise.all([
-    read("public/demos/vectorization-test/optimized.svg"),
-    read("public/demos/vectorization-test/report.json"),
-    read("public/demos/vectorization-test/vectorization-test-1080x1920.mp4"),
-    read("public/demos/vectorization-test/image-source.png"),
-    read("public/demos/vectorization-test/comparaison-original-svg.png"),
+    read("native/track-content-desktop/resources/demos/vectorization-test/optimized.svg"),
+    read("native/track-content-desktop/resources/demos/vectorization-test/report.json"),
+    read("native/track-content-desktop/resources/demos/vectorization-test/vectorization-test-1080x1920.mp4"),
+    read("native/track-content-desktop/resources/demos/vectorization-test/image-source.png"),
+    read("native/track-content-desktop/resources/demos/vectorization-test/comparaison-original-svg.png"),
   ]);
   assert.ok(svg.includes('id="character-head-group"'));
   const reportData = JSON.parse(report);

@@ -6,8 +6,8 @@ import {
   parseProductionIntent,
   PRODUCTION_OBJECTIVES,
   requiredOperationsForObjective,
-} from "../app/domain/production-intent.ts";
-import { makeBlankProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
+} from "../backend/domain/production-intent.ts";
+import { makeBlankProductionProject, parseContentProductionProject } from "../backend/domain/content-production.ts";
 import { mergeDocuments } from "../app/features/production/merge-documents.ts";
 import { listAgentScripts } from "../tools/agent-script-registry.mjs";
 

@@ -14,7 +14,7 @@ import {
 import { serializeAudacityCommand } from "../tools/audacity-pipe-client.mjs";
 import { VARIANT_PROFILES, createInitialTrackSnapshot } from "../tools/audacity-pipeline-service.mjs";
 import { buildAdditiveTimeline, auditAdditiveTimeline, trackNameFor, textTrackNameFor } from "../tools/audacity-capcut-apply.mjs";
-import { audacityLinkInvariantError, parseContentProductionProject } from "../app/domain/content-production.ts";
+import { audacityLinkInvariantError, parseContentProductionProject } from "../backend/domain/content-production.ts";
 
 function fakeStats(size, mtimeMs) {
   return { size, mtimeMs, ctimeMs: mtimeMs };

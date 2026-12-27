@@ -14,7 +14,7 @@ import {
   detectComparisonTemplate,
   parseVideoComparisonProject,
   sourceKey,
-} from "../app/domain/video-comparison.ts";
+} from "../backend/domain/video-comparison.ts";
 
 test("le comparateur conserve les deux identifiants TikTok fournis", () => {
   const comparison = defaultVideoComparisonProject();

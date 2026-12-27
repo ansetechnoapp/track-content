@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activeCapCutLinkRequirementError, archiveAfterCapCutDeletion, capCutDraftLinkInvariantError, detachCapCutDraft, linkedCapCutDraftIds, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../app/domain/content-production.ts";
-import { blankVideoComparisonProject, COMPARISON_TIMELINE_PROFILE } from "../app/domain/video-comparison.ts";
+import { activeCapCutLinkRequirementError, archiveAfterCapCutDeletion, capCutDraftLinkInvariantError, detachCapCutDraft, linkedCapCutDraftIds, makeBlankProductionProject, makeDefaultProductionProject, parseContentProductionProject } from "../backend/domain/content-production.ts";
+import { blankVideoComparisonProject, COMPARISON_TIMELINE_PROFILE } from "../backend/domain/video-comparison.ts";
 
 test("production graph preserves one-to-many and many-to-one connections", () => {
   const project = makeDefaultProductionProject();

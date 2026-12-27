@@ -29,7 +29,7 @@ test("Motion media proxy authenticates and resolves every media operation to the
 test("Motion browser media calls use the same-origin proxy while HyperFrames keeps its internal local URL", async () => {
   const [workspace, markup, renderRoute] = await Promise.all([
     read("app/components/motion-template-workspace.tsx"),
-    read("app/domain/motion-hyperframes/markup.ts"),
+    read("backend/domain/motion-hyperframes/markup.ts"),
     read("app/api/hyperframes/motion-template/render/route.ts"),
   ]);
   assert.match(workspace, /const MEDIA_BASE_URL = "\/api\/motion\/media"/);

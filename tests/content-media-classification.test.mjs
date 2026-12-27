@@ -12,7 +12,7 @@ import {
   mergeCapcutMedia,
   parseContentMediaRecord,
   parseMediaList,
-} from "../app/domain/content-media.ts";
+} from "../backend/domain/content-media.ts";
 import {
   unionWorkflowRequirements,
   workflowRequirementsForTreatment,
@@ -21,7 +21,7 @@ import {
 import {
   makeBlankProductionProject,
   parseContentProductionProject,
-} from "../app/domain/content-production.ts";
+} from "../backend/domain/content-production.ts";
 
 const now = "2026-09-20T12:00:00.000Z";
 

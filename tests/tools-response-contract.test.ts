@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseAgentScriptCatalogResponse, parseAgentScriptRunResponse } from "../app/domain/agent-scripts.ts";
-import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../app/domain/tools-workspace.ts";
+import { parseToolArtifactListResponse, parseToolArtifactResponse } from "../backend/domain/tools-workspace.ts";
 import { listAgentScripts } from "../tools/agent-script-registry.mjs";
 
 const timestamp = "2026-10-07T12:00:00.000Z";

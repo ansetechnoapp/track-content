@@ -14,7 +14,7 @@ import {
   switchTemplateImageMode,
   templateVideoManifest,
   TEMPLATE_AUTOMATION_MODES,
-} from "../app/domain/motion-template-catalog.ts";
+} from "../backend/domain/motion-template-catalog.ts";
 
 test("le catalogue fournit 123 recettes visuellement et temporellement distinctes", () => {
   assert.equal(MOTION_TEMPLATE_CATALOG.length, 123);

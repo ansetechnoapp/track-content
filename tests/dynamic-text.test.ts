@@ -13,7 +13,7 @@ import {
   runDynamicTextPreflight,
   switchDynamicTextTemplate,
   updateDynamicTextDuration,
-} from "../app/domain/dynamic-text.ts";
+} from "../backend/domain/dynamic-text.ts";
 import { dynamicTextReducer, dynamicTextSnapshotHydrated, dynamicTextSnapshotHydrateRequested, dynamicTextSnapshotLoaded, selectDynamicTextHydrated, selectDynamicTextSnapshot } from "../app/store/dynamic-text-slice.ts";
 
 test("le texte dynamique crée des cues déterministes et couvre toute la durée", () => {

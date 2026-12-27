@@ -67,7 +67,7 @@ test("content production projects persist the complete editable graph", async ()
 test("Studio and CapCut links are one-to-one and require an exact title", async () => {
   const [service, domain, request, shell, speechStudio, speechServer, thunks] = await Promise.all([
     readFile(new URL("../app/server/content-production-project-service.ts", import.meta.url), "utf8"),
-    readFile(new URL("../app/domain/content-production.ts", import.meta.url), "utf8"),
+    readFile(new URL("../backend/domain/content-production.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/server/content-production-project-request.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/unified-studio-shell.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/components/capcut-speech-studio.tsx", import.meta.url), "utf8"),
