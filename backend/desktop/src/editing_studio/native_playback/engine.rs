@@ -1581,7 +1581,8 @@ mod image_preview_tests {
         let (time_us, _) =
             engine.sync_composition(&wakeup, None, &composition, 0, 250_000, true, None, 0);
 
-        assert_eq!(time_us, 250_000);
+        // Sans carte son (CI), l’horloge de secours a déjà avancé un peu à la relecture.
+        assert!((250_000..1_000_000).contains(&time_us), "tête de lecture : {time_us}");
         assert!(
             engine
                 .error

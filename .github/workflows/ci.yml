@@ -28,12 +28,12 @@ jobs:
               - 'pnpm-lock.yaml'
               - 'tsconfig.json'
               - '.gitattributes'
-              - '.github/workflows/ci.yml'
+              - '.github/**'
             rust:
               - 'backend/desktop/**'
               - 'frontend/desktop-ui/**'
               - '.gitattributes'
-              - '.github/workflows/ci.yml'
+              - '.github/**'
 
   hygiene:
     runs-on: ubuntu-latest
@@ -62,16 +62,22 @@ jobs:
       - run: pnpm run scripts:doctor
       - run: pnpm run typecheck
       - name: Install FFmpeg
-        run: choco install ffmpeg --version=8.1.2 --yes --no-progress
+        run: ./.github/install-ffmpeg.ps1
+      - name: Install Pillow
+        run: python -m pip install --disable-pip-version-check pillow
       # GitHub's bash uses pipefail: tee does not hide a failure.
       - name: Test
         id: test
         shell: bash
+        env:
+          # The default TEMP is a short path (RUNNER~1) that never equals the real path.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: pnpm test 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - name: Show failing tests in the run summary
         if: ${{ failure() && steps.test.outcome == 'failure' }}
         shell: bash
-        run: node tools/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
+        run: node .github/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
 
   rust-checks:
     needs: changes
@@ -111,7 +117,7 @@ jobs:
         run: cargo clippy --workspace --bins --tests -- -D warnings
       # ffprobe reads the size of imported images and videos.
       - name: Install FFmpeg
-        run: choco install ffmpeg --version=8.1.2 --yes --no-progress
+        run: ./.github/install-ffmpeg.ps1
       - name: Test (whole workspace)
         id: test
         shell: bash
@@ -123,4 +129,4 @@ jobs:
       - name: Show failing tests in the run summary
         if: ${{ failure() && steps.test.outcome == 'failure' }}
         shell: bash
-        run: node tools/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
+        run: node .github/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
