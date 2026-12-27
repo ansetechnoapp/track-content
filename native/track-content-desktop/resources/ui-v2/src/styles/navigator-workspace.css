@@ -430,6 +430,16 @@
   flex-shrink: 0;
 }
 
+.zen-tab-waking {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: zen-spin 0.8s linear infinite;
+}
+
 .zen-tab-actions {
   display: flex;
   align-items: center;
@@ -703,138 +713,6 @@
   padding: 0;
   cursor: pointer;
   transition: background 110ms var(--ease-smooth), border-color 110ms var(--ease-smooth), color 110ms ease;
-}
-
-.zen-footer-pending-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-/* Tiroir Extensions partagées du profil (strictement dans les 224 px du rail) */
-.zen-ext-restart {
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--accent-stroke);
-  background: var(--accent-soft);
-  color: var(--text-primary);
-  font-size: 10.5px;
-  line-height: 1.3;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  flex-shrink: 0;
-}
-
-.zen-ext-add-bar {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.zen-ext-add-bar .zen-mini-btn {
-  padding: 4px 2px;
-  font-size: 10px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.zen-ext-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 5px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.zen-ext-row.disabled {
-  opacity: 0.62;
-}
-
-.zen-ext-meta {
-  min-width: 0;
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.zen-ext-name {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.zen-ext-sub {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 9.5px;
-  color: var(--text-muted);
-}
-
-.zen-ext-badge {
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.zen-ext-badge.local {
-  background: var(--bg-surface);
-  color: var(--text-secondary);
-}
-
-.zen-ext-pending-tag {
-  color: var(--accent);
-  font-weight: 900;
-}
-
-.zen-ext-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.zen-ext-toggle {
-  width: 26px;
-  height: 15px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg-surface);
-  padding: 1px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  transition: background 120ms var(--ease-smooth), border-color 120ms var(--ease-smooth);
-}
-
-.zen-ext-toggle.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  justify-content: flex-end;
-}
-
-.zen-ext-toggle-knob {
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--bg-panel);
 }
 
 .zen-footer-icon-btn:hover {
@@ -1421,6 +1299,7 @@
 @media (prefers-reduced-motion: reduce) {
   .zen-sessions-split-card,
   .zen-session-dot.pending,
+  .zen-tab-waking,
   .spinner {
     animation: none;
   }
@@ -1432,8 +1311,7 @@
   .zen-footer-icon-btn,
   .zen-essential-icon-btn,
   .zen-collapse-top-btn,
-  .zen-new-tab-btn,
-  .zen-ext-toggle {
+  .zen-new-tab-btn {
     transition-duration: 0ms;
   }
 }

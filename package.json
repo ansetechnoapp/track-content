@@ -91,6 +91,7 @@
     "scripts:commands": "node tools/agent-script-manager.mjs commands",
     "scripts:doctor": "node scripts/doctor.mjs",
     "desktop:sync-motion-catalog": "node --import tsx/esm tools/generate-motion-template-catalog.mjs",
+    "desktop:rpc-catalog": "node native/track-content-desktop/agent-control/rpc-catalog.mjs --write",
     "desktop:package-build": "node native/track-content-desktop/packaging/build-desktop-package.mjs",
     "ui:capture": "node tools/ui-v2-capture.mjs",
     "desktop:e2e": "node --test --test-concurrency=1 native/track-content-desktop/tests/ui-v2-*.e2e.mjs",

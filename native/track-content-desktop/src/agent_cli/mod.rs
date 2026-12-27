@@ -13,6 +13,7 @@ mod channel_plan;
 mod connections;
 mod creators;
 pub mod desktop;
+pub mod desktop_rpc;
 mod dossiers;
 mod dynamic_text;
 mod editing_studio;
@@ -1434,6 +1435,9 @@ fn print_help() {
   tool <module-id>\n\
   sites catalog\n\
   sites runtime\n\
+  browser extensions status | sync | apply | install <path> | enable|disable|remove <id> | update [<id> [--accept-permissions]]\n\
+  browser session list | select <id> | create <name> | rename <id> <name> | detach <id> | delete <id> --user-authorization \"<user words>\"\n\
+  desktop rpc list [filter] | desktop rpc <method> [--params <json> | --params-file <file.json>] [--timeout-ms <ms>] [--user-authorization \"<user words>\"] (every action of the interface)\n\
   browser cdp | ensure [--url <url>] [--session <profile>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] | screenshot <out.png> [--url <url>] [--target-id <id>] | eval <js> [--url <url>] [--target-id <id>]\n\
   editing-studio renders <project-id> <offset> <limit>\n\
   editing-studio versions <project-id> <render-id> <offset> <limit>\n\

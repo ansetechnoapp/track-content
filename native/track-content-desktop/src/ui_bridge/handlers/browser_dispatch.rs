@@ -1,7 +1,7 @@
 //! Dispatch des commandes RPC `browser.*` vers l'hôte navigateur intégré (CEF).
 
 use super::BridgeContext;
-use crate::ui_bridge::browser::{BrowserUiCommand, BrowserViewportRect};
+use crate::ui_bridge::browser::{BrowserCommandSender, BrowserUiCommand, BrowserViewportRect};
 use serde_json::{Value, json};
 
 /// Au-delà de quelques surfaces, l’hôte masque de toute façon la page entière.
@@ -21,7 +21,21 @@ pub(super) fn dispatch(
     params: &Value,
     context: &BridgeContext,
 ) -> Option<Result<Value, (&'static str, String)>> {
+    BrowserCommandSender::take_last_sent();
     let result = match method {
+        "browser.command.result" => {
+            let Some(seq) = params.get("commandSeq").and_then(Value::as_u64) else {
+                return Some(Err((
+                    "invalid_params",
+                    "Le paramètre commandSeq est requis.".to_owned(),
+                )));
+            };
+            return Some(Ok(context
+                .browser_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .command_outcome(seq)));
+        }
         "browser.state" => Ok(context
             .browser_state
             .lock()
@@ -181,62 +195,29 @@ pub(super) fn dispatch(
             let _ = context.browser_tx.send(BrowserUiCommand::PageCreate);
             Ok(json!({"ok": true}))
         }
-        "browser.page.activate" => {
-            if let Some(page_id) = params
+        "browser.page.activate"
+        | "browser.page.close"
+        | "browser.page.discard"
+        | "browser.page.detach"
+        | "browser.page.reattach" => {
+            let Some(page_id) = params
                 .get("pageId")
                 .and_then(Value::as_i64)
                 .and_then(|value| i32::try_from(value).ok())
-            {
-                let _ = context
-                    .browser_tx
-                    .send(BrowserUiCommand::PageActivate(page_id));
-            }
-            Ok(json!({"ok": true}))
-        }
-        "browser.page.close" => {
-            if let Some(page_id) = params
-                .get("pageId")
-                .and_then(Value::as_i64)
-                .and_then(|value| i32::try_from(value).ok())
-            {
-                let _ = context.browser_tx.send(BrowserUiCommand::PageClose(page_id));
-            }
-            Ok(json!({"ok": true}))
-        }
-        "browser.page.discard" => {
-            if let Some(page_id) = params
-                .get("pageId")
-                .and_then(Value::as_i64)
-                .and_then(|value| i32::try_from(value).ok())
-            {
-                let _ = context
-                    .browser_tx
-                    .send(BrowserUiCommand::PageDiscard(page_id));
-            }
-            Ok(json!({"ok": true}))
-        }
-        "browser.page.detach" => {
-            if let Some(page_id) = params
-                .get("pageId")
-                .and_then(Value::as_i64)
-                .and_then(|value| i32::try_from(value).ok())
-            {
-                let _ = context
-                    .browser_tx
-                    .send(BrowserUiCommand::PageDetach(page_id));
-            }
-            Ok(json!({"ok": true}))
-        }
-        "browser.page.reattach" => {
-            if let Some(page_id) = params
-                .get("pageId")
-                .and_then(Value::as_i64)
-                .and_then(|value| i32::try_from(value).ok())
-            {
-                let _ = context
-                    .browser_tx
-                    .send(BrowserUiCommand::PageReattach(page_id));
-            }
+            else {
+                return Some(Err((
+                    "invalid_params",
+                    "Le paramètre numérique pageId est requis.".to_owned(),
+                )));
+            };
+            let command = match method {
+                "browser.page.activate" => BrowserUiCommand::PageActivate(page_id),
+                "browser.page.close" => BrowserUiCommand::PageClose(page_id),
+                "browser.page.discard" => BrowserUiCommand::PageDiscard(page_id),
+                "browser.page.detach" => BrowserUiCommand::PageDetach(page_id),
+                _ => BrowserUiCommand::PageReattach(page_id),
+            };
+            let _ = context.browser_tx.send(command);
             Ok(json!({"ok": true}))
         }
         "browser.page.open_in_session" => {
@@ -393,6 +374,28 @@ pub(super) fn dispatch(
                 .send(BrowserUiCommand::ExtensionsApplyRestart);
             Ok(json!({"ok": true}))
         }
+        "browser.extensions.update" => {
+            let id = params
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            let accept = params
+                .get("acceptPermissions")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if accept && id.is_none() {
+                return Some(Err((
+                    "invalid_params",
+                    "acceptPermissions exige l’identifiant d’une seule extension.".to_owned(),
+                )));
+            }
+            let _ = context
+                .browser_tx
+                .send(BrowserUiCommand::ExtensionsUpdate(id, accept));
+            Ok(json!({"ok": true}))
+        }
         "browser.presentation.retry" => {
             let _ = context
                 .browser_tx
@@ -416,5 +419,12 @@ pub(super) fn dispatch(
     if method != "browser.state" && result.is_ok() {
         context.notify_host_wakeup();
     }
+    let seq = BrowserCommandSender::take_last_sent();
+    let result = result.map(|mut value| {
+        if let (Some(seq), Some(object)) = (seq, value.as_object_mut()) {
+            object.insert("commandSeq".to_owned(), json!(seq));
+        }
+        value
+    });
     Some(result)
 }

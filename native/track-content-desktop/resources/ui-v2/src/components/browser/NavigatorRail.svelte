@@ -4,7 +4,6 @@
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import type { BrowserPage } from '../../lib/types';
   import Icon from '../Icon.svelte';
-  import NavigatorExtensionsDrawer from './NavigatorExtensionsDrawer.svelte';
   import NavigatorSessionsDrawer from './NavigatorSessionsDrawer.svelte';
 
   let {
@@ -35,14 +34,15 @@
   const sessionSummary = $derived(navigatorActions.activeSessionSummary);
   const effectiveSessionKey = $derived(navigatorActions.effectiveSessionKey);
   const tabsLocked = $derived(navigatorActions.tabsLocked);
-  const extensionsPendingRestart = $derived(Boolean(browser.snapshot?.extensions?.pendingRestart));
   const channelPlatform = $derived(workspaceHub.activeChannel?.platform ?? 'youtube');
   const creatorStudio = $derived(CREATOR_STUDIOS[channelPlatform]);
   const channelSession = $derived(
     sessions.find((session) => session.id === workspaceHub.activeChannel?.cefSessionId) ?? null,
   );
   const activeSessionChannel = $derived.by(() => {
-    if (effectiveSessionKey === '__principal__') return null;
+    if (effectiveSessionKey === '__principal__' || effectiveSessionKey === '__loading__') {
+      return null;
+    }
     return (
       workspaceHub.channels.find((channel) => channel.cefSessionId === effectiveSessionKey) ?? null
     );
@@ -119,13 +119,14 @@
   }
 
   function activatePage(pageId: number): void {
+    if (tabsLocked || pageId < 0) return;
     onResetPhaseTimer();
-    browser.call('browser.page.activate', { pageId });
+    browser.activatePage(pageId);
     browser.openPageMenuId = null;
   }
 
   function closePage(pageId: number): void {
-    if (tabsLocked) return;
+    if (tabsLocked || pageId < 0) return;
     browser.call('browser.page.close', { pageId });
   }
 
@@ -156,12 +157,12 @@
     browser.railTab = 'tabs';
   }
 
-  function toggleDrawerTab(tab: 'extensions' | 'bookmarks'): void {
-    if (browser.railTab === tab) {
+  function toggleBookmarksDrawer(): void {
+    if (browser.railTab === 'bookmarks') {
       browser.railTab = 'tabs';
     } else {
       browser.sessionsPanelOpen = false;
-      browser.railTab = tab;
+      browser.railTab = 'bookmarks';
     }
   }
 
@@ -206,6 +207,7 @@
           class:discarded={page.discarded}
           title={`${shortTabTitle(page)} — clic milieu pour fermer`}
           aria-label={shortTabTitle(page)}
+          disabled={tabsLocked || page.id < 0}
           onclick={() => activatePage(page.id)}
           onmousedown={preventAutoscroll}
           onauxclick={(e) => handleMiddleClose(e, page.id)}
@@ -310,11 +312,9 @@
 
     <div class="rail-divider"></div>
 
-    <!-- 2. Corps principal : Onglets (+ carte Sessions split bas ~45 %) | Extensions | Favoris -->
+    <!-- 2. Corps principal : Onglets (+ carte Sessions split bas ~45 %) | Favoris -->
     <div class="zen-rail-body">
-      {#if browser.railTab === 'extensions'}
-        <NavigatorExtensionsDrawer {onResetPhaseTimer} />
-      {:else if browser.railTab === 'bookmarks'}
+      {#if browser.railTab === 'bookmarks'}
         <div class="zen-section-head">
           <span>FAVORIS</span>
           <button
@@ -477,6 +477,8 @@
                   {@const menuOpen = browser.openPageMenuId === page.id}
                   {@const isActive = browser.snapshot?.activePageId === page.id}
                   {@const favicon = browser.faviconForPage(page)}
+                  {@const isWaking = browser.isPageWaking(page.id)}
+                  {@const isPreview = page.id < 0}
                   <div class="zen-tab-item">
                     <div
                       class="zen-tab-row"
@@ -488,6 +490,7 @@
                         type="button"
                         class="zen-tab-main"
                         title={`${shortTabTitle(page)} — ${page.url}`}
+                        disabled={tabsLocked || isPreview}
                         onclick={() => activatePage(page.id)}
                         onmousedown={preventAutoscroll}
                         onauxclick={(e) => handleMiddleClose(e, page.id)}
@@ -500,8 +503,10 @@
                           {/if}
                         </span>
                         <span class="zen-tab-title">{shortTabTitle(page)}</span>
-                        {#if page.discarded}
-                          <span class="zen-tab-sleep" title="En veille">☾</span>
+                        {#if isWaking}
+                          <span class="zen-tab-waking" title="Réveil en cours…" aria-label="Réveil en cours"></span>
+                        {:else if page.discarded}
+                          <span class="zen-tab-sleep" title="En veille — cliquer pour charger">☾</span>
                         {/if}
                       </button>
                       <div class="zen-tab-actions">
@@ -510,6 +515,7 @@
                           class="zen-icon-btn"
                           title="Options de l’onglet"
                           aria-label="Options de l’onglet"
+                          disabled={tabsLocked || isPreview}
                           onclick={() => {
                             browser.openPageMenuId = menuOpen ? null : page.id;
                           }}
@@ -521,7 +527,7 @@
                           class="zen-icon-btn"
                           title="Fermer cet onglet"
                           aria-label="Fermer cet onglet"
-                          disabled={tabsLocked}
+                          disabled={tabsLocked || isPreview}
                           onclick={() => closePage(page.id)}
                         >
                           ×
@@ -606,7 +612,7 @@
       {/if}
     </div>
 
-    <!-- 3. Pied de rail sur 1 ligne : sélecteur de session actif + Extensions + Favoris -->
+    <!-- 3. Pied de rail sur 1 ligne : sélecteur de session actif + Favoris -->
     <div class="zen-footer-bar">
       <button
         type="button"
@@ -633,28 +639,10 @@
       <button
         type="button"
         class="zen-footer-icon-btn"
-        class:active={browser.railTab === 'extensions'}
-        title={extensionsPendingRestart
-          ? 'Extensions partagées du profil — redémarrage requis'
-          : 'Extensions partagées du profil'}
-        aria-label="Afficher les extensions du profil"
-        onclick={() => toggleDrawerTab('extensions')}
-      >
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z" />
-        </svg>
-        {#if extensionsPendingRestart}
-          <span class="zen-footer-pending-dot" aria-hidden="true"></span>
-        {/if}
-      </button>
-
-      <button
-        type="button"
-        class="zen-footer-icon-btn"
         class:active={browser.railTab === 'bookmarks'}
         title="Favoris"
         aria-label="Afficher les favoris"
-        onclick={() => toggleDrawerTab('bookmarks')}
+        onclick={toggleBookmarksDrawer}
       >
         <Icon name="bookmark" size={14} />
       </button>

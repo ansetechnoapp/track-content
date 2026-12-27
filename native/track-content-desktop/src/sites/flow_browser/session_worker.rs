@@ -87,6 +87,14 @@ fn send_start_result(
     ctx.request_repaint();
 }
 
+fn select_initial_startup_page(
+    startup_pages: &[super::StartupPage],
+    active_index: usize,
+) -> (usize, super::StartupPage) {
+    let index = active_index.min(startup_pages.len().saturating_sub(1));
+    (index, startup_pages[index].clone())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_session_worker(
     request: SessionStartRequest,
@@ -318,24 +326,18 @@ pub(super) fn run_session_worker(
     }
 
     let startup_pages = if request.startup_pages.is_empty() {
-        vec![super::super::browser_tabs::PageState {
-            url: super::BROWSER_HOME_URL.to_owned(),
-            session_id: super::super::browser_sessions::DEFAULT_SESSION_ID.to_owned(),
-        }]
+        vec![super::StartupPage::eager(
+            super::super::browser_tabs::PageState::new(
+                super::BROWSER_HOME_URL,
+                super::super::browser_sessions::DEFAULT_SESSION_ID,
+            ),
+        )]
     } else {
         request.startup_pages
     };
-    let Some(initial_page) = startup_pages.first().cloned() else {
-        drop(lock);
-        send_start_result(
-            &start_sender,
-            &ctx,
-            Err("Aucune page initiale à ouvrir.".into()),
-        );
-        return;
-    };
-    let restore_plan =
-        (startup_pages.len() > 1).then(|| (startup_pages.clone(), request.active_index));
+    let (initial_index, initial_page) =
+        select_initial_startup_page(&startup_pages, request.active_index);
+    let restore_plan = (startup_pages.len() > 1).then(|| (startup_pages.clone(), initial_index));
     let surface_policy = if request.controlled {
         None
     } else {
@@ -359,13 +361,13 @@ pub(super) fn run_session_worker(
         }
     };
     let (shared_extension_dirs, loaded_extension_ids) =
-        super::super::browser_extensions::enabled_extension_dirs(&profile);
+        super::super::browser_extensions::prepare_launch(&profile);
     let (component, mut child, executable, config_file) = match Component::start_with_surface_policy(
         request.parent_window,
         request.initial_bounds,
         profile.clone(),
-        initial_page.url,
-        initial_page.session_id,
+        initial_page.state.url,
+        initial_page.state.session_id,
         request.session_ids,
         request.controlled,
         restore_plan,
@@ -685,5 +687,21 @@ mod profile_lock_tests {
         record.runtime_identity.as_mut().unwrap().protocol_version =
             embed::protocol::PROTOCOL_VERSION;
         assert!(!super::should_purge_stale_session_record(&record));
+    }
+
+    #[test]
+    fn session_worker_starts_active_index_page_not_index_zero() {
+        use super::super::super::browser_tabs::PageState;
+        use super::super::StartupPage;
+        let pages = vec![
+            StartupPage::lazy(PageState::new("https://example.org/0", "default")),
+            StartupPage::lazy(PageState::new("https://example.org/1", "default")),
+            StartupPage::lazy(PageState::new("https://example.org/2", "work")),
+            StartupPage::lazy(PageState::new("https://example.org/3", "work")),
+        ];
+        let (index, selected) = super::select_initial_startup_page(&pages, 3);
+        assert_eq!(index, 3);
+        assert_eq!(selected.state.url, "https://example.org/3");
+        assert_eq!(selected.state.session_id, "work");
     }
 }

@@ -492,9 +492,12 @@ impl UiV2HostApp {
         let _ = self.sites_workspace.poll(wakeup, &active_project_id);
         let browser_commands = self.bridge.drain_browser_commands();
         let had_browser_commands = !browser_commands.is_empty();
-        for command in browser_commands {
-            self.sites_workspace
-                .execute_browser_ui_command(wakeup, command);
+        for (seq, command) in browser_commands {
+            let error = self
+                .sites_workspace
+                .execute_browser_ui_command(wakeup, command)
+                .err();
+            self.bridge.record_browser_command(seq, error);
         }
         let now = Instant::now();
         let viewport_request = self.bridge.browser_viewport_request();

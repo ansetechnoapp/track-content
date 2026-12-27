@@ -76,7 +76,7 @@ pub struct UiBridgeServer {
     pub token: String,
     context: Arc<BridgeContext>,
     window_rx: Receiver<WindowCommand>,
-    browser_rx: Receiver<BrowserUiCommand>,
+    browser_rx: Receiver<(u64, BrowserUiCommand)>,
     browser_state: SharedBrowserHostState,
     shutdown: Arc<AtomicBool>,
     session_file: Option<PathBuf>,
@@ -133,7 +133,7 @@ impl UiBridgeServer {
             uuid::Uuid::new_v4().simple()
         );
         let (window_tx, window_rx) = mpsc::channel();
-        let (browser_tx, browser_rx) = mpsc::channel();
+        let (browser_tx, browser_rx) = browser::BrowserCommandSender::channel();
         let browser_state = Arc::new(Mutex::new(browser::UiV2BrowserHostState {
             snapshot: browser::initial_snapshot(),
             ..Default::default()
@@ -284,8 +284,16 @@ impl UiBridgeServer {
         self.window_rx.try_iter().collect()
     }
 
-    pub fn drain_browser_commands(&self) -> Vec<BrowserUiCommand> {
+    pub fn drain_browser_commands(&self) -> Vec<(u64, BrowserUiCommand)> {
         self.browser_rx.try_iter().collect()
+    }
+
+    pub fn record_browser_command(&self, seq: u64, error: Option<String>) {
+        self.context
+            .browser_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .record_command(seq, error);
     }
 
     pub fn update_browser_snapshot(

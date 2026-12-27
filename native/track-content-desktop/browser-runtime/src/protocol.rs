@@ -14,7 +14,7 @@ pub use offscreen_renderer_contract::{
 pub const MAX_MESSAGE: usize = 16 * 1024;
 pub const MAX_PAGES: usize = 32;
 pub const DEFAULT_HOME_URL: &str = "https://www.google.com/";
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 pub type PageId = i32;
 
 fn is_false(value: &bool) -> bool {
@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(value["bounds"]["occlusion"]["x"], 900);
         assert_eq!(value["bounds"]["local_tools_menu_open"], true);
         assert_eq!(value["bounds"]["trigger_rect"]["width"], 28);
-        assert_eq!(PROTOCOL_VERSION, 13);
+        assert_eq!(PROTOCOL_VERSION, 14);
 
         let event = Event::PresentationChanged {
             presentation_revision: 7,
@@ -480,6 +480,50 @@ mod tests {
     }
 
     #[test]
+    fn restore_page_defaults_title_and_lazy_load_on_the_wire() {
+        let minimal: Command = serde_json::from_value(serde_json::json!({
+            "command": "restore_page",
+            "url": "https://example.org/",
+            "session_id": "default",
+            "restore_index": 2
+        }))
+        .expect("deserialize minimal restore_page");
+        assert!(matches!(
+            minimal,
+            Command::RestorePage {
+                ref url,
+                ref session_id,
+                restore_index: 2,
+                ref title,
+                load: false,
+            } if url == "https://example.org/" && session_id == "default" && title.is_empty()
+        ));
+
+        let full = Command::RestorePage {
+            url: "https://example.org/work".to_owned(),
+            session_id: "default".to_owned(),
+            restore_index: 4,
+            title: "Work tab".to_owned(),
+            load: true,
+        };
+        let encoded = serde_json::to_value(&full).expect("encode full restore_page");
+        assert_eq!(encoded["command"], "restore_page");
+        assert_eq!(encoded["title"], "Work tab");
+        assert_eq!(encoded["load"], true);
+        let decoded: Command = serde_json::from_value(encoded).expect("decode full restore_page");
+        assert!(matches!(
+            decoded,
+            Command::RestorePage {
+                ref url,
+                ref session_id,
+                restore_index: 4,
+                ref title,
+                load: true,
+            } if url == "https://example.org/work" && session_id == "default" && title == "Work tab"
+        ));
+    }
+
+    #[test]
     fn occlusion_rect_is_clipped_to_the_viewport() {
         assert_eq!(
             DipRect {
@@ -530,6 +574,10 @@ pub enum Command {
         url: String,
         session_id: String,
         restore_index: usize,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        load: bool,
     },
     RegisterSession {
         session_id: String,

@@ -3,7 +3,10 @@
 //! Chaque refus est une phrase affichable : l’appelant la publie dans
 //! `footerErrors`, aucun clic ne disparaît en silence.
 
-use super::{FlowBrowser, PageState, controller, media_import, saved_page_url};
+use super::{
+    FlowBrowser, controller, media_import,
+    page_recovery::{StartupPage, build_page_states_from_live},
+};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -243,23 +246,14 @@ impl FlowBrowser {
         if !self.startup_pages.is_empty() || self.pages.is_empty() {
             return;
         }
-        let active_page_id = self.active_page_id;
-        let mut next_active_index = 0;
-        let mut pages = Vec::new();
-        for page in &self.pages {
-            if let Some(url) = saved_page_url(&page.url) {
-                if Some(page.id) == active_page_id {
-                    next_active_index = pages.len();
-                }
-                pages.push(PageState {
-                    url,
-                    session_id: page.session_id.clone(),
-                });
-            }
-        }
+        let (pages, next_active_index) = build_page_states_from_live(
+            &self.pages,
+            self.active_page_id,
+            &self.last_page_by_session,
+        );
         if !pages.is_empty() {
             self.requested_url = pages[next_active_index].url.clone();
-            self.startup_pages = pages;
+            self.startup_pages = pages.into_iter().map(StartupPage::lazy).collect();
             self.startup_active_index = next_active_index;
             self.restore_on_next_open = false;
         }

@@ -44,8 +44,9 @@ class NavigatorActionsState {
 
   get visiblePages(): BrowserPage[] {
     const pages = this.allPages;
+    if (this.principalViewActive) return pages;
     const sid = browser.snapshot?.activeSessionId;
-    if (this.principalViewActive || !sid) return pages;
+    if (!sid) return pages;
     return pages.filter((page) => page.sessionId === sid);
   }
 
@@ -124,8 +125,8 @@ class NavigatorActionsState {
 
   get effectiveSessionKey(): string {
     if (browser.pendingSessionId) return browser.pendingSessionId;
-    const sid = browser.snapshot?.activeSessionId;
-    return this.principalViewActive || !sid ? '__principal__' : sid;
+    if (this.principalViewActive) return '__principal__';
+    return browser.snapshot?.activeSessionId ?? '__loading__';
   }
 
   get activeSessionSummary(): {
@@ -141,11 +142,20 @@ class NavigatorActionsState {
     const pending = browser.pendingSessionId !== null;
     if (key === '__principal__') {
       return {
-        label: 'Principal · Tous',
+        label: 'Toutes les sessions',
         countLabel: `${total}`,
         color: 'var(--text-muted)',
         isFiltered: false,
         pending,
+      };
+    }
+    if (key === '__loading__') {
+      return {
+        label: 'Ouverture…',
+        countLabel: `${total}`,
+        color: 'var(--text-muted)',
+        isFiltered: false,
+        pending: true,
       };
     }
     const session = (browser.snapshot?.sessions ?? []).find((s) => s.id === key) ?? null;
@@ -162,6 +172,17 @@ class NavigatorActionsState {
 
   countPagesForSession(sessionId: string): number {
     return this.allPages.filter((page) => page.sessionId === sessionId).length;
+  }
+
+  sessionTabBreakdown(sessionId: string): { total: number; live: number } {
+    let total = 0;
+    let live = 0;
+    for (const page of this.allPages) {
+      if (page.sessionId !== sessionId) continue;
+      total += 1;
+      if (!page.discarded) live += 1;
+    }
+    return { total, live };
   }
 
   openMediaOrProject(): void {

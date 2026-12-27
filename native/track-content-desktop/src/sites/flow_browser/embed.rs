@@ -3,7 +3,7 @@
 mod browser_job;
 #[path = "../../../browser-runtime/src/protocol.rs"]
 pub(crate) mod protocol;
-use super::super::browser_tabs::PageState;
+use super::page_recovery::StartupPage;
 use super::windows;
 use crate::host_window::HostRect;
 use protocol::{
@@ -448,6 +448,8 @@ pub(super) fn initial_window_bounds(parent: HWND) -> Result<Bounds, String> {
 pub(super) struct Component {
     pub pid: u32,
     pub window: Option<usize>,
+    window_page_id: Option<PageId>,
+    closing_window_page_id: Option<PageId>,
     pub parent: usize,
     local_tools_menu_capture_owned: Cell<bool>,
     local_tools_menu_capture_release_error_reported: Cell<bool>,
@@ -468,7 +470,7 @@ pub(super) struct Component {
     events: mpsc::Receiver<Event>,
     bookmark_operation_results: VecDeque<BookmarkOperationResult>,
     surface_events: VecDeque<Event>,
-    restore_plan: Option<(Vec<PageState>, usize)>,
+    restore_plan: Option<(Vec<StartupPage>, usize)>,
     restore_sent: bool,
     restore_pending: bool,
     last_bounds: Bounds,
@@ -500,6 +502,109 @@ pub(in crate::sites) struct BookmarkOperationResult {
     pub request_id: String,
     pub item_id: Option<String>,
     pub error: Option<String>,
+}
+
+fn should_accept_destroyed_closing_window(
+    window_page_id: Option<PageId>,
+    closing_window_page_id: Option<PageId>,
+    window_still_exists: bool,
+) -> bool {
+    !window_still_exists
+        && closing_window_page_id.is_some()
+        && closing_window_page_id == window_page_id
+}
+
+fn build_restore_commands(pages: Vec<StartupPage>, active_index: usize) -> Vec<Command> {
+    let mut commands = Vec::with_capacity(pages.len());
+    commands.push(Command::BeginRestore {
+        active_index,
+        page_count: pages.len(),
+    });
+    for (restore_index, page) in pages.into_iter().enumerate() {
+        if restore_index == active_index {
+            continue;
+        }
+        commands.push(Command::RestorePage {
+            url: page.state.url,
+            session_id: page.state.session_id,
+            restore_index,
+            title: page.state.title,
+            load: page.load,
+        });
+    }
+    commands
+}
+
+/// Met à jour un onglet mis en veille : efface toute cible CDP périmée et
+/// préserve l’URL et le titre déjà connus si l’événement en omet un champ.
+fn apply_page_discarded_event(
+    pages: &mut Vec<PageInfo>,
+    page_id: PageId,
+    session_id: String,
+    url: String,
+    title: String,
+) {
+    if let Some(page) = pages.iter_mut().find(|page| page.id == page_id) {
+        page.session_id = session_id;
+        if !url.trim().is_empty() {
+            page.url = url;
+        }
+        if !title.trim().is_empty() {
+            page.title = title;
+        }
+        page.target_id = None;
+        page.discarded = true;
+    } else {
+        pages.push(PageInfo {
+            id: page_id,
+            session_id,
+            url,
+            title,
+            target_id: None,
+            discarded: true,
+            ..PageInfo::default()
+        });
+    }
+}
+
+/// Met à jour les métadonnées d’une page active sans jamais écraser une URL
+/// déjà connue par une chaîne vide ou `about:blank` lors d’un réveil.
+fn apply_page_metadata_event(
+    pages: &mut Vec<PageInfo>,
+    page_id: PageId,
+    session_id: String,
+    title: String,
+    url: String,
+) {
+    if let Some(page) = pages.iter_mut().find(|page| page.id == page_id) {
+        if !title.is_empty() {
+            page.title = title;
+        } else if url == "about:blank" && page.title.is_empty() {
+            page.title = "Nouvel onglet".to_owned();
+        }
+        let incoming = url.trim();
+        let keep_existing_url = incoming.is_empty()
+            || (incoming == "about:blank"
+                && !page.url.trim().is_empty()
+                && page.url.trim() != "about:blank");
+        if !keep_existing_url {
+            page.url = url;
+        }
+        page.session_id = session_id;
+        page.discarded = false;
+    } else {
+        pages.push(PageInfo {
+            id: page_id,
+            session_id,
+            title: if title.is_empty() && url == "about:blank" {
+                "Nouvel onglet".to_owned()
+            } else {
+                title
+            },
+            url,
+            ..PageInfo::default()
+        });
+    }
 }
 
 /// Associe une icône à sa page et oublie celles qui ne servent plus.
@@ -645,7 +750,7 @@ impl Component {
         initial_session_id: String,
         session_ids: Vec<String>,
         controlled: bool,
-        restore_plan: Option<(Vec<PageState>, usize)>,
+        restore_plan: Option<(Vec<StartupPage>, usize)>,
         surface_policy: Option<SurfacePolicy>,
         appearance: &'static str,
         shared_extension_dirs: Vec<PathBuf>,
@@ -702,7 +807,7 @@ impl Component {
         initial_session_id: String,
         session_ids: Vec<String>,
         controlled: bool,
-        restore_plan: Option<(Vec<PageState>, usize)>,
+        restore_plan: Option<(Vec<StartupPage>, usize)>,
         hide_chrome: bool,
         surface_policy: Option<SurfacePolicy>,
         offscreen_renderer_enabled: bool,
@@ -833,6 +938,8 @@ impl Component {
             Self {
                 pid,
                 window: None,
+                window_page_id: None,
+                closing_window_page_id: None,
                 parent: parent_window as usize,
                 local_tools_menu_capture_owned: Cell::new(false),
                 local_tools_menu_capture_release_error_reported: Cell::new(false),
@@ -1047,6 +1154,9 @@ impl Component {
     }
 
     pub fn close_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.window_page_id == Some(page_id) {
+            self.closing_window_page_id = Some(page_id);
+        }
         self.send(Command::ClosePage { page_id })
     }
 
@@ -1055,6 +1165,9 @@ impl Component {
     }
 
     pub fn detach_page(&mut self, page_id: PageId) -> Result<(), String> {
+        if self.window_page_id == Some(page_id) {
+            self.closing_window_page_id = Some(page_id);
+        }
         self.send(Command::DetachPage { page_id })
     }
 
@@ -1077,6 +1190,8 @@ impl Component {
                         return Err("CEF n’a pas créé sa vue dans le panneau du logiciel.".into());
                     }
                     self.window = Some(window);
+                    self.window_page_id = Some(page_id);
+                    self.closing_window_page_id = None;
                     if !self.restore_sent {
                         // Mark the plan before queuing its commands. A later Created
                         // event must not restart a restore that the host is processing.
@@ -1086,16 +1201,8 @@ impl Component {
                                 // Set this before queuing commands: CEF can finish a
                                 // small restore before the next poll drains events.
                                 self.restore_pending = true;
-                                self.send(Command::BeginRestore {
-                                    active_index,
-                                    page_count: pages.len(),
-                                })?;
-                                for (restore_index, page) in pages.into_iter().enumerate().skip(1) {
-                                    self.send(Command::RestorePage {
-                                        url: page.url,
-                                        session_id: page.session_id,
-                                        restore_index,
-                                    })?;
+                                for command in build_restore_commands(pages, active_index) {
+                                    self.send(command)?;
                                 }
                             } else {
                                 self.restore_pending = false;
@@ -1146,6 +1253,11 @@ impl Component {
                     }
                 }
                 Event::PageClosed { page_id, .. } => {
+                    if self.window_page_id == Some(page_id) {
+                        self.window = None;
+                        self.window_page_id = None;
+                        self.closing_window_page_id = None;
+                    }
                     self.pages.retain(|page| page.id != page_id);
                     if self.active_page_id == Some(page_id) {
                         self.active_page_id = self.pages.first().map(|page| page.id);
@@ -1162,22 +1274,12 @@ impl Component {
                     url,
                     title,
                 } => {
-                    let page = self.pages.iter_mut().find(|page| page.id == page_id);
-                    if let Some(page) = page {
-                        page.session_id = session_id;
-                        page.url = url;
-                        page.title = title;
-                        page.discarded = true;
-                    } else {
-                        self.pages.push(PageInfo {
-                            id: page_id,
-                            session_id,
-                            url,
-                            title,
-                            discarded: true,
-                            ..PageInfo::default()
-                        });
+                    if self.window_page_id == Some(page_id) {
+                        self.window = None;
+                        self.window_page_id = None;
+                        self.closing_window_page_id = None;
                     }
+                    apply_page_discarded_event(&mut self.pages, page_id, session_id, url, title);
                 }
                 Event::PageDetached {
                     page_id,
@@ -1230,28 +1332,7 @@ impl Component {
                     title,
                     url,
                 } => {
-                    if let Some(page) = self.pages.iter_mut().find(|page| page.id == page_id) {
-                        if !title.is_empty() {
-                            page.title = title;
-                        } else if url == "about:blank" {
-                            page.title = "Nouvel onglet".to_owned();
-                        }
-                        page.url = url;
-                        page.session_id = session_id;
-                        page.discarded = false;
-                    } else {
-                        self.pages.push(PageInfo {
-                            id: page_id,
-                            session_id,
-                            title: if title.is_empty() && url == "about:blank" {
-                                "Nouvel onglet".to_owned()
-                            } else {
-                                title
-                            },
-                            url,
-                            ..PageInfo::default()
-                        });
-                    }
+                    apply_page_metadata_event(&mut self.pages, page_id, session_id, title, url);
                     if self.active_page_id == Some(page_id) {
                         self.page = self
                             .pages
@@ -1340,7 +1421,6 @@ impl Component {
                     if is_non_fatal_page_rejection(&message) {
                         eprintln!("[cef-non-fatal-error] {message}");
                         self.restore_pending = false;
-                        self.notice = Some(message);
                         continue;
                     }
                     return Err(message);
@@ -1435,7 +1515,19 @@ impl Component {
             && let Some(window) = self.window
             && !embedded(window as HWND, self.parent as HWND, self.pid)
         {
-            return Err("La vue CEF n’est plus le composant enfant attendu.".into());
+            // SAFETY: querying whether a previously owned HWND still exists is read-only.
+            let window_still_exists = unsafe { IsWindow(window as HWND) != 0 };
+            if should_accept_destroyed_closing_window(
+                self.window_page_id,
+                self.closing_window_page_id,
+                window_still_exists,
+            ) {
+                self.window = None;
+                self.window_page_id = None;
+                self.closing_window_page_id = None;
+            } else {
+                return Err("La vue CEF n’est plus le composant enfant attendu.".into());
+            }
         }
         // CEF's UI thread owns position and size together. Do not race its
         // Bounds command with another asynchronous SetWindowPos here.
@@ -1750,6 +1842,144 @@ mod tests {
     };
 
     #[test]
+    fn destroyed_closing_window_is_tolerated_only_for_explicit_close_or_detach() {
+        assert!(super::should_accept_destroyed_closing_window(
+            Some(42),
+            Some(42),
+            false
+        ));
+        assert!(!super::should_accept_destroyed_closing_window(
+            Some(42),
+            Some(42),
+            true
+        ));
+        assert!(!super::should_accept_destroyed_closing_window(
+            Some(42),
+            None,
+            false
+        ));
+        assert!(!super::should_accept_destroyed_closing_window(
+            Some(42),
+            Some(7),
+            false
+        ));
+    }
+
+    #[test]
+    fn restore_page_dispatch_skips_active_index_and_forwards_title_and_load() {
+        use super::super::super::browser_tabs::PageState;
+        use super::super::page_recovery::StartupPage;
+
+        let pages = vec![
+            StartupPage::lazy(PageState {
+                url: "https://example.org/0".into(),
+                session_id: "default".into(),
+                title: "Zero".into(),
+                last_in_session: false,
+            }),
+            StartupPage::lazy(PageState {
+                url: "https://example.org/1".into(),
+                session_id: "default".into(),
+                title: "Active".into(),
+                last_in_session: true,
+            }),
+            StartupPage::eager(PageState {
+                url: "https://example.org/2".into(),
+                session_id: "default".into(),
+                title: "Probe".into(),
+                last_in_session: false,
+            }),
+        ];
+        let commands = super::build_restore_commands(pages, 1);
+        assert_eq!(commands.len(), 3);
+        assert!(matches!(
+            commands[0],
+            Command::BeginRestore {
+                active_index: 1,
+                page_count: 3
+            }
+        ));
+        assert!(matches!(
+            commands[1],
+            Command::RestorePage {
+                ref url,
+                restore_index: 0,
+                ref title,
+                load: false,
+                ..
+            } if url == "https://example.org/0" && title == "Zero"
+        ));
+        assert!(matches!(
+            commands[2],
+            Command::RestorePage {
+                ref url,
+                restore_index: 2,
+                ref title,
+                load: true,
+                ..
+            } if url == "https://example.org/2" && title == "Probe"
+        ));
+    }
+
+    #[test]
+    fn page_discarded_clears_stale_target_id_and_preserves_url() {
+        let mut pages = vec![PageInfo {
+            id: 7,
+            title: "YouTube".into(),
+            url: "https://www.youtube.com/watch?v=123".into(),
+            session_id: "default".into(),
+            target_id: Some("STALE-CDP-TARGET".into()),
+            discarded: false,
+            detached: false,
+            favicon_key: None,
+        }];
+        super::apply_page_discarded_event(
+            &mut pages,
+            7,
+            "default".into(),
+            String::new(),
+            String::new(),
+        );
+        assert!(pages[0].discarded);
+        assert_eq!(pages[0].target_id, None);
+        assert_eq!(pages[0].url, "https://www.youtube.com/watch?v=123");
+        assert_eq!(pages[0].title, "YouTube");
+    }
+
+    #[test]
+    fn page_event_never_clobbers_known_url_with_empty_or_blank() {
+        let mut pages = vec![PageInfo {
+            id: 9,
+            title: "Google Flow".into(),
+            url: "https://flow.google.com/".into(),
+            session_id: "default".into(),
+            target_id: None,
+            discarded: true,
+            detached: false,
+            favicon_key: None,
+        }];
+        super::apply_page_metadata_event(
+            &mut pages,
+            9,
+            "default".into(),
+            String::new(),
+            String::new(),
+        );
+        assert!(!pages[0].discarded);
+        assert_eq!(pages[0].url, "https://flow.google.com/");
+        assert_eq!(pages[0].title, "Google Flow");
+
+        super::apply_page_metadata_event(
+            &mut pages,
+            9,
+            "default".into(),
+            String::new(),
+            "about:blank".into(),
+        );
+        assert_eq!(pages[0].url, "https://flow.google.com/");
+    }
+
+    #[test]
     fn non_fatal_page_rejection_is_classified_as_recoverable_notice() {
         assert!(is_non_fatal_page_rejection(
             "Index de restauration CEF dupliqué ou inattendu; cette page est refusée."
@@ -1965,7 +2195,7 @@ mod tests {
         }
         let mut manifest = serde_json::json!({
             "schema_version": 2,
-            "protocol_version": 13,
+            "protocol_version": 14,
             "cef": "154.0.34",
             "chromium": "154.0.8037.98",
             "architecture": "x64",

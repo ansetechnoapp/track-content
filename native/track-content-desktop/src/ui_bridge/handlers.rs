@@ -14,7 +14,7 @@ mod studio_dispatch;
 pub(super) use projects_handlers::{load_project_lists, project_title_for};
 pub(super) use shell_handlers::build_bootstrap_payload;
 
-use super::browser::{BrowserUiCommand, SharedBrowserHostState};
+use super::browser::{BrowserCommandSender, SharedBrowserHostState};
 use super::protocol::{PushEvent, RpcRequest, RpcResponse, WindowCommand};
 use super::render_controller::RenderController;
 use super::studio_silence::SilenceJobManager;
@@ -43,7 +43,7 @@ pub struct BridgeSessionState {
 pub struct BridgeContext {
     pub session: Mutex<BridgeSessionState>,
     pub window_tx: Sender<WindowCommand>,
-    pub browser_tx: Sender<BrowserUiCommand>,
+    pub browser_tx: BrowserCommandSender,
     pub browser_state: SharedBrowserHostState,
     pub bridge_port: u16,
     pub render_controller: RenderController,
@@ -76,7 +76,7 @@ pub struct BridgeContext {
 impl BridgeContext {
     #[cfg(test)]
     pub fn new(window_tx: Sender<WindowCommand>, bridge_port: u16) -> Self {
-        let (browser_tx, _browser_rx) = std::sync::mpsc::channel();
+        let (browser_tx, _browser_rx) = BrowserCommandSender::channel();
         let browser_state = Arc::new(Mutex::new(super::browser::UiV2BrowserHostState {
             snapshot: super::browser::initial_snapshot(),
             ..Default::default()
@@ -92,7 +92,7 @@ impl BridgeContext {
 
     pub fn with_hub(
         window_tx: Sender<WindowCommand>,
-        browser_tx: Sender<BrowserUiCommand>,
+        browser_tx: BrowserCommandSender,
         bridge_port: u16,
         hub: Arc<EventHub>,
         browser_state: SharedBrowserHostState,
@@ -108,7 +108,7 @@ impl BridgeContext {
 
     fn build(
         window_tx: Sender<WindowCommand>,
-        browser_tx: Sender<BrowserUiCommand>,
+        browser_tx: BrowserCommandSender,
         bridge_port: u16,
         hub: Option<Arc<EventHub>>,
         browser_state: SharedBrowserHostState,

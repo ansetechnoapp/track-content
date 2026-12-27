@@ -1,5 +1,10 @@
 //! Workspace activity controls lifetime; overlays only mask the native viewport.
-use super::FlowBrowser;
+use super::{
+    BROWSER_HOME_URL, Command, FlowBrowser, PageId, PageState,
+    page_recovery::{StartupPage, build_page_states_from_live},
+    saved_page_url,
+};
+use std::time::{Duration, Instant};
 #[cfg(test)]
 use serde_json::{Value, json};
 
@@ -19,6 +24,8 @@ impl Presentation {
 pub(super) const AGENT_CONTROLLED_IDLE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(300);
 const AGENT_RECENT_ACTIVITY_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+/// Délai minimal entre deux synchronisations automatiques d’extensions au changement de session.
+const EXTENSIONS_AUTO_RESTART_COOLDOWN: Duration = Duration::from_secs(2);
 
 fn is_extension_management_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
@@ -110,8 +117,8 @@ impl FlowBrowser {
                 .insert(session_id.to_owned(), detached_id);
             self.pending_activate_session_id = Some(session_id.to_owned());
             self.state_push_pending = true;
-            self.activate_page(detached_id)?;
-            return Ok(true);
+            self.activate_page_with_auto_extensions(detached_id)?;
+            return Ok(self.session.is_some() && self.closing_started.is_none());
         }
 
         let target_page = self
@@ -132,16 +139,200 @@ impl FlowBrowser {
             });
 
         if let Some(page_id) = target_page {
-            self.switch_browser_session(session_id)?;
-            if self.session.is_some() {
+            let is_discarded = self
+                .pages
+                .iter()
+                .any(|page| page.id == page_id && page.discarded);
+            if is_discarded
+                && self.session.is_some()
+                && self.closing_started.is_none()
+                && !self.maybe_auto_restart_extensions_for_session(session_id, Some(page_id), None)?
+            {
+                self.last_page_by_session
+                    .insert(session_id.to_owned(), page_id);
+                self.detach_page(page_id)?;
+                return Ok(true);
+            }
+            self.switch_browser_session_with_auto_extensions(session_id)?;
+            if self.session.is_some() && self.closing_started.is_none() {
                 self.detach_page(page_id)?;
                 return Ok(true);
             }
             return Ok(false);
         }
 
-        self.switch_browser_session(session_id)?;
+        self.switch_browser_session_with_auto_extensions(session_id)?;
         Ok(false)
+    }
+
+    pub(super) fn extensions_pending_restart(&self) -> bool {
+        self.extensions_catalog_loaded
+            && super::browser_extensions::has_pending_changes(
+                &self.extensions_catalog,
+                &self.loaded_extension_ids,
+            )
+    }
+
+    pub(super) fn plan_extensions_restart_pages(
+        &self,
+        target_session_id: &str,
+        preferred_page_id: Option<PageId>,
+        opening_url: Option<&str>,
+    ) -> (Vec<StartupPage>, usize) {
+        if let Some(url) = opening_url.and_then(saved_page_url) {
+            let (states, _) = build_page_states_from_live(
+                &self.pages,
+                self.active_page_id,
+                &self.last_page_by_session,
+            );
+            let mut startup_pages: Vec<StartupPage> =
+                states.into_iter().map(StartupPage::lazy).collect();
+            let active_index = startup_pages.len();
+            startup_pages.push(StartupPage::eager(PageState::new(url, target_session_id)));
+            return (startup_pages, active_index);
+        }
+
+        let target_page_id = preferred_page_id
+            .filter(|page_id| {
+                self.pages
+                    .iter()
+                    .any(|page| page.id == *page_id && page.session_id == target_session_id)
+            })
+            .or_else(|| {
+                self.last_page_by_session
+                    .get(target_session_id)
+                    .copied()
+                    .filter(|page_id| {
+                        self.pages
+                            .iter()
+                            .any(|page| page.id == *page_id && page.session_id == target_session_id)
+                    })
+            })
+            .or_else(|| {
+                self.pages
+                    .iter()
+                    .rev()
+                    .find(|page| page.session_id == target_session_id)
+                    .map(|page| page.id)
+            });
+
+        let (states, active_idx) = build_page_states_from_live(
+            &self.pages,
+            target_page_id.or(self.active_page_id),
+            &self.last_page_by_session,
+        );
+        let matched_target = target_page_id.is_some()
+            && states
+                .get(active_idx)
+                .is_some_and(|page| page.session_id == target_session_id);
+        let mut startup_pages: Vec<StartupPage> =
+            states.into_iter().map(StartupPage::lazy).collect();
+        let active_index = if matched_target {
+            active_idx
+        } else {
+            let idx = startup_pages.len();
+            startup_pages.push(StartupPage::eager(PageState::new(
+                BROWSER_HOME_URL,
+                target_session_id,
+            )));
+            idx
+        };
+        (startup_pages, active_index)
+    }
+
+    /// Si des extensions ont été ajoutées ou retirées dans une session, applique
+    /// automatiquement la mise à jour au premier basculement vers une autre session
+    /// afin que l’utilisateur n’ait aucun bouton manuel « Appliquer » à cliquer.
+    fn maybe_auto_restart_extensions_for_session(
+        &mut self,
+        target_session_id: &str,
+        preferred_page_id: Option<PageId>,
+        opening_url: Option<&str>,
+    ) -> Result<bool, String> {
+        self.refresh_extensions_catalog_if_stale();
+        let current_page_session = self
+            .active_page_id
+            .and_then(|id| self.page_session_id(id));
+        if !self.extensions_pending_restart()
+            || self.controlled
+            || self.closing_started.is_some()
+            || self.tab_actions_locked()
+            || self.native_downloads.busy()
+            || current_page_session == Some(target_session_id)
+            || !self
+                .session_catalog
+                .as_ref()
+                .is_some_and(|catalog| catalog.contains(target_session_id))
+            || !self.session.as_ref().is_some_and(|session| {
+                session.view_created
+                    && session.started_at.elapsed() >= EXTENSIONS_AUTO_RESTART_COOLDOWN
+            })
+        {
+            return Ok(false);
+        }
+
+        let (startup_pages, active_index) =
+            self.plan_extensions_restart_pages(target_session_id, preferred_page_id, opening_url);
+        self.advance_session_generation();
+        self.startup_retry_used = false;
+        self.snapshot_restore_generation = None;
+        self.startup_pages = startup_pages;
+        self.startup_active_index = active_index;
+        if let Some(page) = self.startup_pages.get(self.startup_active_index) {
+            self.requested_url = page.state.url.clone();
+        }
+        self.pending_activate_session_id = Some(target_session_id.to_owned());
+        if let Some(session) = &self.session {
+            session.component.send(Command::Close)?;
+            self.controller.take();
+            self.closing_started = Some(Instant::now());
+            self.pending_open = true;
+            self.set_status("Synchronisation automatique des extensions…");
+            self.state_push_pending = true;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(in crate::sites) fn switch_browser_session_with_auto_extensions(
+        &mut self,
+        session_id: &str,
+    ) -> Result<(), String> {
+        if self.maybe_auto_restart_extensions_for_session(session_id, None, None)? {
+            return Ok(());
+        }
+        self.switch_browser_session(session_id)
+    }
+
+    pub(in crate::sites) fn activate_page_with_auto_extensions(
+        &mut self,
+        page_id: PageId,
+    ) -> Result<(), String> {
+        if let Some(target_session_id) = self.page_session_id(page_id).map(str::to_owned)
+            && self.maybe_auto_restart_extensions_for_session(
+                &target_session_id,
+                Some(page_id),
+                None,
+            )?
+        {
+            return Ok(());
+        }
+        self.activate_page(page_id)
+    }
+
+    pub(in crate::sites) fn open_page_in_session_with_auto_extensions(
+        &mut self,
+        url: &str,
+        session_id: &str,
+        background: bool,
+    ) -> Result<(), String> {
+        if !background
+            && saved_page_url(url).is_some()
+            && self.maybe_auto_restart_extensions_for_session(session_id, None, Some(url))?
+        {
+            return Ok(());
+        }
+        self.open_page_in_session(url, session_id, background)
     }
 
     /// Met en veille les onglets des sessions inactives après le délai de grâce
@@ -365,7 +556,7 @@ mod tests {
         assert!(browser.pending_open);
         assert_eq!(browser.startup_pages.len(), 2);
         assert_eq!(browser.startup_active_index, 1);
-        assert_eq!(browser.startup_pages[1].session_id, profile.id);
+        assert_eq!(browser.startup_pages[1].state.session_id, profile.id);
         assert_eq!(browser.requested_url, "https://example.org/second");
         assert!(browser.session.is_none());
         assert_eq!(browser.lifecycle_diagnostics()["state"], "open_requested");
@@ -393,8 +584,8 @@ mod tests {
         };
         browser.new_page().unwrap();
         assert_eq!(browser.startup_pages.len(), 2);
-        assert_eq!(browser.startup_pages[0].url, "https://example.org/kept");
-        assert_eq!(browser.startup_pages[1].session_id, profile.id);
+        assert_eq!(browser.startup_pages[0].state.url, "https://example.org/kept");
+        assert_eq!(browser.startup_pages[1].state.session_id, profile.id);
         assert_eq!(browser.startup_active_index, 1);
     }
 
@@ -468,6 +659,88 @@ mod tests {
         assert_eq!(browser.startup_pages.len(), 2);
         assert_eq!(browser.startup_active_index, 1);
         assert_eq!(browser.requested_url, "https://chromewebstore.google.com/");
+    }
+
+    #[test]
+    fn plan_extensions_restart_selects_target_session_or_creates_home_tab() {
+        let session_a = "11111111-2222-4333-8444-55555555550a";
+        let session_empty = "11111111-2222-4333-8444-55555555550e";
+        let mut browser = FlowBrowser {
+            pages: vec![
+                PageInfo {
+                    id: 10,
+                    title: "Store".into(),
+                    url: "https://chromewebstore.google.com/".into(),
+                    session_id: session_a.into(),
+                    target_id: None,
+                    discarded: false,
+                    detached: false,
+                    favicon_key: None,
+                },
+                PageInfo {
+                    id: 20,
+                    title: "YouTube".into(),
+                    url: "https://www.youtube.com/".into(),
+                    session_id: "default".into(),
+                    target_id: None,
+                    discarded: false,
+                    detached: false,
+                    favicon_key: None,
+                },
+            ],
+            active_page_id: Some(10),
+            ..FlowBrowser::default()
+        };
+
+        // Session cible avec un onglet existant -> réutilise tous les onglets et active celui de la cible.
+        let (pages_existing, idx_existing) =
+            browser.plan_extensions_restart_pages("default", None, None);
+        assert_eq!(pages_existing.len(), 2);
+        assert_eq!(idx_existing, 1);
+        assert_eq!(pages_existing[idx_existing].state.session_id, "default");
+        assert_eq!(pages_existing[idx_existing].state.url, "https://www.youtube.com/");
+        assert_eq!(pages_existing[idx_existing].state.title, "YouTube");
+        assert!(!pages_existing[0].load);
+
+        // Session cible sans onglet -> préserve les onglets existants et ajoute un onglet d’accueil cible.
+        let (pages_new, idx_new) = browser.plan_extensions_restart_pages(session_empty, None, None);
+        assert_eq!(pages_new.len(), 3);
+        assert_eq!(idx_new, 2);
+        assert_eq!(pages_new[idx_new].state.session_id, session_empty);
+        assert!(pages_new[idx_new].load);
+
+        // Ouverture d’une URL précise dans la session cible -> préserve tous les onglets et active la nouvelle URL.
+        let (pages_url, idx_url) = browser.plan_extensions_restart_pages(
+            "default",
+            None,
+            Some("https://studio.youtube.com/"),
+        );
+        assert_eq!(pages_url.len(), 3);
+        assert_eq!(idx_url, 2);
+        assert_eq!(pages_url[idx_url].state.session_id, "default");
+        assert_eq!(pages_url[idx_url].state.url, "https://studio.youtube.com/");
+        assert!(pages_url[idx_url].load);
+
+        // Détection pending_restart selon catalogue vs loaded_extension_ids.
+        assert!(!browser.extensions_pending_restart());
+        browser.extensions_catalog_loaded = true;
+        browser.extensions_catalog.items.push(
+            crate::sites::browser_extensions::ExtensionRecord {
+                id: "nngceckbapebfimnlniiiahkandclblb".into(),
+                name: "Bitwarden".into(),
+                version: "2026.11.2_0".into(),
+                source: crate::sites::browser_extensions::ExtensionSource::WebStore,
+                enabled: true,
+                relative_dir: "store/nngceckbapebfimnlniiiahkandclblb/2026.11.2_0".into(),
+                discovered_from_session: Some("session-a".into()),
+                installed_at_ms: 1,
+            },
+        );
+        assert!(browser.extensions_pending_restart());
+        browser
+            .loaded_extension_ids
+            .insert("nngceckbapebfimnlniiiahkandclblb".into());
+        assert!(!browser.extensions_pending_restart());
     }
 }
 

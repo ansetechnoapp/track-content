@@ -2,8 +2,9 @@
 //!
 //! Seul le code immuable des extensions (paquets Chrome Web Store copiés en
 //! miroir dans `store/` ou dossiers/`.crx` importés dans `local/`) est partagé
-//! entre les sessions. Les cookies, le stockage local, IndexedDB, les
-//! préférences privées et `Secure Preferences` ne sont jamais lus ni copiés.
+//! entre les sessions. Les cookies, le stockage local, IndexedDB et les
+//! préférences privées ne sont jamais lus ni copiés. Seule exception : l’état
+//! d’installation, lu sans être copié par `browser_extension_state`.
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,12 @@ use std::hash::{Hash, Hasher};
 use std::io::{Cursor, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "browser_extension_state.rs"]
+pub(crate) mod state;
+#[path = "browser_extension_updates.rs"]
+pub(crate) mod updates;
+use state::{NativeState, SessionView};
 
 pub(crate) const SHARED_EXTENSIONS_DIR: &str = "shared-extensions";
 const CATALOG_FILE: &str = "catalog.json";
@@ -39,6 +46,13 @@ const FORBIDDEN_PRIVATE_NAMES: &[&str] = &[
     "sync extension settings",
     "secure preferences",
 ];
+
+/// Extensions par défaut de Chromium déjà présentes dans chaque session.
+const CHROMIUM_BUILTIN_EXTENSION_IDS: &[&str] = &["lmjegmlicamnimmfhcmpkclmigmmcbeh"];
+
+fn is_chromium_builtin_extension(id: &str) -> bool {
+    CHROMIUM_BUILTIN_EXTENSION_IDS.contains(&id)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,6 +111,7 @@ impl Default for Catalog {
 pub(crate) struct SyncReport {
     pub(crate) changed: bool,
     pub(crate) synced_count: usize,
+    pub(crate) removed_count: usize,
     pub(crate) catalog: Catalog,
 }
 
@@ -185,6 +200,26 @@ fn chrome_id_from_digest(digest: &[u8]) -> String {
         out.push((b'a' + (byte & 0x0f)) as char);
     }
     out
+}
+
+/// Identifiant que Chromium donne à l’extension. Sans clé publique, il le tire du
+/// chemin du dossier, encodé en UTF-16 sous Windows.
+fn chromium_id(profile: &Path, item: &ExtensionRecord) -> String {
+    if !item.id.starts_with("local-") {
+        return item.id.clone();
+    }
+    let Ok(dir) = safe_extension_dir(profile, &item.relative_dir) else {
+        return item.id.clone();
+    };
+    let mut path: Vec<u16> = dir.to_string_lossy().encode_utf16().collect();
+    if path.get(1) == Some(&u16::from(b':'))
+        && let Some(drive) = path.first_mut()
+        && let Ok(letter) = u8::try_from(*drive)
+    {
+        *drive = u16::from(letter.to_ascii_uppercase());
+    }
+    let bytes: Vec<u8> = path.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    chrome_id_from_digest(&Sha256::digest(bytes))
 }
 
 fn local_id_from_seed(seed: &str) -> String {
@@ -481,6 +516,52 @@ fn replace_dir_atomically(staging_dir: &Path, target_dir: &Path) -> Result<(), S
     Ok(())
 }
 
+/// Supprime les copies que le catalogue ne cite plus. À n’appeler qu’avec le
+/// moteur arrêté : une session ouverte lit encore les fichiers de son extension.
+fn purge_unreferenced_dirs(profile: &Path) {
+    let Ok(catalog) = load_catalog(profile) else {
+        return;
+    };
+    let root = shared_root(profile);
+    let keep: HashSet<PathBuf> = catalog
+        .items
+        .iter()
+        .filter_map(|item| safe_extension_dir(profile, &item.relative_dir).ok())
+        .collect();
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    };
+    for entry in children(&root) {
+        let staging = entry
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".staging-"));
+        if staging && entry.is_dir() {
+            let _ = fs::remove_dir_all(&entry);
+        } else if staging {
+            let _ = fs::remove_file(&entry);
+        }
+    }
+    for local in children(&root.join("local")) {
+        if !keep.contains(&local) {
+            let _ = fs::remove_dir_all(&local);
+        }
+    }
+    for extension in children(&root.join("store")) {
+        for version in children(&extension) {
+            if !keep.contains(&version) {
+                let _ = fs::remove_dir_all(&version);
+            }
+        }
+        // Échoue sans effet tant qu’une version reste référencée.
+        let _ = fs::remove_dir(&extension);
+    }
+}
+
 /// Lit un varint protobuf non signé (utilisé pour CRX3 `signed_header_data`).
 fn read_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     let mut result: u64 = 0;
@@ -495,6 +576,69 @@ fn read_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
         shift += 7;
     }
     None
+}
+
+/// Clé publique (DER) d’un en-tête CRX3 dont l’empreinte donne `crx_id`. Les
+/// champs 2 (RSA) et 3 (ECDSA) portent chacun une preuve `{1: clé, 2: signature}`.
+fn crx3_public_key(header: &[u8], crx_id: &str) -> Option<Vec<u8>> {
+    let mut pos = 0;
+    while pos < header.len() {
+        let tag = read_varint(header, &mut pos)?;
+        if tag & 0x07 != 2 {
+            return None;
+        }
+        let len = usize::try_from(read_varint(header, &mut pos)?).ok()?;
+        let field = header.get(pos..pos.checked_add(len)?)?;
+        pos += len;
+        if !matches!(tag >> 3, 2 | 3) {
+            continue;
+        }
+        let mut inner = 0;
+        while inner < field.len() {
+            let inner_tag = read_varint(field, &mut inner)?;
+            if inner_tag & 0x07 != 2 {
+                return None;
+            }
+            let inner_len = usize::try_from(read_varint(field, &mut inner)?).ok()?;
+            let value = field.get(inner..inner.checked_add(inner_len)?)?;
+            inner += inner_len;
+            if inner_tag >> 3 == 1 && chrome_id_from_digest(&Sha256::digest(value)) == crx_id {
+                return Some(value.to_vec());
+            }
+        }
+    }
+    None
+}
+
+fn crx_public_key(bytes: &[u8], zip_offset: usize, crx_id: &str) -> Option<Vec<u8>> {
+    match bytes.get(4)? {
+        2 => {
+            let len = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?) as usize;
+            Some(bytes.get(16..16usize.checked_add(len)?)?.to_vec())
+        }
+        3 => crx3_public_key(bytes.get(12..zip_offset)?, crx_id),
+        _ => None,
+    }
+}
+
+/// Un paquet du Web Store ne porte pas toujours sa clé dans `manifest.json`.
+/// Sans elle, Chromium dérive un autre identifiant du chemin et l’extension
+/// perd ses données : la clé est donc écrite, comme le fait Chromium.
+fn ensure_manifest_key(ext_dir: &Path, public_key: &[u8]) -> Result<(), String> {
+    let path = ext_dir.join("manifest.json");
+    let mut manifest = read_json_bounded(&path, MAX_MANIFEST_BYTES)?;
+    if id_from_manifest_key(&manifest).is_some() {
+        return Ok(());
+    }
+    manifest
+        .as_object_mut()
+        .ok_or("manifest.json invalide.")?
+        .insert(
+            "key".into(),
+            Value::String(base64::engine::general_purpose::STANDARD.encode(public_key)),
+        );
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
+    fs::write(&path, bytes).map_err(|error| error.to_string())
 }
 
 fn extract_crx3_id_from_header(header: &[u8]) -> Option<String> {
@@ -650,6 +794,19 @@ fn extract_zip_bounded(zip_bytes: &[u8], dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn unpack_crx(
+    bytes: &[u8],
+    zip_offset: usize,
+    crx_id: Option<&str>,
+    staging: &Path,
+) -> Result<(), String> {
+    extract_zip_bounded(&bytes[zip_offset..], staging)?;
+    match crx_id.and_then(|id| crx_public_key(bytes, zip_offset, id)) {
+        Some(key) => ensure_manifest_key(staging, &key),
+        None => Ok(()),
+    }
+}
+
 fn push_tombstone(catalog: &mut Catalog, id: &str) {
     if !is_chrome_extension_id(id) {
         return;
@@ -664,13 +821,12 @@ fn push_tombstone(catalog: &mut Catalog, id: &str) {
     }
 }
 
+fn session_root(profile: &Path, session_id: &str) -> PathBuf {
+    profile.join(if session_id == "default" { "Default" } else { session_id })
+}
+
 fn session_extensions_dir(profile: &Path, session_id: &str) -> PathBuf {
-    let folder = if session_id == "default" {
-        "Default"
-    } else {
-        session_id
-    };
-    profile.join(folder).join("Extensions")
+    session_root(profile, session_id).join("Extensions")
 }
 
 fn newest_valid_version_dir(ext_dir: &Path) -> Option<(String, PathBuf)> {
@@ -702,7 +858,7 @@ fn newest_valid_version_dir(ext_dir: &Path) -> Option<(String, PathBuf)> {
     best
 }
 
-/// Empreinte légère des dossiers `Extensions/` pour détecter une installation CWS.
+/// Empreinte légère des dossiers `Extensions/` pour détecter une installation ou suppression CWS.
 pub(crate) fn compute_extensions_dir_fingerprint(profile: &Path, session_ids: &[String]) -> u64 {
     let mut hasher = DefaultHasher::new();
     let mut visited = HashSet::new();
@@ -717,6 +873,9 @@ pub(crate) fn compute_extensions_dir_fingerprint(profile: &Path, session_ids: &[
             continue;
         }
         let root = session_extensions_dir(profile, &sid);
+        state::read_session(&session_root(profile, &sid))
+            .map(|view| view.states)
+            .hash(&mut hasher);
         let Ok(entries) = fs::read_dir(&root) else {
             continue;
         };
@@ -755,25 +914,116 @@ pub(crate) fn compute_extensions_dir_fingerprint(profile: &Path, session_ids: &[
     hasher.finish()
 }
 
-/// Découvre et réplique dans `shared-extensions/store/` le code immuable des
-/// extensions Chrome Web Store installées dans `Default` ou une session UUID.
+/// Le catalogue est modifié par le fil principal et par des tâches de fond.
+fn catalog_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+type Sessions = Vec<(String, Option<SessionView>)>;
+
+fn sessions_in<'a>(
+    sessions: &'a [(String, Option<SessionView>)],
+    id: &'a str,
+    wanted: NativeState,
+) -> impl Iterator<Item = &'a str> {
+    sessions.iter().filter_map(move |(session, view)| {
+        (view.as_ref()?.states.get(id) == Some(&wanted)).then_some(session.as_str())
+    })
+}
+
+/// Supprimer l’extension dans une session la retire de toutes.
+fn apply_native_removals(
+    profile: &Path,
+    catalog: &mut Catalog,
+    sync_state: &mut state::SyncState,
+    sessions: &[(String, Option<SessionView>)],
+) -> usize {
+    let owned = |id: &str, wanted| -> std::collections::BTreeSet<String> {
+        sessions_in(sessions, id, wanted).map(str::to_owned).collect()
+    };
+    let removed_ids: Vec<(String, ExtensionSource)> = catalog
+        .items
+        .iter()
+        .filter(|item| {
+            sync_state.loaded_since_ms.get(&item.id).is_some_and(|since| {
+                let id = chromium_id(profile, item);
+                sessions.iter().filter_map(|(_, view)| view.as_ref()).any(|view| {
+                    view.modified_ms > *since
+                        && view.states.get(&id) == Some(&NativeState::Removed)
+                })
+            })
+        })
+        .map(|item| (item.id.clone(), item.source))
+        .collect();
+    for (id, source) in &removed_ids {
+        catalog.items.retain(|item| &item.id != id);
+        sync_state.loaded_since_ms.remove(id);
+        if *source == ExtensionSource::WebStore {
+            push_tombstone(catalog, id);
+            sync_state
+                .removed_while_in
+                .insert(id.clone(), owned(id, NativeState::Store));
+        }
+    }
+    // Une nouvelle installation native annule un retrait plus ancien.
+    catalog.tombstones.retain(|id| {
+        let installed = owned(id, NativeState::Store);
+        let known = sync_state
+            .removed_while_in
+            .entry(id.clone())
+            .or_insert_with(|| installed.clone());
+        let reinstalled = !installed.is_subset(known);
+        known.retain(|session| installed.contains(session));
+        !reinstalled
+    });
+    removed_ids.len()
+}
+
+/// Découvre, réplique et nettoie dans `shared-extensions/store/` le code immuable
+/// des extensions Chrome Web Store installées ou désinstallées dans `Default` ou
+/// dans une session UUID.
 pub(crate) fn sync_webstore_extensions(
     profile: &Path,
     session_ids: &[String],
 ) -> Result<SyncReport, String> {
+    let _guard = catalog_guard();
     let mut catalog = load_catalog(profile)?;
-    let mut changed = false;
+    let tombstones_at_load = catalog.tombstones.clone();
     let mut synced_count = 0usize;
+    let mut removed_count = 0usize;
 
     let mut ordered_sessions = vec!["default".to_owned()];
     for sid in session_ids {
-        if sid != "default" {
+        if sid != "default" && !ordered_sessions.iter().any(|existing| existing == sid) {
             ordered_sessions.push(sid.clone());
         }
     }
+    for item in &catalog.items {
+        if let Some(origin) = item.discovered_from_session.as_deref()
+            && !origin.is_empty()
+            && !origin.contains(['/', '\\'])
+            && origin != "."
+            && origin != ".."
+            && !ordered_sessions.iter().any(|existing| existing == origin)
+        {
+            ordered_sessions.push(origin.to_owned());
+        }
+    }
 
-    for session_id in ordered_sessions {
-        let ext_root = session_extensions_dir(profile, &session_id);
+    let sessions: Sessions = ordered_sessions
+        .iter()
+        .map(|sid| (sid.clone(), state::read_session(&session_root(profile, sid))))
+        .collect();
+    let mut sync_state = state::load(&shared_root(profile));
+    let state_before = sync_state.clone();
+    removed_count += apply_native_removals(profile, &mut catalog, &mut sync_state, &sessions);
+
+    let mut observed_on_disk_ids = HashSet::new();
+    let mut observed_webstore_ids = HashSet::new();
+
+    for (session_id, native) in &sessions {
+        let ext_root = session_extensions_dir(profile, session_id);
         let Ok(entries) = fs::read_dir(&ext_root) else {
             continue;
         };
@@ -788,13 +1038,23 @@ pub(crate) fn sync_webstore_extensions(
             if !is_chrome_extension_id(&ext_id) {
                 continue;
             }
-            if catalog.tombstones.iter().any(|dead| dead == &ext_id) {
-                continue;
-            }
             let Some((version_dir_name, version_path)) = newest_valid_version_dir(&entry.path())
             else {
                 continue;
             };
+            let native_state = native.as_ref().and_then(|view| view.states.get(&ext_id));
+            if is_chromium_builtin_extension(&ext_id)
+                || native_state == Some(&NativeState::Component)
+            {
+                continue;
+            }
+            observed_on_disk_ids.insert(ext_id.clone());
+            if native_state == Some(&NativeState::Removed)
+                || catalog.tombstones.iter().any(|dead| dead == &ext_id)
+            {
+                continue;
+            }
+            observed_webstore_ids.insert(ext_id.clone());
             let existing_idx = catalog.items.iter().position(|item| item.id == ext_id);
             if let Some(idx) = existing_idx {
                 let existing = &catalog.items[idx];
@@ -849,17 +1109,47 @@ pub(crate) fn sync_webstore_extensions(
             } else {
                 catalog.items.push(record);
             }
-            changed = true;
             synced_count += 1;
         }
     }
 
-    if changed {
+    // Sans dossier natif, l’extension ne survit que si une session la charge
+    // encore depuis la copie partagée, par exemple après le nettoyage de Chromium.
+    // Les extensions par défaut de Chromium sont toujours purgées du catalogue.
+    let items_before = catalog.items.len();
+    catalog.items.retain(|item| {
+        if item.source == ExtensionSource::WebStore && is_chromium_builtin_extension(&item.id) {
+            return false;
+        }
+        item.source != ExtensionSource::WebStore
+            || observed_webstore_ids.contains(&item.id)
+            || (sessions_in(&sessions, &item.id, NativeState::Shared).next().is_some()
+                && safe_extension_dir(profile, &item.relative_dir)
+                    .is_ok_and(|dir| dir.join("manifest.json").is_file()))
+    });
+    removed_count += items_before - catalog.items.len();
+    // Libère les tombstones une fois le dossier natif supprimé pour autoriser une réinstallation ultérieure.
+    let tombstones_before = catalog.tombstones.len();
+    catalog
+        .tombstones
+        .retain(|dead| observed_on_disk_ids.contains(dead));
+    sync_state
+        .removed_while_in
+        .retain(|id, _| catalog.tombstones.contains(id));
+    let tombstones_changed = catalog.tombstones.len() != tombstones_before
+        || catalog.tombstones != tombstones_at_load;
+
+    let changed = synced_count > 0 || removed_count > 0;
+    if changed || tombstones_changed {
         save_catalog(profile, &catalog)?;
+    }
+    if sync_state != state_before {
+        state::save(&shared_root(profile), &sync_state)?;
     }
     Ok(SyncReport {
         changed,
         synced_count,
+        removed_count,
         catalog,
     })
 }
@@ -901,7 +1191,7 @@ pub(crate) fn install_local_path(profile: &Path, input: &Path) -> Result<Extensi
         }
         let bytes = fs::read(input).map_err(|error| error.to_string())?;
         let (zip_offset, crx_id) = parse_crx_header(&bytes)?;
-        if let Err(error) = extract_zip_bounded(&bytes[zip_offset..], &staging) {
+        if let Err(error) = unpack_crx(&bytes, zip_offset, crx_id.as_deref(), &staging) {
             let _ = fs::remove_dir_all(&staging);
             return Err(error);
         }
@@ -938,6 +1228,7 @@ pub(crate) fn install_local_path(profile: &Path, input: &Path) -> Result<Extensi
         return Err(error);
     }
 
+    let _guard = catalog_guard();
     let mut catalog = load_catalog(profile)?;
     catalog.tombstones.retain(|dead| dead != &id);
     let record = ExtensionRecord {
@@ -960,6 +1251,7 @@ pub(crate) fn install_local_path(profile: &Path, input: &Path) -> Result<Extensi
 }
 
 pub(crate) fn set_enabled(profile: &Path, id: &str, enabled: bool) -> Result<Catalog, String> {
+    let _guard = catalog_guard();
     let mut catalog = load_catalog(profile)?;
     let Some(item) = catalog.items.iter_mut().find(|entry| entry.id == id) else {
         return Err(format!("Extension introuvable : {id}."));
@@ -970,6 +1262,7 @@ pub(crate) fn set_enabled(profile: &Path, id: &str, enabled: bool) -> Result<Cat
 }
 
 pub(crate) fn remove_extension(profile: &Path, id: &str) -> Result<Catalog, String> {
+    let _guard = catalog_guard();
     let mut catalog = load_catalog(profile)?;
     let Some(index) = catalog.items.iter().position(|entry| entry.id == id) else {
         return Err(format!("Extension introuvable : {id}."));
@@ -978,19 +1271,30 @@ pub(crate) fn remove_extension(profile: &Path, id: &str) -> Result<Catalog, Stri
     if removed.source == ExtensionSource::WebStore {
         push_tombstone(&mut catalog, &removed.id);
     }
+    // Les fichiers restent jusqu’au prochain démarrage du moteur
+    // (`purge_unreferenced_dirs`) : une session ouverte peut encore les lire.
     save_catalog(profile, &catalog)?;
-    if let Ok(dir) = safe_extension_dir(profile, &removed.relative_dir)
-        && dir.exists()
-    {
-        let _ = fs::remove_dir_all(&dir);
-        if removed.source == ExtensionSource::WebStore
-            && let Some(parent) = dir.parent()
-            && parent.read_dir().is_ok_and(|mut it| it.next().is_none())
-        {
-            let _ = fs::remove_dir(parent);
-        }
-    }
     Ok(catalog)
+}
+
+/// À appeler juste avant de lancer le moteur, avec le profil verrouillé.
+pub(crate) fn prepare_launch(profile: &Path) -> (Vec<PathBuf>, HashSet<String>) {
+    let _guard = catalog_guard();
+    purge_unreferenced_dirs(profile);
+    let (dirs, ids) = enabled_extension_dirs(profile);
+    let root = shared_root(profile);
+    let mut sync_state = state::load(&root);
+    let before = sync_state.clone();
+    sync_state.loaded_since_ms.retain(|id, _| ids.contains(id));
+    for id in &ids {
+        sync_state.loaded_since_ms.entry(id.clone()).or_insert_with(now_ms);
+    }
+    if sync_state != before
+        && let Err(error) = state::save(&root, &sync_state)
+    {
+        eprintln!("[browser-extensions] {error}");
+    }
+    (dirs, ids)
 }
 
 pub(crate) fn enabled_extension_dirs(profile: &Path) -> (Vec<PathBuf>, HashSet<String>) {
@@ -1014,20 +1318,80 @@ pub(crate) fn enabled_extension_dirs(profile: &Path) -> (Vec<PathBuf>, HashSet<S
     (dirs, ids)
 }
 
+pub(crate) fn has_pending_changes(catalog: &Catalog, loaded_ids: &HashSet<String>) -> bool {
+    let enabled_ids: HashSet<&str> = catalog
+        .items
+        .iter()
+        .filter(|item| item.enabled)
+        .map(|item| item.id.as_str())
+        .collect();
+    if enabled_ids.len() != loaded_ids.len() {
+        return true;
+    }
+    !enabled_ids.iter().all(|id| loaded_ids.contains(*id))
+}
+
+/// Rapport de diagnostic : ce que le catalogue veut, et ce que chaque session a.
+pub(crate) fn report(profile: &Path, sessions: &[(String, String)]) -> Result<Value, String> {
+    let catalog = load_catalog(profile)?;
+    let sync_state = state::load(&shared_root(profile));
+    let views: Vec<_> = sessions
+        .iter()
+        .map(|(id, name)| (id, name, state::read_session(&session_root(profile, id))))
+        .collect();
+    let extensions: Vec<Value> = catalog
+        .items
+        .iter()
+        .map(|item| {
+            let chromium_id = chromium_id(profile, item);
+            let in_sessions: Vec<Value> = views
+                .iter()
+                .map(|(id, name, view)| {
+                    json!({
+                        "session_id": id,
+                        "session": name,
+                        "state": view.as_ref().and_then(|view| view.states.get(&chromium_id)),
+                    })
+                })
+                .collect();
+            json!({
+                "id": item.id,
+                "chromium_id": chromium_id,
+                "name": item.name,
+                "version": item.version,
+                "source": item.source.as_str(),
+                "enabled": item.enabled,
+                "files_present": safe_extension_dir(profile, &item.relative_dir)
+                    .is_ok_and(|dir| dir.join("manifest.json").is_file()),
+                "blocked_update": sync_state.blocked_updates.get(&item.id),
+                "sessions": in_sessions,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "schema_version": 1,
+        "extensions": extensions,
+        "removed_ids": catalog.tombstones,
+        "last_update_check_ms": sync_state.last_update_check_ms,
+        "states": {
+            "shared": "chargée depuis la copie partagée",
+            "store": "installée par Chromium dans cette session seulement",
+            "removed": "supprimée par l’utilisateur dans cette session",
+            "null": "absente, ou session jamais ouverte depuis",
+        },
+    }))
+}
+
 pub(crate) fn extensions_snapshot(
     catalog: &Catalog,
     loaded_ids: &HashSet<String>,
     busy: bool,
     last_error: Option<&str>,
 ) -> Value {
-    let mut enabled_ids = HashSet::new();
     let items: Vec<Value> = catalog
         .items
         .iter()
         .map(|item| {
-            if item.enabled {
-                enabled_ids.insert(item.id.clone());
-            }
             json!({
                 "id": item.id,
                 "name": item.name,
@@ -1038,7 +1402,7 @@ pub(crate) fn extensions_snapshot(
             })
         })
         .collect();
-    let pending_restart = enabled_ids != *loaded_ids;
+    let pending_restart = has_pending_changes(catalog, loaded_ids);
     json!({
         "items": items,
         "pendingRestart": pending_restart,

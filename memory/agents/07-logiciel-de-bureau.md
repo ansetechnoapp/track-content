@@ -113,6 +113,7 @@ Contrats : [Sites et médias](../../native/track-content-desktop/docs/sites-inte
 
 ## Parcours commun des agents
 
+- Action sans commande dédiée, extensions, boîte de dialogue Windows ou essai isolé : [accès complet](../../native/track-content-desktop/docs/agent-first/acces-complet.md).
 - Fenêtre ouverte : suivre le [contrat live](../../native/track-content-desktop/docs/agent-first/live-control.md) avec `desktop status`, `desktop capabilities` ou `agent-control.mjs`.
 - La CLI locale est l’interface commune. Commencer par [l’index agent-first](../../native/track-content-desktop/docs/agent-first/INDEX.md), puis le [guide CLI](../../native/track-content-desktop/docs/agent-first-cli.md) pour le protocole JSON v1 et le chemin du binaire.
 - Lancer `--compact agent context`, choisir explicitement un `project_id`, puis lire `tool <module-id>`. Ne déduire ni le projet affiché, ni la parité d’un module depuis sa présence au catalogue; utiliser uniquement les commandes listées et leur `execution_status`.

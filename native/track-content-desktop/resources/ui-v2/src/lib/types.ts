@@ -547,22 +547,6 @@ export interface BrowserBookmarkItem {
   folder?: string;
 }
 
-export interface BrowserExtensionItem {
-  id: string;
-  name: string;
-  version: string;
-  source: 'webstore' | 'local_dir' | 'local_crx';
-  enabled: boolean;
-  loaded: boolean;
-}
-
-export interface BrowserExtensionsState {
-  items: BrowserExtensionItem[];
-  pendingRestart: boolean;
-  busy: boolean;
-  lastError: string | null;
-}
-
 export interface BrowserSnapshot {
   surface: BrowserSurfaceKind;
   railCollapsed: boolean;
@@ -615,7 +599,6 @@ export interface BrowserSnapshot {
     migrationError: string | null;
     items?: BrowserBookmarkItem[];
   };
-  extensions?: BrowserExtensionsState;
   footerErrors: {
     messages: Array<{ source: string; key: string; message: string }>;
     showRetryBrowser: boolean;

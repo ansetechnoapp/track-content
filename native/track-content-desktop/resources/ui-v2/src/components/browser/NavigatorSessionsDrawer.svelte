@@ -95,6 +95,15 @@
       browser.railTab = 'tabs';
     }
   }
+
+  function sessionTooltip(session: BrowserSession, linkedChannel: WorkspaceChannelSummary | null): string {
+    const { total, live } = navigatorActions.sessionTabBreakdown(session.id);
+    const loadedLabel = live > 1 ? `${live} chargés` : `${live} chargé`;
+    const stats = total > 0 ? ` (${total} · ${loadedLabel})` : '';
+    return linkedChannel
+      ? `Basculer vers « ${session.name} »${stats} · Chaîne ${linkedChannel.name}`
+      : `Basculer vers « ${session.name} »${stats}`;
+  }
 </script>
 
 <div class="zen-drawer-panel" role="region" aria-label="Gestion des sessions">
@@ -154,26 +163,6 @@
   {/if}
 
   <div class="zen-tabs-scroll">
-    <div
-      class="zen-session-row"
-      class:active={effectiveSessionKey === '__principal__'}
-      style:--session-color="var(--text-muted)"
-    >
-      <button
-        type="button"
-        class="zen-session-select"
-        title="Afficher les onglets de toutes les sessions"
-        onclick={selectPrincipal}
-      >
-        <span
-          class="zen-session-dot"
-          class:pending={browser.pendingSessionId === '__principal__'}
-        ></span>
-        <span class="zen-session-name">Principal · Tous</span>
-        <span class="zen-session-count mono">{navigatorActions.allPages.length}</span>
-      </button>
-    </div>
-
     {#each sessions as session (session.id)}
       {@const color = sessionColor(session)}
       {@const isSelected = effectiveSessionKey === session.id}
@@ -218,9 +207,7 @@
           <button
             type="button"
             class="zen-session-select"
-            title={linkedChannel
-              ? `Basculer vers « ${session.name} » · Chaîne ${linkedChannel.name}`
-              : `Basculer vers « ${session.name} »`}
+            title={sessionTooltip(session, linkedChannel)}
             onclick={() => selectSessionById(session.id)}
           >
             <span
@@ -296,6 +283,28 @@
         </div>
       {/if}
     {/each}
+
+    <div class="zen-drawer-sep"></div>
+
+    <div
+      class="zen-session-row"
+      class:active={effectiveSessionKey === '__principal__'}
+      style:--session-color="var(--text-muted)"
+    >
+      <button
+        type="button"
+        class="zen-session-select"
+        title="Afficher temporairement les onglets de toutes les sessions"
+        onclick={selectPrincipal}
+      >
+        <span
+          class="zen-session-dot"
+          class:pending={browser.pendingSessionId === '__principal__'}
+        ></span>
+        <span class="zen-session-name">Toutes les sessions</span>
+        <span class="zen-session-count mono">{navigatorActions.allPages.length}</span>
+      </button>
+    </div>
   </div>
 
   {#if browser.snapshot?.catalogNeedsRetry}

@@ -71,6 +71,14 @@ export function unconfirmedSessionEffectError(receipt) {
   return error;
 }
 
+// Lue dans le moteur lui-même : une constante recopiée ici a déjà bloqué tout le pilotage.
+export async function cefProtocolVersion() {
+  const source = await readFile(path.join(desktopRoot, 'browser-runtime/src/protocol.rs'), 'utf8');
+  const version = Number(/PROTOCOL_VERSION: u32 = (\d+);/.exec(source)?.[1]);
+  if (!Number.isInteger(version)) throw new Error('Version du protocole CEF introuvable dans browser-runtime/src/protocol.rs.');
+  return version;
+}
+
 export async function findExecutable(explicit) {
   const injected = process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE || process.env.TRACK_CONTENT_DESKTOP_EXE;
   let update;
@@ -97,7 +105,7 @@ export async function findExecutable(explicit) {
       const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
       const bundle = JSON.parse(bundleBytes.toString('utf8'));
       const runtime = JSON.parse(runtimeBytes.toString('utf8'));
-      const expectedCefProtocol = 12;
+      const expectedCefProtocol = await cefProtocolVersion();
       const staleCefProtocol = Number.isInteger(runtime.protocol_version) && runtime.protocol_version < expectedCefProtocol;
       if (bundle.schema_version !== 1 || bundle.protocol_version !== 5
           || bundle.bundle_id !== record.bundle_id

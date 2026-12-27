@@ -22,6 +22,10 @@ const CAPTURE_VIEWPORT_H: u32 = 1080;
 pub fn dispatch(args: &[String]) -> Result<Value, String> {
     match args {
         [action] if action == "cdp" => crate::browser_cdp::status(),
+        [action, rest @ ..] if action == "extensions" => {
+            crate::browser_extensions_cli::dispatch(rest)
+        }
+        [action, rest @ ..] if action == "session" => cmd_session(rest),
         [action, rest @ ..] if action == "ensure" => cmd_ensure(rest),
         [action, rest @ ..] if action == "targets" => cmd_targets(rest),
         [action, rest @ ..] if action == "open" => cmd_open(rest),
@@ -29,10 +33,42 @@ pub fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, rest @ ..] if action == "capture-target" => cmd_capture_target(rest),
         [action, rest @ ..] if action == "eval" => cmd_eval(rest),
         _ => Err(
-            "Sous-commande browser inconnue. Attendu : browser cdp | ensure [--url <url>] [--session <profil> [--background]] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--session <profil>] [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--session <profil> [--background]] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--session <profil> [--background]] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--session <profil> [--background]] [--target-id <id>]"
+            "Sous-commande browser inconnue. Attendu : browser cdp | extensions <status|sync|apply|install|enable|disable|remove|update> | session <list|select|create|rename|detach|delete> | ensure [--url <url>] [--session <profil> [--background]] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--session <profil>] [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--session <profil> [--background]] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--session <profil> [--background]] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--session <profil> [--background]] [--target-id <id>]"
                 .to_owned(),
         ),
     }
+}
+
+fn cmd_session(args: &[String]) -> Result<Value, String> {
+    use crate::agent_cli::desktop_rpc;
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (method, params) = match words.as_slice() {
+        [] | ["list"] => ("", json!({})),
+        ["select", id] => ("browser.session.select", json!({"view": "session", "sessionId": id})),
+        ["create", name] => ("browser.session.create", json!({"name": name})),
+        ["rename", id, name] => ("browser.session.rename", json!({"sessionId": id, "name": name})),
+        ["detach", id] => ("browser.session.detach", json!({"sessionId": id})),
+        ["delete", id] | ["delete", id, "--user-authorization", _] => {
+            desktop_rpc::authorize("browser.session.delete", words.get(3).copied())?;
+            ("browser.session.delete", json!({"sessionId": id}))
+        }
+        _ => {
+            return Err("Attendu : browser session list | select <id> | create <nom> | rename <id> <nom> | detach <id> | delete <id> --user-authorization \"<mots de l’utilisateur>\"".into());
+        }
+    };
+    let timeout = Duration::from_secs(10);
+    let command = if method.is_empty() {
+        Value::Null
+    } else {
+        desktop_rpc::call_confirmed(method, params, timeout)?
+    };
+    let state = desktop_rpc::call("browser.state", json!({}), timeout)?;
+    Ok(json!({
+        "schema_version": 1,
+        "command": command,
+        "active_session_id": state["activeSessionId"],
+        "sessions": state["sessions"],
+    }))
 }
 
 #[derive(Debug, Default)]

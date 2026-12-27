@@ -21,6 +21,23 @@ mod bookmarks;
 #[cfg(windows)]
 #[path = "sites/browser_extensions.rs"]
 mod browser_extensions;
+/// État des extensions lu sur le disque, session par session.
+pub(crate) fn browser_extensions_report() -> Result<Value, String> {
+    #[cfg(windows)]
+    {
+        let browser_root = crate::desktop_data::root()?.join("cef-browser");
+        let names: Vec<(String, String)> =
+            browser_sessions::load(&browser_root.join("browser-sessions.json"))?
+                .sessions()
+                .iter()
+                .map(|session| (session.id.clone(), session.name.clone()))
+                .collect();
+        browser_extensions::report(&browser_root.join("profile"), &names)
+    }
+    #[cfg(not(windows))]
+    Err("Le navigateur intégré CEF est disponible uniquement sous Windows.".into())
+}
+
 #[cfg(windows)]
 #[path = "sites/browser_sessions.rs"]
 mod browser_sessions;

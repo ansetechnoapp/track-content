@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 pub type PageId = i32;
 
 pub const DEFAULT_TAB_DISCARD_IDLE_SECS: u64 = 300;
-pub const DEFAULT_SESSION_SLEEP_SECS: u64 = 30;
+pub const DEFAULT_SESSION_SLEEP_SECS: u64 = 180;
 
 const MAX_LIVE_TABS: usize = 6;
 /// Panneau latéral, lecture ou export : la mémoire revient d’abord au montage.
@@ -507,5 +507,10 @@ mod tests {
             HashSet::new(),
         );
         assert!(selected.is_empty());
+    }
+
+    #[test]
+    fn default_session_sleep_is_180_seconds() {
+        assert_eq!(DEFAULT_SESSION_SLEEP_SECS, 180);
     }
 }

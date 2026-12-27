@@ -4,16 +4,51 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 pub(super) const MAX_PAGES: usize = 32;
-const MAX_PAGE_URL_BYTES: usize = 8192;
+pub(super) const MAX_PAGE_URL_BYTES: usize = 8192;
+pub(super) const MAX_PAGE_TITLE_BYTES: usize = 512;
 const MAX_SESSION_ID_BYTES: usize = 64;
 const MAX_SNAPSHOT_BYTES: u64 =
-    (MAX_PAGES * (MAX_PAGE_URL_BYTES + MAX_SESSION_ID_BYTES) + 4096) as u64;
+    (MAX_PAGES * (MAX_PAGE_URL_BYTES + MAX_SESSION_ID_BYTES) + 4096 + 36 * 1024) as u64;
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// Remove control characters, trim whitespace, and truncate to `MAX_PAGE_TITLE_BYTES`
+/// on a valid UTF-8 boundary. Never fails on arbitrary titles.
+pub(super) fn sanitize_title(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.len() <= MAX_PAGE_TITLE_BYTES {
+        return trimmed.to_owned();
+    }
+    let mut end = MAX_PAGE_TITLE_BYTES;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    trimmed[..end].trim_end().to_owned()
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PageState {
     pub url: String,
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub last_in_session: bool,
+}
+
+impl PageState {
+    pub(super) fn new(url: impl Into<String>, session_id: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            session_id: session_id.into(),
+            title: String::new(),
+            last_in_session: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -33,11 +68,14 @@ struct LegacySnapshotV1 {
 }
 
 impl Snapshot {
-    pub fn new(pages: Vec<PageState>, active_index: usize) -> Result<Self, String> {
+    pub fn new(mut pages: Vec<PageState>, active_index: usize) -> Result<Self, String> {
         if pages.is_empty() || pages.len() > MAX_PAGES || active_index >= pages.len() {
             return Err(
                 "La sauvegarde doit contenir de 1 à 32 pages et une sélection valide.".into(),
             );
+        }
+        for page in &mut pages {
+            page.title = sanitize_title(&page.title);
         }
         if pages.iter().any(|page| {
             page.url.len() > MAX_PAGE_URL_BYTES
@@ -48,10 +86,22 @@ impl Snapshot {
             return Err("La sauvegarde contient une adresse ou une session refusée.".into());
         }
         Ok(Self {
-            schema_version: 2,
+            schema_version: 3,
             pages,
             active_index,
         })
+    }
+
+    /// Compares everything except dynamic page titles so title-only updates
+    /// can be throttled without delaying structural saves.
+    pub fn structural_eq(&self, other: &Self) -> bool {
+        self.active_index == other.active_index
+            && self.pages.len() == other.pages.len()
+            && self.pages.iter().zip(other.pages.iter()).all(|(a, b)| {
+                a.url == b.url
+                    && a.session_id == b.session_id
+                    && a.last_in_session == b.last_in_session
+            })
     }
 }
 
@@ -95,14 +145,11 @@ pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, String> {
             let pages = legacy
                 .pages
                 .into_iter()
-                .map(|url| PageState {
-                    url,
-                    session_id: super::browser_sessions::DEFAULT_SESSION_ID.to_owned(),
-                })
+                .map(|url| PageState::new(url, super::browser_sessions::DEFAULT_SESSION_ID))
                 .collect();
             Snapshot::new(pages, legacy.active_index).map(Some)
         }
-        2 => {
+        2 | 3 => {
             let snapshot: Snapshot = serde_json::from_value(value).map_err(|error| {
                 format!(
                     "Sauvegarde des onglets du Navigateur illisible; fichier conservé : {error}"
@@ -117,11 +164,36 @@ pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, String> {
     }
 }
 
+pub(super) fn backup_orphan_snapshot(path: &Path) {
+    let backup = path.with_file_name("browser-tabs.orphans-backup.json");
+    if path.exists() {
+        let _ = fs::copy(path, backup);
+    }
+}
+
+fn backup_v2_snapshot_once(path: &Path) {
+    let backup = path.with_file_name("browser-tabs.v2.json");
+    if backup.exists() {
+        return;
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return;
+    };
+    let is_v2 = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|value| value.get("schema_version").and_then(serde_json::Value::as_u64))
+        == Some(2);
+    if is_v2 {
+        let _ = fs::copy(path, backup);
+    }
+}
+
 pub(super) fn save(path: &Path, snapshot: &Snapshot) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or("Dossier de sauvegarde des onglets introuvable.")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    backup_v2_snapshot_once(path);
     let temporary = path.with_file_name(format!(
         "browser-tabs-{}.tmp",
         uuid::Uuid::new_v4().simple()
@@ -147,6 +219,7 @@ pub(super) fn save(path: &Path, snapshot: &Snapshot) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn clear(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -176,12 +249,18 @@ pub(super) fn deduplicate_home_pages(
     let mut new_active = 0usize;
     for (idx, page) in pages.into_iter().enumerate() {
         if is_blank_home_url(&page.url) && !seen_home_sessions.insert(page.session_id.clone()) {
-            if idx == active_index
-                && let Some(kept_idx) = deduped.iter().position(|existing: &PageState| {
-                    existing.session_id == page.session_id && is_blank_home_url(&existing.url)
-                })
-            {
-                new_active = kept_idx;
+            if let Some(kept_idx) = deduped.iter().position(|existing: &PageState| {
+                existing.session_id == page.session_id && is_blank_home_url(&existing.url)
+            }) {
+                if page.last_in_session {
+                    deduped[kept_idx].last_in_session = true;
+                }
+                if deduped[kept_idx].title.is_empty() && !page.title.is_empty() {
+                    deduped[kept_idx].title = page.title;
+                }
+                if idx == active_index {
+                    new_active = kept_idx;
+                }
             }
             continue;
         }
@@ -197,6 +276,7 @@ pub(super) fn deduplicate_home_pages(
     (deduped, clamped_active)
 }
 
+#[cfg(test)]
 pub(super) fn clear_validated(path: &Path, session_ids: &[String]) -> Result<(), String> {
     if let Some(snapshot) = load(path)?
         && snapshot
@@ -218,10 +298,7 @@ mod tests {
     use crate::sites::browser_sessions::DEFAULT_SESSION_ID;
 
     fn page(url: &str, session_id: &str) -> PageState {
-        PageState {
-            url: url.into(),
-            session_id: session_id.into(),
-        }
+        PageState::new(url, session_id)
     }
 
     #[test]
@@ -345,5 +422,169 @@ mod tests {
         );
         assert_eq!(deduped_home.len(), 1);
         assert_eq!(active_home, 0);
+    }
+
+    #[test]
+    fn schema_v1_v2_and_v3_load_with_titles_and_last_in_session() {
+        let root = std::env::temp_dir().join(format!("browser-tabs-v123-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("browser-tabs.json");
+
+        std::fs::write(
+            &path,
+            br#"{"schema_version":1,"pages":["https://example.org/a"],"active_index":0}"#,
+        )
+        .unwrap();
+        let v1 = load(&path).unwrap().unwrap();
+        assert_eq!(v1.schema_version, 3);
+        assert_eq!(v1.pages[0].title, "");
+        assert!(!v1.pages[0].last_in_session);
+
+        std::fs::write(
+            &path,
+            br#"{"schema_version":2,"pages":[{"url":"https://example.org/b","session_id":"default"}],"active_index":0}"#,
+        )
+        .unwrap();
+        let v2 = load(&path).unwrap().unwrap();
+        assert_eq!(v2.schema_version, 3);
+        assert_eq!(v2.pages[0].url, "https://example.org/b");
+        assert!(!v2.pages[0].last_in_session);
+
+        let v3_snap = Snapshot::new(
+            vec![PageState {
+                url: "https://example.org/c".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: "Onglet C".into(),
+                last_in_session: true,
+            }],
+            0,
+        )
+        .unwrap();
+        save(&path, &v3_snap).unwrap();
+        let v3 = load(&path).unwrap().unwrap();
+        assert_eq!(v3, v3_snap);
+        assert_eq!(v3.pages[0].title, "Onglet C");
+        assert!(v3.pages[0].last_in_session);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn sanitize_title_strips_control_chars_and_truncates_utf8_safely() {
+        let mut raw = String::from("  Titre\n\t");
+        for _ in 0..200 {
+            raw.push('é');
+        }
+        let cleaned = super::sanitize_title(&raw);
+        assert!(cleaned.len() <= super::MAX_PAGE_TITLE_BYTES);
+        assert!(!cleaned.chars().any(char::is_control));
+        assert!(cleaned.starts_with("Titre"));
+
+        let snap = Snapshot::new(
+            vec![PageState {
+                url: "https://example.org/long".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: raw,
+                last_in_session: false,
+            }],
+            0,
+        )
+        .unwrap();
+        assert_eq!(snap.pages[0].title, cleaned);
+    }
+
+    #[test]
+    fn saving_v3_over_v2_creates_single_v2_backup() {
+        let root =
+            std::env::temp_dir().join(format!("browser-tabs-v2bak-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("browser-tabs.json");
+        let backup = root.join("browser-tabs.v2.json");
+        let original_v2 = br#"{"schema_version":2,"pages":[{"url":"https://example.org/v2","session_id":"default"}],"active_index":0}"#;
+        std::fs::write(&path, original_v2).unwrap();
+
+        let snap_a = Snapshot::new(vec![page("https://example.org/v3a", DEFAULT_SESSION_ID)], 0).unwrap();
+        save(&path, &snap_a).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), original_v2);
+
+        let snap_b = Snapshot::new(vec![page("https://example.org/v3b", DEFAULT_SESSION_ID)], 0).unwrap();
+        save(&path, &snap_b).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), original_v2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn structural_eq_ignores_title_only_changes() {
+        let a = Snapshot::new(
+            vec![PageState {
+                url: "https://example.org/a".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: "Old".into(),
+                last_in_session: false,
+            }],
+            0,
+        )
+        .unwrap();
+        let b = Snapshot::new(
+            vec![PageState {
+                url: "https://example.org/a".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: "New dynamic (3)".into(),
+                last_in_session: false,
+            }],
+            0,
+        )
+        .unwrap();
+        let c = Snapshot::new(
+            vec![PageState {
+                url: "https://example.org/a".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: "New dynamic (3)".into(),
+                last_in_session: true,
+            }],
+            0,
+        )
+        .unwrap();
+        assert!(a.structural_eq(&b));
+        assert_ne!(a, b);
+        assert!(!b.structural_eq(&c));
+    }
+
+    #[test]
+    fn deduplicate_home_pages_preserves_last_in_session_and_non_empty_title() {
+        let pages = vec![
+            PageState {
+                url: "https://www.google.com/".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: String::new(),
+                last_in_session: false,
+            },
+            PageState {
+                url: "about:blank".into(),
+                session_id: DEFAULT_SESSION_ID.into(),
+                title: "Google".into(),
+                last_in_session: true,
+            },
+        ];
+        let (deduped, active) = super::deduplicate_home_pages(pages, 1);
+        assert_eq!(deduped.len(), 1);
+        assert_eq!(active, 0);
+        assert_eq!(deduped[0].title, "Google");
+        assert!(deduped[0].last_in_session);
+    }
+
+    #[test]
+    fn backup_orphan_snapshot_copies_existing_file() {
+        let root =
+            std::env::temp_dir().join(format!("browser-tabs-orphan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("browser-tabs.json");
+        let content = br#"{"schema_version":3,"pages":[],"active_index":0}"#;
+        std::fs::write(&path, content).unwrap();
+        super::backup_orphan_snapshot(&path);
+        assert_eq!(
+            std::fs::read(root.join("browser-tabs.orphans-backup.json")).unwrap(),
+            content
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

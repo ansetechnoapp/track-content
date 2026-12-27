@@ -9,15 +9,19 @@ import { buildFlowBatchPlan, buildFlowJobFromRouting } from './agent-control/flo
 import { collectFlowOutputs } from './agent-control/flow-collect.mjs';
 import { ensureBrowser } from './agent-control/browser-ensure.mjs';
 import { startDesktop } from './agent-control/start.mjs';
+import { listSandboxes, sandboxPaths, startSandbox, stopSandbox } from './agent-control/sandbox.mjs';
+import { nativeDialogs } from './agent-control/native-dialogs.mjs';
 
 const options = {}, args = [];
 for (let index = 2; index < process.argv.length; index++) {
   const argument = process.argv[index];
+  if (argument === 'cli' && !args.length) { args.push(...process.argv.slice(index)); break; }
+  if (argument === '--keep') { options.keep = true; continue; }
   if (argument === '--once') { options.once = true; continue; }
   if (argument === '--summary') { options.summary = true; continue; }
   if (argument === '--force') { options.force = true; continue; }
   if (argument === '--restart') { options.restart = true; continue; }
-  const key = { '--executable': 'executable', '--agent-id': 'agentId', '--session-id': 'sessionId', '--window-session-id': 'sessionId', '--orientation': 'orientation', '--resolution': 'resolution', '--browser-profile': 'browserProfile', '--limit': 'limit', '--scrolls': 'scrolls', '--output': 'output', '--data-dir': 'dataDir', '--from-routing': 'fromRouting', '--flow-url': 'flowUrl', '--job-id': 'jobId', '--aspect-ratio': 'aspectRatio', '--direction': 'direction', '--job': 'job', '--folder-id': 'folderId', '--files': 'files', '--expected-revision': 'expectedRevision', '--url': 'url', '--timeout-ms': 'timeoutMs' }[argument];
+  const key = { '--executable': 'executable', '--agent-id': 'agentId', '--session-id': 'sessionId', '--window-session-id': 'sessionId', '--orientation': 'orientation', '--resolution': 'resolution', '--browser-profile': 'browserProfile', '--limit': 'limit', '--scrolls': 'scrolls', '--output': 'output', '--data-dir': 'dataDir', '--sandbox': 'sandbox', '--text': 'text', '--from-routing': 'fromRouting', '--flow-url': 'flowUrl', '--job-id': 'jobId', '--aspect-ratio': 'aspectRatio', '--direction': 'direction', '--job': 'job', '--folder-id': 'folderId', '--files': 'files', '--expected-revision': 'expectedRevision', '--url': 'url', '--timeout-ms': 'timeoutMs' }[argument];
   if (key) { const value = process.argv[++index]; if (!value) { options.parseError = `Valeur manquante : ${argument}.`; break; } options[key] = value; }
   else args.push(argument);
 }
@@ -81,7 +85,13 @@ async function run() {
     }
     process.env.TRACK_CONTENT_DESKTOP_DATA_DIR = dataDir;
   }
+  if (options.sandbox) {
+    if (options.dataDir) throw new Error('Choisir --sandbox ou --data-dir, pas les deux.');
+    Object.assign(process.env, sandboxPaths(options.sandbox).env);
+  }
   const [action, ...values] = args;
+  if (action === 'sandbox-list' && !values.length) return listSandboxes();
+  if (action === 'sandbox-stop' && values.length <= 1) return stopSandbox(values[0], { keep: options.keep });
   if (action === 'flow-batch-plan') {
     if (options.fromRouting) {
       if (!options.flowUrl || !options.direction) {
@@ -127,6 +137,10 @@ async function run() {
   const command = (command) => submit(executable, { command }, options);
   switch (action) {
     case 'start': if (values.length) break; return startDesktop(executable);
+    case 'sandbox-start': if (values.length > 1) break; return startSandbox(executable, values[0]);
+    case 'cli': if (!values.length) break; return native(executable, values, { timeoutMs: 600_000 });
+    case 'dialogs': if (values.length) break; return nativeDialogs(executable, options);
+    case 'dialog-click': if (values.length !== 2) break; return nativeDialogs(executable, options, { hwnd: values[0], button: values[1] });
     case 'status': case 'capabilities': if (values.length) break; return native(executable, ['desktop', action]);
     case 'inspect': if (values.length) break; return native(executable, ['desktop', 'inspect']);
     case 'call': if (values.length !== 1) break; return submit(executable, await readJson(values[0]), options);
@@ -161,7 +175,7 @@ async function run() {
     case 'targets': if (values.length !== 1) break; return targets(executable, values[0]);
     case 'cdp': if (values.length !== 1) break; return call(executable, await readJson(values[0]));
     case 'screenshot': if (![2,3].includes(values.length)) break; return screenshot(executable, ...values);
-    case undefined: case 'help': return { schema_version: 1, commands: ['start', 'browser-ensure [url] [--force] [--restart] [--browser-profile <name>] [--timeout-ms <ms>]', 'status', 'inspect', 'capabilities', 'call <request.json>', 'result <request_id>', 'cancel <request_id>', 'navigate <destination>', 'panel <tab>', 'select-project <project_id>', 'studio <project_id> [design|frame|video|montage_video|comparison|timeline|text|text_audio_workbench|audio|audio_workbench|audio_tts|script_visuals|rhythm|code_artefacts|audio_tts_voice:<id>]', 'quiz-apply <request.json>', 'template-list', 'template-apply <request.json>', 'input click <x> <y>|pointer <move|down|up> <x> <y>|text <text>|key <key> [ctrl] [shift] [alt]|scroll <x> <y> <delta_y>|move <x> <y>', 'browser <url>', 'broll-search <pexels|pixabay|mixkit|coverr|openverse> <query> [--orientation horizontal|vertical|square] [--resolution 4k]', 'broll-catalog', 'broll-results <site> [target_id]', 'broll-collect <site> [target_id] [--scrolls 0..5]', 'broll-open <site> <observed_asset_url>', 'broll-inspect <site> [target_id]', 'broll-resume <site> [target_id]', 'flow-inspect [target_id] [--browser-profile Personnel] [--output new.json] [--summary]', 'flow-batch-plan <lot.json> | --from-routing <routing.json> --flow-url <url> --direction <style>', 'flow-collect --job <lot.json> --folder-id <id> --files <f1,f2> [--expected-revision <rev>] [--output <import.json>]', 'browser-mode controlled|manual', 'message <text>', 'refresh', 'snapshot', 'watch [after_event_id] [--once]', 'targets <surface>', 'cdp <request.json>', 'screenshot <surface> <absolute.png>'], options: ['--agent-id', '--session-id|--window-session-id', '--browser-profile', '--orientation', '--resolution', '--limit', '--scrolls', '--output <new.json>', '--summary', '--force', '--restart', '--url <http(s)://...>', '--timeout-ms <15000..180000>', '--data-dir <absolute TrackContent/Desktop path>', '--executable', '--from-routing', '--flow-url', '--job-id', '--aspect-ratio', '--direction', '--job', '--folder-id', '--files', '--expected-revision'], guide: 'native/track-content-desktop/docs/agent-first/live-control.md' };
+    case undefined: case 'help': return { schema_version: 1, commands: ['start', 'sandbox-start [nom]', 'sandbox-list', 'sandbox-stop [nom] [--keep]', 'cli <commande du logiciel…>', 'dialogs', 'dialog-click <hwnd> <bouton> [--text <valeur>]', 'browser-ensure [url] [--force] [--restart] [--browser-profile <name>] [--timeout-ms <ms>]', 'status', 'inspect', 'capabilities', 'call <request.json>', 'result <request_id>', 'cancel <request_id>', 'navigate <destination>', 'panel <tab>', 'select-project <project_id>', 'studio <project_id> [design|frame|video|montage_video|comparison|timeline|text|text_audio_workbench|audio|audio_workbench|audio_tts|script_visuals|rhythm|code_artefacts|audio_tts_voice:<id>]', 'quiz-apply <request.json>', 'template-list', 'template-apply <request.json>', 'input click <x> <y>|pointer <move|down|up> <x> <y>|text <text>|key <key> [ctrl] [shift] [alt]|scroll <x> <y> <delta_y>|move <x> <y>', 'browser <url>', 'broll-search <pexels|pixabay|mixkit|coverr|openverse> <query> [--orientation horizontal|vertical|square] [--resolution 4k]', 'broll-catalog', 'broll-results <site> [target_id]', 'broll-collect <site> [target_id] [--scrolls 0..5]', 'broll-open <site> <observed_asset_url>', 'broll-inspect <site> [target_id]', 'broll-resume <site> [target_id]', 'flow-inspect [target_id] [--browser-profile Personnel] [--output new.json] [--summary]', 'flow-batch-plan <lot.json> | --from-routing <routing.json> --flow-url <url> --direction <style>', 'flow-collect --job <lot.json> --folder-id <id> --files <f1,f2> [--expected-revision <rev>] [--output <import.json>]', 'browser-mode controlled|manual', 'message <text>', 'refresh', 'snapshot', 'watch [after_event_id] [--once]', 'targets <surface>', 'cdp <request.json>', 'screenshot <surface> <absolute.png>'], options: ['--sandbox <nom>', '--agent-id', '--session-id|--window-session-id', '--browser-profile', '--orientation', '--resolution', '--limit', '--scrolls', '--output <new.json>', '--summary', '--force', '--restart', '--url <http(s)://...>', '--timeout-ms <15000..180000>', '--data-dir <absolute TrackContent/Desktop path>', '--executable', '--from-routing', '--flow-url', '--job-id', '--aspect-ratio', '--direction', '--job', '--folder-id', '--files', '--expected-revision'], guide: 'native/track-content-desktop/docs/agent-first/live-control.md' };
   }
   throw new Error('Arguments invalides; consulter agent-control.mjs help.');
 }

@@ -1,7 +1,101 @@
 //! Reopen visible tabs after the CEF session has gone away.
 use super::super::browser_sessions::DEFAULT_SESSION_ID;
-use super::super::browser_tabs::MAX_PAGES;
-use super::{BROWSER_HOME_URL, FlowBrowser, PageId, PageState, Snapshot, SnapshotIoRequest};
+use super::super::browser_tabs::{self, MAX_PAGE_URL_BYTES, MAX_PAGES};
+use super::{BROWSER_HOME_URL, FlowBrowser, PageId, PageInfo, PageState, Snapshot, SnapshotIoRequest};
+use std::collections::{HashMap, HashSet};
+
+/// In-memory startup tab entry carrying whether CEF must eagerly load it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StartupPage {
+    pub state: PageState,
+    pub load: bool,
+}
+
+impl StartupPage {
+    pub(super) fn lazy(state: PageState) -> Self {
+        Self { state, load: false }
+    }
+
+    pub(super) fn eager(state: PageState) -> Self {
+        Self { state, load: true }
+    }
+}
+
+/// Shared constructor converting live pages into a sanitized `PageState` list
+/// and active index, preserving titles and `last_in_session` while skipping
+/// empty URLs (avoiding `saved_page_url("") -> chrome://bookmarks/`).
+pub(super) fn build_page_states_from_live(
+    pages: &[PageInfo],
+    active_page_id: Option<PageId>,
+    last_page_by_session: &HashMap<String, PageId>,
+) -> (Vec<PageState>, usize) {
+    let mut entries: Vec<(PageState, bool)> = Vec::new();
+    let mut sessions_marked: HashSet<String> = HashSet::new();
+
+    for page in pages {
+        if page.url.trim().is_empty() {
+            continue;
+        }
+        let Some(url) = super::saved_page_url(&page.url) else {
+            continue;
+        };
+        if url.len() > MAX_PAGE_URL_BYTES
+            || !super::super::browser_sessions::valid_session_id(&page.session_id)
+        {
+            continue;
+        }
+        let is_active = active_page_id == Some(page.id);
+        let is_last = is_active
+            || last_page_by_session
+                .get(&page.session_id)
+                .copied()
+                .is_some_and(|id| id == page.id);
+        entries.push((
+            PageState {
+                url,
+                session_id: page.session_id.clone(),
+                title: browser_tabs::sanitize_title(&page.title),
+                last_in_session: is_last,
+            },
+            is_active,
+        ));
+    }
+
+    if entries.len() > MAX_PAGES {
+        if let Some(active_pos) = entries.iter().position(|(_, active)| *active)
+            && active_pos >= MAX_PAGES
+        {
+            let active_entry = entries.remove(active_pos);
+            entries.truncate(MAX_PAGES - 1);
+            entries.push(active_entry);
+        } else {
+            entries.truncate(MAX_PAGES);
+        }
+    }
+
+    // Ensure at most one `last_in_session` flag per session, prioritizing the active tab.
+    for (state, is_active) in &entries {
+        if *is_active {
+            sessions_marked.insert(state.session_id.clone());
+        }
+    }
+    let mut active_index = 0usize;
+    let mut states = Vec::with_capacity(entries.len());
+    for (idx, (mut state, is_active)) in entries.into_iter().enumerate() {
+        if is_active {
+            active_index = idx;
+            state.last_in_session = true;
+        } else if state.last_in_session && !sessions_marked.insert(state.session_id.clone()) {
+            state.last_in_session = false;
+        }
+        states.push(state);
+    }
+
+    if !states.is_empty() && active_index >= states.len() {
+        active_index = states.len() - 1;
+    }
+    (states, active_index)
+}
 
 /// Refus passager : la même demande passera quand l’action en cours sera finie.
 pub(in crate::sites) const TABS_BUSY: &str =
@@ -51,7 +145,8 @@ impl FlowBrowser {
         }
         if !restored {
             // Page d’accueil provisoire, inutile dès qu’une vraie page est demandée.
-            self.startup_pages.retain(|page| page.url != BROWSER_HOME_URL);
+            self.startup_pages
+                .retain(|page| page.state.url != BROWSER_HOME_URL);
             self.startup_active_index = 0;
         }
         for (page, shown) in waiting {
@@ -65,7 +160,7 @@ impl FlowBrowser {
             self.startup_pages.push(page);
         }
         if let Some(page) = self.startup_pages.get(self.startup_active_index) {
-            self.requested_url = page.url.clone();
+            self.requested_url = page.state.url.clone();
         }
     }
 
@@ -75,19 +170,29 @@ impl FlowBrowser {
         self.restore_tabs_enabled && self.restore_on_next_open && !self.saved_tabs_known
     }
 
-    fn cached_page_states(&self) -> Vec<PageState> {
+    fn cached_page_states(&self) -> Vec<StartupPage> {
         // Keep pages queued by an earlier recovery action while its canceled
         // start is still releasing the profile. No CEF IDs enter this plan.
         if self.pending_open && !self.startup_pages.is_empty() {
             return self.startup_pages.clone();
         }
-        self.pages
-            .iter()
-            .map(|page| PageState {
-                url: super::saved_page_url(&page.url).unwrap_or_else(|| page.url.clone()),
-                session_id: page.session_id.clone(),
-            })
-            .collect()
+        let (states, _) =
+            build_page_states_from_live(&self.pages, self.active_page_id, &self.last_page_by_session);
+        if states.is_empty() && !self.pages.is_empty() {
+            return self
+                .pages
+                .iter()
+                .map(|page| {
+                    StartupPage::lazy(PageState {
+                        url: super::saved_page_url(&page.url).unwrap_or_else(|| page.url.clone()),
+                        session_id: page.session_id.clone(),
+                        title: browser_tabs::sanitize_title(&page.title),
+                        last_in_session: false,
+                    })
+                })
+                .collect();
+        }
+        states.into_iter().map(StartupPage::lazy).collect()
     }
 
     /// Append a requested page without discarding tabs in the other profiles.
@@ -106,11 +211,11 @@ impl FlowBrowser {
         session_id: &str,
         background: bool,
     ) -> Result<(), String> {
-        let page = PageState {
-            url: super::saved_page_url(url)
+        let page = StartupPage::eager(PageState::new(
+            super::saved_page_url(url)
                 .ok_or("L’adresse doit être un site HTTP ou HTTPS valide.")?,
-            session_id: session_id.to_owned(),
-        };
+            session_id,
+        ));
         if self.snapshot_restore_generation.is_some() {
             self.waiting_pages.push((page, !background));
             return Ok(());
@@ -156,11 +261,12 @@ impl FlowBrowser {
     /// `displayed` absent : aucune de ces pages ne passe devant un onglet enregistré.
     fn queue_page_recovery(
         &mut self,
-        pages: Vec<PageState>,
+        pages: Vec<StartupPage>,
         displayed: Option<usize>,
     ) -> Result<(), String> {
         let active_index = displayed.unwrap_or(pages.len().saturating_sub(1));
-        let snapshot = Snapshot::new(pages, active_index)?;
+        let raw_states: Vec<PageState> = pages.iter().map(|page| page.state.clone()).collect();
+        let snapshot = Snapshot::new(raw_states, active_index)?;
         let catalog = self
             .session_catalog
             .as_ref()
@@ -175,13 +281,19 @@ impl FlowBrowser {
             );
         }
 
+        let startup_pages: Vec<StartupPage> = snapshot
+            .pages
+            .into_iter()
+            .zip(pages.iter().map(|p| p.load))
+            .map(|(state, load)| StartupPage { state, load })
+            .collect();
+
         if self.saved_tabs_unread() {
             self.queue_snapshot_restore(BROWSER_HOME_URL);
             // Sans adresse, entrer dans le Navigateur n’ajoute aucune navigation.
             self.requested_url.clear();
             self.closing_error = None;
-            self.waiting_pages = snapshot
-                .pages
+            self.waiting_pages = startup_pages
                 .into_iter()
                 .enumerate()
                 .map(|(index, page)| (page, displayed == Some(index)))
@@ -202,9 +314,9 @@ impl FlowBrowser {
         ) {
             self.pending_snapshot_io = None;
         }
-        self.requested_url = snapshot.pages[snapshot.active_index].url.clone();
-        self.startup_pages = snapshot.pages;
-        self.startup_active_index = snapshot.active_index;
+        self.requested_url = startup_pages[active_index].state.url.clone();
+        self.startup_pages = startup_pages;
+        self.startup_active_index = active_index;
         self.waiting_pages.clear();
         self.pending_open = true;
         self.closing_error = None;
@@ -216,7 +328,11 @@ impl FlowBrowser {
 #[cfg(test)]
 mod tests {
     use super::super::{FlowBrowser, PageInfo, SnapshotIoResult, browser_sessions};
-    use super::{BROWSER_HOME_URL, PageState, Snapshot, SnapshotIoRequest, TABS_BUSY};
+    use super::{
+        BROWSER_HOME_URL, PageState, Snapshot, SnapshotIoRequest, StartupPage, TABS_BUSY,
+        build_page_states_from_live,
+    };
+    use std::collections::HashMap;
     use std::time::Instant;
 
     /// Navigateur déjà ouvert une fois : ses onglets enregistrés ont été lus.
@@ -228,10 +344,7 @@ mod tests {
     }
 
     fn tab(url: &str, session_id: &str) -> PageState {
-        PageState {
-            url: url.into(),
-            session_id: session_id.into(),
-        }
+        PageState::new(url, session_id)
     }
 
     fn finish_reading(browser: &mut FlowBrowser, saved: Option<Snapshot>) {
@@ -273,12 +386,12 @@ mod tests {
         browser.switch_browser_session(&empty.id).unwrap();
 
         assert_eq!(browser.startup_pages.len(), 3);
-        assert_eq!(browser.startup_pages[0].url, "https://example.org/personal");
-        assert_eq!(browser.startup_pages[0].session_id, "default");
-        assert_eq!(browser.startup_pages[1].url, "https://example.org/research");
-        assert_eq!(browser.startup_pages[1].session_id, research.id);
-        assert_eq!(browser.startup_pages[2].url, BROWSER_HOME_URL);
-        assert_eq!(browser.startup_pages[2].session_id, empty.id);
+        assert_eq!(browser.startup_pages[0].state.url, "https://example.org/personal");
+        assert_eq!(browser.startup_pages[0].state.session_id, "default");
+        assert_eq!(browser.startup_pages[1].state.url, "https://example.org/research");
+        assert_eq!(browser.startup_pages[1].state.session_id, research.id);
+        assert_eq!(browser.startup_pages[2].state.url, BROWSER_HOME_URL);
+        assert_eq!(browser.startup_pages[2].state.session_id, empty.id);
         assert_eq!(browser.startup_active_index, 2);
         assert!(browser.pending_open);
     }
@@ -302,11 +415,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(browser.startup_pages.len(), 3);
-        assert_eq!(browser.startup_pages[0].url, "https://example.org/kept");
-        assert_eq!(browser.startup_pages[1].url, "https://example.org/first");
-        assert_eq!(browser.startup_pages[1].session_id, research.id);
-        assert_eq!(browser.startup_pages[2].url, "https://example.org/second");
-        assert_eq!(browser.startup_pages[2].session_id, "default");
+        assert_eq!(browser.startup_pages[0].state.url, "https://example.org/kept");
+        assert_eq!(browser.startup_pages[1].state.url, "https://example.org/first");
+        assert_eq!(browser.startup_pages[1].state.session_id, research.id);
+        assert_eq!(browser.startup_pages[2].state.url, "https://example.org/second");
+        assert_eq!(browser.startup_pages[2].state.session_id, "default");
         assert_eq!(browser.startup_active_index, 2);
         assert_eq!(browser.requested_url, "https://example.org/second");
     }
@@ -329,7 +442,7 @@ mod tests {
             .open_page_in_session("https://example.org/probe", &tiktok.id, true)
             .unwrap();
         assert_eq!(browser.startup_pages.len(), 3);
-        assert_eq!(browser.startup_pages[2].session_id, tiktok.id);
+        assert_eq!(browser.startup_pages[2].state.session_id, tiktok.id);
         assert_eq!(browser.startup_active_index, 0);
 
         // Une seconde sonde pendant le démarrage garde le même onglet affiché.
@@ -362,9 +475,17 @@ mod tests {
         ];
         finish_reading(&mut browser, Some(Snapshot::new(saved.clone(), 1).unwrap()));
 
-        assert_eq!(browser.startup_pages[..2], saved);
-        assert_eq!(browser.startup_pages[2], tab("https://example.org/consent", &tiktok.id));
-        assert_eq!(browser.startup_pages[3], tab("https://example.org/probe", &tiktok.id));
+        assert_eq!(
+            browser.startup_pages[..2]
+                .iter()
+                .map(|p| p.state.clone())
+                .collect::<Vec<_>>(),
+            saved
+        );
+        assert_eq!(browser.startup_pages[2].state, tab("https://example.org/consent", &tiktok.id));
+        assert!(browser.startup_pages[2].load);
+        assert_eq!(browser.startup_pages[3].state, tab("https://example.org/probe", &tiktok.id));
+        assert!(browser.startup_pages[3].load);
         assert_eq!(browser.startup_active_index, 2);
         assert_eq!(browser.requested_url, "https://example.org/consent");
         assert!(browser.waiting_pages.is_empty());
@@ -400,7 +521,10 @@ mod tests {
         assert_eq!(restored.requested_url, "https://example.org/two");
 
         let alone = open(None);
-        assert_eq!(alone.startup_pages, [tab("https://example.org/probe", "default")]);
+        assert_eq!(
+            alone.startup_pages,
+            [StartupPage::eager(tab("https://example.org/probe", "default"))]
+        );
         assert_eq!(alone.startup_active_index, 0);
     }
 
@@ -411,8 +535,8 @@ mod tests {
             closing_started: Some(Instant::now()),
             pending_open: true,
             startup_pages: vec![
-                tab("https://example.org/one", "default"),
-                tab("https://example.org/two", "default"),
+                StartupPage::lazy(tab("https://example.org/one", "default")),
+                StartupPage::lazy(tab("https://example.org/two", "default")),
             ],
             ..opened_before()
         };
@@ -429,6 +553,68 @@ mod tests {
             Err(TABS_BUSY.to_owned()),
             "fermeture sans redémarrage"
         );
+    }
+
+    #[test]
+    fn background_agent_page_queued_during_startup_sets_load_true() {
+        let mut catalog = browser_sessions::Catalog::default();
+        let probe_session = catalog.create("Probe").unwrap();
+        let mut browser = FlowBrowser {
+            session_catalog: Some(catalog),
+            ..FlowBrowser::default()
+        };
+        browser
+            .open_page_in_session("https://example.org/agent-probe", &probe_session.id, true)
+            .unwrap();
+        let saved = vec![
+            tab("https://example.org/restored-0", "default"),
+            tab("https://example.org/restored-1", "default"),
+        ];
+        finish_reading(&mut browser, Some(Snapshot::new(saved, 1).unwrap()));
+
+        assert_eq!(browser.startup_pages.len(), 3);
+        assert!(!browser.startup_pages[0].load);
+        assert!(!browser.startup_pages[1].load);
+        assert!(browser.startup_pages[2].load);
+        assert_eq!(browser.startup_pages[2].state.session_id, probe_session.id);
+    }
+
+    #[test]
+    fn build_page_states_skips_empty_url_and_preserves_titles_and_last_in_session() {
+        let other = "e77b1d4e-e305-4cae-8ec4-0d76ba24aa11";
+        let pages = vec![
+            PageInfo {
+                id: 1,
+                title: "Blank".into(),
+                url: "   ".into(),
+                session_id: "default".into(),
+                ..PageInfo::default()
+            },
+            PageInfo {
+                id: 2,
+                title: "Accueil".into(),
+                url: "https://example.org/home".into(),
+                session_id: "default".into(),
+                ..PageInfo::default()
+            },
+            PageInfo {
+                id: 3,
+                title: "Travail".into(),
+                url: "https://example.org/work".into(),
+                session_id: other.into(),
+                ..PageInfo::default()
+            },
+        ];
+        let last = HashMap::from([(other.to_owned(), 3)]);
+        let (states, active_idx) = build_page_states_from_live(&pages, Some(2), &last);
+        assert_eq!(states.len(), 2);
+        assert_eq!(active_idx, 0);
+        assert_eq!(states[0].url, "https://example.org/home");
+        assert_eq!(states[0].title, "Accueil");
+        assert!(states[0].last_in_session);
+        assert_eq!(states[1].url, "https://example.org/work");
+        assert_eq!(states[1].title, "Travail");
+        assert!(states[1].last_in_session);
     }
 
     #[test]

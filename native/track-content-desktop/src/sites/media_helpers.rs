@@ -1051,7 +1051,7 @@ impl Default for Workspace {
             #[cfg(windows)]
             browser_dock_overlay_open: false,
             #[cfg(windows)]
-            browser_principal_view: true,
+            browser_principal_view: false,
             #[cfg(windows)]
             flow_mode: false,
             #[cfg(windows)]
@@ -1143,12 +1143,14 @@ impl Workspace {
     }
 
     #[cfg(windows)]
-    fn open_native_bookmark_manager(&mut self) {
-        self.flow_mode = false;
+    fn open_native_bookmark_manager(&mut self) -> Result<(), String> {
+        self.flow_mode = true;
+        self.browser_principal_view = false;
         self.address = "chrome://bookmarks/".to_owned();
         self.address_edited = false;
-        self.open_requested = true;
         self.last_error = None;
+        self.flow_browser
+            .open_page_in_session("chrome://bookmarks/", "default", false)
     }
 
     #[cfg(windows)]
@@ -1774,9 +1776,13 @@ impl Workspace {
                     "name": session.name
                 }))
                 .collect::<Vec<_>>();
-            let pages = self
-                .flow_browser
-                .pages()
+            let preview = self.flow_browser.preview_pages_for_snapshot();
+            let using_preview = preview.is_some();
+            let (source_pages, active_page_id) = match preview.as_ref() {
+                Some((preview_pages, preview_active)) => (preview_pages.as_slice(), *preview_active),
+                None => (self.flow_browser.pages(), self.flow_browser.active_page_id()),
+            };
+            let pages = source_pages
                 .iter()
                 .map(|page| serde_json::json!({
                     "id": page.id,
@@ -1816,7 +1822,7 @@ impl Workspace {
                 "railCollapsed": self.rail_preference.collapsed(),
                 "dockOverlayOpen": self.browser_dock_overlay_open,
                 "principalView": self.browser_principal_view,
-                "tabsLocked": self.flow_browser.tab_actions_locked(),
+                "tabsLocked": self.flow_browser.tab_actions_locked() || using_preview,
                 "manualSessionActive": self.flow_browser.manual_session_active(),
                 "humanVerificationGate": self.flow_browser.active_human_verification_kind(),
                 "activeSessionId": self.flow_browser.active_session_id(),
@@ -1825,7 +1831,7 @@ impl Workspace {
                 "catalogWriteBlocked": self.flow_browser.browser_sessions_need_retry(),
                 "sessions": sessions,
                 "pages": pages,
-                "activePageId": self.flow_browser.active_page_id(),
+                "activePageId": active_page_id,
                 "flow": flow,
                 "bookmarks": {
                     "state": bm.state,
@@ -1851,7 +1857,7 @@ impl Workspace {
                 "surface": "navigator",
                 "railCollapsed": false,
                 "dockOverlayOpen": false,
-                "principalView": true,
+                "principalView": false,
                 "tabsLocked": false,
                 "manualSessionActive": false,
                 "humanVerificationGate": null,
@@ -1925,13 +1931,18 @@ impl Workspace {
         &mut self,
         ctx: &crate::host_window::HostWakeup,
         command: crate::ui_bridge::browser::BrowserUiCommand,
-    ) {
+    ) -> Result<(), String> {
         #[cfg(windows)]
-        if let Err(error) = self.try_browser_ui_command(ctx, command) {
-            self.flow_browser.set_error_feedback(error);
+        {
+            self.try_browser_ui_command(ctx, command).inspect_err(|error| {
+                self.flow_browser.set_error_feedback(error.clone());
+            })
         }
         #[cfg(not(windows))]
-        let _ = (ctx, command);
+        {
+            let _ = (ctx, command);
+            Err("Le navigateur intégré CEF est disponible uniquement sous Windows.".into())
+        }
     }
 
     #[cfg(windows)]
@@ -1960,7 +1971,8 @@ impl Workspace {
                     Ok(())
                 }
                 ("session", Some(session_id)) => {
-                    self.flow_browser.switch_browser_session(&session_id)?;
+                    self.flow_browser
+                        .switch_browser_session_with_auto_extensions(&session_id)?;
                     self.browser_principal_view = false;
                     Ok(())
                 }
@@ -1984,7 +1996,7 @@ impl Workspace {
                     self.pending_detach_session_id = None;
                 }
                 if self.flow_browser.delete_browser_session(&session_id, ctx)? {
-                    self.browser_principal_view = true;
+                    self.browser_principal_view = false;
                 }
                 Ok(())
             }
@@ -2000,20 +2012,19 @@ impl Workspace {
                 Ok(())
             }
             BrowserUiCommand::PageCreate => self.flow_browser.new_page(),
-            BrowserUiCommand::PageActivate(page_id) => self.flow_browser.activate_page(page_id),
+            BrowserUiCommand::PageActivate(page_id) => self
+                .flow_browser
+                .activate_page_with_auto_extensions(page_id),
             BrowserUiCommand::PageClose(page_id) => self.flow_browser.close_page(page_id),
             BrowserUiCommand::PageDiscard(page_id) => self.flow_browser.discard_page(page_id),
             BrowserUiCommand::PageDetach(page_id) => self.flow_browser.detach_page(page_id),
             BrowserUiCommand::PageReattach(page_id) => self.flow_browser.reattach_page(page_id),
             BrowserUiCommand::PageOpenInSession(url, session_id) => {
                 self.flow_browser
-                    .open_page_in_session(&url, &session_id, false)
+                    .open_page_in_session_with_auto_extensions(&url, &session_id, false)
             }
             BrowserUiCommand::Nav(action, url) => match (action.as_str(), url) {
-                ("open_bookmarks", _) => {
-                    self.open_native_bookmark_manager();
-                    Ok(())
-                }
+                ("open_bookmarks", _) => self.open_native_bookmark_manager(),
                 ("open_url" | "navigate", Some(url)) => self.flow_browser.open(&url, false),
                 ("back" | "forward" | "reload", _) => self.flow_browser.navigation(&action),
                 _ => Err(format!("Navigation inconnue : {action}.")),
@@ -2042,6 +2053,9 @@ impl Workspace {
             BrowserUiCommand::ExtensionsRemove(id) => self.flow_browser.remove_extension(&id),
             BrowserUiCommand::ExtensionsApplyRestart => {
                 self.flow_browser.apply_extensions_restart()
+            }
+            BrowserUiCommand::ExtensionsUpdate(id, accept_permissions) => {
+                self.flow_browser.update_extensions(id, accept_permissions, ctx)
             }
             BrowserUiCommand::MediaTogglePicker => {
                 self.flow_browser.toggle_media_picker_for_user().map(|_| ())

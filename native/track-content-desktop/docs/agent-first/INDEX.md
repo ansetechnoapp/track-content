@@ -6,6 +6,8 @@ Ce dossier est le point d’entrée documentaire du parcours agent-first de Trac
 
 ## Démarrer
 
+Pour appeler n’importe quelle action de l’interface, gérer les extensions ou essayer sans risque : [accès complet](acces-complet.md).
+
 Pour travailler avec la fenêtre ouverte, commencer par le [pilotage live et la conversation](live-control.md) : état GUI, entrées natives, écoute durable et CDP général.
 
 1. Lire l’index racine [`AGENTS.md`](../../../../AGENTS.md), puis « Parcours commun des agents » dans [`memory/agents/07-logiciel-de-bureau.md`](../../../../memory/agents/07-logiciel-de-bureau.md).

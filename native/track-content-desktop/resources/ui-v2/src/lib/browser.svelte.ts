@@ -5,7 +5,7 @@ import type { BrowserPage, BrowserSnapshot, BrowserViewportRect } from './types'
 /** Une icône indisponible ne doit pas être redemandée à chaque état. */
 const MAX_FAVICON_ATTEMPTS = 3;
 
-export type BrowserRailTab = 'tabs' | 'bookmarks' | 'sessions' | 'extensions';
+export type BrowserRailTab = 'tabs' | 'bookmarks' | 'sessions';
 
 function safeHostname(url: string): string | null {
   try {
@@ -31,10 +31,12 @@ export class BrowserStore {
   openPageMenuId = $state<number | null>(null);
   dockOverlayOpen = $state(false);
   faviconCache = $state<Record<string, string>>({});
+  wakingPageIds = $state<number[]>([]);
 
   private started = false;
   private followUpTimer: number | null = null;
   private pendingSessionTimer: number | null = null;
+  private wakingTimers = new Map<number, number>();
   private lastViewportSig = '';
   private pendingViewportFrame: number | null = null;
   private viewportOwner: 'screen' | 'dock' | null = null;
@@ -65,6 +67,14 @@ export class BrowserStore {
           : !next.principalView && next.activeSessionId === this.pendingSessionId;
       if (confirmed) {
         this.clearPendingSession();
+      }
+    }
+    if (this.wakingPageIds.length > 0) {
+      for (const pageId of [...this.wakingPageIds]) {
+        const page = next.pages.find((entry) => entry.id === pageId);
+        if (!page || !page.discarded || next.activePageId === pageId) {
+          this.clearPageWaking(pageId);
+        }
       }
     }
     this.applySignals(next.signals);
@@ -138,6 +148,43 @@ export class BrowserStore {
       this.pendingSessionTimer = null;
     }
     this.pendingSessionId = null;
+  }
+
+  markPageWaking(pageId: number): void {
+    if (pageId < 0) return;
+    const prev = this.wakingTimers.get(pageId);
+    if (prev !== undefined) window.clearTimeout(prev);
+    if (!this.wakingPageIds.includes(pageId)) {
+      this.wakingPageIds = [...this.wakingPageIds, pageId];
+    }
+    const timer = window.setTimeout(() => {
+      this.clearPageWaking(pageId);
+    }, 8_000);
+    this.wakingTimers.set(pageId, timer);
+  }
+
+  private clearPageWaking(pageId: number): void {
+    const timer = this.wakingTimers.get(pageId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.wakingTimers.delete(pageId);
+    }
+    if (this.wakingPageIds.includes(pageId)) {
+      this.wakingPageIds = this.wakingPageIds.filter((id) => id !== pageId);
+    }
+  }
+
+  isPageWaking(pageId: number): boolean {
+    return this.wakingPageIds.includes(pageId);
+  }
+
+  activatePage(pageId: number): void {
+    if (pageId < 0) return;
+    const page = this.snapshot?.pages.find((entry) => entry.id === pageId);
+    if (page?.discarded) {
+      this.markPageWaking(pageId);
+    }
+    this.call('browser.page.activate', { pageId });
   }
 
   async refresh(): Promise<void> {
@@ -307,7 +354,7 @@ export class BrowserStore {
   deleteSession(sessionId: string): void {
     if (!sessionId || sessionId === 'default') return;
     if (this.snapshot?.activeSessionId === sessionId || this.pendingSessionId === sessionId) {
-      this.markPendingSession('__principal__');
+      this.markPendingSession('default');
     }
     this.call('browser.session.delete', { sessionId });
   }
@@ -324,7 +371,7 @@ export class BrowserStore {
           return safeHostname(page.url) === targetHost;
         });
         if (existing) {
-          this.call('browser.page.activate', { pageId: existing.id });
+          this.activatePage(existing.id);
           this.closeTransientMenus();
           return;
         }

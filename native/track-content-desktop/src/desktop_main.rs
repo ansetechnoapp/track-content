@@ -14,6 +14,7 @@ pub use tc_agent_cli::{
     script_bridge, storage, tool_catalog, workspace_leases,
 };
 mod browser_agent_cli;
+mod browser_extensions_cli;
 mod browser_cdp;
 mod demo_media;
 mod desktop_cli_host;
