@@ -24,6 +24,6 @@ Ce dossier rassemble les consignes transversales qui étaient développées dans
 
 - Le registre des projets de production, ses audits et ses procédures sont définis dans [project/AGENTS.md](../../project/AGENTS.md) et [project/Index.md](../../project/Index.md).
 - Les commandes et options des scripts sont définies dans `tools/agent-script-registry.mjs` et `tools/video-production/README.md`; les consignes native/Desktop et leurs validations restent dans `native/track-content-desktop/docs/`.
-- L’analyse de la machine et le catalogue d’outils open source restent dans `OUTILS_VIDEO_OPEN_SOURCE.md`.
+- L’analyse de la machine et le catalogue d’outils open source restent dans `docs/OUTILS_VIDEO_OPEN_SOURCE.md`.
 
 Pour chaque tâche, lire les pages « Conduite et communication » et « Budget, espace de travail et automatisation », puis la page thématique applicable. Pour toute tâche de code, appliquer aussi « Modularité du code, tous langages »; suivre les renvois vers les propriétaires spécialisés. Quand une règle doit changer, modifier son fichier de référence et ses pointeurs, sans copier la règle dans un second document.

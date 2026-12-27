@@ -28,7 +28,7 @@ function canRun(command) {
 export function resolveFfmpegCommand() {
   if (typeof ffmpegStatic === "string" && ffmpegStatic.trim() && canRun(ffmpegStatic)) return ffmpegStatic;
   if (canRun("ffmpeg")) return "ffmpeg";
-  throw new Error("FFmpeg est requis pour traiter la voix. Consultez OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation locale.");
+  throw new Error("FFmpeg est requis pour traiter la voix. Consultez docs/OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation locale.");
 }
 
 function assertChoice(value, choices, label) {

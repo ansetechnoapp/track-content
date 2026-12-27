@@ -154,7 +154,7 @@ Le cas de reprise de la v3 vers la v4 est consigné dans [la mémoire du 18 octo
 
 ### Préparation obligatoire
 
-- Consulter `OUTILS_VIDEO_OPEN_SOURCE.md` avant de choisir ou d’installer un outil. Ce fichier est l’autorité unique de l’analyse de la machine (§1-§2) et du catalogue d’outils open source (section 3 de `OUTILS_VIDEO_OPEN_SOURCE.md`) : son contenu n’est pas recopié ici.
+- Consulter `docs/OUTILS_VIDEO_OPEN_SOURCE.md` avant de choisir ou d’installer un outil. Ce fichier est l’autorité unique de l’analyse de la machine (§1-§2) et du catalogue d’outils open source (section 3 de `docs/OUTILS_VIDEO_OPEN_SOURCE.md`) : son contenu n’est pas recopié ici.
 - Conséquence exécutoire, valable tant que la machine ne change pas : aucun GPU dédié, donc la génération locale régulière de vidéo IA n’est pas un chemin de production de ce projet.
 
 ### Chemins de média réellement exécutoires par un agent

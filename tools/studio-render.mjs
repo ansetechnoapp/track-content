@@ -52,7 +52,7 @@ function resolveFfmpegCommand() {
   };
   if (typeof ffmpegStatic === "string" && ffmpegStatic.trim() && canRun(ffmpegStatic)) return ffmpegStatic;
   if (canRun("ffmpeg")) return "ffmpeg";
-  throw new Error("FFmpeg est requis. Consultez OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation gratuite et locale.");
+  throw new Error("FFmpeg est requis. Consultez docs/OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation gratuite et locale.");
 }
 
 function resolveVideoEncoder(command) {

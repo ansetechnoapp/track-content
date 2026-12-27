@@ -13,10 +13,10 @@ Une bonne fiche part d’une observation concrète, propose une promesse claire 
 
 ## Créer une idée
 
-Utiliser [[_templates/Template - Idée|le modèle d’idée]], puis relier la note aux recherches et au script correspondant.
+Utiliser [[project/espace-editorial/_templates/Template - Idée|le modèle d’idée]], puis relier la note aux recherches et au script correspondant.
 
 Pour une idée qui doit relier plusieurs pensées, vidéos, chaînes et variantes,
-utiliser aussi [[_templates/Template - Arbre de pensée contenu|le modèle d’arbre de pensée contenu]]. Le cadrage de cette future vue est conservé dans [[project/espace-editorial/00_PILOTAGE/V3 - Arbre de pensée de contenu - Cadrage CTO|le cadrage V3]].
+utiliser aussi [[project/espace-editorial/_templates/Template - Arbre de pensée contenu|le modèle d’arbre de pensée contenu]]. Le cadrage de cette future vue est conservé dans [[project/espace-editorial/00_PILOTAGE/V3 - Arbre de pensée de contenu - Cadrage CTO|le cadrage V3]].
 
 ## Liens utiles
 

@@ -33,7 +33,7 @@ tags:
 - [Index Studio/CapCut](../../Index.md)
 - [Mémoire opérationnelle](../../../memory/index.md)
 - [Guide actuel de production vidéo CapCut](../../../tools/video-production/README.md)
-- [Inventaire technique historique de la machine](../../../OUTILS_VIDEO_OPEN_SOURCE.md)
+- [Inventaire technique historique de la machine](../../../docs/OUTILS_VIDEO_OPEN_SOURCE.md)
 - [Documents historiques archivés](../../../docs/archive/README.md)
 
 ## Règles du projet
@@ -47,8 +47,8 @@ tags:
 
 ## Prochaine action
 
-1. Créer une fiche dans [[_templates/Template - Arbre de pensée contenu|l’arbre de pensée]] à partir d’une observation ou d’une pensée brute.
-2. La transformer en script avec [[_templates/Template - Script|le modèle de script]].
+1. Créer une fiche dans [[project/espace-editorial/_templates/Template - Arbre de pensée contenu|l’arbre de pensée]] à partir d’une observation ou d’une pensée brute.
+2. La transformer en script avec [[project/espace-editorial/_templates/Template - Script|le modèle de script]].
 3. Préparer la production dans [le dossier de production lié](../../Index.md) une fois le titre exact et la paire Studio/CapCut confirmés.
 4. Publier depuis le brouillon CapCut lié au dossier de production; vérifier la licence de toute musique avant publication.
 

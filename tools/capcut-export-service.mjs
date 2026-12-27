@@ -108,7 +108,7 @@ function resolveFfmpegCommand() {
     const result = spawnSync(candidate, ["-version"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
     if (!result.error && result.status === 0) return candidate;
   }
-  throw new CapcutExportError("FFmpeg est introuvable. Consulte OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation locale gratuite.", 503);
+  throw new CapcutExportError("FFmpeg est introuvable. Consulte docs/OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation locale gratuite.", 503);
 }
 
 function inspectMedia(command, inputPath) {

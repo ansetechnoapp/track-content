@@ -11,7 +11,7 @@ Conserver ici les scripts en cours, avec une note par vidéo. Un script validé 
 
 ## Modèle
 
-Utiliser [[_templates/Template - Script|le modèle de script]].
+Utiliser [[project/espace-editorial/_templates/Template - Script|le modèle de script]].
 
 ## Entrée et sortie
 

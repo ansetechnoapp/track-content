@@ -13,7 +13,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 | Créer ou auditer un dossier de production | [`../project/AGENTS.md`](../project/AGENTS.md), puis [`../project/Index.md`](../project/Index.md) |
 | Reprendre une décision ou une résolution déjà connue | Chercher le sujet dans [`../memory/index.md`](../memory/index.md), puis lire le compte rendu daté |
 | Préparer un montage réutilisable pour CapCut | [`../tools/video-production/README.md`](../tools/video-production/README.md) |
-| Vérifier les capacités et l’inventaire de la machine | [`../OUTILS_VIDEO_OPEN_SOURCE.md`](../OUTILS_VIDEO_OPEN_SOURCE.md) |
+| Vérifier les capacités et l’inventaire de la machine | [`OUTILS_VIDEO_OPEN_SOURCE.md`](OUTILS_VIDEO_OPEN_SOURCE.md) |
 | Comprendre les contrats de données de production | [`PRODUCTION_COMMUNE.md`](PRODUCTION_COMMUNE.md) |
 | Suivre les priorités de qualité, de découpage et de gestion des erreurs | [`quality-review-2026-10-04.md`](quality-review-2026-10-04.md) |
 | Consulter la proposition du logiciel de production natif | [`../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md`](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md) |
@@ -27,7 +27,7 @@ Track Content sert d’abord à préparer, produire et contrôler du contenu. Le
 - `/tools` reste la surface de maintenance prioritaire de l’application web existante. Le nouveau produit cible est un logiciel de bureau natif, décrit dans la proposition liée ci-dessus.
 - `/studio` existe encore, mais son parcours est déclaré en échec. Ne pas y ajouter de fonctions.
 - CapCut reste l’éditeur de montage. Les scripts externes servent à préparer, convertir, contrôler ou insérer des médias selon leurs gardes.
-- `OUTILS_VIDEO_OPEN_SOURCE.md` conserve un inventaire technique historique. Il ne remplace pas ces règles actuelles et ne rouvre pas les choix d’éditeur déjà arrêtés.
+- `docs/OUTILS_VIDEO_OPEN_SOURCE.md` conserve un inventaire technique historique. Il ne remplace pas ces règles actuelles et ne rouvre pas les choix d’éditeur déjà arrêtés.
 - Les dossiers `project/00000001`, `project/00000002`, etc. sont les dossiers de production liés à Studio et CapCut. Le script `pnpm run project:dossiers -- preview` puis `create` est le chemin de création.
 - `project/espace-editorial/` contient la matière éditoriale et les notes . Il ne remplace pas le registre technique `project/`.
 - La configuration  est à la racine; les nouveaux documents et pièces jointes sont rangés sous `project/espace-editorial/00_PILOTAGE/Inbox/` et `project/espace-editorial/99_ASSETS/`.

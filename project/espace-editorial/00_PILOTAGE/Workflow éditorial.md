@@ -35,7 +35,7 @@ L’archive conserve les originaux après leur mise au propre et leur organisati
 
 ### 1. Inbox → Idée
 
-Transformer une pensée en promesse et angle original. Utiliser [[_templates/Template - Idée|le modèle d’idée]].
+Transformer une pensée en promesse et angle original. Utiliser [[project/espace-editorial/_templates/Template - Idée|le modèle d’idée]].
 
 ### 2. Idée → Classification initiale
 
@@ -43,11 +43,11 @@ Dès qu'une idée est retenue pour une vidéo, classifier automatiquement son ty
 
 ### 3. Classification → Recherche
 
-Ajouter les sources, la date de consultation et séparer les faits des hypothèses. Utiliser [[_templates/Template - Recherche|le modèle de recherche]]. La recherche peut affiner ou corriger la classification initiale.
+Ajouter les sources, la date de consultation et séparer les faits des hypothèses. Utiliser [[project/espace-editorial/_templates/Template - Recherche|le modèle de recherche]]. La recherche peut affiner ou corriger la classification initiale.
 
 ### 4. Recherche → Script
 
-Ne conserver dans le script que les éléments vérifiés et les formulations originales. Utiliser [[_templates/Template - Script|le modèle de script]].
+Ne conserver dans le script que les éléments vérifiés et les formulations originales. Utiliser [[project/espace-editorial/_templates/Template - Script|le modèle de script]].
 
 ### 5. Script → Dossier de production
 

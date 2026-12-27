@@ -29,7 +29,7 @@ Cette page rassemble les pistes extraites de `arbreDePenserBroullion`. Elles res
 
 1. Choisir une seule piste prioritaire.
 2. Vérifier les faits, la demande et les droits des références.
-3. Créer un angle propre puis une fiche dans [[_templates/Template - Idée|le modèle d’idée]].
+3. Créer un angle propre puis une fiche dans [[project/espace-editorial/_templates/Template - Idée|le modèle d’idée]].
 4. Passer au script seulement après validation de l’angle.
 
 ## Sources classées

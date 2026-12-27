@@ -28,4 +28,4 @@ Les nouvelles productions ne se créent pas manuellement dans `project/espace-ed
 - [`MES_IDEES/README.md`](MES_IDEES/README.md) indexe 144 notes sources historiques. Leurs numéros sont des identifiants stables; une note utile est reliée à une fiche dans `01_IDEES/` ou `03_RECHERCHE/`.
 - [`arbreDePenserBroullion/README.md`](arbreDePenserBroullion/README.md) pointe vers les brouillons et leur archive. Une note reste dans les brouillons jusqu’à sa mise au propre et son organisation.
 - [`PROJECT/0001/00_FICHE_PRODUCTION.md`](PROJECT/0001/00_FICHE_PRODUCTION.md) conserve les sources historiques de « Le buffet du raton laveur ». Après vérification du titre exact et création de sa paire par le gestionnaire canonique, ce contenu est maintenant référencé par le dossier [`00000007`](../00000007/Info.md). Les sources restent en place et les deux anciennes directions contradictoires sont décrites dans le [plan actuel](../00000007/plan.md); ne pas utiliser leur numéro historique `0001` comme identifiant Studio/CapCut.
-- Les modèles partagés sont dans [`../../_templates/`](../../_templates/).
+- Les modèles partagés sont dans [`_templates/`](./_templates/).

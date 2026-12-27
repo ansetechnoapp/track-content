@@ -2,9 +2,9 @@
 
 Ce fichier rassemble l’analyse de la machine et les outils gratuits/open source utiles au projet. Le budget du projet est de **0 €** : ne pas dépendre d’abonnements ou de services payants.
 
-> **Priorité actuelle du projet :** ce document conserve des recommandations historiques d’outils. Pour une production Track Content, utiliser exclusivement CapCut comme éditeur de montage; FFmpeg sert aux conversions et contrôles techniques. Les anciennes propositions d’éditeurs et d’installations ci-dessous ne sont pas des choix actifs. Suivre d’abord [`AGENTS.md`](./AGENTS.md) et [`docs/INDEX.md`](./docs/INDEX.md).
+> **Priorité actuelle du projet :** ce document conserve des recommandations historiques d’outils. Pour une production Track Content, utiliser exclusivement CapCut comme éditeur de montage; FFmpeg sert aux conversions et contrôles techniques. Les anciennes propositions d’éditeurs et d’installations ci-dessous ne sont pas des choix actifs. Suivre d’abord [`AGENTS.md`](../AGENTS.md) et [`docs/INDEX.md`](./INDEX.md).
 
-> **État ciblé du 5 novembre 2026 :** OpenToonz 1.8.0 est installé depuis le manifeste Winget `DWANGO.OpenToonz`, qui pointe vers la release officielle OpenToonz sur GitHub. Son rôle actif est limité à l’animation 2D de personnages découpés depuis des illustrations; le parcours propriétaire est dans [memory 03](memory/agents/03-video-capcut-medias.md) et [le guide vidéo](tools/video-production/README.md#animation-2d-de-personnages-découpés-avec-opentoonz). Ce n’est pas un éditeur de montage et aucune action OpenToonz n’est encore enregistrée pour Desktop.
+> **État ciblé du 5 novembre 2026 :** OpenToonz 1.8.0 est installé depuis le manifeste Winget `DWANGO.OpenToonz`, qui pointe vers la release officielle OpenToonz sur GitHub. Son rôle actif est limité à l’animation 2D de personnages découpés depuis des illustrations; le parcours propriétaire est dans [memory 03](../memory/agents/03-video-capcut-medias.md) et [le guide vidéo](../tools/video-production/README.md#animation-2d-de-personnages-découpés-avec-opentoonz). Ce n’est pas un éditeur de montage et aucune action OpenToonz n’est encore enregistrée pour Desktop.
 
 ## 1. Capacité de la machine
 
@@ -29,7 +29,7 @@ Inventaire local relu dans cette session avec `Get-CimInstance` (`Win32_Computer
 | Fanxiang S101 1 To et SKHynix 256 Go; carte SDXC distincte | Stockage physique identifié; ne pas déduire la correspondance disque/volume sans la relever |
 | C: 84 510 892 032 octets libres; F: 50 960 949 248 | Environ 78,7 Gio et 47,5 Gio libres au relevé; réserver la place des sources et exports avant calcul |
 
-**Choix retenu pour remplacer le dessin principal Canvas 2D : PixiJS 8 avec WebGL 2**, en conservant WebCodecs pour l’encodage. C’est un choix d’architecture adapté au motion design 2D et au GPU intégré, à qualifier dans l’application. La règle exécutoire et les conditions de migration appartiennent uniquement au [fichier 08](memory/agents/08-remotion-hyperframes.md).
+**Choix retenu pour remplacer le dessin principal Canvas 2D : PixiJS 8 avec WebGL 2**, en conservant WebCodecs pour l’encodage. C’est un choix d’architecture adapté au motion design 2D et au GPU intégré, à qualifier dans l’application. La règle exécutoire et les conditions de migration appartiennent uniquement au [fichier 08](../memory/agents/08-remotion-hyperframes.md).
 
 | Option comparée | Intérêt visuel et décision pour ce poste |
 |---|---|
@@ -102,7 +102,7 @@ La limite principale est l’absence de carte graphique dédiée. La RAM est suf
 | Analyse et contrôle média | **FFmpeg**, FFprobe | Convertir les médias et contrôler codecs, résolution, cadence et pistes; jamais monter |
 | Enregistrement d’écran | **OBS Studio** | Capturer l’écran, une webcam ou une présentation |
 | Animation programmée | **Motion Canvas**, Manim Community | Créer des animations avec TypeScript ou Python |
-| Composition graphique vidéo | **PixiJS / WebGL 2 + WebCodecs** (cible, intégration à qualifier) | Voir le [contrat moteur](memory/agents/08-remotion-hyperframes.md); les sources HyperFrames et Canvas 2D restent des références de migration |
+| Composition graphique vidéo | **PixiJS / WebGL 2 + WebCodecs** (cible, intégration à qualifier) | Voir le [contrat moteur](../memory/agents/08-remotion-hyperframes.md); les sources HyperFrames et Canvas 2D restent des références de migration |
 | Sous-titres | **Subtitle Edit** | Créer, corriger et synchroniser les sous-titres |
 | Transcription locale | **whisper.cpp**, Vosk | Transformer la voix en texte sans abonnement |
 | Classification audio | **inaSpeechSegmenter** | Classer localement les zones en parole, musique, bruit ou silence avant la confirmation Whisper ; utiliser un environnement Python 3.13 CPU |

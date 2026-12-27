@@ -50,7 +50,7 @@ function canRun(command) {
 function resolveFfmpegCommand() {
   if (ffmpegStatic && canRun(ffmpegStatic)) return ffmpegStatic;
   if (canRun("ffmpeg")) return "ffmpeg";
-  throw new Error("FFmpeg est introuvable. Consultez OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation gratuite et locale.");
+  throw new Error("FFmpeg est introuvable. Consultez docs/OUTILS_VIDEO_OPEN_SOURCE.md pour l’installation gratuite et locale.");
 }
 
 function chooseVideoCodec(command) {
