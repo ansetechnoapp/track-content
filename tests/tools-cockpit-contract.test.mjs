@@ -26,7 +26,7 @@ test("voice auditions have a shared approval workspace and CLI-visible decisions
 
 test("CapCut tools require the active Studio project and linked draft while HyperFrames only requires Studio", async () => {
   const [captionImporter] = await Promise.all([
-    source("native/track-content-desktop/src/editing_studio/workspace/composition_editor/capcut_captions.rs"),
+    source("backend/desktop/src/editing_studio/workspace/composition_editor/capcut_captions.rs"),
   ]);
   assert.match(captionImporter, /track-captions/);
 });

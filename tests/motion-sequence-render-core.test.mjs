@@ -10,7 +10,7 @@ import {
   validateMotionSequenceSnapshot,
 } from "../tools/motion-sequence-render-core.mjs";
 
-const catalog = JSON.parse(await readFile(new URL("../native/track-content-desktop/resources/motion-catalog.v1.json", import.meta.url), "utf8"));
+const catalog = JSON.parse(await readFile(new URL("../backend/desktop/resources/motion-catalog.v1.json", import.meta.url), "utf8"));
 const requestId = "b89c4c5e-4621-4f55-befc-6f5098b7efae";
 
 function snapshot(overrides = {}) {

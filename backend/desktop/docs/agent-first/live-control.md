@@ -13,7 +13,7 @@ Chaque helper rejoint aussi un Job Object Windows avant la reprise de son thread
 Régression Windows ciblée, dans le même dépôt et sous bail partagé :
 
 ```powershell
-node native/track-content-desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <rapport-neuf-absolu> --parent-loss-only
+node backend/desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <rapport-neuf-absolu> --parent-loss-only
 ```
 
 **Indisponible depuis le 10 décembre 2026 :** ce scénario exigeait la fonctionnalité `gui-diagnostics`, retirée avec l’ancienne interface egui. Description historique : le harnais d’intégration CEF utilise un profil synthétique de navigateur seul : `TRACK_GUI_BROWSER_ONLY=1`, actif uniquement avec `gui-diagnostics` et `TRACK_GUI_PROJECT_STATE=empty`, suspend l’autodémarrage Tools de ce fixture sans modifier les gardes de sauvegarde. La persistance authentifiée Tools doit être qualifiée séparément; aucun accusé de sauvegarde n’est fabriqué. Le test arrête uniquement le Desktop qu’il vient de créer, relance immédiatement ce profil, vérifie la sortie des anciens descendants, les onglets restaurés, les pixels écran natifs et la fermeture normale. Le rapport conserve les horodatages de lancement, les temps CPU cumulés des processus vérifiés et la mémoire libre du système; ces observations ne mesurent pas un pic mémoire et ne constituent pas à elles seules une comparaison de performances.
@@ -35,8 +35,8 @@ Le bundle Desktop staging `1aba85c63cb9651d9882dee4b96e99c4dd3344720c82a82d0ff5c
 Pour répéter la qualification après un changement au Desktop, au runtime CEF ou au runner, construire le bundle en staging puis lancer le smoke avec un dossier neuf sous `work/` :
 
 ```powershell
-node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --runtime-dir native/track-content-desktop/target/agent-updates/<runtime-id>/runtime/cef/154.0.34
-node native/track-content-desktop/tests/canvas-osr-render-smoke.mjs <bundle-exe-absolu> C:\Users\kevin\Allproject\track_content\work\osr-<run-unique>
+node backend/desktop/packaging/Build-AgentUpdate.mjs --runtime-dir backend/desktop/target/agent-updates/<runtime-id>/runtime/cef/154.0.34
+node backend/desktop/tests/canvas-osr-render-smoke.mjs <bundle-exe-absolu> C:\Users\kevin\Allproject\track_content\work\osr-<run-unique>
 ```
 
 Le harnais utilise un profil Desktop, un projet et des médias synthétiques jetables; il ne navigue pas Outils et nettoie seulement les processus du fixture. Le smoke doit finir avec `status: passed` et `cleanup_verified: true`. Si un smoke échoue après staging et que `cleanup_verified` vaut `true`, reprendre le même bundle et le même dossier avec `--resume-staged-app`; le rapport précédent sera archivé. N’abaisser ni la réserve du scheduler ni le budget mémoire pour forcer un résultat. À l’usage, aucun `projectId` dans l’URL Outils ni rafraîchissement de cette page ne sont nécessaires : le Desktop possède la cible OSR et le runner acquiert un bail, l’autorise sur l’URL locale exacte du run et la remet au repos. Choisir `TRACK_CONTENT_CEF_RENDER_MODE=tools_iframe` uniquement pour un dépannage de compatibilité, défini avant le lancement du Desktop et du runner.
@@ -48,7 +48,7 @@ Le binaire Desktop et `agent-control.mjs` offrent le même contrat à Codex, Cla
 Pour garantir un accès permanent au navigateur CEF intégré (`chrome_sites`) sans jamais bloquer un agent sur `browser_not_started`, `manual_browser` ou un redémarrage à froid :
 
 ```powershell
-$Exe = 'native/track-content-desktop/target/debug/track-content-desktop.exe'
+$Exe = 'backend/desktop/target/debug/track-content-desktop.exe'
 & $Exe browser ensure --url https://n8n.io/pricing
 & $Exe browser open https://zapier.com/pricing --screenshot C:\chemin\zapier.png --wait-ms 1500
 & $Exe browser targets
@@ -64,7 +64,7 @@ $Exe = 'native/track-content-desktop/target/debug/track-content-desktop.exe'
 ## Démarrage commun
 
 ```powershell
-$Control = 'C:\Users\kevin\Allproject\track_content\native\track-content-desktop\agent-control.mjs'
+$Control = 'C:\Users\kevin\Allproject\track_content\backend\desktop\agent-control.mjs'
 node $Control status
 node $Control capabilities
 node $Control message 'Je prends en charge votre demande.' --agent-id claude-code
@@ -87,9 +87,9 @@ Ne pas demander aussitôt une capture à l’utilisateur. Suivre le [protocole d
 Pour ajouter une fonction alors que Windows garde le binaire ouvert :
 
 ```powershell
-node native/track-content-desktop/packaging/Build-AgentUpdate.mjs
+node backend/desktop/packaging/Build-AgentUpdate.mjs
 # Même publication, puis raccourci du menu Démarrer repointé vers elle :
-node native/track-content-desktop/packaging/Build-AgentUpdate.mjs --activate
+node backend/desktop/packaging/Build-AgentUpdate.mjs --activate
 ```
 
 La commande valide d’abord `runtime.json` (schéma 2, protocole CEF attendu par les sources — **10** —, codecs H.264/AAC et empreintes SHA-256 du helper, de la DLL cliente et de `libcef.dll`), puis prend le bail Cargo partagé et construit la cible `track-content-desktop-agent-update` depuis le même `src/main.rs`. Elle publie un bundle immuable sous `target/agent-updates/<bundle-id>/` avec l’exécutable et tout le runtime CEF correspondant; les fichiers CEF sont copiés, jamais hard-linkés à l’arbre de développement. `bundle.json` et `latest.json` relient et vérifient ces deux parties. Le helper lit `latest.json` et refuse un bundle dont les manifestes ou empreintes ne concordent pas. Aucun second arbre source, arrêt de fenêtre ou remplacement d’un binaire ouvert. Fermer normalement l’ancienne version puis lancer le bundle publié pour charger le code.
@@ -100,7 +100,7 @@ Après tout changement de `PROTOCOL_VERSION`, reconstruire le runtime CEF et vé
 
 Chaque publication réussie supprime ensuite les anciennes copies (environ 0,5 Go chacune), définitivement et sans passer par la corbeille. Restent la copie de `latest.json` et celles qu’ouvre un raccourci du menu Démarrer, de la barre des tâches ou du Bureau. Une copie en cours d’utilisation n’est pas touchée; elle part à la publication suivante. Un dossier de runtime au nom choisi à la main n’est jamais purgé : pour `--runtime-dir`, le préférer au runtime d’une ancienne copie.
 
-Le reçu affiché décrit la purge dans `retention` : `kept`, `removed` et `postponed`, ou `skipped` avec la raison quand rien n’a été supprimé. Un échec de purge ne fait pas échouer la publication. Cas à connaître : si une application empaquetée comme Codex lance `--activate`, Windows peut écrire une copie privée du raccourci sans changer le vrai. La purge reste alors suspendue tant que cette copie existe; vérifier le vrai raccourci, puis la retirer. Logique et tests : `packaging/agent-update-retention.mjs` et `node --test native/track-content-desktop/packaging/agent-update-retention.test.mjs`.
+Le reçu affiché décrit la purge dans `retention` : `kept`, `removed` et `postponed`, ou `skipped` avec la raison quand rien n’a été supprimé. Un échec de purge ne fait pas échouer la publication. Cas à connaître : si une application empaquetée comme Codex lance `--activate`, Windows peut écrire une copie privée du raccourci sans changer le vrai. La purge reste alors suspendue tant que cette copie existe; vérifier le vrai raccourci, puis la retirer. Logique et tests : `packaging/agent-update-retention.mjs` et `node --test backend/desktop/packaging/agent-update-retention.test.mjs`.
 
 `status` donne `session_id`, PID, destination, module, contexte projet, onglets, panneaux, erreurs et viewport. Chaque ouverture crée un nouveau `session_id`. Le helper choisit la seule fenêtre vivante; en présence de plusieurs fenêtres, fournir `--session-id`. Le heartbeat expire après cinq secondes sans traitement GUI.
 
@@ -119,7 +119,7 @@ Deux sections racine sont ajoutées : `shell_preferences` (`ui_density`, `ui_app
 Sous Windows interactif, depuis le dépôt existant :
 
 ```powershell
-node native/track-content-desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <dossier-de-rapport-neuf> [raccourci-du-menu-demarrer-absolu]
+node backend/desktop/tests/browser-embedding-smoke.mjs <exe-absolu> <dossier-de-rapport-neuf> [raccourci-du-menu-demarrer-absolu]
 ```
 
 Ce harnais prend les verrous GUI/CEF partagés, observe le lancement sans masquer une éventuelle console, puis ouvre une vraie fenêtre dans un profil synthétique sous `work/`. Le lancement de qualification commence sur **Montage vidéo** avec le panneau **Browser** sélectionné; il vérifie qu’aucun processus Sites CEF ne démarre dans cet état. Il retient ensuite une réponse HTTP pour confirmer que le HWND Chrome reste masqué jusqu’au `OnLoadEnd` initial, que Navigateur révèle ensuite le viewport sans prendre le focus, et que Montage vidéo/Home le remasquent même si le panneau Browser est sélectionné. Il couvre aussi un popup Web, les profils Personnel/Travail, les modes manuel/piloté, la réduction, la fermeture, la relance et le contrat CLI JSON/code de sortie. Un moniteur WinEvent et des lectures périodiques consignent parent, propriétaire, visibilité et éligibilité à la barre des tâches. Depuis le 19 octobre, la preuve de pixels utilise une capture écran du viewport non occulté, sans `WM_PRINT`/`PrintWindow` et sans capture CDP de secours. En mode piloté, le document du `active_target_id` doit être visible; le contrôleur doit suivre cet identifiant exact pendant les changements de pages. L’absence d’exposition observée ne garantit pas l’absence mathématique d’un flash entre deux observations. Les captures CDP restent séparées.
@@ -143,7 +143,7 @@ Le smoke v16 a exposé une course : `Navigate` changeait l’écran sans demande
 Le harnais Windows ciblé utilise le vrai Desktop, un profil synthétique, le projet canonique existant et le probe de HWND :
 
 ```powershell
-node native/track-content-desktop/tests/browser-window-storm-smoke.mjs <exe-absolu> <dossier-de-rapport-neuf>
+node backend/desktop/tests/browser-window-storm-smoke.mjs <exe-absolu> <dossier-de-rapport-neuf>
 ```
 
 Ajouter `--baseline` uniquement pour relever les défauts d’un ancien bundle conservé. Les limites sont 32 processus descendants et quatre fenêtres Chrome autonomes visibles. Chaque helper local Outils/HyperFrames reçoit une panne après vérification de son parent, de son exécutable, de son heure de création et de sa configuration dans le profil synthétique. Le scénario vérifie la stabilité, le trajet Navigateur/HyperFrames/Accueil, quinze secondes sans relance et la fermeture après ces pannes. Il ne fabrique aucun résultat de sauvegarde web et ne qualifie pas la session authentifiée d’Outils web. La [comparaison du 25 octobre](../../../../memory/2026-10-25/chromium-window-creation-loop.md) rapporte l’ancien défaut reproduit et les 18 contrôles du correctif. Les événements des autres applications ne comptent pas dans le verdict.

@@ -96,7 +96,7 @@ pub(crate) fn workflow_delivery_skills_catalog() -> Vec<MotionSkillItem> {
         }
     }
     if let Ok(entries) = std::fs::read_dir("resources/editing-studio/workflow-skills").or_else(|_| {
-        std::fs::read_dir("native/track-content-desktop/resources/editing-studio/workflow-skills")
+        std::fs::read_dir("backend/desktop/resources/editing-studio/workflow-skills")
     }) {
         for entry in entries.flatten() {
             let path = entry.path();

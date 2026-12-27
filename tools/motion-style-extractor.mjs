@@ -179,7 +179,7 @@ export function buildTemplateDraft(blueprint) {
   const backdropEnd = defaultSeconds * 1_000_000;
   const titleEnd = Math.round(defaultSeconds * 0.55) * 1_000_000;
   return {
-    $schema: "../native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json",
+    $schema: "../backend/desktop/resources/editing-studio/template-manifest.v1.schema.json",
     id: blueprint.id + "-draft",
     version: 1,
     category: "motion",

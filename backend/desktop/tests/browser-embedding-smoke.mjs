@@ -153,7 +153,7 @@ async function evaluate(targetId, expression, userGesture = false) {
 }
 
 async function qualifyMediaPicker(targetId, fixtureOrigin) {
-  const pickerSource = await readFile(path.join(root, 'native/track-content-desktop/src/sites/flow_browser/picker.js'), 'utf8');
+  const pickerSource = await readFile(path.join(root, 'backend/desktop/src/sites/flow_browser/picker.js'), 'utf8');
   // Selection is bound to the exact page target and survives destination changes.
   const token = targetId;
   const page = await connectPage(executable, 'chrome_sites', targetId);

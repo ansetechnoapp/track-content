@@ -2107,7 +2107,7 @@ pub fn capabilities() -> Value {
         "poll_interval_ms":250,"session_ttl_ms":SESSION_TTL_MS,
         "native_input":{"coordinates":"ui_v2_logical_points","events":["click","pointer","text","key","scroll"],"guard":"expected_destination","scope":"ui_v2_structured_commands; embedded pages use CDP"},
         "snapshot":{"scope":"ui_v2_structured_state","embedded_pages":"use CDP screenshot separately","output":"Desktop/agent-snapshots"},
-        "browser":{"discovery":"browser cdp","domain_allowlist":false,"separate_approval":false,"control":"browser_control(operation{action:new_tab|activate_tab|close_tab|navigation|focus_address|create_session|rename_session|switch_session|ensure_bookmark_folder}); page_id et session_id proviennent de l’état live; les noms de session font 1 à 48 caractères; ensure_bookmark_folder exige chrome://bookmarks/ dans la session par défaut","helper":"node native/track-content-desktop/agent-control.mjs cdp <request.json>"},
+        "browser":{"discovery":"browser cdp","domain_allowlist":false,"separate_approval":false,"control":"browser_control(operation{action:new_tab|activate_tab|close_tab|navigation|focus_address|create_session|rename_session|switch_session|ensure_bookmark_folder}); page_id et session_id proviennent de l’état live; les noms de session font 1 à 48 caractères; ensure_bookmark_folder exige chrome://bookmarks/ dans la session par défaut","helper":"node backend/desktop/agent-control.mjs cdp <request.json>"},
         "execution":"GUI acknowledges actual handling; deferred navigation is reported separately. Business commands use the existing catalog and scheduler.",
         "clients":"Any local agent with access to this Windows profile; no model API or subscription required."
     })

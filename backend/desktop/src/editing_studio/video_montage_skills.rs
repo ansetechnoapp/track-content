@@ -149,7 +149,7 @@ pub(crate) fn video_montage_skills_catalog() -> Vec<MotionSkillItem> {
         }
     }
     if let Ok(entries) = std::fs::read_dir("resources/editing-studio/video-skills").or_else(|_| {
-        std::fs::read_dir("native/track-content-desktop/resources/editing-studio/video-skills")
+        std::fs::read_dir("backend/desktop/resources/editing-studio/video-skills")
     }) {
         for entry in entries.flatten() {
             let path = entry.path();

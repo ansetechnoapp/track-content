@@ -22,7 +22,7 @@
     Cargo parallelism. Default (0): TRACK_RESOURCE_CPU_THREADS when set, otherwise all
     logical processors (max-performance build rule, memory/agents/02).
 .PARAMETER ReportPath
-    Output Markdown report path (default: native/track-content-desktop/docs/maintenance-gate-report.md).
+    Output Markdown report path (default: backend/desktop/docs/maintenance-gate-report.md).
 .PARAMETER BridgeReportsDir
     Path to `_track_content_desktop_bridge/04_reports` to mirror the report for Cloud review.
     Default: auto-detected under G:\My Drive\Allproject or G:\Mon Drive\Allproject.
@@ -121,7 +121,7 @@ Write-Host ""
 $hygieneIssues = New-Object System.Collections.Generic.List[string]
 $targetCheckDir = Join-Path $DesktopDir "target_check"
 if (Test-Path $targetCheckDir) {
-    $hygieneIssues.Add("Residual folder present: native/track-content-desktop/target_check/")
+    $hygieneIssues.Add("Residual folder present: backend/desktop/target_check/")
 }
 $tmpMjs = Join-Path $DesktopDir "packaging\test-gui-snapshots-studio-rebuild.tmp.mjs"
 if (Test-Path $tmpMjs) {

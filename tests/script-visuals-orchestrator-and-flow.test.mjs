@@ -10,11 +10,11 @@ import {
   computePhashHammingDistance,
   executeRoutingPlan,
 } from '../tools/script-visuals-orchestrator.mjs';
-import { buildFlowJobFromRouting } from '../native/track-content-desktop/agent-control/flow-batch-plan.mjs';
+import { buildFlowJobFromRouting } from '../backend/desktop/agent-control/flow-batch-plan.mjs';
 import {
   collectFlowOutputs,
   detectImageFormatAndDimensions,
-} from '../native/track-content-desktop/agent-control/flow-collect.mjs';
+} from '../backend/desktop/agent-control/flow-collect.mjs';
 
 function minimalPng(width = 640, height = 360, fill = 0x11) {
   const header = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);

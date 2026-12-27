@@ -5,7 +5,7 @@ Retour d’usage fourni par l’utilisateur le 26 octobre 2026 : un prompt clair
 Préparer un manifeste JSON avec `schema_version:1`, `job_id`, `desktop_project_id` exact (ou `qualification`), `flow_project_url`, `aspect_ratio`, `global_direction`, `reference_instructions` facultatif et `images:[{id,prompt}]`. Chaque image possède une instruction complète; ne pas laisser de ligne de remplissage ou d’ellipse. Le nombre d’entrées est le nombre demandé, entre 1 et 24; les identifiants sont uniques ou calculés `IMG-01` à `IMG-24`.
 
 ```powershell
-node native/track-content-desktop/agent-control.mjs flow-batch-plan <lot.json>
+node backend/desktop/agent-control.mjs flow-batch-plan <lot.json>
 ```
 
 Cette commande prépare un prompt Agent numéroté et ses identifiants attendus, sans ouvrir Flow ni soumettre de génération. Elle impose des fichiers séparés et précise que les identifiants ne doivent pas être dessinés dans les images. Relire le plan puis le saisir dans **Agent**, avec les références réellement attachées et la confirmation de génération activée.

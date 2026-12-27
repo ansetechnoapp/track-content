@@ -28,7 +28,6 @@ jobs:
               - 'pnpm-lock.yaml'
               - 'tsconfig.json'
             rust:
-              - 'native/track-content-desktop/**'
               - 'backend/desktop/**'
               - 'frontend/desktop-ui/**'
 
@@ -89,12 +88,12 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: native/track-content-desktop
+          workspaces: backend/desktop
       - name: Clippy (whole workspace)
-        working-directory: native/track-content-desktop
+        working-directory: backend/desktop
         run: cargo clippy --workspace --bins --tests -- -D warnings
       - name: Test (whole workspace)
-        working-directory: native/track-content-desktop
+        working-directory: backend/desktop
         env:
           # The app rejects a data dir that does not end with TrackContent/Desktop.
           TRACK_CONTENT_DESKTOP_DATA_DIR: ${{ runner.temp }}\TrackContent\Desktop

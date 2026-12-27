@@ -9,7 +9,7 @@ import readline from "node:readline";
 import test from "node:test";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const bridge = path.join(root, "native/track-content-desktop/script-bridge.mjs");
+const bridge = path.join(root, "backend/desktop/script-bridge.mjs");
 
 function callBridge(requests, extraEnv = {}) {
   return new Promise((resolve, reject) => {

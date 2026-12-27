@@ -56,7 +56,7 @@ test("artifact API accepts every active web origin while the native catalog rema
     "hyperframes", "vectorize", "scripts", "dossiers", "media",
   ];
   assert.equal(new Set(nativeToolIds).size, 12, "the native catalog must contain 12 unique modules");
-  const nativeCatalog = await readFile(new URL("../native/track-content-desktop/src/tool_catalog.rs", import.meta.url), "utf8");
+  const nativeCatalog = await readFile(new URL("../backend/desktop/src/tool_catalog.rs", import.meta.url), "utf8");
   const catalogIds = [...nativeCatalog.matchAll(/module!\(\s*"([^"]+)"/g)].map((match) => match[1]);
   assert.equal(catalogIds.length, 12, "the native catalog must expose 12 modules through module! invocations");
   assert.deepEqual(new Set(nativeToolIds), new Set(catalogIds), "the declared native inventory must match its Rust catalog");

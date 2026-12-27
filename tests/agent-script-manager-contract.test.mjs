@@ -150,8 +150,8 @@ test("unbound CapCut and web audio contracts are hidden from Web and rejected by
 
 test("authorization classes distinguish Web user starts, CLI guards, Desktop receipts and exact exceptions", async () => {
   const [desktopBridge, nativeUi, cli, nativeInspectorUi] = await Promise.all([
-    source("native/track-content-desktop/script-bridge.mjs"),
-    source("native/track-content-desktop/src/ui_bridge/scripts.rs"),
+    source("backend/desktop/script-bridge.mjs"),
+    source("backend/desktop/src/ui_bridge/scripts.rs"),
     source("tools/agent-script-manager.mjs"),
     source("frontend/desktop-ui/src/components/screens/scripts/AgentScriptsInspector.svelte"),
   ]);
@@ -258,7 +258,7 @@ test("voice sync preflight and apply are allowlisted with an approved CapCut wri
   assert.deepEqual(resolveAgentCommand(preflight, common).args, ["tools/capcut-voice-sync-native-service.mjs", "--action", "preflight", "--request", common.requestPath, "--sha256", common.requestSha256]);
   const applyInputs = { ...common, preflightFingerprint: "b".repeat(64) };
   assert.deepEqual(resolveAgentCommand(apply, applyInputs).args, ["tools/capcut-voice-sync-native-service.mjs", "--action", "apply", "--request", applyInputs.requestPath, "--sha256", applyInputs.requestSha256, "--preflight-fingerprint", applyInputs.preflightFingerprint]);
-  const docs = await source("native/track-content-desktop/schemas/capcut-voice-sync-request.v1.schema.json");
+  const docs = await source("backend/desktop/schemas/capcut-voice-sync-request.v1.schema.json");
   assert.equal(JSON.parse(docs).additionalProperties, false);
 });
 

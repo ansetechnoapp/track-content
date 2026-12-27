@@ -1,4 +1,4 @@
-import { findExecutable, native, selectSession, submit } from '../native/track-content-desktop/agent-control/core.mjs';
+import { findExecutable, native, selectSession, submit } from '../backend/desktop/agent-control/core.mjs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { appendFile, readFile } from 'node:fs/promises';
 

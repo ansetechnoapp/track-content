@@ -304,7 +304,7 @@ pub fn build_index_payload() -> Value {
     json!({
         "schema_version": 1,
         "protocol": "track-content-agent-command-index.v1",
-        "schema_path": "native/track-content-desktop/schemas/agent-command-index.v1.schema.json",
+        "schema_path": "backend/desktop/schemas/agent-command-index.v1.schema.json",
         "counts": {
             "total": items.len(),
             "by_surface": by_surface,

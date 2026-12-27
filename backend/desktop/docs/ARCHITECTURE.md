@@ -1,6 +1,6 @@
 # Architecture — Track Content Desktop
 
-Document de référence de l'architecture active sous `native/track-content-desktop/`.
+Document de référence de l'architecture active sous `backend/desktop/`.
 Le code web historique (`app/`, `components/`, `db/`, `worker/` à la racine du dépôt) est abandonné et hors périmètre.
 
 ---
@@ -106,8 +106,8 @@ Le code web historique (`app/`, `components/`, `db/`, `worker/` à la racine du 
 1. **UI v2 unique & Agent-First :** toute nouvelle capacité métier est exposée en Rust (CLI / JSON-RPC + WebSocket) avant ou avec son exposition Svelte ; `frontend/desktop-ui/src/` et `dist/` restent synchronisés via `pnpm --dir frontend/desktop-ui check && build`. Plan directeur : [docs/agent-first-evolution/MASTER-PLAN.md](agent-first-evolution/MASTER-PLAN.md).
 2. **Modularité obligatoire :** ne jamais grossir les monolithes existants (`composition_editor.rs`, `timeline_edit.rs`, `storage.rs`, `sites.rs`). Toute nouvelle responsabilité va dans un sous-module dédié.
 3. **Pipeline qualité local :**
-   - `cargo check --manifest-path native/track-content-desktop/Cargo.toml --all-targets`
-   - `cargo clippy --manifest-path native/track-content-desktop/Cargo.toml --all-targets -- -D warnings`
-   - `cargo test --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`
+   - `cargo check --manifest-path backend/desktop/Cargo.toml --all-targets`
+   - `cargo clippy --manifest-path backend/desktop/Cargo.toml --all-targets -- -D warnings`
+   - `cargo test --manifest-path backend/desktop/Cargo.toml --bin track-content-desktop`
 4. **Encodage scripts PowerShell :** tous les fichiers `.ps1` sont strictement en **ASCII pur** (aucun caractère accentué ou Unicode).
 5. **Périmètre Auto-Bridge :** `Cargo.toml` n'est pas modifié sans `-AllowCargoToml` ; les artefacts locaux générés (`target_check/`, `work/`, archives CEF obsolètes) doivent rester hors du code source suivi.

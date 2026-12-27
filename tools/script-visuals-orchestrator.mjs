@@ -86,19 +86,19 @@ export function buildProviderCommands(skill, passage, folderId = '<folderId>') {
       ];
     case 'search_stock_video_public':
       return [
-        `node native/track-content-desktop/agent-control.mjs --orientation horizontal broll-search pexels ${quoted}`,
-        `node native/track-content-desktop/agent-control.mjs --resolution 4k broll-search pixabay ${quoted}`,
+        `node backend/desktop/agent-control.mjs --orientation horizontal broll-search pexels ${quoted}`,
+        `node backend/desktop/agent-control.mjs --resolution 4k broll-search pixabay ${quoted}`,
       ];
     case 'google_flow_images':
       return [
-        `node native/track-content-desktop/agent-control.mjs flow-batch-plan --from-routing project/${folderId}/production/media/routing.json`,
+        `node backend/desktop/agent-control.mjs flow-batch-plan --from-routing project/${folderId}/production/media/routing.json`,
       ];
     case 'text_audio':
       return ['editing-studio text-audio capabilities'];
     default:
       return [
         `node tools/media-archive-search.mjs --provider wikimedia --query ${quoted} --kind image --limit 8`,
-        `node native/track-content-desktop/agent-control.mjs --orientation horizontal broll-search pexels ${quoted}`,
+        `node backend/desktop/agent-control.mjs --orientation horizontal broll-search pexels ${quoted}`,
       ];
   }
 }

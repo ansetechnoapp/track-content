@@ -66,7 +66,7 @@ if (!canonicalOutputRelative || canonicalOutputRelative === '..' || canonicalOut
 const stagedAppDirectory = path.join(output, 'app');
 const executable = path.join(stagedAppDirectory, 'track-content-desktop.exe');
 const sourceRuntimeDirectory = path.join(path.dirname(sourceExecutable), 'runtime');
-const developmentRuntimeDirectory = path.join(root, 'native', 'track-content-desktop', 'runtime');
+const developmentRuntimeDirectory = path.join(root, 'backend', 'desktop', 'runtime');
 const runtimeDirectory = path.join(stagedAppDirectory, 'runtime');
 const cefRuntimeDirectory = path.join(runtimeDirectory, 'cef', '154.0.34');
 
@@ -80,8 +80,8 @@ const data = path.join(userProfile, '.track-content', 'TrackContent', 'Desktop')
 const probeDirectory = path.join(output, attemptSuffix ? `probe-${attemptSuffix}` : 'probe');
 const inputDirectory = path.join(output, attemptSuffix ? `input-${attemptSuffix}` : 'input');
 const reportPath = path.join(output, 'report.json');
-const ffmpeg = path.join(root, 'native', 'track-content-desktop', 'runtime', 'ffmpeg.exe');
-const ffprobe = path.join(root, 'native', 'track-content-desktop', 'runtime', 'ffprobe.exe');
+const ffmpeg = path.join(root, 'backend', 'desktop', 'runtime', 'ffmpeg.exe');
+const ffprobe = path.join(root, 'backend', 'desktop', 'runtime', 'ffprobe.exe');
 const report = {
   format: 'track-content-canvas-osr-render-smoke',
   schema_version: 1,

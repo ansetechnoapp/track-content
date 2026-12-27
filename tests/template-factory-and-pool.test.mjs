@@ -165,7 +165,7 @@ test("template-factory parses CLI flags cleanly", () => {
 });
 
 test("fable CSS wave v3 satisfies the manifest microsecond duration schema", async () => {
-  const schema = JSON.parse(await readFile(new URL("../native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json", import.meta.url), "utf8"));
+  const schema = JSON.parse(await readFile(new URL("../backend/desktop/resources/editing-studio/template-manifest.v1.schema.json", import.meta.url), "utf8"));
   const manifest = JSON.parse(await readFile(new URL("../templates-hub/manifests/fable-css-wave-card.v3.json", import.meta.url), "utf8"));
   validateDurationContract(manifest, schema);
   assert.equal(manifest.durationUsDefault, 1_600_000);
@@ -189,7 +189,7 @@ test("template reference versions metadata, reuses identical evidence, and point
       rightsStatus: "unverified",
     };
     const first = await storeTemplateReference({ referencesDir }, input);
-    await writeFile(first.path, `${JSON.stringify({ ...first, $schema: "../../native/track-content-desktop/resources/editing-studio/template-reference.v1.schema.json" }, null, 2)}\n`, "utf8");
+    await writeFile(first.path, `${JSON.stringify({ ...first, $schema: "../../backend/desktop/resources/editing-studio/template-reference.v1.schema.json" }, null, 2)}\n`, "utf8");
     const duplicate = await storeTemplateReference({ referencesDir }, input);
     const changed = await storeTemplateReference({ referencesDir }, { ...input, rightsStatus: "licensed" });
     const referenceSchemaPath = path.resolve(path.dirname(first.path), first.$schema);

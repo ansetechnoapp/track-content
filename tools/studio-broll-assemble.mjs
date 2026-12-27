@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findExecutable, submit } from "../native/track-content-desktop/agent-control/core.mjs";
+import { findExecutable, submit } from "../backend/desktop/agent-control/core.mjs";
 
 const VALUE_FLAGS = new Set([
   "--project-id",

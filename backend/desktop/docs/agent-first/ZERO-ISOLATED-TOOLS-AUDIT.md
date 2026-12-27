@@ -191,17 +191,17 @@ Statut : **CONFORME (orphans_remaining: 0)**
 | tools/web_research_py.py | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/word-subtitles.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
 | tools/worktree-runtime.mjs | ENCAPSULATED_INTERNAL_WORKER | tool_catalog / agent_registry | Gouverne par tool_governance.rs |
-| native/track-content-desktop/agent-control/broll-commands.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/broll-inspect.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/broll-page.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/broll-results.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/broll-search.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/browser-ensure.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/cdp.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/core.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/flow-batch-plan.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/flow-collect.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/flow-commands.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/flow-page.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/flow-ui.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
-| native/track-content-desktop/agent-control/start.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/broll-commands.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/broll-inspect.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/broll-page.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/broll-results.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/broll-search.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/browser-ensure.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/cdp.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/core.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/flow-batch-plan.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/flow-collect.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/flow-commands.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/flow-page.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/flow-ui.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |
+| backend/desktop/agent-control/start.mjs | EXPOSED_SSOT | live.* / agent_control | Controleur UI v2 / RPC |

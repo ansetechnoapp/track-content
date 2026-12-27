@@ -28,7 +28,7 @@ Signe : au repos, la même méthode part des dizaines de fois en quelques second
 Vérifier, sans toucher aux données réelles (profil temporaire) :
 
 ```text
-node --test --test-name-pattern=repos native/track-content-desktop/tests/ui-v2-studio.e2e.mjs
+node --test --test-name-pattern=repos backend/desktop/tests/ui-v2-studio.e2e.mjs
 ```
 
 Deux causes déjà rencontrées, à chercher en premier si la boucle revient :

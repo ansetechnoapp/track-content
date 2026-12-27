@@ -281,14 +281,14 @@ fn build_agent_context_response(
             "artifacts": "artifacts page <project-id> <offset> <limit>; artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]; artifacts export <project-id> <artifact-id> <absolute-destination>",
             "recipes": "recipes",
             "schemas": {
-                "context": "native/track-content-desktop/schemas/agent-context.v1.schema.json",
-                "projects": "native/track-content-desktop/schemas/agent-projects.v1.schema.json",
-                "history_pages": "native/track-content-desktop/schemas/agent-history-pages.v1.schema.json",
-                "artifact_text": "native/track-content-desktop/schemas/agent-artifact-text.v1.schema.json",
-                "next_task": "native/track-content-desktop/schemas/agent-next-task.v1.schema.json",
-                "run_summary": "native/track-content-desktop/schemas/agent-run-summary.v1.schema.json",
-                "task_accepted": "native/track-content-desktop/schemas/agent-task-accepted.v1.schema.json",
-                "error": "native/track-content-desktop/schemas/agent-cli-error.v1.schema.json",
+                "context": "backend/desktop/schemas/agent-context.v1.schema.json",
+                "projects": "backend/desktop/schemas/agent-projects.v1.schema.json",
+                "history_pages": "backend/desktop/schemas/agent-history-pages.v1.schema.json",
+                "artifact_text": "backend/desktop/schemas/agent-artifact-text.v1.schema.json",
+                "next_task": "backend/desktop/schemas/agent-next-task.v1.schema.json",
+                "run_summary": "backend/desktop/schemas/agent-run-summary.v1.schema.json",
+                "task_accepted": "backend/desktop/schemas/agent-task-accepted.v1.schema.json",
+                "error": "backend/desktop/schemas/agent-cli-error.v1.schema.json",
             }
         }
     }))

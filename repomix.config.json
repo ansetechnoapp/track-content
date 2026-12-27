@@ -6,7 +6,6 @@
     "showLineNumbers": false
   },
   "include": [
-    "native/track-content-desktop/**/*",
     "backend/desktop/**/*",
     "frontend/desktop-ui/**/*",
     "scripts/bridge-watch.ps1"

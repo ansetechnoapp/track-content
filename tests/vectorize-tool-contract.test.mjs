@@ -11,8 +11,8 @@ const read = (file) => readFile(path.join(root, file), "utf8");
 
 const PYTHON = path.join(root, ".venv-video-tools", "Scripts", "python.exe");
 const PIPELINE = path.join(root, "tools", "vectorize_pipeline.py");
-const TEST_IMAGE = path.join(root, "native", "track-content-desktop", "resources", "demos", "vectorization-test", "image-source.png");
-const PHOTO = path.join(root, "native", "track-content-desktop", "resources", "demos", "quiz-drapeaux-afrique-story-v2-01-accroche.png");
+const TEST_IMAGE = path.join(root, "backend", "desktop", "resources", "demos", "vectorization-test", "image-source.png");
+const PHOTO = path.join(root, "backend", "desktop", "resources", "demos", "quiz-drapeaux-afrique-story-v2-01-accroche.png");
 
 function runPipeline(directory, imagePath, profile) {
   const stdout = execFileSync(PYTHON, [PIPELINE, JSON.stringify({ directory, imagePath, profile })], {
@@ -95,14 +95,14 @@ test("l'idempotence produit le même rapport pour le même profil", () => {
 });
 
 test("le SVG de référence du projet conserve ses groupes animables", async () => {
-  const svg = await read("native/track-content-desktop/resources/demos/vectorization-test/optimized.svg");
+  const svg = await read("backend/desktop/resources/demos/vectorization-test/optimized.svg");
   for (const group of ["background", "character", "character-head-group", "character-eyes", "prop-phone"]) {
     assert.ok(svg.includes(`id="${group}"`), `groupe attendu : ${group}`);
   }
 });
 
 test("le MP4 de référence du test est en 1080×1920, 30 fps, 5 s", async () => {
-  const report = JSON.parse(await read("native/track-content-desktop/resources/demos/vectorization-test/report.json"));
+  const report = JSON.parse(await read("backend/desktop/resources/demos/vectorization-test/report.json"));
   const mp4 = report.etapes["4_animation_5s"].sortie;
   assert.equal(mp4.width, 1080);
   assert.equal(mp4.height, 1920);

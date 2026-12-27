@@ -24,15 +24,10 @@ $script:WatcherVersion = "3.0.3"
 $script:WatcherPidOwned = $false
 
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-# Desktop and UI folders, relative to the repository root, in both layouts.
+# Desktop and UI folders, relative to the repository root. The former native/
+# folder is retired: no bundle path under it is accepted.
 $DesktopRel = "backend/desktop"
-if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "$DesktopRel/Cargo.toml") -PathType Leaf)) {
-    $DesktopRel = "native/track-content-desktop"
-}
 $UiRel = "frontend/desktop-ui"
-if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "$UiRel/package.json") -PathType Leaf)) {
-    $UiRel = "$DesktopRel/resources/ui-v2"
-}
 $DesktopRoot = Join-Path $ProjectRoot $DesktopRel.Replace("/", "\")
 $CargoManifest = Join-Path $DesktopRoot "Cargo.toml"
 $UiV2Root = Join-Path $ProjectRoot $UiRel.Replace("/", "\")
@@ -343,6 +338,7 @@ function Test-AllowedBundlePath {
     $norm = Normalize-RelPath -Rel $RelPath
     if ([string]::IsNullOrWhiteSpace($norm)) { return $false }
     if ($norm.Contains("..") -or $norm.Contains(":")) { return $false }
+    if ($norm.StartsWith("native/", [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
     if ($norm -eq "$DesktopRel/Cargo.toml") {
         return [bool]$AllowCargoToml
     }
@@ -497,8 +493,7 @@ function Get-TrackedFiles {
         $DesktopRoot,
         (Join-Path $ProjectRoot "scripts\bridge-watch.ps1")
     )
-    # The UI lives outside the desktop folder once moved to frontend/.
-    if ($UiRel -notlike "$DesktopRel/*") { $roots += $UiV2Root }
+    $roots += $UiV2Root
     $setup = Join-Path $ProjectRoot "scripts\setup-bridge.ps1"
     if (Test-Path -LiteralPath $setup) { $roots += $setup }
     foreach ($root in $roots) {
@@ -694,9 +689,12 @@ function Write-BridgeRules {
 
 ## Bundle contract
 - Archive paths must remain inside the approved Desktop paths.
+- Desktop sources live under `backend/desktop/`, the UI under `frontend/desktop-ui/`.
+- The former `native/` folder is retired: never create, restore or reference it.
+  Any bundle path under `native/` is rejected.
 - `release-manifest.json` may define `summary`, `baseSnapshotSha256`, and `delete`.
 - Cargo.toml is denied unless `-AllowCargoToml` is explicitly used.
-- UI v2 sources are checked and built when touched without a committed dist/index.html.
+- UI sources (`frontend/desktop-ui/`) are checked and built when touched without a committed dist/index.html.
 
 ## Validation
 - Cargo uses one clippy pass (`--bins --tests -- -D warnings`) and cargo check only on clippy failure.

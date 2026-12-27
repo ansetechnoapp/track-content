@@ -203,7 +203,7 @@ Le document **Studio de montage → Visuels** est un sas de catalogage et d'alig
 
 ## Sites natif : contrat API
 
-Lire [sites-integration.md](../../native/track-content-desktop/docs/sites-integration.md). Le flux reste :
+Lire [sites-integration.md](../../backend/desktop/docs/sites-integration.md). Le flux reste :
 
 ~~~text
 TrackContentDesktop.exe sites catalog
@@ -214,7 +214,7 @@ TrackContentDesktop.exe sites task <request_id>
 
 Demande v1 : schema_version, request_id unique, `project_id` égal au `projectId` canonique actif (pas au numéro de dossier), provider pexels/pixabay, action media.search et params media_type/query/per_page/page. Le précontrôle vérifie le registre Desktop actif et garde la compatibilité des anciens projets natifs. Après sélection, media.download reprend source_request_id et media_id. La session Sites doit réclamer les demandes en file. available_with_api_key décrit une capacité; seul le preflight confirme les prérequis. Les clés restent dans le Gestionnaire d’informations d’identification Windows. Réutiliser une recherche Sites exactement identique pendant les 24 h de cache; la réponse annonce `cache_hit` et le `request_id` source à employer pour les téléchargements.
 
-Le navigateur CEF de Sites peut être contrôlé lorsque `browser cdp` expose `chrome_sites` en mode contrôlé. Si son endpoint manque, le diagnostiquer et initialiser la surface selon [le contrat live](../../native/track-content-desktop/docs/agent-first/live-control.md). La sélection du contexte suit le fichier 07.
+Le navigateur CEF de Sites peut être contrôlé lorsque `browser cdp` expose `chrome_sites` en mode contrôlé. Si son endpoint manque, le diagnostiquer et initialiser la surface selon [le contrat live](../../backend/desktop/docs/agent-first/live-control.md). La sélection du contexte suit le fichier 07.
 
 ## YouTube : recherche, transcription, compréhension et coupe
 

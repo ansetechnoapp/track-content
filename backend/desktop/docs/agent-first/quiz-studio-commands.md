@@ -4,25 +4,25 @@ Ces commandes pilotent le même profil Desktop et les mêmes compositions SQLite
 
 ## Démarrer et piloter la fenêtre
 
-    node native/track-content-desktop/agent-control.mjs start
-    node native/track-content-desktop/agent-control.mjs status
-    node native/track-content-desktop/agent-control.mjs studio <project-id> montage_video
-    node native/track-content-desktop/agent-control.mjs refresh
-    node native/track-content-desktop/agent-control.mjs snapshot
+    node backend/desktop/agent-control.mjs start
+    node backend/desktop/agent-control.mjs status
+    node backend/desktop/agent-control.mjs studio <project-id> montage_video
+    node backend/desktop/agent-control.mjs refresh
+    node backend/desktop/agent-control.mjs snapshot
 
 Pour ouvrir une instance isolée, passe un chemin absolu qui finit par TrackContent/Desktop à chaque appel :
 
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop start
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop start
 
 start montre la fenêtre et attend l’enregistrement de sa session live. La commande renvoie son PID et son session_id. `input` envoie ensuite une action à la fenêtre; les coordonnées sont celles du dernier snapshot et la commande dérive la destination attendue du contexte actif avant d’envoyer l’action. Les gestes souris, clavier et défilement vertical sont disponibles :
 
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input click 540 300
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer down 540 300
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer move 650 420
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer up 650 420
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input text "Quel pays correspond à ce drapeau ?"
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input key ENTER
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input scroll 900 680 -420
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input click 540 300
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer down 540 300
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer move 650 420
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input pointer up 650 420
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input text "Quel pays correspond à ce drapeau ?"
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input key ENTER
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop input scroll 900 680 -420
 
 ## Compatibilité avec les anciennes compositions QuizClip
 
@@ -32,7 +32,7 @@ Crée d’abord une composition au ratio exact 9:16 ou 16:9 avec editing-studio 
 
 Pour appliquer le JSON au profil local sans ouvrir Desktop :
 
-    node native/track-content-desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop quiz-apply C:/temp/ghana-quiz.json
+    node backend/desktop/agent-control.mjs --data-dir C:/temp/quiz-ghana/TrackContent/Desktop quiz-apply C:/temp/ghana-quiz.json
 
 editing-studio quiz apply accepte une liste operations composée de add, update, delete et unpack. Update peut modifier le brouillon, le départ, la piste, la durée, le CTA, les couleurs et l’image d’indice. Une opération add sans track_id crée une piste Quiz dédiée. La durée est bornée silencieusement à 5–15 secondes. L’indice reste procédural en CSS; clue_asset_id accepte une image déjà importée dans la composition.
 
@@ -75,7 +75,7 @@ Le cas Ghana/Sénégal a aussi été exécuté dans l’interface avec un profil
 
 Le catalogue déclaratif courant est consultable sans modifier la composition :
 
-    node native/track-content-desktop/agent-control.mjs template-list
+    node backend/desktop/agent-control.mjs template-list
 
 `editing-studio template apply <request.json>` applique une recette `TemplateManifest` en une transaction avec contrôle de `expected_revision`. L’opération crée des `TextClip`, `ImageClip`, `VideoClip` ou `AudioClip` ordinaires, les regroupe et enregistre leurs rôles, paramètres et pistes sur la composition. Les recettes intégrées couvrent les gabarits quiz et titre (`quiz-scanner-dynamic`, `title-card-basic`) et les scènes motion décomposables (`tech-terminal-punch`, `agent-tree-minimal`, `product-tilt-sphere`, `neural-metric-explainer`, `epic-chronology-glow`).
 

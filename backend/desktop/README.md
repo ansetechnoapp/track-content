@@ -4,7 +4,7 @@ Application Windows en Rust avec `eframe/egui`, séparée de l’interface web. 
 
 **Archive — état du 4 octobre 2026, remplacé le 22 novembre :** cette tranche décrivait l’ancienne destination `/tools` dans la fenêtre Desktop. Elle a été retirée. Le [plan détaillé](docs/desktop-hybrid-plan.md) et le [rapport de validation](docs/desktop-hybrid-validation.md) restent des preuves historiques, pas les consignes d’utilisation courante.
 
-**Cycle quotidien de développement :** travailler dans le dépôt courant. Pour le logiciel natif, depuis `native/track-content-desktop`, lancer le binaire de développement ou `cargo run --locked --bin track-content-desktop` (une reconstruction Cargo se fait sous le scheduler partagé et son verrou). Pour Outils web, depuis la racine du dépôt, lancer `pnpm dev`, puis ouvrir `http://127.0.0.1:3100/tools` dans le navigateur; `TRACK_APP_PORT` remplace le port par défaut. Desktop ne démarre ni ne contrôle cette pile. Les modifications web se rechargent par Vinext; une modification Rust demande une reconstruction. Ce cycle ne crée ni worktree ni copie du dépôt.
+**Cycle quotidien de développement :** travailler dans le dépôt courant. Pour le logiciel natif, depuis `backend/desktop`, lancer le binaire de développement ou `cargo run --locked --bin track-content-desktop` (une reconstruction Cargo se fait sous le scheduler partagé et son verrou). Pour Outils web, depuis la racine du dépôt, lancer `pnpm dev`, puis ouvrir `http://127.0.0.1:3100/tools` dans le navigateur; `TRACK_APP_PORT` remplace le port par défaut. Desktop ne démarre ni ne contrôle cette pile. Les modifications web se rechargent par Vinext; une modification Rust demande une reconstruction. Ce cycle ne crée ni worktree ni copie du dépôt.
 
 ## Validation vocale partagée
 
@@ -47,7 +47,7 @@ L’historique des artefacts propose des aperçus PNG/JPEG et MP4/WebM intégré
 Depuis la racine du dépôt :
 
 ```powershell
-cargo run --manifest-path native/track-content-desktop/Cargo.toml
+cargo run --manifest-path backend/desktop/Cargo.toml
 ```
 
 Le manifeste épingle `eframe` à `0.33.3`, compatible avec le Rust 1.90 du poste (MSRV 1.88). `egui 0.36.2` demande Rust 1.95, donc Cargo ne doit pas le sélectionner ici.
@@ -99,50 +99,50 @@ Le même binaire expose une CLI à commandes fermées. Elle permet à un agent d
 Le bootstrap agent-first est défini dans [`docs/agent-first-cli.md`](docs/agent-first-cli.md) et [`docs/agent-first/INDEX.md`](docs/agent-first/INDEX.md). `agent context`, `projects list` et `projects show` rafraîchissent les identités avant de répondre; `projects sync` lance le même coordinateur allowlisté sous scheduler. `agent context` fournit les identifiants canoniques, liaisons CapCut observées et états de disponibilité métier. `agent capabilities` renvoie un résumé machine compact des statuts, des besoins de projet et du nombre de commandes et scripts associés; `agent capabilities <module-id>` donne les commandes natives et identifiants de scripts du module sans leurs descriptions métier détaillées. Le contrat indique les limites d’accès local, d’approbation et de preuve; l’inventaire ne certifie pas à lui seul la parité. Son schéma est `schemas/agent-capabilities.v1.schema.json`. `projects list <offset> <limit>` pagine les identités de `project/` et compte les archives; `projects show <project-id>` expose le statut de liaison et signale si les révisions et résultats métier existent dans SQLite. L’identité ne crée pas à elle seule les révisions natives. `operations page` et `artifacts page` ne renvoient que des résumés bornés; une opération précise se lit avec `operations show`, le texte d’un artefact de 4 Mio au plus arrive par tranches de 8192 octets avec `artifacts text`, et le fichier complet peut être copié avec `artifacts export`. Toutes les actions projet restent explicites par `project_id`; la sélection GUI n’est jamais devinée par la CLI. Les autres réponses ont des schémas versionnés dans `schemas/agent-context.v1.schema.json`, `schemas/agent-projects.v1.schema.json`, `schemas/agent-history-pages.v1.schema.json`, `schemas/agent-artifact-text.v1.schema.json`, `schemas/agent-next-task.v1.schema.json`, `schemas/agent-run-summary.v1.schema.json`, `schemas/agent-task-accepted.v1.schema.json` et `schemas/agent-cli-error.v1.schema.json`.
 
 ```powershell
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact agent context
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact agent capabilities
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact agent capabilities motion
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact projects list 0 25
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact agent context <project-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- projects show <project-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- recipes
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- tools
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- tool captures
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- dynamic-text validate .\work\dynamic-text-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- dynamic-text export .\work\dynamic-text-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- motion catalog
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- motion show <project-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- motion validate .\work\motion-export-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- motion export .\work\motion-export-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- speech validate .\work\speech-review-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- speech export .\work\speech-review-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- vectorize sources <project-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- operations <project-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact operations page <project-id> 0 25
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- operations show <project-id> <operation-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- artifacts <project-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact artifacts page <project-id> 0 25
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- dossiers list
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- dossiers show 00000001
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- scripts list
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- scripts plan .\work\agent-script-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- scripts run .\work\agent-script-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- scripts history desktop-global
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- scripts show desktop-global <run-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- scripts cancel desktop-global <run-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- stickman
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- stickman export bundle
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- import-d1-preview <source.sqlite>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- import-d1-apply <source.sqlite> <source-fingerprint> --confirm
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- browser-export-preview <export.json>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- validate .\work\native-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- create .\work\native-request.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- show <run-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact show <run-id> --summary
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- run-checks <run-id>
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- --compact next-task <run-id> --claim codex-session-unique-id
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- submit-task <run-id> <task-id> .\work\agent-result.json
-cargo run --manifest-path native/track-content-desktop/Cargo.toml -- task-claim release <run-id> <task-id> codex-session-unique-id
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact agent context
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact agent capabilities
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact agent capabilities motion
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact projects list 0 25
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact agent context <project-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- projects show <project-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- recipes
+cargo run --manifest-path backend/desktop/Cargo.toml -- tools
+cargo run --manifest-path backend/desktop/Cargo.toml -- tool captures
+cargo run --manifest-path backend/desktop/Cargo.toml -- dynamic-text validate .\work\dynamic-text-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- dynamic-text export .\work\dynamic-text-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- motion catalog
+cargo run --manifest-path backend/desktop/Cargo.toml -- motion show <project-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- motion validate .\work\motion-export-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- motion export .\work\motion-export-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- speech validate .\work\speech-review-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- speech export .\work\speech-review-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- vectorize sources <project-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- operations <project-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact operations page <project-id> 0 25
+cargo run --manifest-path backend/desktop/Cargo.toml -- operations show <project-id> <operation-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- artifacts <project-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact artifacts page <project-id> 0 25
+cargo run --manifest-path backend/desktop/Cargo.toml -- dossiers list
+cargo run --manifest-path backend/desktop/Cargo.toml -- dossiers show 00000001
+cargo run --manifest-path backend/desktop/Cargo.toml -- scripts list
+cargo run --manifest-path backend/desktop/Cargo.toml -- scripts plan .\work\agent-script-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- scripts run .\work\agent-script-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- scripts history desktop-global
+cargo run --manifest-path backend/desktop/Cargo.toml -- scripts show desktop-global <run-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- scripts cancel desktop-global <run-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- stickman
+cargo run --manifest-path backend/desktop/Cargo.toml -- stickman export bundle
+cargo run --manifest-path backend/desktop/Cargo.toml -- import-d1-preview <source.sqlite>
+cargo run --manifest-path backend/desktop/Cargo.toml -- import-d1-apply <source.sqlite> <source-fingerprint> --confirm
+cargo run --manifest-path backend/desktop/Cargo.toml -- browser-export-preview <export.json>
+cargo run --manifest-path backend/desktop/Cargo.toml -- validate .\work\native-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- create .\work\native-request.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- show <run-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact show <run-id> --summary
+cargo run --manifest-path backend/desktop/Cargo.toml -- run-checks <run-id>
+cargo run --manifest-path backend/desktop/Cargo.toml -- --compact next-task <run-id> --claim codex-session-unique-id
+cargo run --manifest-path backend/desktop/Cargo.toml -- submit-task <run-id> <task-id> .\work\agent-result.json
+cargo run --manifest-path backend/desktop/Cargo.toml -- task-claim release <run-id> <task-id> codex-session-unique-id
 ```
 
 Les exports individuels et les bundles ne remplacent jamais un fichier homonyme existant. Un export identique réutilise ses octets; en cas de contenu différent, Desktop crée une variante suffixée par empreinte. Les bundles sont regroupés dans un dossier versionné par l’empreinte de leurs ressources.
@@ -197,7 +197,7 @@ Format d’une demande :
 
 `project_id` doit désigner un projet Desktop existant, et `project_title` doit être exactement son titre courant. `validate` et `create` exigent tous deux cet identifiant; une ancienne requête sans ID doit être complétée avec le projectId exact avant validation. Les anciens runs SQLite/JSON sans ID restent visibles et consultables sans rattachement par titre, mais sont en lecture seule. `create` conserve un plan validé et lié au `project_id` dans SQLite puis renvoie son JSON, y compris son `run_id`. L’accueil ne montre que les plans du projet actif. Ouvrir un plan lié active le projet par ID exact; changer de projet invalide le plan courant qui n’appartient pas à ce projet. `run-checks`, `next-task`, les soumissions et les décisions vérifient que le plan est lié à un projet toujours actif avant toute reprise ou modification.
 
-`run-checks` ne lance que les opérations énumérées dans le code; pour l’instant, il s’agit des contrôles en lecture seule documentés ci-dessus. Le worker cherche l’ordonnanceur en remontant depuis son exécutable dans la disposition `tools/resource-scheduler.mjs` et `native/track-content-desktop/resource-supervisor.mjs`; il privilégie `runtime/node.exe` puis utilise `node` sur le `PATH` pour le développement. Le bail partagé est transmis au processus natif et à ses outils enfants; Rust vérifie aussi que son PID figure dans le fichier actif et que le budget couvre la recette. Le paquet local 0.1.0 embarque le runtime Node, Bun, Python, FFmpeg/FFprobe, HyperFrames et Chrome Headless Shell; l’installateur, la CLI installée, le précontrôle HyperFrames sans réseau et la conservation des données après désinstallation ont été vérifiés en profil temporaire. Cette validation de packaging ne prouve pas encore la parité de tous les moteurs métier. Les contrôles s’exécutent en séquence dans un plan; des plans distincts peuvent être admis simultanément seulement si les budgets et verrous du scheduler le permettent. Les erreurs sont écrites sur stderr et les réponses réussies sont du JSON sur stdout. Aucun fournisseur de modèle ni coût d’API n’est requis par cette interface.
+`run-checks` ne lance que les opérations énumérées dans le code; pour l’instant, il s’agit des contrôles en lecture seule documentés ci-dessus. Le worker cherche l’ordonnanceur en remontant depuis son exécutable dans la disposition `tools/resource-scheduler.mjs` et `backend/desktop/resource-supervisor.mjs`; il privilégie `runtime/node.exe` puis utilise `node` sur le `PATH` pour le développement. Le bail partagé est transmis au processus natif et à ses outils enfants; Rust vérifie aussi que son PID figure dans le fichier actif et que le budget couvre la recette. Le paquet local 0.1.0 embarque le runtime Node, Bun, Python, FFmpeg/FFprobe, HyperFrames et Chrome Headless Shell; l’installateur, la CLI installée, le précontrôle HyperFrames sans réseau et la conservation des données après désinstallation ont été vérifiés en profil temporaire. Cette validation de packaging ne prouve pas encore la parité de tous les moteurs métier. Les contrôles s’exécutent en séquence dans un plan; des plans distincts peuvent être admis simultanément seulement si les budgets et verrous du scheduler le permettent. Les erreurs sont écrites sur stderr et les réponses réussies sont du JSON sur stdout. Aucun fournisseur de modèle ni coût d’API n’est requis par cette interface.
 
 Après `run-checks`, `next-task <run-id>` fournit au modèle un seul travail prêt, le brief, les sources et résultats antérieurs, ainsi que le schéma JSON contextualisé et les contrôles runtime complémentaires. L’agent écrit son résultat dans un fichier JSON et le passe à `submit-task`; l’application valide la structure, les dépendances et les références puis enregistre la sortie et débloque les tâches suivantes. Les recettes qui préparent un storyboard utilisent maintenant `production_plan_v2`, qui ajoute les cues sonores scène par scène; la recette hybride inclut une étape de préparation des scènes après l’identification des médias manquants. Le storyboard tutoriel attend toujours la classification, et les autres étapes agent attendent également leurs dépendances déclarées. Cette interface orchestre des agents externes; elle ne connecte pas encore de fournisseur de modèle et n’exécute aucun montage CapCut.
 
@@ -220,8 +220,8 @@ Le script `local-model-spike.mjs` teste Ollama sans installer un service permane
 Sur le poste de référence, le binaire portable CPU d’Ollama 0.35.0 a été extrait dans `%LOCALAPPDATA%/TrackContent/NativePrototype/runtime/ollama-v0.35.0/cpu`. Le ZIP officiel a été vérifié avant extraction par SHA-256 (`d6f7d3dd4f5d013553a78c1e78b2521fcf41d43dd2863e4596cdc046fe6036db`); seuls `ollama.exe` et les bibliothèques CPU sont extraits, sans les paquets GPU. Le modèle `qwen3.5:2b-q4_K_M` et ses fichiers sont enregistrés sous `%LOCALAPPDATA%/TrackContent/NativePrototype/models`.
 
 ```powershell
-node native/track-content-desktop/local-model-spike.mjs pull
-node native/track-content-desktop/local-model-spike.mjs benchmark
+node backend/desktop/local-model-spike.mjs pull
+node backend/desktop/local-model-spike.mjs benchmark
 ```
 
 Le benchmark enchaîne la classification `classification_v1` et un storyboard `production_plan_v1` avec schémas JSON imposés. Il rapporte les temps de chargement, de prompt et de génération, les tokens/seconde, la cohérence de durée, la référence à la capture source et les médias générés. Il n’a pas d’image de capture CapCut réelle : il évalue le contrat, la planification textuelle et les temps CPU, pas la compréhension visuelle ni la qualité complète d’une vidéo. Ce script constitue un essai de faisabilité; la connexion durable au fournisseur ne sera retenue qu’après lecture des résultats sur le poste.

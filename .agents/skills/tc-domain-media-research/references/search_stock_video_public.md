@@ -25,7 +25,7 @@ track-content-desktop --compact editing-studio skills show visual_research searc
 
 ## Consigne agent
 
-Applique le skill 'Stock Vidéo Public' : lis .agents/skills/tc-domain-media-research/references/search_stock_video_public.md. Vérifie d'abord sites preflight pour Pixabay si disponible, sinon pilote uniquement le navigateur CEF intégré (node native/track-content-desktop/agent-control.mjs broll-search / broll-collect / broll-inspect sur pexels, pixabay, mixkit ou coverr ; jamais de navigateur externe). Écarte Canva/iStock/Envato/Shutterstock/Coverr+, vérifie la licence de la fiche et télécharge le MP4 réel dans medias/<folderId>/01_sources/b-roll/ via video:media-research --acquire.
+Applique le skill 'Stock Vidéo Public' : lis .agents/skills/tc-domain-media-research/references/search_stock_video_public.md. Vérifie d'abord sites preflight pour Pixabay si disponible, sinon pilote uniquement le navigateur CEF intégré (node backend/desktop/agent-control.mjs broll-search / broll-collect / broll-inspect sur pexels, pixabay, mixkit ou coverr ; jamais de navigateur externe). Écarte Canva/iStock/Envato/Shutterstock/Coverr+, vérifie la licence de la fiche et télécharge le MP4 réel dans medias/<folderId>/01_sources/b-roll/ via video:media-research --acquire.
 
 ## Procédure détaillée
 
@@ -81,27 +81,27 @@ Utiliser ce skill pour trouver des **plans vidéo HD/4K modernes et photos conte
 
 1. Démarrer Desktop + CEF (y compris récupération forcée si un ancien processus est bloqué) puis vérifier le catalogue :
    ```powershell
-   node native/track-content-desktop/agent-control.mjs browser-ensure --browser-profile "Recherche B-roll" --force
-   node native/track-content-desktop/agent-control.mjs status
-   node native/track-content-desktop/agent-control.mjs broll-catalog
+   node backend/desktop/agent-control.mjs browser-ensure --browser-profile "Recherche B-roll" --force
+   node backend/desktop/agent-control.mjs status
+   node backend/desktop/agent-control.mjs broll-catalog
    ```
 2. Lancer une recherche ciblée (mots-clés anglais concrets : `action + sujet + cadrage + ambiance`) :
    ```powershell
-   node native/track-content-desktop/agent-control.mjs --orientation horizontal --resolution 4k broll-search pexels "forest road aerial"
-   node native/track-content-desktop/agent-control.mjs --resolution 4k broll-search pixabay "forensic laboratory"
-   node native/track-content-desktop/agent-control.mjs broll-search mixkit "rain window night"
-   node native/track-content-desktop/agent-control.mjs broll-search coverr "ocean waves sunrise"
+   node backend/desktop/agent-control.mjs --orientation horizontal --resolution 4k broll-search pexels "forest road aerial"
+   node backend/desktop/agent-control.mjs --resolution 4k broll-search pixabay "forensic laboratory"
+   node backend/desktop/agent-control.mjs broll-search mixkit "rain window night"
+   node backend/desktop/agent-control.mjs broll-search coverr "ocean waves sunrise"
    ```
 3. Lire les cartes (sans recharger la page) :
    ```powershell
-   node native/track-content-desktop/agent-control.mjs broll-results pexels <target_id> --limit 10
+   node backend/desktop/agent-control.mjs broll-results pexels <target_id> --limit 10
    # Ou collecter avec défilement borné en filtrant les cartes payantes/sponsorisées :
-   node native/track-content-desktop/agent-control.mjs broll-collect pexels <target_id> --limit 15 --scrolls 2 --output work/research/pexels-cards.json --summary
+   node backend/desktop/agent-control.mjs broll-collect pexels <target_id> --limit 15 --scrolls 2 --output work/research/pexels-cards.json --summary
    ```
 4. Inspecter uniquement les 1–2 fiches retenues pour obtenir l'URL MP4 réelle et les métadonnées `VideoObject` :
    ```powershell
-   node native/track-content-desktop/agent-control.mjs broll-open pexels "<URL-fiche>"
-   node native/track-content-desktop/agent-control.mjs broll-inspect pexels <new_target_id> --output work/research/pexels-detail.json --summary
+   node backend/desktop/agent-control.mjs broll-open pexels "<URL-fiche>"
+   node backend/desktop/agent-control.mjs broll-inspect pexels <new_target_id> --output work/research/pexels-detail.json --summary
    ```
 
 ### Règles anti-bruit et CAPTCHA

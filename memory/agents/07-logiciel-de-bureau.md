@@ -6,14 +6,14 @@ Pour changer une règle, remplacer le texte périmé au lieu d’ajouter une sec
 
 ## Interface unique UI v2 (WebView2 + Svelte 5) & Doctrine Agent-First
 
-- UI v2 est la seule interface graphique, lancée sans option : `cargo run --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop`. La fenêtre Rust (`tao` + `wry`) affiche l’interface Svelte dans WebView2; CEF affiche les pages de l’écran **Navigateur**.
+- UI v2 est la seule interface graphique, lancée sans option : `cargo run --manifest-path backend/desktop/Cargo.toml --bin track-content-desktop`. La fenêtre Rust (`tao` + `wry`) affiche l’interface Svelte dans WebView2; CEF affiche les pages de l’écran **Navigateur**.
 - `egui` a été supprimé le 8 décembre 2026. Ne chercher aucune parité avec lui et ne pas recréer ses écrans.
 - **API d’abord :** exposer chaque capacité métier en Rust (`src/agent_cli/`, `src/agent_runtime/`, `src/ui_bridge/`) avant son écran dans `frontend/desktop-ui/src/`, ou en même temps.
 - **Zéro code mort :** après le retrait d’une surface, supprimer aussi ses modules, endpoints et composants orphelins.
 - **Frontend synchronisé :** après toute modification de `frontend/desktop-ui/src/`, lancer `pnpm --dir frontend/desktop-ui check`, puis `pnpm --dir frontend/desktop-ui build`, pour que `frontend/desktop-ui/dist/` corresponde aux sources.
 - Les écrans et les vues du Studio sont déclarés dans `frontend/desktop-ui/src/lib/catalog.ts`.
-- Builds et tests : [02 — vitesse d’exécution](./02-budget-automatisation.md). Découpage du code : [09](./09-modularite.md) et [réforme Rust](../../native/track-content-desktop/docs/rust-quality-reform.md).
-- Plans : [architecture agent-first](../../native/track-content-desktop/docs/agent-first-evolution/MASTER-PLAN.md) (clos), [navigateur](../../native/track-content-desktop/docs/browser-ux-evolution/MASTER-PLAN.md). La [référence d’interface](../../native/track-content-desktop/docs/interface-ui-ux-reference.md) pèse 800 Ko : y chercher un mot, ne pas la lire en entier.
+- Builds et tests : [02 — vitesse d’exécution](./02-budget-automatisation.md). Découpage du code : [09](./09-modularite.md) et [réforme Rust](../../backend/desktop/docs/rust-quality-reform.md).
+- Plans : [architecture agent-first](../../backend/desktop/docs/agent-first-evolution/MASTER-PLAN.md) (clos), [navigateur](../../backend/desktop/docs/browser-ux-evolution/MASTER-PLAN.md). La [référence d’interface](../../backend/desktop/docs/interface-ui-ux-reference.md) pèse 800 Ko : y chercher un mot, ne pas la lire en entier.
 
 ## Menus, voiles et messages
 
@@ -54,7 +54,7 @@ Ces écrans ont été retirés du logiciel. Ne les recréer ni comme écran, ni 
 
 ## Navigateur intégré (CEF)
 
-Contrats : [Sites et médias](../../native/track-content-desktop/docs/sites-integration.md), [pilotage live](../../native/track-content-desktop/docs/agent-first/live-control.md).
+Contrats : [Sites et médias](../../backend/desktop/docs/sites-integration.md), [pilotage live](../../backend/desktop/docs/agent-first/live-control.md).
 
 - CEF démarre à l’entrée dans **Navigateur** ou sur une commande d’agent explicite, jamais avec le logiciel.
 - Une page Chromium n’apparaît jamais dans une fenêtre autonome ni dans la barre des tâches, même pendant sa création, sa reprise ou un changement de mode. Vérifier le démarrage, le masquage, le retour et les fenêtres secondaires, pas seulement l’état final.
@@ -107,14 +107,14 @@ Contrats : [Sites et médias](../../native/track-content-desktop/docs/sites-inte
 - **Seuls les navigateurs intégrés au logiciel Track Content sont autorisés** pour les agents : CEF et WebView2 hébergés dans sa fenêtre. Chrome et Edge externes, le navigateur de Codex, ceux des plugins et Chrome Headless Shell autonome sont interdits, y compris pour la recherche, l’automatisation de pages et le calcul Canvas. Si aucune surface intégrée ne convient, la corriger ou l’initialiser; aucun repli vers un autre navigateur.
 - Le pilotage passe par `browser cdp` et le helper du logiciel, sur un endpoint loopback vérifié. Préférer les API et la CLI aux gestes répétitifs. Une tâche ne ferme que sa page temporaire, jamais le navigateur ou la fenêtre de l’utilisateur.
 - Un changement du binaire Rust exige une reconstruction et une relance. Les nouveaux médias, versions et commentaires passent par le canal de dépôt, sans relance.
-- Commandes, schémas et exemples : [contrat live](../../native/track-content-desktop/docs/agent-first/live-control.md), [commandes Studio](../../native/track-content-desktop/AGENT-SCRIPTS.md) et [guide vidéo](../../tools/video-production/README.md). Une autorisation de production déjà donnée suffit aux commandes que le registre autorise par conversation; garder le texte exact, le projet et les paramètres dans leur reçu.
-- Pour poursuivre des découpes à partir d’exemples, appliquer le [parcours de découpe](../../native/track-content-desktop/docs/agent-first/timeline-cutting-workflow.md) : examen des indices éditoriaux, conversions image/timeline, SHA-256 attendu pour chaque coupe et envoi en un seul lot révisionné.
+- Commandes, schémas et exemples : [contrat live](../../backend/desktop/docs/agent-first/live-control.md), [commandes Studio](../../backend/desktop/AGENT-SCRIPTS.md) et [guide vidéo](../../tools/video-production/README.md). Une autorisation de production déjà donnée suffit aux commandes que le registre autorise par conversation; garder le texte exact, le projet et les paramètres dans leur reçu.
+- Pour poursuivre des découpes à partir d’exemples, appliquer le [parcours de découpe](../../backend/desktop/docs/agent-first/timeline-cutting-workflow.md) : examen des indices éditoriaux, conversions image/timeline, SHA-256 attendu pour chaque coupe et envoi en un seul lot révisionné.
 
 ## Parcours commun des agents
 
-- Action sans commande dédiée, extensions, boîte de dialogue Windows ou essai isolé : [accès complet](../../native/track-content-desktop/docs/agent-first/acces-complet.md).
-- Fenêtre ouverte : suivre le [contrat live](../../native/track-content-desktop/docs/agent-first/live-control.md) avec `desktop status`, `desktop capabilities` ou `agent-control.mjs`.
-- La CLI locale est l’interface commune. Commencer par [l’index agent-first](../../native/track-content-desktop/docs/agent-first/INDEX.md), puis le [guide CLI](../../native/track-content-desktop/docs/agent-first-cli.md) pour le protocole JSON v1 et le chemin du binaire.
+- Action sans commande dédiée, extensions, boîte de dialogue Windows ou essai isolé : [accès complet](../../backend/desktop/docs/agent-first/acces-complet.md).
+- Fenêtre ouverte : suivre le [contrat live](../../backend/desktop/docs/agent-first/live-control.md) avec `desktop status`, `desktop capabilities` ou `agent-control.mjs`.
+- La CLI locale est l’interface commune. Commencer par [l’index agent-first](../../backend/desktop/docs/agent-first/INDEX.md), puis le [guide CLI](../../backend/desktop/docs/agent-first-cli.md) pour le protocole JSON v1 et le chemin du binaire.
 - Lancer `--compact agent context`, choisir explicitement un `project_id`, puis lire `tool <module-id>`. Ne déduire ni le projet affiché, ni la parité d’un module depuis sa présence au catalogue; utiliser uniquement les commandes listées et leur `execution_status`.
 - Préférer `--compact`, les pages et `show --summary`. Lire les textes longs par tranches avec `next_offset_bytes`.
 - Entre agents, réserver chaque tâche avec `next-task <run-id> --claim <agent-id>` et reprendre le même `agent_id` dans `submit-task`. Libérer une tâche abandonnée.

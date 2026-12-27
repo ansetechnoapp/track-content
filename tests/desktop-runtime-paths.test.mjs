@@ -61,7 +61,7 @@ test("the packaged runtime resolves its engine, browser and FFmpeg from the runt
     assert.equal(paths.browser, path.join(runtimeRoot, "hyperframes", "chrome", "chrome-headless-shell.exe"));
     assert.equal(paths.ffmpeg, path.join(runtimeRoot, "ffmpeg.exe"));
     const defaultRuntime = resolveRuntime({ resourcesRoot, runtimeRoot: "", env: {}, platform: "win32" });
-    const localRuntimeRoot = path.resolve("native/track-content-desktop/runtime");
+    const localRuntimeRoot = path.resolve("backend/desktop/runtime");
     const localEnginePackage = path.join(localRuntimeRoot, "hyperframes", "node_modules", "hyperframes", "package.json");
     if (existsSync(localEnginePackage)) {
       assert.equal(defaultRuntime.engineRoot, path.join(localRuntimeRoot, "hyperframes", "node_modules", "hyperframes"));
@@ -82,7 +82,7 @@ test("the runtime lookup ignores a stale override when the packaged engine exist
   try {
     const resourcesRoot = path.join(temporaryRoot, "resources");
     const staleRuntimeRoot = path.join(temporaryRoot, "runtime");
-    const packagedRuntimeRoot = path.join(temporaryRoot, "native", "track-content-desktop", "runtime");
+    const packagedRuntimeRoot = path.join(temporaryRoot, "backend", "desktop", "runtime");
     const engineRoot = path.join(packagedRuntimeRoot, "hyperframes", "node_modules", "hyperframes");
     await mkdir(path.join(engineRoot, "bin"), { recursive: true });
     await writeFile(path.join(engineRoot, "package.json"), JSON.stringify({ version: "0.8.41" }));

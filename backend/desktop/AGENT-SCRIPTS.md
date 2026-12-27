@@ -68,7 +68,7 @@ track-content-desktop.exe editing-studio timeline sequence .\sequence-request.js
 `broll-results` lit les cartes déjà présentes dans une page de recherche Pexels, Pixabay, Mixkit ou Coverr. Il renvoie le titre, le lien, la vignette, l’aperçu et le texte visible, avec des indicateurs sponsorisé/premium/IA quand la carte les expose; il n’ouvre pas les fiches et ne télécharge rien. Si plusieurs onglets du même site sont ouverts, fournir le `target_id` affiché par `targets chrome_sites`. Le résultat est limité aux éléments déjà chargés dans la page.
 
 ```powershell
-$Control = 'C:\Users\kevin\Allproject\track_content\native\track-content-desktop\agent-control.mjs'
+$Control = 'C:\Users\kevin\Allproject\track_content\backend\desktop\agent-control.mjs'
 node $Control status
 node $Control --window-session-id <desktop-session-id> --orientation horizontal broll-search pexels 'forest sunrise wide shot'
 node $Control --window-session-id <desktop-session-id> --resolution 4k broll-search pexels 'forest sunrise wide shot'
@@ -81,7 +81,7 @@ Lire [le guide des sites, licences et méthodes B-roll](../../memory/agents/10-r
 
 ## Frames de conception et retours du Studio de montage
 
-Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node native/track-content-desktop/agent-control.mjs studio <project-id> design|frame|video|montage_video|comparison|timeline|text_audio_workbench|audio_workbench|script_visuals|rhythm|code_artefacts` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `studio_panels` contrôle les panneaux de montage, l’outil Rythme, les vues visibles par projet et le nombre de colonnes de la planche (1 à 6 via la commande); voir le tableau du [contrat live](docs/agent-first/live-control.md#commandes-du-studio). `desktop status` expose aussi `state.studio`.
+Le parcours groupé `video.studio-review-publish` accepte une planche de frames et des versions MP4, les dépose par les commandes ci-dessous, conserve les demandes idempotentes et révèle la bonne vue dans la fenêtre ouverte. Chaque scène de conception doit contenir exactement douze images distinctes, numérotées de 1 à 12; les versions d’une frame ne comptent pas comme des frames supplémentaires. Le [manifeste v2 et la commande](../../tools/video-production/README.md#dépôt-de-revue-dans-le-studio-ouvert) sont la référence d’exécution. `node backend/desktop/agent-control.mjs studio <project-id> design|frame|video|montage_video|comparison|timeline|text_audio_workbench|audio_workbench|script_visuals|rhythm|code_artefacts` sélectionne le projet canonique et la vue, même si ses anciennes données métier ne sont pas importées. `studio_panels` contrôle les panneaux de montage, l’outil Rythme, les vues visibles par projet et le nombre de colonnes de la planche (1 à 6 via la commande); voir le tableau du [contrat live](docs/agent-first/live-control.md#commandes-du-studio). `desktop status` expose aussi `state.studio`.
 
 ```powershell
 track-content-desktop.exe editing-studio design board <project-id>
@@ -129,7 +129,7 @@ Pour injecter un lot de recommandations d’agent dans **Visuels du script**, ut
 track-content-desktop.exe editing-studio text-audio capabilities
 track-content-desktop.exe editing-studio text-audio show <project-id> <composition-id>
 track-content-desktop.exe editing-studio text-audio check <project-id> <composition-id>
-node native/track-content-desktop/agent-control.mjs studio <project-id> text_audio_workbench
+node backend/desktop/agent-control.mjs studio <project-id> text_audio_workbench
 ```
 
 Exemple de requête de modification :

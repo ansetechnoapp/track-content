@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { normalizeRequest, validateDraft } from "../tools/motion-template-desktop-runner.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const CATALOG_PATH = path.join(ROOT, "native", "track-content-desktop", "resources", "motion-template-catalog.v1.json");
+const CATALOG_PATH = path.join(ROOT, "backend", "desktop", "resources", "motion-template-catalog.v1.json");
 
 function requestFor(draft) {
   return {

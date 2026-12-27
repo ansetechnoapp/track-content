@@ -17,7 +17,7 @@ Track Content sert à préparer, produire et contrôler du contenu avec le logic
 | Comprendre les contrats de données de production | [`PRODUCTION_COMMUNE.md`](PRODUCTION_COMMUNE.md) |
 | Suivre les priorités de qualité, de découpage et de gestion des erreurs | [`quality-review-2026-10-04.md`](quality-review-2026-10-04.md) |
 | Consulter la proposition du logiciel de production natif | [`../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md`](../project/espace-editorial/00_PILOTAGE/Inbox/proposition-logiciel-production-natif.md) |
-| Analyser l’interface native et préparer les maquettes UI/UX | [`../native/track-content-desktop/docs/interface-ui-ux-reference.md`](../native/track-content-desktop/docs/interface-ui-ux-reference.md) |
+| Analyser l’interface native et préparer les maquettes UI/UX | [`../backend/desktop/docs/interface-ui-ux-reference.md`](../backend/desktop/docs/interface-ui-ux-reference.md) |
 | Retrouver les anciens documents et captures | [`archive/README.md`](archive/README.md) |
 | Reprendre une note de travail non triée | [`backlog/README.md`](backlog/README.md) |
 | Retrouver les archives ou sondes techniques déplacées hors de la racine | [`../artifacts/README.md`](../artifacts/README.md) |
@@ -37,7 +37,7 @@ Track Content sert à préparer, produire et contrôler du contenu avec le logic
 
 | Zone | Responsabilité |
 |---|---|
-| `native/track-content-desktop/` | Logiciel de bureau : Rust, CEF, interface Svelte, commandes agent |
+| `backend/desktop/` | Logiciel de bureau : Rust, CEF, interface Svelte, commandes agent |
 | `backend/domain/` | Contrats et règles métier pures partagés avec les scripts |
 | `backend/domain/*-hyperframes/` | Compositions HyperFrames modulaires: props, timing, markup, styles et animation |
 | `tools/` | Scripts vidéo, passerelles locales, services CapCut et utilitaires agents |
@@ -53,7 +53,7 @@ Track Content sert à préparer, produire et contrôler du contenu avec le logic
 | `project/espace-editorial/` | Idées, scripts, recherches, préparation et publication éditoriales |
 | `memory/YYYY-MM-DD/` | Comptes rendus opérationnels conservés par date |
 | `medias/` | Hub média partagé, hors Git |
-| `native/track-content-desktop/resources/demos/` | Aperçus et rendus de démonstration |
+| `backend/desktop/resources/demos/` | Aperçus et rendus de démonstration |
 | `artifacts/` | Archives et sorties de diagnostic qui ne font pas partie du code applicatif |
 | `docs/archive/` | Documents de contexte anciens, conservés comme historique |
 | `docs/backlog/` | Notes à trier; elles ne sont pas des décisions de produit |

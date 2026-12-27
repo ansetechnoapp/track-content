@@ -9,7 +9,7 @@ CEF 154.0.34 / Chromium 154.0.8037.98, Windows x64, bindings Rust publics `cef` 
 Depuis le dépôt existant :
 
 ```powershell
-node native/track-content-desktop/browser-runtime/build.mjs
+node backend/desktop/browser-runtime/build.mjs
 ```
 
 Le constructeur vérifie le SDK public, puis prend le bail partagé Cargo (4 096 Mio, deux threads). `--incremental` réutilise le SDK préparé et les dépendances hors ligne avec 1 536 Mio et un thread. Le verrou `native:cef-window-check` évite d’installer le runtime pendant une vérification GUI. MSVC, CMake et Ninja des Visual Studio Build Tools sont requis. Le cache généré `.tmp/cef` évite la limite de longueur de chemin MSVC; ce n’est pas une copie du dépôt. Les fichiers identiques du runtime sont conservés.

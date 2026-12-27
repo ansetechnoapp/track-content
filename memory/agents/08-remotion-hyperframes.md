@@ -10,7 +10,7 @@ Consignes permanentes extraites de la racine et classées par thème. Voir [l’
 
 - **Décision de l’utilisateur du 24 décembre 2026 : `NativeUnified` remplace le duo historique PixiJS 8 + HyperFrames CLI.** Cette décision annule celle du 13 novembre 2026 (deux cibles de même rang, choisies par composition). Il n’y a plus de choix de moteur, ni dans l’interface ni par la CLI. Ne réintroduire ni PixiJS, ni un runtime HyperFrames externe, ni un troisième Chromium livré avec l’application.
 - Les anciennes valeurs `pixi_webcodecs`, `pixi` et `hyperframes` de `render_engine` restent lisibles : elles se chargent toutes comme `native_unified`. Aucune migration de projet n’est nécessaire.
-- Code : `native/track-content-desktop/src/editing_studio/native_export/`. Plan et contrats : [MASTER-PLAN](../../native/track-content-desktop/docs/native-export-unified/MASTER-PLAN.md).
+- Code : `backend/desktop/src/editing_studio/native_export/`. Plan et contrats : [MASTER-PLAN](../../backend/desktop/docs/native-export-unified/MASTER-PLAN.md).
 
 ### Comment une vidéo est rendue
 
@@ -52,7 +52,7 @@ Les templates Motion, le Texte dynamique, les séquences Motion et la vectorisat
 - À terme, l’utilisateur veut pouvoir retirer **le seul outil Motion web** (`/tools?tool=motion`) au profit du module Motion natif. Ce cap n’inclut ni la suppression de la route `/tools`, ni celle des autres outils web, que [02 — Budget et automatisation](./02-budget-automatisation.md) maintient comme surface de maintenance et d’intégration.
 - Le retrait n’est pas autorisé par la seule présence d’un écran natif ou par la parité du catalogue. Avant la bascule, le module natif doit être démontrablement supérieur sur les dimensions utiles aux tâches Motion et couvrir les parcours, réglages, médias, montages, données et sorties que les utilisateurs utilisent dans Motion web. Les critères précis devront être établis par inventaire des tâches et preuves sur le build installé; aucune supériorité générale n’est établie par cette décision.
 - La suppression de l’interface web ne vaut pas suppression du moteur partagé, des catalogues, compositions, médias ou artefacts nécessaires au rendu et à la reprise. Garder leurs sources et sorties historiques jusqu’à validation de leur migration indépendante, selon le contrat ci-dessous. Les nouvelles scènes HTML/GSAP sont des LiveScene.
-- Le code natif actuellement déclaré partiel reste le point de départ à auditer : `native/track-content-desktop/src/tool_catalog.rs` conserve des écarts Motion à valider, dont le rendu animé spécialisé des séquences, le parcours média complet, le raccord CapCut et les essais sur copie/installation. Une modification de source ou une capture ancienne ne ferme pas ces écarts.
+- Le code natif actuellement déclaré partiel reste le point de départ à auditer : `backend/desktop/src/tool_catalog.rs` conserve des écarts Motion à valider, dont le rendu animé spécialisé des séquences, le parcours média complet, le raccord CapCut et les essais sur copie/installation. Une modification de source ou une capture ancienne ne ferme pas ces écarts.
 
 ## Historique et provenance
 

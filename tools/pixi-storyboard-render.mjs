@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findExecutable, native } from "../native/track-content-desktop/agent-control/core.mjs";
+import { findExecutable, native } from "../backend/desktop/agent-control/core.mjs";
 import { registerResourceProcess, resourceLeaseEnvironment, verifyResourceLease } from "./resource-scheduler.mjs";
 import { renderOutputDimensions, validateRenderSourceDimensions, validateRenderedDimensions } from "./render-dimensions.mjs";
 import { validateRenderedDuration } from "./render-duration.mjs";

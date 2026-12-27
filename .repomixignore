@@ -22,20 +22,6 @@ memory/
 docs/
 
 # Native build caches, runtimes, packages, and heavy resources
-native/**/target*/
-native/**/runtime*/
-native/**/dist*/
-native/**/node_modules/
-native/**/resources/
-native/**/packaging/
-native/**/schemas/
-native/**/docs/
-native/**/work/
-native/**/hub-images/
-native/**/benchmark-results/
-native/**/agent-control/
-native/**/*.log
-native/track-content-desktop/*.json
 backend/**/target*/
 backend/**/runtime*/
 backend/**/dist*/

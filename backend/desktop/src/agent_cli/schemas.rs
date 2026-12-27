@@ -1,6 +1,6 @@
 //! Embedded JSON-schema discovery for the native agent CLI.
 //!
-//! Every schema published under `native/track-content-desktop/schemas/` is
+//! Every schema published under `backend/desktop/schemas/` is
 //! embedded at compile time so an agent can list and print the exact contract
 //! without reading the source tree.
 
@@ -157,7 +157,7 @@ fn schema_id(filename: &str) -> &str {
 }
 
 fn schema_path(filename: &str) -> String {
-    format!("native/track-content-desktop/schemas/{filename}")
+    format!("backend/desktop/schemas/{filename}")
 }
 
 fn schema_metadata(file: &SchemaFile) -> (String, Option<String>) {
@@ -372,7 +372,7 @@ mod tests {
             .collect::<BTreeSet<_>>();
         assert_eq!(
             on_disk, indexed,
-            "every *.schema.json under native/track-content-desktop/schemas must be declared in SCHEMAS"
+            "every *.schema.json under backend/desktop/schemas must be declared in SCHEMAS"
         );
     }
 

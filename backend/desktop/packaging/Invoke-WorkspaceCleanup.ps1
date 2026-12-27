@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Identifies and optionally removes safe build/test/diagnostic clutter inside
-    native/track-content-desktop/ without touching source code, SQLite user data,
+    backend/desktop/ without touching source code, SQLite user data,
     or active runtimes. Runs in DryRun mode by default unless -Apply is specified.
 
 .PARAMETER Apply

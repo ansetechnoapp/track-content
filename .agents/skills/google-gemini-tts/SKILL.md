@@ -11,7 +11,7 @@ Parcours vocal à trois accès : **modale native Gemini** dans l’atelier Audio
 
 Dans le catalogue du Studio, ce skill appartient à **Audio → Skills → Sites & Voix**.
 
-Appliquer le budget du fichier [02](../../../memory/agents/02-budget-automatisation.md), la politique vocale du fichier [03](../../../memory/agents/03-video-capcut-medias.md) et le [contrat navigateur](../../../native/track-content-desktop/docs/agent-first/live-control.md#contrôle-général-du-navigateur). Les détails d'API sont dans [references/contrat-api.md](references/contrat-api.md) et la séquence CEF dans [references/pilotage-cef.md](references/pilotage-cef.md).
+Appliquer le budget du fichier [02](../../../memory/agents/02-budget-automatisation.md), la politique vocale du fichier [03](../../../memory/agents/03-video-capcut-medias.md) et le [contrat navigateur](../../../backend/desktop/docs/agent-first/live-control.md#contrôle-général-du-navigateur). Les détails d'API sont dans [references/contrat-api.md](references/contrat-api.md) et la séquence CEF dans [references/pilotage-cef.md](references/pilotage-cef.md).
 
 ## Frontières de ce parcours
 
@@ -59,7 +59,7 @@ Retirer `--dry-run` pour générer ; `--capture-only` récupère un audio déjà
 
 ## Déposer et relire
 
-Pour un agent CLI, le chemin existant est `media list <project-id>`, puis `media validate <request.json>` et `media save <request.json>` pour inscrire le WAV local au catalogue, en conservant **toutes** les entrées existantes et la révision lue. Relire ensuite `media list` et `editing-studio timeline show`, puis appeler `editing-studio timeline insert-media <request.json>` avec les deux révisions, le `media_id`, la piste Voix et `audio_kind: "voiceover"`. Le schéma et la procédure sont dans [le guide CLI agent](../../../native/track-content-desktop/docs/agent-first-cli.md#construire-une-composition-dans-timeline). Ce chemin n’a pas encore été qualifié de bout en bout pour Gemini; ne pas présenter un WAV produit comme déjà inséré ou approuvé.
+Pour un agent CLI, le chemin existant est `media list <project-id>`, puis `media validate <request.json>` et `media save <request.json>` pour inscrire le WAV local au catalogue, en conservant **toutes** les entrées existantes et la révision lue. Relire ensuite `media list` et `editing-studio timeline show`, puis appeler `editing-studio timeline insert-media <request.json>` avec les deux révisions, le `media_id`, la piste Voix et `audio_kind: "voiceover"`. Le schéma et la procédure sont dans [le guide CLI agent](../../../backend/desktop/docs/agent-first-cli.md#construire-une-composition-dans-timeline). Ce chemin n’a pas encore été qualifié de bout en bout pour Gemini; ne pas présenter un WAV produit comme déjà inséré ou approuvé.
 
 Toujours passer par l'import officiel du Studio (`import_composition_asset` ou l'onglet Médias), qui copie dans `assets\{uuid}.wav`, calcule le SHA-256 et enregistre le chemin absolu. Un chemin vers `project/...` ou relatif donne « Le lecteur n'ouvre que des médias publiés dans le dossier Desktop contrôlé du Studio » et un lecteur noir. Si l'import officiel est indisponible, arrêter et signaler le blocage; ne pas écrire directement dans SQLite ni modifier les assets ou la composition à la main.
 

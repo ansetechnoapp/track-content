@@ -207,61 +207,61 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         rationale: "Catalogue JSON SSOT : integrations CapCut et entrees legacy",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-scene-engine.js",
+        rel_path: "backend/desktop/resources/motion-runtimes/tc-scene-engine.js",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Moteur de scene partage apercu/export, genere par le build UI v2",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-osr-stage.html",
+        rel_path: "backend/desktop/resources/motion-runtimes/tc-osr-stage.html",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Page hote des calques et images composites de l export natif",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-osr-overlay-worker.mjs",
+        rel_path: "backend/desktop/resources/motion-runtimes/tc-osr-overlay-worker.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Repli Edge isole du rendu hors ecran de l export natif",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/tc-browser-session.mjs",
+        rel_path: "backend/desktop/resources/motion-runtimes/tc-browser-session.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Session Edge isolee partagee par les rendus LiveScene et export",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/studio-motion-craft-render.mjs",
+        rel_path: "backend/desktop/resources/motion-runtimes/studio-motion-craft-render.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Cuisson LiveScene appelee par motion_craft.rs",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/live-scene-runtime.js",
+        rel_path: "backend/desktop/resources/motion-runtimes/live-scene-runtime.js",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Runtime LiveScene insere dans la page Motion Craft",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/motion-craft-stage.html",
+        rel_path: "backend/desktop/resources/motion-runtimes/motion-craft-stage.html",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Gabarit de page LiveScene insere par motion_craft.rs",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/resources/motion-runtimes/native-scene-bridge.js",
+        rel_path: "backend/desktop/resources/motion-runtimes/native-scene-bridge.js",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),
         rationale: "Pont de scenes HTML embarque dans le binaire Studio",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/agent-control/flow-video-plan.mjs",
+        rel_path: "backend/desktop/agent-control/flow-video-plan.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.ai_video.plan_batch"),
         rationale: "Planificateur deterministe Google Flow Video (Veo 3.1 Lite, <= 5 clips/j, alerte WAT)",
     },
     GovernedToolEntry {
-        rel_path: "native/track-content-desktop/agent-control/ai-video-collect.mjs",
+        rel_path: "backend/desktop/agent-control/ai-video-collect.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.ai_video.ingest_receipts"),
         rationale: "Collecteur MP4/WebM vers 02_generations/ai_videos avec recu SHA-256 et provenance",
@@ -269,7 +269,7 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
 ];
 
 /// Moteurs de scène livrés avec l’application : chaque fichier de ce dossier doit être déclaré.
-const MOTION_RUNTIMES_DIR: &str = "native/track-content-desktop/resources/motion-runtimes";
+const MOTION_RUNTIMES_DIR: &str = "backend/desktop/resources/motion-runtimes";
 /// Sous-modules du registre de scripts : chaque fichier de ce dossier doit être déclaré.
 const REGISTRY_MODULES_DIR: &str = "tools/registry";
 

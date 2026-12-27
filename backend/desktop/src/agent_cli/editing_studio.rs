@@ -377,7 +377,7 @@ pub fn catalog() -> Result<serde_json::Value, String> {
                 "revision_checked": true,
                 "portrait_only": true,
                 "duration_seconds": {"minimum": crate::quiz_video::MIN_DURATION_SECONDS, "maximum": crate::quiz_video::MAX_DURATION_SECONDS, "out_of_range": "clamped"},
-                "guide": "native/track-content-desktop/docs/agent-first/quiz-studio-commands.md"
+                "guide": "backend/desktop/docs/agent-first/quiz-studio-commands.md"
             },
             "animation_properties": {
                 "visual": ["position_x","position_y","scale_x","scale_y","rotation_degrees","opacity"],

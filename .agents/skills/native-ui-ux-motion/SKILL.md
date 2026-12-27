@@ -14,13 +14,13 @@ Use this skill when designing or improving Track Content Desktop's native interf
 
 ## Project references and authority
 
-Before work, follow the repository's root `AGENTS.md`. For native implementation, also follow `memory/agents/07-logiciel-de-bureau.md`, `memory/agents/09-modularite.md`, and `native/track-content-desktop/docs/rust-quality-reform.md`.
+Before work, follow the repository's root `AGENTS.md`. For native implementation, also follow `memory/agents/07-logiciel-de-bureau.md`, `memory/agents/09-modularite.md`, and `backend/desktop/docs/rust-quality-reform.md`.
 
 Use these existing design references instead of creating a competing UI memory:
 
-- [`interface-ui-ux-reference.md`](../../../native/track-content-desktop/docs/interface-ui-ux-reference.md) is the canonical UI inventory and design reference. It contains dated observations, control inventories, evidence labels, and open validation gaps. Recheck its claims against current code before relying on them.
+- [`interface-ui-ux-reference.md`](../../../backend/desktop/docs/interface-ui-ux-reference.md) is the canonical UI inventory and design reference. It contains dated observations, control inventories, evidence labels, and open validation gaps. Recheck its claims against current code before relying on them.
 - `design/native-desktop-mockups/` holds one dated folder per design. Read its brief before using an image as input. Mockups from before 2026-12-07 are only in Git history (commit `b9aade07`).
-- `frontend/desktop-ui/src/` and `native/track-content-desktop/src/ui_bridge/` own the UI v2 screens and Rust RPC/WebSocket contracts. Locate each screen's Svelte component and bridge handler rather than treating a single root file as a complete specification.
+- `frontend/desktop-ui/src/` and `backend/desktop/src/ui_bridge/` own the UI v2 screens and Rust RPC/WebSocket contracts. Locate each screen's Svelte component and bridge handler rather than treating a single root file as a complete specification.
 
 When sources disagree, use the latest explicit user decision for design intent and the current code for implemented behavior. Mark the mismatch and update the canonical reference; never silently treat an old capture or mockup as current.
 

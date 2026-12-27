@@ -54,11 +54,7 @@ function buildSceneEngine(): Plugin {
     },
     async closeBundle() {
       // Le moteur de scène est livré avec le Desktop, hors du dossier de l’interface.
-      const desktopRoot = ['../../backend/desktop', '../../native/track-content-desktop']
-        .map((candidate) => resolve(root, candidate))
-        .find((candidate) => existsSync(join(candidate, 'Cargo.toml')));
-      if (!desktopRoot) throw new Error('[ui-v2] dossier Desktop introuvable à côté de l’interface.');
-      const outDir = join(desktopRoot, 'resources', 'motion-runtimes');
+      const outDir = resolve(root, '../../backend/desktop/resources/motion-runtimes');
       await build({
         configFile: false,
         root,

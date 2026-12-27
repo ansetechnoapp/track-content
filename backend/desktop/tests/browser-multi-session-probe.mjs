@@ -86,8 +86,8 @@ const first = await screenshot(executable, surface, path.join(output, 'cef-perso
 const second = await screenshot(executable, surface, path.join(output, 'cef-travail-v4.png'), workId);
 const report = {
   schema_version: 1,
-  launcher: path.resolve('native/track-content-desktop/tests/browser-multi-session-fixture.mjs'),
-  probe: path.resolve('native/track-content-desktop/tests/browser-multi-session-probe.mjs'),
+  launcher: path.resolve('backend/desktop/tests/browser-multi-session-fixture.mjs'),
+  probe: path.resolve('backend/desktop/tests/browser-multi-session-probe.mjs'),
   fixture_url: fixture,
   session_ids: { default: 'default', travail: fixtureMetadata.session_id },
   targets: { personnel: defaultId, travail: workId },

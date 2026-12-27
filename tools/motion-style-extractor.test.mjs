@@ -17,7 +17,7 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifestSchema = JSON.parse(
-  await readFile(path.join(ROOT, "native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json"), "utf8"),
+  await readFile(path.join(ROOT, "backend/desktop/resources/editing-studio/template-manifest.v1.schema.json"), "utf8"),
 );
 
 function resolveNode(node) {

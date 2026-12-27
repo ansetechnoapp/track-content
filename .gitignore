@@ -51,8 +51,8 @@ yarn-error.log*
 # Résultats et captures de contrôles ponctuels créés à la racine du checkout
 /target/
 /target-*/
-/native/track-content-desktop/target/
-/native/track-content-desktop/target-*/
+/backend/desktop/target/
+/backend/desktop/target-*/
 /.openai/
 /generated_images/
 /hub-images/.staging/
@@ -145,13 +145,13 @@ freebuff-chat-*.md
 
 # Generated native desktop runtimes, packages, and rebuild stages
 /runtime/
-/native/track-content-desktop/runtime/
-/native/track-content-desktop/runtime.staging-*/
-/native/track-content-desktop/runtime.backup-*/
-/native/track-content-desktop/dist/
-/native/track-content-desktop/dist-native-*/
-/native/track-content-desktop/**/*.zip
-/native/track-content-desktop/packaging/*.tmp.*
+/backend/desktop/runtime/
+/backend/desktop/runtime.staging-*/
+/backend/desktop/runtime.backup-*/
+/backend/desktop/dist/
+/backend/desktop/dist-native-*/
+/backend/desktop/**/*.zip
+/backend/desktop/packaging/*.tmp.*
 
 # Caches HyperFrames régénérés à chaque rendu ou chaque run du workflow.
 # Un motif sans slash interne (`.thumbnails/`) matche déjà n'importe quelle profondeur ;
@@ -195,9 +195,9 @@ freebuff-chat-*.md
 *.studio-requests/
 
 # Sorties de runs d'agent et de diagnostic du logiciel natif (captures, logs de tests)
-/native/track-content-desktop/gui-diagnostics-*/
-/native/track-content-desktop/work/
-/native/track-content-desktop/*.log
+/backend/desktop/gui-diagnostics-*/
+/backend/desktop/work/
+/backend/desktop/*.log
 
 # Captures d'observation des maquettes : les PNG sont des rastérisations transitoires,
 # les README.md et manifests JSON texte restent suivis car ils portent l'audit.
@@ -215,7 +215,7 @@ freebuff-chat-*.md
 
 # Exécutables copiés à côté d'une maquette après un build de diagnostic. Un binaire
 # de 80 Mo dépasse le délai d'upload du receive-pack et fait échouer le push en 408,
-# puis alourdit chaque clone. L'exécutable se reconstruit depuis native/track-content-desktop ;
+# puis alourdit chaque clone. L'exécutable se reconstruit depuis backend/desktop ;
 # les audits texte voisins (snapshots.json, README.md) restent suivis.
 /design/native-desktop-mockups/**/post-build/diagnostic/
 
@@ -264,17 +264,3 @@ repomix-output*
 # Sauvegardes QA volumineuses de compositions.
 medias/*/qa/composition_*_before_*.json
 medias/*/qa/*_backup_*.json
-
-# Mêmes règles pour le dossier Desktop sous backend/
-/backend/desktop/target/
-/backend/desktop/target-*/
-/backend/desktop/runtime/
-/backend/desktop/runtime.staging-*/
-/backend/desktop/runtime.backup-*/
-/backend/desktop/dist/
-/backend/desktop/dist-native-*/
-/backend/desktop/**/*.zip
-/backend/desktop/packaging/*.tmp.*
-/backend/desktop/gui-diagnostics-*/
-/backend/desktop/work/
-/backend/desktop/*.log

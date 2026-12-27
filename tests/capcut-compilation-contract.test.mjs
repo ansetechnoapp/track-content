@@ -8,7 +8,7 @@ const read = (file) => readFile(new URL(file, root), "utf8");
 test("l’écran Compilation rapide et son traitement ne sont plus présents", async () => {
   const [webCatalog, nativeCatalog, server, packageJson, artifactService] = await Promise.all([
     read("backend/domain/tool-catalog.ts"),
-    read("native/track-content-desktop/src/tool_catalog.rs"),
+    read("backend/desktop/src/tool_catalog.rs"),
     read("tools/speech-removal-server.mjs"),
     read("package.json"),
     read("tools/tool-artifact-service.mjs"),

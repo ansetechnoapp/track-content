@@ -129,7 +129,7 @@ test("les textes saisis par l'utilisateur restent échappés dans le markup", ()
 });
 
 test("toute utilitaire Tailwind du markup existe dans le CSS compilé", async () => {
-  const css = await readFile(new URL("../native/track-content-desktop/resources/demos/motion-hyperframes/tailwind.css", import.meta.url), "utf8");
+  const css = await readFile(new URL("../backend/desktop/resources/demos/motion-hyperframes/tailwind.css", import.meta.url), "utf8");
   const generated = new Set<string>();
   for (const match of css.matchAll(/\.((?:\\.|[-\w])+)/g)) generated.add(match[1].replace(/\\/g, ""));
   const tokens = new Set<string>();

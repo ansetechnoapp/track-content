@@ -1,6 +1,6 @@
 # Accès complet des agents au logiciel
 
-Tout ce que l’interface sait faire est appelable en ligne de commande. Commencer ici quand aucune commande dédiée ne convient. Les commandes `agent-control.mjs` ci-dessous se lancent avec `node native/track-content-desktop/agent-control.mjs`.
+Tout ce que l’interface sait faire est appelable en ligne de commande. Commencer ici quand aucune commande dédiée ne convient. Les commandes `agent-control.mjs` ci-dessous se lancent avec `node backend/desktop/agent-control.mjs`.
 
 ## Trouver et appeler une action
 
@@ -45,9 +45,9 @@ track-content-desktop --compact browser session select <id>     # redémarre le 
 « Ajouter l’extension ? » ou un sélecteur de fichier échappent à CDP.
 
 ```powershell
-node native/track-content-desktop/agent-control.mjs dialogs
-node native/track-content-desktop/agent-control.mjs dialog-click <hwnd> "Cancel"
-node native/track-content-desktop/agent-control.mjs dialog-click <hwnd> "Select Folder" --text "C:\dossier\extension"
+node backend/desktop/agent-control.mjs dialogs
+node backend/desktop/agent-control.mjs dialog-click <hwnd> "Cancel"
+node backend/desktop/agent-control.mjs dialog-click <hwnd> "Select Folder" --text "C:\dossier\extension"
 ```
 
 Recopier le libellé rendu par `dialogs` : il suit la langue de Windows. Seules les fenêtres du logiciel sont visibles. Si une action accepte un chemin (`install_local`, par exemple), la préférer au sélecteur.
@@ -55,9 +55,9 @@ Recopier le libellé rendu par `dialogs` : il suit la langue de Windows. Seules 
 ## Essayer sans risque
 
 ```powershell
-node native/track-content-desktop/agent-control.mjs sandbox-start essai
-node native/track-content-desktop/agent-control.mjs --sandbox essai cli browser extensions status
-node native/track-content-desktop/agent-control.mjs sandbox-stop essai      # ferme et efface; --keep conserve
+node backend/desktop/agent-control.mjs sandbox-start essai
+node backend/desktop/agent-control.mjs --sandbox essai cli browser extensions status
+node backend/desktop/agent-control.mjs sandbox-stop essai      # ferme et efface; --keep conserve
 ```
 
 L’essai a ses propres données et médias. `sandbox-stop` ne ferme que le processus qu’il a lancé. `--sandbox` se place avant `cli`.

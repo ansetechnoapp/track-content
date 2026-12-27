@@ -409,7 +409,7 @@ export async function ensureBrowser(executable, options = {}, dependencies = {})
           message: 'Une vérification humaine ou une connexion est active dans le navigateur. Terminez l’étape ou relancez avec --force.',
           human_action: {
             kind: 'manual_browser',
-            resume: ['node', 'native/track-content-desktop/agent-control.mjs', 'browser-ensure'],
+            resume: ['node', 'backend/desktop/agent-control.mjs', 'browser-ensure'],
           },
         };
       }

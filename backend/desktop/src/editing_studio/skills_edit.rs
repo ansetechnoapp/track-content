@@ -434,11 +434,11 @@ pub fn text_motion_skill_copy_prompt(
              - **Composition** : `{}` (révision `{}`)\n\
              - **Skill demandé** : {} (`{}`)\n\
              - **Catégorie** : {}\n\
-             - **Fiche de référence** : `native/track-content-desktop/resources/editing-studio/skills/{}`\n\
-             - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/skills/{}`\n\
+             - **Fiche de référence** : `backend/desktop/resources/editing-studio/skills/{}`\n\
+             - **Fichier paramètres** : `backend/desktop/resources/editing-studio/skills/{}`\n\
              - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
              **Instructions pour l'agent** :\n\
-             1. Consulter la fiche `native/track-content-desktop/resources/editing-studio/skills/{}` pour la chorégraphie.\n\
+             1. Consulter la fiche `backend/desktop/resources/editing-studio/skills/{}` pour la chorégraphie.\n\
              2. Choisir le passage ou segment adéquat autour du curseur ({:.2} s) et appliquer le skill.\n\
              3. Préserver les sous-titres et textes déjà approuvés. Retirer ou transformer un clip seulement si l'utilisateur a demandé son remplacement ou si un doublon du même contenu est confirmé.\n\
              4. Produire une proposition principale éditable; ajouter une seconde variante seulement si elle est demandée ou utile à une comparaison concrète.",
@@ -476,11 +476,11 @@ pub fn workflow_delivery_skill_copy_prompt(
              - **Composition** : `{}` (révision `{}`)\n\
              - **Skill demandé** : {} (`{}`)\n\
              - **Catégorie** : {}\n\
-             - **Fiche Studio** : `native/track-content-desktop/resources/editing-studio/workflow-skills/{}`\n\
-             - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/workflow-skills/{}`\n\
+             - **Fiche Studio** : `backend/desktop/resources/editing-studio/workflow-skills/{}`\n\
+             - **Fichier paramètres** : `backend/desktop/resources/editing-studio/workflow-skills/{}`\n\
              - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
              **Directives pour l'agent** :\n\
-             1. Consulter la fiche Studio `native/track-content-desktop/resources/editing-studio/workflow-skills/{}`.\n\
+             1. Consulter la fiche Studio `backend/desktop/resources/editing-studio/workflow-skills/{}`.\n\
              2. {}\n\
              3. Respecter les garde-fous qualité, droits d'auteur et budget de session.",
             project_id,
@@ -525,12 +525,12 @@ pub fn video_montage_skill_copy_prompt(
                  - **Composition** : `{}` (révision `{}`)\n\
                  - **Skill demandé** : {} (`{}`)\n\
                  - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
+                 - **Fiche technique** : `backend/desktop/resources/editing-studio/video-skills/{}`\n\
+                 - **Fichier paramètres** : `backend/desktop/resources/editing-studio/video-skills/{}`\n\
                  - **Clip cible** : \"{}\" ({}, id: `{}`)\n\
                  - **Minutage du plan** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
                  **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour appliquer précisément la méthode de montage.\n\
+                 1. Consulter la fiche technique `backend/desktop/resources/editing-studio/video-skills/{}` pour appliquer précisément la méthode de montage.\n\
                  2. {}\n\
                  3. **Respect des pistes existantes** : préserver l'intégrité des autres pistes et ne pas modifier les éléments verrouillés.\n\
                  4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
@@ -567,11 +567,11 @@ pub fn video_montage_skill_copy_prompt(
                  - **Composition** : `{}` (révision `{}`)\n\
                  - **Skill demandé** : {} (`{}`)\n\
                  - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
+                 - **Fiche technique** : `backend/desktop/resources/editing-studio/video-skills/{}`\n\
+                 - **Fichier paramètres** : `backend/desktop/resources/editing-studio/video-skills/{}`\n\
                  - **Sélection cible** : {} clips ({:.2} s → {:.2} s, durée : {:.2} s)\n\n\
                  **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
+                 1. Consulter la fiche technique `backend/desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
                  2. {}\n\
                  3. **Respect des pistes existantes** : préserver l'intégrité des autres pistes et ne pas modifier les éléments verrouillés.\n\
                  4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
@@ -601,11 +601,11 @@ pub fn video_montage_skill_copy_prompt(
                  - **Composition** : `{}` (révision `{}`)\n\
                  - **Skill demandé** : {} (`{}`)\n\
                  - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/video-skills/{}`\n\
+                 - **Fiche technique** : `backend/desktop/resources/editing-studio/video-skills/{}`\n\
+                 - **Fichier paramètres** : `backend/desktop/resources/editing-studio/video-skills/{}`\n\
                  - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
                  **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
+                 1. Consulter la fiche technique `backend/desktop/resources/editing-studio/video-skills/{}` pour la méthode.\n\
                  2. Identifier les plans utiles autour du curseur ({:.2} s) et appliquer le skill.\n\
                  3. {}\n\
                  4. Produire une proposition de montage principale. Ajouter une autre proposition uniquement sur demande ou si elle apporte une comparaison utile.\n\
@@ -655,12 +655,12 @@ pub fn audio_skill_copy_prompt(
                  - **Composition** : `{}` (révision `{}`)\n\
                  - **Skill demandé** : {} (`{}`)\n\
                  - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
+                 - **Fiche technique** : `backend/desktop/resources/editing-studio/audio-skills/{}`\n\
+                 - **Fichier paramètres** : `backend/desktop/resources/editing-studio/audio-skills/{}`\n\
                  - **Clip audio cible** : \"{}\" ({}, id: `{}`)\n\
                  - **Minutage** : {:.2} s → {:.2} s (durée : {:.2} s)\n\n\
                  **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}` pour la méthode audio.\n\
+                 1. Consulter la fiche technique `backend/desktop/resources/editing-studio/audio-skills/{}` pour la méthode audio.\n\
                  2. {}\n\
                  3. Synchroniser avec précision le résultat audio dans les pistes de la composition et vérifier au lecteur vidéo du Studio.",
                 project_id,
@@ -695,11 +695,11 @@ pub fn audio_skill_copy_prompt(
                  - **Composition** : `{}` (révision `{}`)\n\
                  - **Skill demandé** : {} (`{}`)\n\
                  - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
+                 - **Fiche technique** : `backend/desktop/resources/editing-studio/audio-skills/{}`\n\
+                 - **Fichier paramètres** : `backend/desktop/resources/editing-studio/audio-skills/{}`\n\
                  - **Sélection cible** : {} clips audio ({:.2} s → {:.2} s, durée : {:.2} s)\n\n\
                  **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}` pour la méthode.\n\
+                 1. Consulter la fiche technique `backend/desktop/resources/editing-studio/audio-skills/{}` pour la méthode.\n\
                  2. {}\n\
                  3. **Respect des pistes audio** : préserver le mixage des pistes non concernées.\n\
                  4. Vérifier l'équilibre sonore dans le lecteur vidéo du Studio.",
@@ -728,11 +728,11 @@ pub fn audio_skill_copy_prompt(
                  - **Composition** : `{}` (révision `{}`)\n\
                  - **Skill demandé** : {} (`{}`)\n\
                  - **Catégorie** : {}\n\
-                 - **Fiche technique** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
-                 - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/audio-skills/{}`\n\
+                 - **Fiche technique** : `backend/desktop/resources/editing-studio/audio-skills/{}`\n\
+                 - **Fichier paramètres** : `backend/desktop/resources/editing-studio/audio-skills/{}`\n\
                  - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
                  **Directives pour l'agent** :\n\
-                 1. Consulter la fiche technique `native/track-content-desktop/resources/editing-studio/audio-skills/{}`.\n\
+                 1. Consulter la fiche technique `backend/desktop/resources/editing-studio/audio-skills/{}`.\n\
                  2. Identifier les sources audio utiles autour du curseur ({:.2} s) et appliquer le skill.\n\
                  3. {}\n\
                  4. Vérifier la synchronisation et le mixage dans le lecteur du Studio.",
@@ -776,11 +776,11 @@ pub fn visual_research_skill_copy_prompt(
              - **Composition** : `{}` (révision `{}`)\n\
              - **Skill demandé** : {} (`{}`)\n\
              - **Catégorie** : {}\n\
-             - **Fiche Studio** : `native/track-content-desktop/resources/editing-studio/visual-skills/{}`\n\
-             - **Fichier paramètres** : `native/track-content-desktop/resources/editing-studio/visual-skills/{}`\n\
+             - **Fiche Studio** : `backend/desktop/resources/editing-studio/visual-skills/{}`\n\
+             - **Fichier paramètres** : `backend/desktop/resources/editing-studio/visual-skills/{}`\n\
              - **Position curseur** : {:.2} s (durée totale : {:.2} s)\n\n\
              **Directives pour l'agent** :\n\
-             1. Consulter la fiche Studio `native/track-content-desktop/resources/editing-studio/visual-skills/{}` puis charger le skill agent correspondant sous `.agents/skills/`.\n\
+             1. Consulter la fiche Studio `backend/desktop/resources/editing-studio/visual-skills/{}` puis charger le skill agent correspondant sous `.agents/skills/`.\n\
              2. {}\n\
              3. Respecter le budget zéro et la règle zéro navigateur externe (API/CLI directe ou CEF intégré `chrome_sites` uniquement).\n\
              4. Livrer de vrais fichiers locaux dans `medias/<folderId>/01_sources/` avec SHA-256, licence vérifiée et placements exacts dans **Visuels** + **Montage vidéo**.",
@@ -816,11 +816,11 @@ pub fn append_user_managed_skill_definition(prompt: &mut String, skill: &MotionS
         "workflow-skills",
     ] {
         let guide_path = format!(
-            "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
+            "`backend/desktop/resources/editing-studio/{directory}/{}`",
             skill.md_filename
         );
         let parameters_path = format!(
-            "`native/track-content-desktop/resources/editing-studio/{directory}/{}`",
+            "`backend/desktop/resources/editing-studio/{directory}/{}`",
             skill.json_filename
         );
         *prompt = prompt.replace(&guide_path, "contenu ci-dessous");

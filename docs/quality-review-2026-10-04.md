@@ -7,7 +7,7 @@ Cette revue établit un premier état des lieux de l’organisation du dépôt, 
 ## État observé
 
 - Les frontières principales de l’application web sont déjà identifiées : routes HTTP sous `app/api/`, règles pures sous `app/domain/`, cas d’usage sous `app/features/`, services sous `app/server/`, et façade client Redux/RTK Query sous `app/store/`. Les règles de persistance et de sérialisation sont également explicites dans `AGENTS.md`.
-- Le shell Rust/egui est réparti en modules, mais `native/track-content-desktop/src/app.rs` contient encore environ **29 155 lignes**. La mémoire du projet décrit plusieurs extractions récentes; il reste un monolithe qui rend les changements d’interface plus difficiles à isoler et à relire.
+- Le shell Rust/egui est réparti en modules, mais `backend/desktop/src/app.rs` contient encore environ **29 155 lignes**. La mémoire du projet décrit plusieurs extractions récentes; il reste un monolithe qui rend les changements d’interface plus difficiles à isoler et à relire.
 - Plusieurs composants web gardent beaucoup de responsabilités dans un seul fichier : `content-production-studio.tsx` (**2 147 lignes**), `content-thought-tree-v3.tsx` (**1 611**), `unified-studio-shell.tsx` (**1 490**), `video-comparison-builder.tsx` (**1 412**) et `capcut-speech-studio.tsx` (**1 382**). `app/store/api.ts` concentre aussi **1 326 lignes** d’endpoints.
 - Le rapport hybride distingue correctement la compilation, les tests automatisés et les essais en fenêtre. Cette distinction doit rester la règle : les tests et la compilation ne prouvent pas le comportement réel de WebView2, l’affichage egui ou les parcours CapCut.
 

@@ -120,7 +120,7 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
             category: Category::Inspect,
             title: title.to_owned(),
             summary: summary.to_owned(),
-            command_template: format!("node native/track-content-desktop/agent-control.mjs {cli_name}"),
+            command_template: format!("node backend/desktop/agent-control.mjs {cli_name}"),
             aliases: vec![cli_name.clone()],
             keywords: vec!["agent-control".to_owned(), cli_name.clone(), "cef".to_owned()],
             schema_id: None,
@@ -136,7 +136,7 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
             preconditions: Vec::new(),
             unblock_with: vec!["cli.browser.cdp".to_owned()],
             typical_next: Vec::new(),
-            example_invocation: format!("node native/track-content-desktop/agent-control.mjs {cli_name}"),
+            example_invocation: format!("node backend/desktop/agent-control.mjs {cli_name}"),
         });
     }
 

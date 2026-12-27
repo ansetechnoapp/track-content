@@ -46,7 +46,7 @@ pub mod workspace_leases;
 
 use std::path::{Component, Path, PathBuf};
 
-/// Desktop workspace root (`native/track-content-desktop`), lexically normalized
+/// Desktop workspace root (`backend/desktop`), lexically normalized
 /// so that `.parent()` climbs match the real directory tree.
 pub fn workspace_root() -> PathBuf {
     normalize_lexically(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))

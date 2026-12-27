@@ -1,6 +1,6 @@
 # Pilotage CEF de la page Google
 
-Commandes réelles de `native/track-content-desktop/agent-control.mjs`, notée `$Control`. Il n'existe **aucune** commande générique `click`, `fill`, `read` ou `download` : le geste passe par `cdp`.
+Commandes réelles de `backend/desktop/agent-control.mjs`, notée `$Control`. Il n'existe **aucune** commande générique `click`, `fill`, `read` ou `download` : le geste passe par `cdp`.
 
 ## Ouvrir et retrouver la cible
 

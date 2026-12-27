@@ -439,6 +439,21 @@ Avant toute modification concernant la production vidéo, CapCut ou l’interfac
 
 Seul `memory/index.md` est autorisé directement à la racine de `memory/`. Le sous-dossier `memory/agents/` classe les consignes permanentes; les dossiers `YYYY-MM-DD/` regroupent les comptes rendus de la journée.
 
+## Réorganisation du 27/12/2026 : correspondance des chemins
+
+Les comptes rendus et rapports antérieurs gardent leurs anciens chemins. Traduire avec ce tableau.
+
+| Ancien chemin | Aujourd’hui |
+|---|---|
+| `native/track-content-desktop/resources/ui-v2/` | `frontend/desktop-ui/` |
+| `native/track-content-desktop/` | `backend/desktop/` (le dossier `native/` ne doit pas revenir) |
+| `app/domain/` (fichiers partagés avec les scripts), `app/lib/motion-export-canvas.ts` | `backend/domain/`, `backend/domain/lib/` |
+| `public/demos/`, `public/codex-training-60s/` | `backend/desktop/resources/demos/` |
+| Reste de `app/`, `worker/`, `db/`, `drizzle/`, `types/`, `.openai/` | Retiré : étiquette Git `archive-web-app` |
+| `public/production/` et autres fichiers de `public/` | Archive hors Git `_archives/track_content_reorg_20261227/web/public/` |
+| `work/`, `media/`, `analysis/`, `generated_images/`, `assets/`, `Ecran/` | Archive hors Git `_archives/track_content_reorg_20261227/` |
+| `_templates/` | `project/espace-editorial/_templates/` |
+
 ## Consignes permanentes
 
 Les règles en vigueur sont classées par sujet dans [`agents/INDEX.md`](./agents/INDEX.md). Cette mémoire conserve les faits, les incidents et leurs preuves; ne pas recopier les règles dans cet index.

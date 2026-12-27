@@ -72,7 +72,7 @@ function publicResult(data, targetId, action) {
   if (state.human_action) output.human_action = {
     kind: state.human_action, target_id: targetId, url: data.url,
     instruction: state.message,
-    resume: ['node', 'native/track-content-desktop/agent-control.mjs', action, data.site, targetId],
+    resume: ['node', 'backend/desktop/agent-control.mjs', action, data.site, targetId],
     target_ids_may_change: true,
   };
   return output;
@@ -165,7 +165,7 @@ async function navigate(executable, site, address, options) {
       }
     } catch(error) {
       if (error.code === 'BROWSER_MANUAL_HANDOFF') {
-        return { schema_version: 1, ok: false, status: 'human_verification_required', site, requested_url: address, human_action: { kind: 'captcha_or_login', instruction: error.message, resume: ['node','native/track-content-desktop/agent-control.mjs','broll-resume',site], after_human_success: ['node','native/track-content-desktop/agent-control.mjs','browser-mode','controlled'], browser_restart_required: true, target_ids_preserved: false }, page: null, browser_profile: profile, request_id: receipt.request_id, message: error.message };
+        return { schema_version: 1, ok: false, status: 'human_verification_required', site, requested_url: address, human_action: { kind: 'captcha_or_login', instruction: error.message, resume: ['node','backend/desktop/agent-control.mjs','broll-resume',site], after_human_success: ['node','backend/desktop/agent-control.mjs','browser-mode','controlled'], browser_restart_required: true, target_ids_preserved: false }, page: null, browser_profile: profile, request_id: receipt.request_id, message: error.message };
       }
       lastError = error.message;
     }
@@ -184,7 +184,7 @@ export async function runBrollCommand(executable, action, values, options = {}) 
     result = {
       schema_version: 1, ok: true, browser: 'CEF intégré Track Content', default_profile: 'Recherche B-roll',
       sites: BROLL_SEARCH_SITES.map(site=>({ site, host: BROLL_HOSTS[site], kind: site === 'openverse' ? 'image' : 'video', commands: ['broll-search','broll-results','broll-collect','broll-open','broll-inspect','broll-resume'], automated_filters: site === 'pexels' ? ['orientation','resolution:4k'] : site === 'pixabay' ? ['resolution:4k'] : [], availability: 'verify_in_browser' })),
-      method: 'native/track-content-desktop/docs/broll-browser-workflow.md',
+      method: 'backend/desktop/docs/broll-browser-workflow.md',
     };
   } else if (action === 'broll-resume' && values.length === 1 && values[0].toLowerCase().endsWith('.json')) {
     result = await resumeObservation(executable, values[0], options);
@@ -211,7 +211,7 @@ export async function runBrollCommand(executable, action, values, options = {}) 
   result.timing.elapsed_ms = Date.parse(result.timing.completed_at) - Date.parse(started);
   if (destination) {
     result.saved_to = destination;
-    if (result.human_action) result.human_action.resume = ['node', 'native/track-content-desktop/agent-control.mjs', 'broll-resume', destination];
+    if (result.human_action) result.human_action.resume = ['node', 'backend/desktop/agent-control.mjs', 'broll-resume', destination];
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
   }

@@ -45,4 +45,4 @@ Des hooks appliquent une partie de ces règles dans Claude Code et Antigravity, 
 | Voix Google Gemini, balises expressives | [google-gemini-tts](.agents/skills/google-gemini-tts/SKILL.md), [balises](.agents/skills/tc-domain-voice-and-audio/references/audio_expressive_tags.md) |
 
 - `.agents/skills/tc-domain-*` est généré par `editing-studio skills sync-agent-standard` : lire le `SKILL.md` du domaine, puis la seule fiche utile. Corriger le catalogue du Studio, pas ces fichiers. Les autres skills se modifient directement.
-- Pour un montage, `track-content-desktop --compact agent resolve --task "<intention>"` peut proposer la commande et la fiche ([trouver le binaire](native/track-content-desktop/docs/agent-first-cli.md)).
+- Pour un montage, `track-content-desktop --compact agent resolve --task "<intention>"` peut proposer la commande et la fiche ([trouver le binaire](backend/desktop/docs/agent-first-cli.md)).

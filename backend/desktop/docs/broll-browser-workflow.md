@@ -1,6 +1,6 @@
 # Recherche B-roll avec le navigateur intégré
 
-Entrée commune pour les agents : `node native/track-content-desktop/agent-control.mjs broll-catalog`. Les commandes utilisent exclusivement le CEF hébergé par Track Content. Le [contrat live](agent-first/live-control.md) reste l’autorité du pilotage et le [guide médias](../../../memory/agents/10-recherche-medias-broll.md) celle des sources et de la préparation vidéo.
+Entrée commune pour les agents : `node backend/desktop/agent-control.mjs broll-catalog`. Les commandes utilisent exclusivement le CEF hébergé par Track Content. Le [contrat live](agent-first/live-control.md) reste l’autorité du pilotage et le [guide médias](../../../memory/agents/10-recherche-medias-broll.md) celle des sources et de la préparation vidéo.
 
 ## Parcours court
 
@@ -11,7 +11,7 @@ Entrée commune pour les agents : `node native/track-content-desktop/agent-contr
 5. Sauvegarder l’observation et réutiliser ses URL dans le parcours d’acquisition existant. Une vignette ou un poster n’est jamais renvoyé comme aperçu vidéo.
 
 ```powershell
-$Control = 'C:\Users\kevin\Allproject\track_content\native\track-content-desktop\agent-control.mjs'
+$Control = 'C:\Users\kevin\Allproject\track_content\backend\desktop\agent-control.mjs'
 node $Control broll-search pixabay 'forest path'
 node $Control broll-results pixabay <target_id> --limit 5
 node $Control broll-collect pixabay <target_id> --limit 15 --scrolls 3 --output work/research/forest-results.json --summary

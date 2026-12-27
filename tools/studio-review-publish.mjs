@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findExecutable, native, submit } from '../native/track-content-desktop/agent-control/core.mjs';
+import { findExecutable, native, submit } from '../backend/desktop/agent-control/core.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const REQUIRED_FRAMES_PER_SCENE = 12;

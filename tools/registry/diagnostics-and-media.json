@@ -402,11 +402,11 @@
         "sites-browser-automation"
       ]
     },
-    "entrypoint": "native/track-content-desktop/agent-control.mjs browser-ensure [url] [--browser-profile <nom>] [--force]",
+    "entrypoint": "backend/desktop/agent-control.mjs browser-ensure [url] [--browser-profile <nom>] [--force]",
     "command": {
       "executable": "$node",
       "args": [
-        "native/track-content-desktop/agent-control.mjs",
+        "backend/desktop/agent-control.mjs",
         "browser-ensure",
         {
           "input": "url",
@@ -462,11 +462,11 @@
         "sites-browser-automation"
       ]
     },
-    "entrypoint": "native/track-content-desktop/agent-control.mjs <action> <site> [target_id] --output <nouveau.json> --summary",
+    "entrypoint": "backend/desktop/agent-control.mjs <action> <site> [target_id] --output <nouveau.json> --summary",
     "command": {
       "executable": "$node",
       "args": [
-        "native/track-content-desktop/agent-control.mjs",
+        "backend/desktop/agent-control.mjs",
         {
           "input": "action"
         },

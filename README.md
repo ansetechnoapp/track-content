@@ -25,11 +25,11 @@ pnpm install --frozen-lockfile
 
 Le logiciel se lance depuis son raccourci du menu Démarrer. Sa ligne de
 commande est décrite dans
-[`agent-first-cli.md`](./native/track-content-desktop/docs/agent-first-cli.md).
+[`agent-first-cli.md`](./backend/desktop/docs/agent-first-cli.md).
 
 ## Zones principales
 
-- `native/track-content-desktop/` : logiciel de bureau (Rust, CEF, interface Svelte)
+- `backend/desktop/` : logiciel de bureau (Rust, CEF, interface Svelte)
 - `backend/domain/` : règles métier partagées avec les scripts
 - `tools/` : scripts réutilisables, CapCut, rendu et services locaux
 - `tools/agent-script-registry.mjs` : registre des scripts exposés aux agents

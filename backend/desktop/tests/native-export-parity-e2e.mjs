@@ -1,7 +1,7 @@
 /**
  * Gate WYSIWYG de l'export natif : un vrai export Desktop, comparé à la page de scène de l'aperçu.
  *
- * Lancer : node --test native/track-content-desktop/tests/native-export-parity-e2e.mjs
+ * Lancer : node --test backend/desktop/tests/native-export-parity-e2e.mjs
  * (exige `pnpm build` et un binaire Desktop à jour). Profil, base et médias sont jetables.
  *
  * Deux montages : la lumière et la caméra agissent sur toute la durée d'un montage, donc elles

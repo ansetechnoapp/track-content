@@ -1,5 +1,5 @@
 {
-  "$schema": "../../native/track-content-desktop/resources/editing-studio/template-reference.v1.schema.json",
+  "$schema": "../../backend/desktop/resources/editing-studio/template-reference.v1.schema.json",
   "id": "fable-5-2-iamwesleysmits",
   "version": 1,
   "creator": "@iamwesleysmits",

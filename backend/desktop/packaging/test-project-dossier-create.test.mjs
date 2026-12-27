@@ -37,7 +37,7 @@ test("packaged runner refuses direct project/ creation without mutating the Doss
     "TRACK_CONTENT_DESKTOP_EXECUTABLE",
   ];
   const previous = new Map(envNames.map((name) => [name, process.env[name]]));
-  process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE = path.join(packageRoot, "native", "track-content-desktop", "track-content-desktop.exe");
+  process.env.TRACK_CONTENT_DESKTOP_EXECUTABLE = path.join(packageRoot, "backend", "desktop", "track-content-desktop.exe");
   process.env.TRACK_AGENT_DESKTOP_APPROVED_SCRIPT_ID = "desktop.project-dossier-create";
   process.env.TRACK_AGENT_SCRIPT_ID = "desktop.project-dossier-create";
   process.env.TRACK_AGENT_DESKTOP_APPROVED_PROJECT_ID = "desktop-global";

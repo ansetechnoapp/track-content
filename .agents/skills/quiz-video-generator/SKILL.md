@@ -15,13 +15,13 @@ Create quiz scenes as ordinary `TextClip`, `ImageClip`, `VideoClip`, and `AudioC
 2. Discover installed built-in templates with:
 
    ```powershell
-   node native/track-content-desktop/agent-control.mjs template-list
+   node backend/desktop/agent-control.mjs template-list
    ```
 
 3. Prepare one JSON request and apply it with:
 
    ```powershell
-   node native/track-content-desktop/agent-control.mjs template-apply C:/absolute/path/template-request.json
+   node backend/desktop/agent-control.mjs template-apply C:/absolute/path/template-request.json
    ```
 
    The request contains `project_id`, `composition_id`, `expected_revision`, `template_id`, `start_us`, and an optional `parameters` object. Use `quiz-scanner-dynamic` for quiz scenes and `title-card-basic` for title scenes. The command validates every parameter and saves the complete operation in one revision-checked transaction.
@@ -42,4 +42,4 @@ Template application creates editable timeline layers; it does not render an MP4
 
 ## Manifest contract
 
-Built-in recipes and their parameter types are defined in `native/track-content-desktop/resources/editing-studio/template-manifests/`; the shared v1 JSON Schema is `native/track-content-desktop/resources/editing-studio/template-manifest.v1.schema.json`. Add new subjects or title formats through a manifest recipe and its parameter definitions rather than branching on subject names in the generator.
+Built-in recipes and their parameter types are defined in `backend/desktop/resources/editing-studio/template-manifests/`; the shared v1 JSON Schema is `backend/desktop/resources/editing-studio/template-manifest.v1.schema.json`. Add new subjects or title formats through a manifest recipe and its parameter definitions rather than branching on subject names in the generator.

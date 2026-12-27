@@ -32,7 +32,7 @@
   let errorText = $state<string | null>(null);
 
   const CLI_COMMAND =
-    'cargo run --manifest-path native/track-content-desktop/Cargo.toml --bin track-content-desktop -- agent desktop inspect --json';
+    'cargo run --manifest-path backend/desktop/Cargo.toml --bin track-content-desktop -- agent desktop inspect --json';
 
   async function refreshInspect(): Promise<void> {
     loading = true;

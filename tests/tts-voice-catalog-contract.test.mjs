@@ -111,7 +111,7 @@ test("le runner natif accepte les 15 clés valides et refuse Henri ou une voix i
 
 test("le schéma v1 liste uniquement les clés autorisées par le catalogue", async () => {
   const v1Url = new URL(
-    "../native/track-content-desktop/schemas/voice-tts-request.v1.schema.json",
+    "../backend/desktop/schemas/voice-tts-request.v1.schema.json",
     import.meta.url,
   );
   const v1 = JSON.parse(await readFile(v1Url, "utf8"));

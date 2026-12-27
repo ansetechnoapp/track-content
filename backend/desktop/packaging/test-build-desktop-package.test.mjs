@@ -39,12 +39,12 @@ test("Desktop package build declares the shared resource budget and requires an 
     /arbre recopié \(backend\/domain\)/,
   );
   assert.throws(
-    () => assertSafePackageOutputRoot(path.join(sourceRoot, "native", "track-content-desktop", "resources", "package-output"), sourceRoot),
+    () => assertSafePackageOutputRoot(path.join(sourceRoot, "backend", "desktop", "resources", "package-output"), sourceRoot),
     /arbre recopié/u,
   );
   assert.equal(
-    assertSafePackageOutputRoot(path.join(sourceRoot, "native", "track-content-desktop", "dist-native-test"), sourceRoot),
-    path.join(sourceRoot, "native", "track-content-desktop", "dist-native-test"),
+    assertSafePackageOutputRoot(path.join(sourceRoot, "backend", "desktop", "dist-native-test"), sourceRoot),
+    path.join(sourceRoot, "backend", "desktop", "dist-native-test"),
   );
   assert.throws(
     () => assertSafePackageOutputRoot(path.join(sourceRoot, "external-packages", "package-output"), sourceRoot, path.join(sourceRoot, "external-packages")),
@@ -65,7 +65,7 @@ test("Desktop package build declares the shared resource budget and requires an 
 });
 
 test("direct package build lease verification rejects an invocation without a scheduler lease", async () => {
-  const verifier = path.join(root, "native", "track-content-desktop", "packaging", "verify-package-build-lease.mjs");
+  const verifier = path.join(root, "backend", "desktop", "packaging", "verify-package-build-lease.mjs");
   const env = { ...process.env };
   delete env.TRACK_CONTENT_RESOURCE_LEASE;
   const result = spawnSync(process.execPath, [verifier, "--cpu-threads", "1"], {
@@ -79,8 +79,8 @@ test("direct package build lease verification rejects an invocation without a sc
 });
 
 test("PowerShell package entrypoint validates the lease before staging or Cargo", async () => {
-  const script = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
-  const runner = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "build-desktop-package.mjs"), "utf8");
+  const script = await readFile(path.join(root, "backend", "desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
+  const runner = await readFile(path.join(root, "backend", "desktop", "packaging", "build-desktop-package.mjs"), "utf8");
   const verify = script.indexOf("verify-package-build-lease.mjs");
   const preservePartialArchive = script.indexOf("Move-Item -LiteralPath $archivePath");
   const stage = script.indexOf("New-Item -ItemType Directory -Path $stage");
@@ -102,7 +102,7 @@ test("PowerShell package entrypoint validates the lease before staging or Cargo"
 
 test("the packaging scripts are valid PowerShell and stay pure ASCII", { skip: process.platform !== "win32" }, async () => {
   for (const name of ["Build-DesktopPackage.ps1", "Prepare-DesktopRuntime.ps1", "test-runtime-package.ps1", "Invoke-MaintenanceGate.ps1"]) {
-    const file = path.join(root, "native", "track-content-desktop", "packaging", name);
+    const file = path.join(root, "backend", "desktop", "packaging", name);
     const bytes = await readFile(file);
     assert.equal(bytes.findIndex((byte) => byte > 127), -1, `${name} contient un octet non-ASCII`);
     const parsed = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
@@ -113,7 +113,7 @@ test("the packaging scripts are valid PowerShell and stay pure ASCII", { skip: p
 });
 
 test("every repository file the package marks as critical exists in the sources", async () => {
-  const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
+  const buildScript = await readFile(path.join(root, "backend", "desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
   const block = buildScript.slice(buildScript.indexOf("$criticalFiles = @("), buildScript.indexOf("$entrypointListText ="));
   const listed = [...block.matchAll(/["']((?:tools|\$desktopRel)\/[^"']+)["']/gu)]
     .map((match) => match[1].replace("$desktopRel", desktopRelative(root)));
@@ -124,8 +124,8 @@ test("every repository file the package marks as critical exists in the sources"
 });
 
 test("the package smoke runs the dossier test and installation scripts from its source snapshot", async () => {
-  const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
-  const runtimeSmoke = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "test-runtime-package.ps1"), "utf8");
+  const buildScript = await readFile(path.join(root, "backend", "desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
+  const runtimeSmoke = await readFile(path.join(root, "backend", "desktop", "packaging", "test-runtime-package.ps1"), "utf8");
   assert.match(buildScript, /Join-Path \$desktopRoot 'packaging\/Install-TrackContentDesktop\.ps1'/u);
   assert.match(buildScript, /Join-Path \$desktopRoot 'packaging\/Uninstall-TrackContentDesktop\.ps1'/u);
   assert.match(buildScript, /Join-Path \$desktopRoot 'packaging\/README\.md'/u);
@@ -140,15 +140,15 @@ test("the package smoke runs the dossier test and installation scripts from its 
 });
 
 test("the installed runtime smoke executes the native CapCut bridge policy test", async () => {
-  const buildScript = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
-  const runtimeSmoke = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "test-runtime-package.ps1"), "utf8");
+  const buildScript = await readFile(path.join(root, "backend", "desktop", "packaging", "Build-DesktopPackage.ps1"), "utf8");
+  const runtimeSmoke = await readFile(path.join(root, "backend", "desktop", "packaging", "test-runtime-package.ps1"), "utf8");
   assert.match(buildScript, /tests\/native-script-bridge-policy\.test\.mjs/u);
   assert.match(runtimeSmoke, /tests\/native-script-bridge-policy\.test\.mjs/u);
   assert.match(runtimeSmoke, /# pass 1/u);
 });
 
 test("the runtime smoke captures expected lifecycle refusals under strict PowerShell errors", async () => {
-  const runtimeSmoke = await readFile(path.join(root, "native", "track-content-desktop", "packaging", "test-runtime-package.ps1"), "utf8");
+  const runtimeSmoke = await readFile(path.join(root, "backend", "desktop", "packaging", "test-runtime-package.ps1"), "utf8");
   const invocation = runtimeSmoke.indexOf("$guardOutput = & $windowsPowerShell");
   const guardStart = runtimeSmoke.lastIndexOf("$previousErrorActionPreference = $ErrorActionPreference", invocation);
   const guardEnd = runtimeSmoke.indexOf("$guardText = $guardOutput", invocation);

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const bridgePath = path.join(projectRoot, "native", "track-content-desktop", "script-bridge.mjs");
+const bridgePath = path.join(projectRoot, "backend", "desktop", "script-bridge.mjs");
 const disabledIds = [
   "capcut.split-apply",
   "capcut.remove-apply",

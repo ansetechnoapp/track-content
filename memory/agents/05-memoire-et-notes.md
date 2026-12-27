@@ -35,7 +35,7 @@ Avant toute action concernant CapCut, l’automatisation vidéo, l’interface d
 - `CLAUDE.md` importe `AGENTS.md`. `.claude/` contient les réglages de Claude Code et des renvois vers `.agents/skills/`; aucune règle n’y est écrite.
 - `project/AGENTS.md` : tout ce qui touche au registre `project/` — identité, dossiers, `Info.md`, `plan.md`, `Prompts.md`, `users.md`, cycle création / liaison / archivage, audit et projection Desktop. Test : la règle change si un dossier est ajouté, renommé ou archivé.
 - `tools/video-production/README.md` et `tools/agent-script-registry.mjs` : comment lancer une commande, ses options, ses garde-fous. Test : la règle se vérifie en exécutant le script.
-- `native/track-content-desktop/docs/` : plan et validation du logiciel de bureau.
+- `backend/desktop/docs/` : plan et validation du logiciel de bureau.
 - `docs/OUTILS_VIDEO_OPEN_SOURCE.md` : analyse de la machine et catalogue d’outils open source dans leur état vérifié; `memory/agents/03-video-capcut-medias.md` ne conserve que la conséquence exécutoire.
 - `memory/YYYY-MM-DD/` et `memory/index.md` : faits datés, incidents, mesures et preuves opérationnelles, jamais une règle permanente.
 - Les renvois vers les propriétaires spécialisés sont des pointeurs; les détails d’exécution restent dans leurs guides et registres.

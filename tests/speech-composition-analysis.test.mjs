@@ -129,7 +129,7 @@ test("missing, empty or nonoverlapping INA output preserves confirmed Whisper se
 test("the Desktop speech analyzer stays isolated from CapCut and the server monolith", async () => {
   const source = await readFile(new URL("../tools/speech-composition-analysis.mjs", import.meta.url), "utf8");
   const runner = await readFile(new URL("../tools/speech-composition-runner.mjs", import.meta.url), "utf8");
-  const packager = await readFile(new URL("../native/track-content-desktop/packaging/Build-DesktopPackage.ps1", import.meta.url), "utf8");
+  const packager = await readFile(new URL("../backend/desktop/packaging/Build-DesktopPackage.ps1", import.meta.url), "utf8");
   assert.doesNotMatch(source, /capcut|speech-removal-server|import\s+\w+\s+from\s+["']ffmpeg-static["']/iu);
   assert.match(runner, /from\s+["']\.\/speech-composition-analysis\.mjs["']/u);
   assert.match(runner, /keepAmbiguous:\s*request\.keepAmbiguous/u);
@@ -142,7 +142,7 @@ test("the Desktop speech analyzer stays isolated from CapCut and the server mono
 
 test("a silent video returns a Reste report without a heavyweight resource lease", async (context) => {
   let ffmpeg = process.env.FFMPEG_BIN || process.env.TRACK_CONTENT_DESKTOP_FFMPEG_PATH;
-  const bundledFfmpeg = fileURLToPath(new URL("../native/track-content-desktop/runtime/ffmpeg.exe", import.meta.url));
+  const bundledFfmpeg = fileURLToPath(new URL("../backend/desktop/runtime/ffmpeg.exe", import.meta.url));
   if (!ffmpeg && existsSync(bundledFfmpeg)) ffmpeg = bundledFfmpeg;
   if (!ffmpeg) {
     try {
