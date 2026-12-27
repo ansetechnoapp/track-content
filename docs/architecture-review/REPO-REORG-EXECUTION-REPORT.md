@@ -51,7 +51,8 @@ L’application web est archivée derrière le tag Git `archive-web-app` et reti
 | `272e9ece` | Lot 5a (`git mv` pur) | `refactor(reorg): move the desktop to backend/desktop` |
 | `c5024f0b` | Lot 5b | `chore(reorg): point every active path at backend/desktop` |
 | `4bc7e8ea` | Correctif annexe | `fix(flow_browser): protect every Google Flow address from extension restarts` |
-| *(commit de clôture)* | Audit final | `chore(reorg): fix shortcut guard and record execution report` |
+| `be21ce75` | Clôture | `chore(reorg): fix shortcut guard and record execution report` |
+| `06adc439` | Clôture | `fix(reorg): restore the previous lint scope and a dropped catalogue assertion` |
 
 Les renommages purs (`611356a6`, `272e9ece`) sont bien séparés des commits de correction de chemins pour préserver le suivi d’historique Git.
 
@@ -97,7 +98,9 @@ Source : `backend/desktop/docs/maintenance-gate-report.md` (exécutée le `2026-
 
 | Contrôle | Statut | Résultat exact |
 | :--- | :--- | :--- |
-| `pnpm run scripts:doctor` | **PASS** | `118` scripts agent, `5` raccourcis, `102` commandes pnpm ; liens, chemins, tailles et renvois de skills conformes. |
+| `pnpm run scripts:doctor` | **PASS** | `118` scripts agent, `5` raccourcis, `102` commandes pnpm ; liens, chemins, tailles et renvois de skills conformes. Relancé après `06adc439`. |
+| `pnpm run desktop:e2e` (binaire de `c5024f0b`) | **PASS** au 2e passage | 1er passage : 37/38, échec de `e2e-hover-zero-rpc` (un appel `workspace.lease.list`). 2e passage : **38/38**. |
+| `pnpm run lint` | **ÉCHEC** (54 erreurs) | Surtout des variables inutilisées et `no-undef` dans `tools/`. `git blame` : une seule des 56 erreurs mesurées tombait sur une ligne écrite pendant la réorganisation (corrigée dans `06adc439`). |
 | `pnpm run typecheck` | **PASS** | `tsc --noEmit`, code de sortie `0`. |
 | `pnpm test` (`TRACK_CONTENT_DESKTOP_DATA_DIR` isolé en temp) | **PASS** | `613` tests, `612` réussis, `0` échec, `0` annulé, `1` ignoré (`304,97 s`). |
 | Présence de `native/` | **PASS** | `False` (aucun résidu). |
@@ -112,7 +115,7 @@ Source : `backend/desktop/docs/maintenance-gate-report.md` (exécutée le `2026-
 - `.github/workflows/ci.yml` : filtre `node` couvre `backend/**`, filtre `rust` couvre `backend/desktop/**` et `frontend/desktop-ui/**`.
 - `backend/desktop/build.rs`, `backend/desktop/src/ui_bridge/mod.rs` et `frontend/desktop-ui/vite.config.ts` : pointent tous vers `frontend/desktop-ui` et `backend/desktop/resources/motion-runtimes`.
 - `memory/index.md` : contient la table de correspondance « ancien chemin → nouveau chemin ».
-- Les seules occurrences restantes de `native/track-content-desktop` dans le code actif sont les fallbacks dual-path du Lot 3 dans `backend/desktop/packaging/`.
+- L’ancien chemin `native/track-content-desktop` reste cité, pour compatibilité ou contrôle, dans `tools/desktop-root.mjs`, `crates/tc-core/src/runtime_paths.rs`, `src/worker.rs` (donnée de test), `src/editing_studio/subject_mask.rs` et six scripts de `backend/desktop/packaging/`.
 
 ---
 
@@ -128,13 +131,15 @@ Source : `backend/desktop/docs/maintenance-gate-report.md` (exécutée le `2026-
 - **Vérification CLI officielle (`--compact projects list`) :** `EXIT=0`, `STDERR_LEN=0`, `STDOUT_LEN=7328`, `total: 20`, `active: 19`, `archived: 1`, `verified: true`, `first_folder: 00000001`.
 - **Correctif `Use-SourceDesktopShortcut.ps1` :** accepte désormais le binaire debug source, les anciens chemins `LOCALAPPDATA\Programs\Track Content Desktop\{backend\desktop,native\track-content-desktop}\track-content-desktop.exe`, ainsi que les bundles `target\agent-updates\<id>\track-content-desktop.exe` sous le dépôt.
 
-*Limite non exécutée ici :* aucune ouverture visuelle interactive de la fenêtre Desktop n’a été effectuée dans cette passe de clôture (`desktop:e2e` et capture live UI restent à rejouer si souhaité avant fusion sur `main`).
+**Activation :** le raccourci a été activé par `Build-AgentUpdate.mjs --activate` (session « Synchronisation des extensions Chromium », à votre demande), et non par `Use-SourceDesktopShortcut.ps1`. Le bundle `8f113624…` a été compilé sur `c5024f0b` avec la modification de `lifecycle.rs`, commitée ensuite en `4bc7e8ea`. Cette session a vérifié le démarrage et le chargement d’une page dans un bac à sable.
+
+**Attention avec le script élargi :** s’il est lancé maintenant, il remplace le raccourci vers ce bundle par `target/debug/track-content-desktop.exe`. L’ancienne version refusait de le faire.
 
 ---
 
 ## 6. État du bridge Drive
 
-- **Processus watcher :** `scripts/bridge-watch.ps1` v3.0.3 actif (PID `58572`).
+- **Processus watcher :** `scripts/bridge-watch.ps1` actif (PID `58572`, démarré à 18:24:47). Revérifié à 19:21 : `heartbeatAt` à jour et `gitHead: "be21ce75"`. Les valeurs ci-dessous sont un relevé antérieur.
 - **`04_reports/bridge-status.json` :** `state: "idle"`, `fastPathReady: true`, `gitHead: "4bc7e8ea"`, `activeScope: ["backend/desktop/src/workspace_hub/store.rs"]`, `heartbeatAt: "2026-12-27T19:11:41+01:00"`.
 - **`05_context/repo-pulse.json` :** branche `reorg/backend-frontend`, `uiDistMtimeUtc: "2026-12-27T17:50:03Z"`, `debugExeKb: 89597.5`, `ephemeralCount: 1` (2 après dépôt de ce rapport, sous le plafond de 3).
 - **`05_context/bridge-rules.md` :** mis à jour ; interdit explicitement de recréer, restaurer ou référencer `native/` et rejette tout bundle sous `native/`.
@@ -143,8 +148,27 @@ Source : `backend/desktop/docs/maintenance-gate-report.md` (exécutée le `2026-
 
 ## 7. Points restants pour les Lots 6–7 et suite
 
-1. **Fusion sur `main` :** la branche `reorg/backend-frontend` n’est pas encore fusionnée dans `main` (`e8b723de`). Faire un lancement visuel rapide depuis le menu Démarrer puis fusionner/pousser selon décision.
+1. **Fusion sur `main` :** `reorg/backend-frontend` n’est ni fusionnée ni poussée (`main` reste à `e8b723de`). La fusion attend votre décision.
 2. **Lot 6 (facultatif) — `tools/` → `backend/tools/` :** toujours à la racine comme décidé. Touche les `include_str!` Rust, le registre agent, `package.json`, les tests, le packager, les skills et la variable Windows `WHISPER_CPP_BIN`.
 3. **Lot 7 — Retrait de la compatibilité dual-path :** une fois le Lot 6 stabilisé (ou si le Lot 6 est reporté durablement), retirer les fallbacks `native/track-content-desktop` introduits au Lot 3 dans `tools/desktop-root.mjs`, `tc-core` et `backend/desktop/packaging/`.
 4. **Écart préexistant hors réorg :** réconcilier le titre CapCut du projet `00000012` signalé par `pnpm run project:registry-audit`.
-5. **Observation `desktop:e2e` :** `pnpm run desktop:e2e` n’a pas été rejoué lors de cette passe de clôture afin d’éviter des mutations/captures inutiles après la Maintenance Gate 6/6 ; à lancer avant ou après la fusion si un contrôle E2E UI est souhaité.
+5. **Test instable `e2e-hover-zero-rpc` :** l’interface interroge `workspace.lease.list` toutes les 10 s ; cet appel peut tomber dans la fenêtre mesurée par le test. Le code de l’interface n’a changé que d’une chaîne depuis `pre-reorg`.
+
+---
+
+## 8. Ce qu’il faut savoir en plus
+
+### Écarts au déroulement prévu
+- **`93ccc6db` n’a pas été commité par Claude Code.** Il porte votre identité Git et contient exactement les 345 suppressions du site qui étaient indexées. Auteur de l’action non identifié ; rien n’est perdu et l’historique n’a pas été réécrit.
+- **`be21ce75`** (ce rapport dans sa première version et la garde du raccourci) a été commité par une passe que la session d’exécution n’a pas identifiée.
+- Une autre session a travaillé sur la même branche pendant la validation (`4bc7e8ea`, deux activations de bundle).
+- **Extraction du domaine :** 50 fichiers de `app/domain/` (et non 49), plus `motion-export-canvas.ts`.
+- **Tests :** depuis `main`, 44 fichiers supprimés dans `tests/` et 48 modifiés.
+- **Processus arrêtés :** le watcher du bridge (PID 57484) dès le début, avant le Lot 5, et le HyperFrames `node.exe` (PID 31440).
+
+### À connaître après la réorganisation
+- **Média d’un brouillon CapCut :** le brouillon « old » référence `media/projet/1/Craftsman Goes All Out Building His Dream Country Cabin.mp4` (85 Mo), parti à l’archive au Lot 1. Le recopier au même endroit le rétablit. 25 autres références étaient déjà absentes, dont la narration du brouillon du projet `00000001`.
+- **Voix en duo :** `tools/generate-voice-narration-duo.mjs` dépendait de la session web ; le propriétaire est désormais la constante `desktop-local`.
+- **Outils liés au site, restés dans `tools/` et hors d’usage** (à traiter au Lot 6) : `verify-production.mjs`, `seed-streetball-prompts`, `channel-niche-manager.mjs sync-web`, `project-dossier-server.mjs`, `project-services.mjs`, `dev-local.mjs`, `dev-app.mjs`, `reset-local-db.mjs`, les anciens scripts de voix et `voice-review-client`.
+- **Tests sensibles à la charge :** `agent-script-worker`, `native-script-bridge`, `resource-scheduler-inheritance`, `audacity-native-runner` et `capcut-frame-animation-append-integration` ont échoué pendant qu’une autre charge tournait, puis réussi relancés.
+- Le verrou `cargo-target:native-track-content-desktop` garde son nom (ce n’est pas un chemin).
