@@ -24,8 +24,19 @@ if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Le binaire so
 $shortcutPath = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Track Content Desktop.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-$expectedLegacy = Join-Path $env:LOCALAPPDATA "Programs/Track Content Desktop/$desktopRel/track-content-desktop.exe"
-if ($shortcut.TargetPath -and $shortcut.TargetPath -ne $expectedLegacy -and $shortcut.TargetPath -ne $binary) { throw 'Le raccourci a une cible inattendue; elle est conservee.' }
+$currentTarget = if ($shortcut.TargetPath) { [System.IO.Path]::GetFullPath($shortcut.TargetPath) } else { '' }
+$expectedBinary = [System.IO.Path]::GetFullPath($binary)
+$allowedLegacy = @(
+  [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs/Track Content Desktop/backend/desktop/track-content-desktop.exe')),
+  [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs/Track Content Desktop/native/track-content-desktop/track-content-desktop.exe'))
+)
+$repoNorm = [System.IO.Path]::GetFullPath($repository).TrimEnd('\')
+$agentUpdatePattern = '^' + [regex]::Escape($repoNorm) + '\\(backend\\desktop|native\\track-content-desktop)\\target\\agent-updates\\[^\\]+\\track-content-desktop\.exe$'
+$isAllowedTarget = (-not $currentTarget) -or
+  ($currentTarget -ieq $expectedBinary) -or
+  ($allowedLegacy | Where-Object { $_ -ieq $currentTarget }) -or
+  ($currentTarget -imatch $agentUpdatePattern)
+if (-not $isAllowedTarget) { throw 'Le raccourci a une cible inattendue; elle est conservee.' }
 $reportRoot = Join-Path $repository 'work/desktop-project-validation'
 New-Item -ItemType Directory -Force -Path $reportRoot | Out-Null
 $backup = Join-Path $reportRoot 'start-menu-physical-before.json'
