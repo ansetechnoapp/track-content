@@ -10,7 +10,7 @@ metadata:
 
 # Native UI/UX and interface motion
 
-Use this skill when designing or improving Track Content Desktop's native interface, preparing mockups from its current behavior, or implementing an approved UI design. The target is a Windows desktop application built in Rust with an embedded WebView2 + Svelte 5 interface (UI v2) and a local JSON-RPC/WebSocket bridge. Treat the running native app, Svelte sources (`resources/ui-v2/src/`), and current Rust source as the evidence for behavior; a polished mockup is a design proposal, not proof that a control works.
+Use this skill when designing or improving Track Content Desktop's native interface, preparing mockups from its current behavior, or implementing an approved UI design. The target is a Windows desktop application built in Rust with an embedded WebView2 + Svelte 5 interface (UI v2) and a local JSON-RPC/WebSocket bridge. Treat the running native app, Svelte sources (`frontend/desktop-ui/src/`), and current Rust source as the evidence for behavior; a polished mockup is a design proposal, not proof that a control works.
 
 ## Project references and authority
 
@@ -68,7 +68,7 @@ Before polishing, describe the primary task, entry point, next action, result an
 
 Improve visual hierarchy, legibility, spacing, alignment, grouping, and consistency while preserving the existing product behavior. Use exact current French labels and controls. Reorganize presentation when useful, but do not invent, remove, or rename actions, settings, pages, data, or states. If an apparent design improvement would require behavior changes, mark it as a separate proposal and do not present it as existing functionality.
 
-**UI v2 unique & Agent-First rule:** Track Content Desktop uses UI v2 (WebView2 + Svelte 5) as its sole desktop interface (`egui` has been permanently removed). Follow `memory/agents/07-logiciel-de-bureau.md` (« Interface unique UI v2 (WebView2 + Svelte 5) & Doctrine Agent-First »): expose new business capabilities in Rust (CLI / JSON-RPC + WebSocket) before or alongside Svelte UI, keep zero dead code, and always keep `resources/ui-v2/src/` synchronized with `resources/ui-v2/dist/index.html` via `pnpm`.
+**UI v2 unique & Agent-First rule:** Track Content Desktop uses UI v2 (WebView2 + Svelte 5) as its sole desktop interface (`egui` has been permanently removed). Follow `memory/agents/07-logiciel-de-bureau.md` (« Interface unique UI v2 (WebView2 + Svelte 5) & Doctrine Agent-First »): expose new business capabilities in Rust (CLI / JSON-RPC + WebSocket) before or alongside Svelte UI, keep zero dead code, and always keep `frontend/desktop-ui/src/` synchronized with `frontend/desktop-ui/dist/index.html` via `pnpm`.
 
 For each mockup, identify its page, state, viewport, and source evidence. Preserve the native desktop frame and realistic window constraints. Show the real shell and navigation relevant to that page, including the **symmetric outer shell inset** (`ui_theme::SHELL_OUTER_MARGIN_X` = `12 pt` left/right via `shell_workspace_margin()` / `studio_workspace_margin()`): never design or implement panels, titlebar triggers, or timelines flush at `0–1 pt` against the window edge, and never compensate with asymmetric right/bottom width hacks. Use diagnostic data only when it is labeled synthetic; never fill an empty state with fictional projects, metrics, files, or activity.
 
