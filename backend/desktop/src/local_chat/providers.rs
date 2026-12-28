@@ -53,7 +53,7 @@ pub struct LocalProviderProbe {
     pub models: Vec<ChatModelSpec>,
 }
 
-fn user_home_dir() -> Option<PathBuf> {
+pub(crate) fn user_home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -223,6 +223,37 @@ fn read_codex_configured_model() -> Option<String> {
     None
 }
 
+/// Lit passivement la fenêtre de contexte (`context_window`) d'un modèle Codex depuis
+/// `~/.codex/models_cache.json` (`< 1 ms`, 0 sous-processus).
+pub fn read_codex_model_context_window(model_id: &str) -> Option<u64> {
+    let path = user_home_dir()?.join(".codex").join("models_cache.json");
+    let raw = fs::read_to_string(path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let models = val.get("models").and_then(serde_json::Value::as_array)?;
+    let needle = model_id.trim().to_ascii_lowercase();
+    let mut fallback_window = None;
+    for item in models {
+        let cw = item
+            .get("context_window")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|v| *v > 0);
+        if fallback_window.is_none() {
+            fallback_window = cw;
+        }
+        let slug = item
+            .get("slug")
+            .or_else(|| item.get("id"))
+            .or_else(|| item.get("model"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !needle.is_empty() && slug == needle && cw.is_some() {
+            return cw;
+        }
+    }
+    fallback_window
+}
+
 fn make_model(
     provider_id: &str,
     provider_label: &str,
@@ -243,6 +274,24 @@ fn make_model(
         supports_effort: true,
         default_effort: default_effort.to_owned(),
         discovered,
+    }
+}
+
+pub fn default_model_id_for(provider_id: &str) -> String {
+    match provider_id {
+        PROVIDER_CLAUDE => "sonnet".to_owned(),
+        PROVIDER_CODEX => read_codex_configured_model().unwrap_or_else(|| "gpt-5.4".to_owned()),
+        PROVIDER_ANTIGRAVITY => "gemini-4-neon".to_owned(),
+        _ => "sonnet".to_owned(),
+    }
+}
+
+pub fn provider_display_label(provider_id: &str) -> &'static str {
+    match provider_id {
+        PROVIDER_CLAUDE => "Claude Code",
+        PROVIDER_CODEX => "Codex CLI",
+        PROVIDER_ANTIGRAVITY => "Antigravity (agy)",
+        _ => "Abonnement CLI",
     }
 }
 
@@ -282,6 +331,9 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
         ],
         PROVIDER_CODEX => {
             let mut list = Vec::new();
+            let cw_label = read_codex_model_context_window("")
+                .map(|cw| format!("{}k", cw / 1_000))
+                .unwrap_or_else(|| "272k".to_owned());
             if let Some(cfg_model) = read_codex_configured_model() {
                 list.push(make_model(
                     PROVIDER_CODEX,
@@ -289,7 +341,7 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
                     &cfg_model,
                     &format!("{cfg_model} (Configuré)"),
                     "Modèle par défaut détecté dans ~/.codex/config.toml",
-                    "200k",
+                    &cw_label,
                     "medium",
                     true,
                 ));
@@ -321,7 +373,7 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
                         id,
                         name,
                         desc,
-                        "200k",
+                        &cw_label,
                         eff,
                         false,
                     ));
@@ -378,6 +430,10 @@ pub fn probe_all_fast(
         let mut seen = HashSet::new();
         if let Some((_, cached)) = cached_models.get(pid) {
             for m in cached {
+                // Nettoie un éventuel faux modèle "Fetching" issu d'un ancien cache agy.
+                if m.model_id.eq_ignore_ascii_case("fetching") {
+                    continue;
+                }
                 if seen.insert(m.model_id.clone()) {
                     out.push(m.clone());
                 }
@@ -466,7 +522,7 @@ pub fn probe_all_fast(
 }
 
 /// Parse la sortie texte ou JSON de `agy.exe models` pour découvrir dynamiquement
-/// les modèles accessibles par l'abonnement Antigravity.
+/// les modèles accessibles par l'abonnement Antigravity (filtre les lignes de statut).
 pub fn parse_agy_models_output(raw: &str) -> Vec<ChatModelSpec> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -523,21 +579,31 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<ChatModelSpec> {
             .trim()
             .trim_start_matches(['-', '*', '•', '▸'])
             .trim();
+        let low = clean.to_ascii_lowercase();
         if clean.is_empty()
-            || clean.starts_with("Available")
-            || clean.starts_with("Model")
-            || clean.starts_with("─")
-            || clean.starts_with("=")
+            || low.starts_with("available")
+            || low.starts_with("model")
+            || low.starts_with("fetching")
+            || low.starts_with("loading")
+            || low.starts_with("checking")
+            || low.starts_with("warning")
+            || low.starts_with("error")
+            || clean.ends_with("...")
+            || clean.starts_with('─')
+            || clean.starts_with('=')
         {
             continue;
         }
         let first_token = clean.split_whitespace().next().unwrap_or("");
-        if first_token.len() >= 3
+        let looks_like_id = first_token.len() >= 3
             && first_token
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
-            && seen.insert(first_token.to_owned())
-        {
+            && (first_token.contains('-')
+                || first_token.contains('_')
+                || first_token.contains('.')
+                || first_token.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        if looks_like_id && seen.insert(first_token.to_owned()) {
             let rest = clean[first_token.len()..].trim();
             let display = if rest.is_empty() {
                 first_token.to_owned()

@@ -1,11 +1,5 @@
-//! Adaptateur d'exécution non-interactive et streaming coalescé (35 ms)
-//! au-dessus de Claude Code, Codex CLI et Antigravity (`agy.exe`).
-//!
-//! - Zéro harnais maison : délègue aux CLI locaux sur les abonnements existants.
-//! - Arbre de processus protégé par `ChatProcessGroup` (`KILL_ON_JOB_CLOSE`).
-//! - Prompt injecté sur `stdin` puis `drop(stdin)` immédiat (zéro blocage interactif).
-//! - Lignes `stdout` bornées à `256 Ko` et diffusion WebSocket coalescée toutes les `35 ms`.
-//! - Switch de fournisseur sans perte de contexte grâce au condensé SQLite local.
+//! Adaptateur d'exécution non-interactive, streaming coalescé (35 ms),
+//! extraction Context Window / Quotas et relais de secours sûr (Lots Q1 & Q2).
 
 use super::guard::{ENV_ACCESS_MODE, ENV_AGENT_LABEL, ENV_OWNER_ID};
 use super::process_group::ChatProcessGroup;
@@ -13,7 +7,11 @@ use super::providers::{
     PROVIDER_ANTIGRAVITY, PROVIDER_CLAUDE, PROVIDER_CODEX, build_binary_command,
     resolve_antigravity_binary, resolve_claude_binary, resolve_codex_binary,
 };
-use super::store::{ChatMessageRecord, LocalChatStore};
+use super::store::{ChatMessageRecord, LocalChatStore, now_ms};
+use super::usage::{
+    QuotaErrorClassification, StreamUsageDelta, classify_quota_error, compute_active_context,
+    parse_usage_from_stream_value, suggest_fallback_target,
+};
 use crate::events::{EventHub, PushEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -217,6 +215,14 @@ impl ChatManager {
             &req.entities,
             if needs_handoff { &prior_messages } else { &[] },
         );
+        let fallback_prompt = compose_turn_prompt(
+            prompt_clean,
+            mode,
+            &req.project_id,
+            req.studio_context.as_ref(),
+            &req.entities,
+            &prior_messages,
+        );
 
         let group = ChatProcessGroup::create()?;
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -240,19 +246,20 @@ impl ChatManager {
         let spawn_result = thread::Builder::new()
             .name(format!("tc-chat-{}", &thread_id[..thread_id.len().min(10)]))
             .spawn(move || {
-                run_worker_turn(
+                run_worker_turn(WorkerTurnContext {
                     manager,
                     active_run,
                     hub,
                     thread_id,
                     assistant_id,
-                    provider_owned,
-                    model_owned,
-                    effort_owned,
-                    mode_owned,
+                    provider_id: provider_owned,
+                    model_id: model_owned,
+                    effort: effort_owned,
+                    mode: mode_owned,
                     resume_session_id,
                     full_prompt,
-                );
+                    fallback_prompt,
+                });
             });
         if let Err(e) = spawn_result {
             self.active_runs
@@ -287,6 +294,36 @@ impl ChatManager {
     }
 }
 
+struct WorkerTurnContext {
+    manager: Arc<ChatManager>,
+    active_run: Arc<ActiveRun>,
+    hub: Option<Arc<EventHub>>,
+    thread_id: String,
+    assistant_id: String,
+    provider_id: String,
+    model_id: String,
+    effort: String,
+    mode: String,
+    resume_session_id: Option<String>,
+    full_prompt: String,
+    fallback_prompt: String,
+}
+
+struct TurnSuccess {
+    final_text: String,
+    tools: Vec<Value>,
+    captured_session: Option<String>,
+    usage: Option<StreamUsageDelta>,
+}
+
+struct TurnFailure {
+    partial_text: String,
+    tools: Vec<Value>,
+    err_msg: String,
+    usage: Option<StreamUsageDelta>,
+    quota_error: Option<QuotaErrorClassification>,
+}
+
 pub fn normalize_provider_id(raw: &str) -> Result<&'static str, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "claude_code" | "claude" => Ok(PROVIDER_CLAUDE),
@@ -314,7 +351,6 @@ pub fn normalize_effort(raw: &str) -> &'static str {
     }
 }
 
-/// Construit le prompt envoyé au CLI local (ancrage Studio compact + puces + handoff si switch).
 pub fn compose_turn_prompt(
     user_prompt: &str,
     mode: &str,
@@ -370,7 +406,6 @@ pub fn compose_turn_prompt(
     parts.join("\n\n")
 }
 
-/// Construit la commande spécifique au fournisseur selon les flags vérifiés sur Windows.
 pub fn build_provider_command(
     provider_id: &str,
     model_id: &str,
@@ -385,7 +420,6 @@ pub fn build_provider_command(
             let bin = resolve_claude_binary().ok_or_else(|| {
                 "Claude Code CLI introuvable (`claude.exe`). Vérifie l'installation ou lance `claude login`.".to_owned()
             })?;
-            // INTERDICTION absolue de `--bare` (désactive OAuth/Keychain et exige ANTHROPIC_API_KEY).
             let mut args: Vec<String> = vec![
                 "-p".to_owned(),
                 "--output-format".to_owned(),
@@ -426,11 +460,7 @@ pub fn build_provider_command(
             let bin = resolve_codex_binary().ok_or_else(|| {
                 "Codex CLI introuvable. Installe `@openai/codex` et connecte ton abonnement (`codex login`).".to_owned()
             })?;
-            let sandbox = if mode == "studio" {
-                "workspace-write"
-            } else {
-                "read-only"
-            };
+            let sandbox = if mode == "studio" { "workspace-write" } else { "read-only" };
             let effort_cfg = format!("model_reasoning_effort=\"{effort}\"");
             let sandbox_cfg = format!("sandbox_mode=\"{sandbox}\"");
             let mut args: Vec<String> = vec!["exec".to_owned()];
@@ -500,7 +530,6 @@ pub fn build_provider_command(
     }
 }
 
-/// Événement normalisé extrait d'une ligne JSONL émise par Claude, Codex ou Antigravity.
 #[derive(Default, Debug, PartialEq)]
 pub struct ParsedStreamLine {
     pub delta_text: Option<String>,
@@ -509,6 +538,8 @@ pub struct ParsedStreamLine {
     pub session_id: Option<String>,
     pub tool_event: Option<Value>,
     pub error_message: Option<String>,
+    pub usage: Option<StreamUsageDelta>,
+    pub quota_error: Option<QuotaErrorClassification>,
 }
 
 /// Parse tolérant d'une ligne JSONL multi-harnais (`claude` / `codex` / `agy`).
@@ -520,6 +551,7 @@ pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStream
     let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
         return ParsedStreamLine {
             delta_text: Some(format!("{trimmed}\n")),
+            quota_error: classify_quota_error(trimmed, None),
             ..Default::default()
         };
     };
@@ -534,16 +566,28 @@ pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStream
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_owned);
+    parsed.usage = parse_usage_from_stream_value(provider_id, &val);
 
     let kind = val.get("type").and_then(Value::as_str).unwrap_or("");
 
-    if kind == "error" || val.get("is_error").and_then(Value::as_bool) == Some(true) {
-        parsed.error_message = val
+    if kind == "error"
+        || kind == "turn.failed"
+        || val.get("is_error").and_then(Value::as_bool) == Some(true)
+    {
+        let err = val
             .pointer("/error/message")
             .or_else(|| val.get("message"))
             .or_else(|| val.get("result"))
             .and_then(Value::as_str)
-            .map(str::to_owned);
+            .unwrap_or("Erreur CLI")
+            .to_owned();
+        parsed.quota_error = classify_quota_error(&err, Some(&val));
+        parsed.error_message = Some(err);
+        return parsed;
+    }
+
+    // Ne jamais injecter un événement technique (`event_msg`, `turn.completed`, `thread.started`) comme texte.
+    if kind == "event_msg" || kind == "turn.completed" || kind == "thread.started" {
         return parsed;
     }
 
@@ -563,6 +607,7 @@ pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStream
             }));
             return parsed;
         }
+        return parsed;
     }
 
     if kind == "assistant"
@@ -630,6 +675,7 @@ pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStream
                 return parsed;
             }
         }
+        return parsed;
     }
 
     if let Some(delta) = val
@@ -654,7 +700,6 @@ pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStream
     parsed
 }
 
-/// Lit une ligne bornée à `max_bytes` sans risquer d'OOM sur une ligne JSON géante.
 fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::Result<Option<String>> {
     let mut buf = Vec::new();
     let mut overflowed = false;
@@ -697,88 +742,225 @@ fn resolve_workspace_cwd() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_worker_turn(
-    manager: Arc<ChatManager>,
-    active_run: Arc<ActiveRun>,
-    hub: Option<Arc<EventHub>>,
-    thread_id: String,
-    assistant_id: String,
-    provider_id: String,
-    model_id: String,
-    effort: String,
-    mode: String,
-    resume_session_id: Option<String>,
-    full_prompt: String,
+fn persist_usage_telemetry(
+    store: &mut LocalChatStore,
+    hub: Option<&Arc<EventHub>>,
+    thread_id: &str,
+    provider_id: &str,
+    model_id: &str,
+    usage: &StreamUsageDelta,
 ) {
-    let outcome = execute_provider_turn(
-        &active_run,
-        hub.as_ref(),
-        &thread_id,
-        &assistant_id,
-        &provider_id,
-        &model_id,
-        &effort,
-        &mode,
-        resume_session_id.as_deref(),
-        &full_prompt,
+    let (active_ctx, max_w, _cache_hit) = compute_active_context(provider_id, model_id, usage);
+    let turn_total = active_ctx.saturating_add(usage.output_tokens);
+    let _ = store.record_usage_event(provider_id, model_id, active_ctx, usage.output_tokens);
+    if usage.primary_limit.is_some() || usage.secondary_limit.is_some() {
+        let _ = store.save_quota_cache(
+            provider_id,
+            "default",
+            "server",
+            usage.primary_limit.as_ref(),
+            usage.secondary_limit.as_ref(),
+            None,
+            Some("Télémétrie serveur en direct"),
+        );
+    }
+    if active_ctx > 0
+        && let Ok(snap) = store.record_thread_usage(
+            thread_id,
+            provider_id,
+            model_id,
+            active_ctx,
+            max_w,
+            usage.cache_read_tokens,
+            turn_total,
+        )
+        && let Some(hub) = hub
+    {
+        hub.broadcast(&PushEvent::new(
+            "chat.stream.usage",
+            json!({
+                "threadId": thread_id,
+                "providerId": provider_id,
+                "threadContext": snap,
+                "primaryLimit": usage.primary_limit,
+                "secondaryLimit": usage.secondary_limit,
+            }),
+        ));
+    }
+}
+
+fn run_worker_turn(ctx: WorkerTurnContext) {
+    let mut current_provider = ctx.provider_id.clone();
+    let mut current_model = ctx.model_id.clone();
+    let mut outcome = execute_provider_turn(
+        &ctx.active_run,
+        ctx.hub.as_ref(),
+        &ctx.thread_id,
+        &ctx.assistant_id,
+        &current_provider,
+        &current_model,
+        &ctx.effort,
+        &ctx.mode,
+        ctx.resume_session_id.as_deref(),
+        &ctx.full_prompt,
     );
 
-    manager
+    // Relais de secours automatique sûr (max 1 bascule/tour, UNIQUEMENT en Conseil ou Studio sans outil exécuté).
+    if let Err(ref fail) = outcome
+        && !ctx.active_run.cancelled.load(Ordering::Acquire)
+        && let Some(ref qerr) = fail.quota_error
+        && let Ok(mut store) = LocalChatStore::open()
+    {
+        let cooldown_until = now_ms().saturating_add(qerr.cooldown_sec * 1_000);
+        let _ = store.set_provider_cooldown(&current_provider, cooldown_until, Some(&fail.err_msg));
+        let policy = store.get_fallback_policy().unwrap_or_default();
+        let safe_auto =
+            policy.mode == "auto" && (ctx.mode == "conseil" || fail.tools.is_empty());
+        if safe_auto
+            && let Some(target) = suggest_fallback_target(&store, &current_provider)
+            && let (Some(next_pid), Some(next_mid)) = (
+                target.get("providerId").and_then(Value::as_str),
+                target.get("modelId").and_then(Value::as_str),
+            )
+        {
+            if let Some(hub) = ctx.hub.as_ref() {
+                hub.broadcast(&PushEvent::new(
+                    "chat.stream.fallback",
+                    json!({
+                        "threadId": ctx.thread_id,
+                        "messageId": ctx.assistant_id,
+                        "fromProviderId": current_provider,
+                        "toProviderId": next_pid,
+                        "toModelId": next_mid,
+                        "reason": qerr.kind,
+                    }),
+                ));
+            }
+            current_provider = next_pid.to_owned();
+            current_model = next_mid.to_owned();
+            let _ = store.update_thread_selection(
+                &ctx.thread_id,
+                &current_provider,
+                &current_model,
+                &ctx.effort,
+                &ctx.mode,
+                "running",
+                None,
+            );
+            outcome = execute_provider_turn(
+                &ctx.active_run,
+                ctx.hub.as_ref(),
+                &ctx.thread_id,
+                &ctx.assistant_id,
+                &current_provider,
+                &current_model,
+                &ctx.effort,
+                &ctx.mode,
+                None,
+                &ctx.fallback_prompt,
+            );
+        }
+    }
+
+    ctx.manager
         .active_runs
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&thread_id);
+        .remove(&ctx.thread_id);
 
-    let was_cancelled = active_run.cancelled.load(Ordering::Acquire);
+    let was_cancelled = ctx.active_run.cancelled.load(Ordering::Acquire);
     let mut store = match LocalChatStore::open() {
         Ok(s) => s,
         Err(_) => return,
     };
 
     match outcome {
-        Ok((final_text, tools, captured_session)) => {
+        Ok(ok) => {
+            if let Some(ref usage) = ok.usage {
+                persist_usage_telemetry(
+                    &mut store,
+                    ctx.hub.as_ref(),
+                    &ctx.thread_id,
+                    &current_provider,
+                    &current_model,
+                    usage,
+                );
+            }
             let final_status = if was_cancelled { "cancelled" } else { "complete" };
-            let _ = store.finalize_message(&assistant_id, &final_text, &tools, final_status, None);
-            let _ = store.update_thread_status_and_session(
-                &thread_id,
-                if was_cancelled { "cancelled" } else { "idle" },
-                captured_session.as_deref(),
-                captured_session.as_ref().map(|_| provider_id.as_str()),
+            let _ = store.finalize_message(
+                &ctx.assistant_id,
+                &ok.final_text,
+                &ok.tools,
+                final_status,
+                None,
             );
-            if let Some(hub) = hub.as_ref() {
+            let _ = store.update_thread_status_and_session(
+                &ctx.thread_id,
+                if was_cancelled { "cancelled" } else { "idle" },
+                ok.captured_session.as_deref(),
+                ok.captured_session.as_ref().map(|_| current_provider.as_str()),
+            );
+            if let Some(hub) = ctx.hub.as_ref() {
                 hub.broadcast(&PushEvent::new(
                     "chat.stream.done",
                     json!({
-                        "threadId": thread_id,
-                        "messageId": assistant_id,
+                        "threadId": ctx.thread_id,
+                        "messageId": ctx.assistant_id,
+                        "providerId": current_provider,
+                        "modelId": current_model,
                         "status": final_status,
-                        "content": final_text,
-                        "tools": tools,
-                        "sessionId": captured_session,
+                        "content": ok.final_text,
+                        "tools": ok.tools,
+                        "sessionId": ok.captured_session,
                     }),
                 ));
             }
         }
-        Err((partial_text, tools, err_msg)) => {
+        Err(fail) => {
+            if let Some(ref usage) = fail.usage {
+                persist_usage_telemetry(
+                    &mut store,
+                    ctx.hub.as_ref(),
+                    &ctx.thread_id,
+                    &current_provider,
+                    &current_model,
+                    usage,
+                );
+            }
+            let suggested_fallback = if !was_cancelled && fail.quota_error.is_some() {
+                suggest_fallback_target(&store, &current_provider)
+            } else {
+                None
+            };
             let final_status = if was_cancelled { "cancelled" } else { "error" };
-            let err_opt = (!was_cancelled).then_some(err_msg.as_str());
-            let _ = store.finalize_message(&assistant_id, &partial_text, &tools, final_status, err_opt);
+            let err_opt = (!was_cancelled).then_some(fail.err_msg.as_str());
+            let _ = store.finalize_message(
+                &ctx.assistant_id,
+                &fail.partial_text,
+                &fail.tools,
+                final_status,
+                err_opt,
+            );
             let _ = store.update_thread_status_and_session(
-                &thread_id,
+                &ctx.thread_id,
                 if was_cancelled { "cancelled" } else { "error" },
                 None,
                 None,
             );
-            if let Some(hub) = hub.as_ref() {
+            if let Some(hub) = ctx.hub.as_ref() {
                 hub.broadcast(&PushEvent::new(
                     "chat.stream.error",
                     json!({
-                        "threadId": thread_id,
-                        "messageId": assistant_id,
+                        "threadId": ctx.thread_id,
+                        "messageId": ctx.assistant_id,
+                        "providerId": current_provider,
                         "status": final_status,
-                        "content": partial_text,
-                        "error": err_msg,
+                        "content": fail.partial_text,
+                        "error": fail.err_msg,
+                        "errorKind": fail.quota_error.as_ref().map(|q| q.kind),
+                        "resetsAtText": fail.quota_error.as_ref().and_then(|q| q.resets_at_text.clone()),
+                        "suggestedFallback": suggested_fallback,
+                        "toolsExecutedCount": fail.tools.len(),
                     }),
                 ));
             }
@@ -786,9 +968,6 @@ fn run_worker_turn(
     }
 }
 
-/// Fusionne un événement `replace_text` (`assistant`, `item.completed`, `result`)
-/// sans effacer les blocs émis avant un appel d'outil.
-/// Retourne `Some(new_full)` lorsqu'il faut diffuser un événement `replace: true`.
 pub(crate) fn merge_stream_replace_text(
     accumulated: &mut String,
     pending_delta: &mut String,
@@ -824,11 +1003,7 @@ pub(crate) fn merge_stream_replace_text(
             return None;
         }
         if *after_tool_boundary {
-            let sep = if !accumulated.ends_with('\n') {
-                "\n\n"
-            } else {
-                ""
-            };
+            let sep = if !accumulated.ends_with('\n') { "\n\n" } else { "" };
             *block_start = accumulated.len() + sep.len();
             accumulated.push_str(sep);
             accumulated.push_str(full);
@@ -839,11 +1014,7 @@ pub(crate) fn merge_stream_replace_text(
         return None;
     }
     if *after_tool_boundary {
-        let sep = if !accumulated.ends_with('\n') {
-            "\n\n"
-        } else {
-            ""
-        };
+        let sep = if !accumulated.ends_with('\n') { "\n\n" } else { "" };
         *block_start = accumulated.len() + sep.len();
         accumulated.push_str(sep);
         accumulated.push_str(full);
@@ -877,11 +1048,9 @@ fn execute_provider_turn(
     mode: &str,
     resume_session_id: Option<&str>,
     full_prompt: &str,
-) -> Result<(String, Vec<Value>, Option<String>), (String, Vec<Value>, String)> {
+) -> Result<TurnSuccess, Box<TurnFailure>> {
     let cwd = resolve_workspace_cwd();
 
-    // Antigravity : si le prompt dépasse 8 Ko, éviter la limite Win32 32 Ko de ligne de commande
-    // via un fichier temporaire nettoyé par garde RAII (même sur erreur/annulation).
     let (agy_arg_owned, _temp_guard): (Option<String>, TempFileGuard) =
         if provider_id == PROVIDER_ANTIGRAVITY {
             if full_prompt.len() > 8 * 1024 {
@@ -915,7 +1084,13 @@ fn execute_provider_turn(
         &cwd,
         agy_arg_owned.as_deref(),
     )
-    .map_err(|e| (String::new(), Vec::new(), e))?;
+    .map_err(|err_msg| Box::new(TurnFailure {
+        partial_text: String::new(),
+        tools: Vec::new(),
+        err_msg,
+        usage: None,
+        quota_error: None,
+    }))?;
 
     cmd.env(
         ENV_ACCESS_MODE,
@@ -923,29 +1098,41 @@ fn execute_provider_turn(
     );
     cmd.env(ENV_OWNER_ID, format!("local_chat:{thread_id}"));
     cmd.env(ENV_AGENT_LABEL, format!("Chat · {model_id}"));
-    cmd.stdin(if use_stdin_prompt {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    });
+    cmd.stdin(if use_stdin_prompt { Stdio::piped() } else { Stdio::null() });
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| (String::new(), Vec::new(), format!("Lancement CLI {provider_id} impossible : {e}")))?;
+    let mut child = cmd.spawn().map_err(|e| Box::new(TurnFailure {
+        partial_text: String::new(),
+        tools: Vec::new(),
+        err_msg: format!("Lancement CLI {provider_id} impossible : {e}"),
+        usage: None,
+        quota_error: None,
+    }))?;
 
     if let Err(err) = active_run.group.add(&child)
         && !matches!(child.try_wait(), Ok(Some(_)))
     {
         let _ = child.kill();
         let _ = child.wait();
-        return Err((String::new(), Vec::new(), err));
+        return Err(Box::new(TurnFailure {
+            partial_text: String::new(),
+            tools: Vec::new(),
+            err_msg: err,
+            usage: None,
+            quota_error: None,
+        }));
     }
     if active_run.cancelled.load(Ordering::Acquire) {
         active_run.group.terminate();
         let _ = child.wait();
-        return Err((String::new(), Vec::new(), "Annulé par l'utilisateur.".to_owned()));
+        return Err(Box::new(TurnFailure {
+            partial_text: String::new(),
+            tools: Vec::new(),
+            err_msg: "Annulé par l'utilisateur.".to_owned(),
+            usage: None,
+            quota_error: None,
+        }));
     }
 
     if use_stdin_prompt
@@ -982,9 +1169,11 @@ fn execute_provider_turn(
     let mut after_tool_boundary = false;
     let mut tools: Vec<Value> = Vec::new();
     let mut captured_session: Option<String> = None;
+    let mut latest_usage: Option<StreamUsageDelta> = None;
     let mut pending_delta = String::new();
     let mut last_flush = Instant::now();
     let mut stream_error: Option<String> = None;
+    let mut quota_error: Option<QuotaErrorClassification> = None;
 
     if let Some(stdout_pipe) = child.stdout.take() {
         let mut reader = BufReader::new(stdout_pipe);
@@ -995,6 +1184,46 @@ fn execute_provider_turn(
             let parsed = parse_stream_json_line(provider_id, &line);
             if let Some(sid) = parsed.session_id {
                 captured_session = Some(sid);
+            }
+            if let Some(u) = parsed.usage {
+                let merged_primary = u.primary_limit.or_else(|| {
+                    latest_usage.as_ref().and_then(|prev| prev.primary_limit.clone())
+                });
+                let merged_secondary = u.secondary_limit.or_else(|| {
+                    latest_usage.as_ref().and_then(|prev| prev.secondary_limit.clone())
+                });
+                let merged_ctx_max = u
+                    .context_window_max
+                    .or_else(|| latest_usage.as_ref().and_then(|prev| prev.context_window_max));
+                latest_usage = Some(StreamUsageDelta {
+                    input_tokens: if u.input_tokens > 0 {
+                        u.input_tokens
+                    } else {
+                        latest_usage.as_ref().map(|p| p.input_tokens).unwrap_or(0)
+                    },
+                    cache_read_tokens: if u.cache_read_tokens > 0 {
+                        u.cache_read_tokens
+                    } else {
+                        latest_usage.as_ref().map(|p| p.cache_read_tokens).unwrap_or(0)
+                    },
+                    cache_creation_tokens: if u.cache_creation_tokens > 0 {
+                        u.cache_creation_tokens
+                    } else {
+                        latest_usage.as_ref().map(|p| p.cache_creation_tokens).unwrap_or(0)
+                    },
+                    output_tokens: u.output_tokens.max(
+                        latest_usage.as_ref().map(|p| p.output_tokens).unwrap_or(0),
+                    ),
+                    reasoning_tokens: u.reasoning_tokens.max(
+                        latest_usage.as_ref().map(|p| p.reasoning_tokens).unwrap_or(0),
+                    ),
+                    context_window_max: merged_ctx_max,
+                    primary_limit: merged_primary,
+                    secondary_limit: merged_secondary,
+                });
+            }
+            if let Some(q) = parsed.quota_error {
+                quota_error = Some(q);
             }
             if let Some(err) = parsed.error_message {
                 stream_error = Some(err);
@@ -1018,8 +1247,7 @@ fn execute_provider_turn(
                     &mut after_tool_boundary,
                     &full,
                     parsed.is_final_result,
-                )
-                    && let Some(hub) = hub
+                ) && let Some(hub) = hub
                 {
                     hub.broadcast(&PushEvent::new(
                         "chat.stream.delta",
@@ -1084,15 +1312,35 @@ fn execute_provider_turn(
 
     let status = child.wait();
     let stderr_text = stderr_handle.join().unwrap_or_default();
+    if quota_error.is_none() && !stderr_text.trim().is_empty() {
+        quota_error = classify_quota_error(&stderr_text, None);
+    }
 
     if active_run.cancelled.load(Ordering::Acquire) {
-        return Err((accumulated, tools, "Réponse interrompue.".to_owned()));
+        return Err(Box::new(TurnFailure {
+            partial_text: accumulated,
+            tools,
+            err_msg: "Réponse interrompue.".to_owned(),
+            usage: latest_usage,
+            quota_error: None,
+        }));
     }
     if let Some(err) = stream_error {
-        return Err((accumulated, tools, err));
+        return Err(Box::new(TurnFailure {
+            partial_text: accumulated,
+            tools,
+            err_msg: err,
+            usage: latest_usage,
+            quota_error,
+        }));
     }
     match status {
-        Ok(st) if st.success() => Ok((accumulated, tools, captured_session)),
+        Ok(st) if st.success() => Ok(TurnSuccess {
+            final_text: accumulated,
+            tools,
+            captured_session,
+            usage: latest_usage,
+        }),
         Ok(st) => {
             let tail = stderr_text
                 .lines()
@@ -1109,8 +1357,20 @@ fn execute_provider_turn(
             } else {
                 format!("CLI {provider_id} ({st}) : {tail}")
             };
-            Err((accumulated, tools, msg))
+            Err(Box::new(TurnFailure {
+                partial_text: accumulated,
+                tools,
+                err_msg: msg,
+                usage: latest_usage,
+                quota_error,
+            }))
         }
-        Err(e) => Err((accumulated, tools, format!("Suivi CLI impossible : {e}"))),
+        Err(e) => Err(Box::new(TurnFailure {
+            partial_text: accumulated,
+            tools,
+            err_msg: format!("Suivi CLI impossible : {e}"),
+            usage: latest_usage,
+            quota_error,
+        })),
     }
 }

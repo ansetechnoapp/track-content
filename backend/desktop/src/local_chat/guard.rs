@@ -43,6 +43,8 @@ pub fn is_rpc_readonly_allowed(method: &str) -> bool {
         "chat.models.list",
         "chat.threads.list",
         "chat.threads.get",
+        "chat.usage.status",
+        "chat.fallback.get",
         "agent.registry.index",
         "agent.registry.search",
         "agent.registry.suggest",
@@ -94,6 +96,9 @@ pub fn is_rpc_readonly_allowed(method: &str) -> bool {
         "workspace.lease.checkpoints",
     ];
     const EXPLICIT_DENY: &[&str] = &[
+        "chat.usage.refresh",
+        "chat.fallback.set",
+        "chat.threads.fork_summary",
         "studio.frame_studio.inspect",
         "studio.audio.voice.catalog",
         "drive.probe",
@@ -161,6 +166,15 @@ pub fn is_cli_readonly_allowed(args: &[String]) -> bool {
         ["desktop", "rpc", "list", ..] => true,
         ["desktop", "rpc", method, ..] => is_rpc_readonly_allowed(method),
         ["chat", "status"] | ["chat", "models"] => true,
+        ["chat", "usage", rest @ ..]
+            if !rest.contains(&"--refresh")
+                && (rest.is_empty()
+                    || rest[0] == "--thread-id"
+                    || rest[0].starts_with("--thread-id=")) =>
+        {
+            true
+        }
+        ["chat", "fallback"] | ["chat", "fallback", "show"] => true,
         ["chat", "threads", rest @ ..]
             if rest.is_empty()
                 || rest[0] == "--project-id"

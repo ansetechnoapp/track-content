@@ -1,5 +1,6 @@
 /**
- * Store Svelte 5 du Chat multi-abonnements intégré (Claude Code, Codex CLI, Antigravity agy.exe).
+ * Store Svelte 5 du Chat multi-abonnements intégré (Claude Code, Codex CLI, Antigravity agy.exe),
+ * avec suivi temps réel Quotas, Context Window et Relais de secours (Lots 1-4 + Q1/Q2).
  */
 
 import { bridge } from './ipc';
@@ -14,6 +15,15 @@ import {
   type CanvasPointerDragSnapshot,
   type TcDragEntity,
 } from './dragEntity';
+import type {
+  ChatUsageStatusPayload,
+  FallbackOfferState,
+  FallbackPolicy,
+  FallbackTargetSuggestion,
+  MediaQuotasSnapshot,
+  ProviderQuotaSnapshot,
+  ThreadContextSnapshot,
+} from './localChatUsage';
 
 export type ChatEffort = 'low' | 'medium' | 'high' | 'xhigh';
 export type ChatMode = 'conseil' | 'studio';
@@ -119,15 +129,29 @@ class LocalChatStore {
 
   loading = $state(false);
   refreshingModels = $state(false);
+  refreshingUsage = $state(false);
   sending = $state(false);
   streaming = $state(false);
   error = $state<string | null>(null);
   pointerGhost = $state<CanvasPointerDragSnapshot | null>(null);
   focusComposerSeq = $state(0);
 
+  // Lots Q1/Q2 : Quotas, Context Window & Relais de secours
+  providerQuotas = $state<ProviderQuotaSnapshot[]>([]);
+  threadContext = $state<ThreadContextSnapshot | null>(null);
+  mediaQuotas = $state<MediaQuotasSnapshot | null>(null);
+  fallbackPolicy = $state<FallbackPolicy>({
+    mode: 'ask',
+    order: ['claude_code', 'codex_cli', 'antigravity_cli'],
+    allowClaudeOauthProbe: false,
+  });
+  usageUpdatedAtMs = $state<number>(0);
+  lastFallbackOffer = $state<FallbackOfferState | null>(null);
+
   private initialized = false;
   private draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private lastLoadedProject = '';
+  private lastSubmittedPrompt = '';
 
   get activeModel(): UnifiedChatModel | null {
     return (
@@ -151,6 +175,15 @@ class LocalChatStore {
 
   get readyProvidersCount(): number {
     return this.providers.filter((p) => p.ready).length;
+  }
+
+  get activeProviderQuota(): ProviderQuotaSnapshot | undefined {
+    const pid = this.activeModel?.providerId ?? this.selectedProviderId;
+    return this.providerQuotas.find((q) => q.providerId === pid);
+  }
+
+  quotaForProvider(providerId: string): ProviderQuotaSnapshot | undefined {
+    return this.providerQuotas.find((q) => q.providerId === providerId);
   }
 
   get liveStudioAnchor(): { label: string; payload: Record<string, unknown> } | null {
@@ -238,6 +271,30 @@ class LocalChatStore {
         return;
       }
 
+      if (event === 'chat.stream.usage') {
+        if (tid === this.activeThreadId && data.threadContext && typeof data.threadContext === 'object') {
+          this.threadContext = data.threadContext as ThreadContextSnapshot;
+        }
+        void this.loadUsageStatus();
+        return;
+      }
+
+      if (event === 'chat.stream.fallback' && tid === this.activeThreadId) {
+        const toPid = typeof data.toProviderId === 'string' ? data.toProviderId : '';
+        const toMid = typeof data.toModelId === 'string' ? data.toModelId : '';
+        if (toPid && toMid) {
+          this.selectedProviderId = toPid;
+          this.selectedModelId = toMid;
+          const msg = this.messages.find((m) => m.messageId === mid);
+          if (msg) {
+            msg.providerId = toPid;
+            msg.modelId = toMid;
+          }
+          app.notify('info', `Relais automatique activé vers ${toMid} (limite atteinte sur le fournisseur précédent).`);
+        }
+        return;
+      }
+
       if (event === 'chat.stream.done' || event === 'chat.stream.error') {
         if (tid === this.activeThreadId) {
           const msg = this.messages.find((m) => m.messageId === mid);
@@ -248,10 +305,29 @@ class LocalChatStore {
             msg.errorText = typeof data.error === 'string' ? data.error : null;
           }
           this.streaming = false;
-          if (event === 'chat.stream.error' && typeof data.error === 'string') {
-            this.error = data.error;
+          if (event === 'chat.stream.error') {
+            const errStr = typeof data.error === 'string' ? data.error : 'Erreur CLI';
+            const kind = data.errorKind;
+            if (kind === 'quota_exhausted' || kind === 'rate_limit_transient') {
+              this.lastFallbackOffer = {
+                threadId: tid,
+                fromProviderId: typeof data.providerId === 'string' ? data.providerId : this.selectedProviderId,
+                errorKind: kind,
+                errorMessage: errStr,
+                resetsAtText: typeof data.resetsAtText === 'string' ? data.resetsAtText : null,
+                toolsExecutedCount: typeof data.toolsExecutedCount === 'number' ? data.toolsExecutedCount : 0,
+                suggested: (data.suggestedFallback as FallbackTargetSuggestion | null) ?? null,
+                originalPrompt: this.lastSubmittedPrompt,
+              };
+              this.error = null;
+            } else {
+              this.error = errStr;
+            }
+          } else {
+            this.lastFallbackOffer = null;
           }
           void this.loadThreads(app.activeProject.projectId);
+          void this.loadUsageStatus();
           if (event === 'chat.stream.done' && this.queuedTurn) {
             const next = this.queuedTurn;
             this.queuedTurn = null;
@@ -267,15 +343,19 @@ class LocalChatStore {
       this.flushPendingDraftSave();
       this.activeThreadId = null;
       this.messages = [];
+      this.threadContext = null;
+      this.lastFallbackOffer = null;
       this.draftText = '';
       this.draftEntities = [];
       this.queuedTurn = null;
       this.streaming = false;
       this.error = null;
       void this.loadThreads(nextPid);
+      void this.loadUsageStatus();
     });
 
     void this.loadStatus();
+    void this.loadUsageStatus();
     if (app.activeProject.projectId) {
       void this.loadThreads(app.activeProject.projectId);
     }
@@ -288,6 +368,105 @@ class LocalChatStore {
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     }
+  }
+
+  async loadUsageStatus(): Promise<void> {
+    try {
+      const res = await bridge.call<ChatUsageStatusPayload>('chat.usage.status', {
+        threadId: this.activeThreadId ?? undefined,
+      });
+      this.applyUsagePayload(res);
+    } catch {
+      // non bloquant
+    }
+  }
+
+  async refreshUsage(): Promise<void> {
+    if (this.refreshingUsage) return;
+    this.refreshingUsage = true;
+    try {
+      const res = await bridge.call<ChatUsageStatusPayload>('chat.usage.refresh', {
+        threadId: this.activeThreadId ?? undefined,
+      });
+      this.applyUsagePayload(res);
+      app.notify('success', 'Quotas et contexte actualisés.');
+    } catch (err) {
+      app.notify('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      this.refreshingUsage = false;
+    }
+  }
+
+  async updateFallbackPolicy(patch: Partial<FallbackPolicy>): Promise<void> {
+    const next: FallbackPolicy = {
+      mode: patch.mode ?? this.fallbackPolicy.mode,
+      order: patch.order ?? this.fallbackPolicy.order,
+      allowClaudeOauthProbe: patch.allowClaudeOauthProbe ?? this.fallbackPolicy.allowClaudeOauthProbe,
+    };
+    try {
+      const res = await bridge.call<{ policy: FallbackPolicy }>('chat.fallback.set', {
+        mode: next.mode,
+        order: next.order,
+        allowClaudeOauthProbe: next.allowClaudeOauthProbe,
+      });
+      this.fallbackPolicy = res.policy;
+    } catch (err) {
+      app.notify('error', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async continueWithFallback(target?: FallbackTargetSuggestion | null): Promise<void> {
+    const offer = this.lastFallbackOffer;
+    const chosen = target ?? offer?.suggested;
+    if (!offer || !chosen) return;
+    this.lastFallbackOffer = null;
+    this.selectedProviderId = chosen.providerId;
+    this.selectedModelId = chosen.modelId;
+    const toolGuard =
+      offer.toolsExecutedCount > 0
+        ? `[Relais après limite sur ${offer.fromProviderId} : ${offer.toolsExecutedCount} action(s) outil déjà exécutée(s). Vérifie l'état actuel avant toute nouvelle écriture.]\n`
+        : '';
+    const prompt = `${toolGuard}${offer.originalPrompt || 'Continue exactement là où le modèle précédent s’est arrêté.'}`;
+    await this.sendExplicit(prompt, []);
+  }
+
+  dismissFallbackOffer(): void {
+    this.lastFallbackOffer = null;
+  }
+
+  async forkThreadWithSummary(): Promise<void> {
+    const tid = this.activeThreadId;
+    if (!tid) return;
+    this.flushPendingDraftSave();
+    try {
+      const res = await bridge.call<{
+        thread: ChatThreadItem;
+        messages: ChatMessageItem[];
+      }>('chat.threads.fork_summary', { threadId: tid });
+      this.threads = [res.thread, ...this.threads];
+      this.activeThreadId = res.thread.threadId;
+      this.messages = res.messages ?? [];
+      this.threadContext = null;
+      this.lastFallbackOffer = null;
+      this.draftText = '';
+      this.draftEntities = [];
+      this.focusComposerSeq += 1;
+      app.notify('success', 'Nouveau fil créé avec le résumé de la discussion.');
+    } catch (err) {
+      app.notify('error', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private applyUsagePayload(res: ChatUsageStatusPayload): void {
+    this.providerQuotas = res.providers ?? [];
+    if (res.threadContext && res.threadContext.threadId === this.activeThreadId) {
+      this.threadContext = res.threadContext;
+    } else if (!this.activeThreadId) {
+      this.threadContext = null;
+    }
+    if (res.fallbackPolicy) this.fallbackPolicy = res.fallbackPolicy;
+    if (res.mediaQuotas) this.mediaQuotas = res.mediaQuotas;
+    this.usageUpdatedAtMs = res.updatedAtMs || Date.now();
   }
 
   async refreshModels(): Promise<void> {
@@ -330,6 +509,16 @@ class LocalChatStore {
     this.selectedModelId = modelId;
   }
 
+  selectProviderDefault(providerId: string): void {
+    const preferred =
+      this.models.find((m) => m.providerId === providerId && m.favorite) ??
+      this.models.find((m) => m.providerId === providerId);
+    if (preferred) {
+      this.selectedProviderId = preferred.providerId;
+      this.selectedModelId = preferred.modelId;
+    }
+  }
+
   async toggleFavorite(providerId: string, modelId: string): Promise<void> {
     const existing = this.models.find(
       (m) => m.providerId === providerId && m.modelId === modelId,
@@ -362,6 +551,7 @@ class LocalChatStore {
       if (this.activeThreadId && !this.threads.some((t) => t.threadId === this.activeThreadId)) {
         this.activeThreadId = null;
         this.messages = [];
+        this.threadContext = null;
       }
       if (!this.activeThreadId && this.threads.length > 0) {
         await this.selectThread(this.threads[0].threadId);
@@ -376,14 +566,17 @@ class LocalChatStore {
   async selectThread(threadId: string): Promise<void> {
     this.flushPendingDraftSave();
     this.error = null;
+    this.lastFallbackOffer = null;
     try {
       const res = await bridge.call<{
         running: boolean;
         thread: ChatThreadItem;
         messages: ChatMessageItem[];
+        threadContext?: ThreadContextSnapshot | null;
       }>('chat.threads.get', { threadId });
       this.activeThreadId = res.thread.threadId;
       this.messages = res.messages ?? [];
+      this.threadContext = res.threadContext ?? null;
       this.streaming = Boolean(res.running);
       this.selectedProviderId = res.thread.providerId;
       this.selectedModelId = res.thread.modelId;
@@ -399,6 +592,7 @@ class LocalChatStore {
   async createNewThread(): Promise<void> {
     this.flushPendingDraftSave();
     this.error = null;
+    this.lastFallbackOffer = null;
     try {
       const res = await bridge.call<{ thread: ChatThreadItem }>('chat.threads.create', {
         projectId: app.activeProject.projectId,
@@ -410,6 +604,7 @@ class LocalChatStore {
       this.threads = [res.thread, ...this.threads];
       this.activeThreadId = res.thread.threadId;
       this.messages = [];
+      this.threadContext = null;
       this.draftText = '';
       this.draftEntities = [];
       this.queuedTurn = null;
@@ -431,6 +626,8 @@ class LocalChatStore {
       if (this.activeThreadId === threadId) {
         this.activeThreadId = null;
         this.messages = [];
+        this.threadContext = null;
+        this.lastFallbackOffer = null;
         this.draftText = '';
         this.draftEntities = [];
         if (this.threads.length > 0) {
@@ -478,7 +675,6 @@ class LocalChatStore {
 
   setDraftText(next: string): void {
     this.draftText = next;
-    // Synchronisation bidirectionnelle : supprimer un jeton `[@...]` retire la puce associée.
     if (this.draftEntities.length > 0) {
       const kept = this.draftEntities.filter((e) => next.includes(e.token));
       if (kept.length !== this.draftEntities.length) {
@@ -544,6 +740,8 @@ class LocalChatStore {
     const model = this.activeModel;
     const providerId = model?.providerId ?? this.selectedProviderId;
     const modelId = model?.modelId ?? this.selectedModelId;
+    this.lastSubmittedPrompt = prompt;
+    this.lastFallbackOffer = null;
     this.sending = true;
     this.error = null;
     try {
@@ -587,7 +785,6 @@ class LocalChatStore {
     }
   }
 
-  /** Raccourci `Ctrl+Maj+J` ou bouton `+` : insère la sélection active du Studio au curseur. */
   sendActiveStudioSelectionToChat(insertAt?: number): void {
     const comp = studio.activeComp;
     if (studio.selectedClip) {

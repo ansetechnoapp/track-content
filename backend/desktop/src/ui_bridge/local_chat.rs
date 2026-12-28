@@ -5,6 +5,7 @@ use crate::local_chat::{
     self,
     runner::{ChatSendRequest, normalize_effort, normalize_mode, normalize_provider_id},
     store::LocalChatStore,
+    usage::FallbackPolicy,
 };
 use serde_json::{Value, json};
 
@@ -49,6 +50,47 @@ pub fn dispatch(
                 .map_err(|e| ("chat_favorite_failed", e))?;
             Ok(json!({ "ok": true, "favorites": favorites }))
         }
+        "chat.usage.status" => {
+            let tid = opt_str(params, "threadId", "thread_id");
+            local_chat::usage_status_fast(tid).map_err(|e| ("chat_usage_failed", e))
+        }
+        "chat.usage.refresh" => {
+            let tid = opt_str(params, "threadId", "thread_id");
+            local_chat::refresh_usage_blocking(tid).map_err(|e| ("chat_usage_refresh_failed", e))
+        }
+        "chat.fallback.get" => {
+            let policy = local_chat::get_fallback_policy().map_err(|e| ("chat_fallback_failed", e))?;
+            Ok(json!({ "ok": true, "policy": policy }))
+        }
+        "chat.fallback.set" => {
+            let current = local_chat::get_fallback_policy().unwrap_or_default();
+            let mode = opt_str(params, "mode", "mode")
+                .unwrap_or(&current.mode)
+                .to_owned();
+            let order = params
+                .get("order")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or(current.order);
+            let allow_claude_oauth_probe = params
+                .get("allowClaudeOauthProbe")
+                .or_else(|| params.get("allow_claude_oauth_probe"))
+                .and_then(Value::as_bool)
+                .unwrap_or(current.allow_claude_oauth_probe);
+            let saved = local_chat::set_fallback_policy(&FallbackPolicy {
+                mode,
+                order,
+                allow_claude_oauth_probe,
+            })
+            .map_err(|e| ("chat_fallback_save_failed", e))?;
+            Ok(json!({ "ok": true, "policy": saved }))
+        }
         "chat.threads.list" => {
             let pid = opt_str(params, "projectId", "project_id").or(
                 (!active_project_id.trim().is_empty()).then_some(active_project_id),
@@ -66,11 +108,13 @@ pub fn dispatch(
                 .get_thread_detail(thread_id)
                 .map_err(|e| ("chat_thread_failed", e))?
                 .ok_or(("not_found", format!("Fil introuvable : {thread_id}")))?;
+            let thread_context = store.get_thread_usage(thread_id).ok().flatten();
             Ok(json!({
                 "ok": true,
                 "running": context.chat_manager.is_thread_running(thread_id),
                 "thread": detail.thread,
                 "messages": detail.messages,
+                "threadContext": thread_context,
             }))
         }
         "chat.threads.create" => {
@@ -89,6 +133,18 @@ pub fn dispatch(
                 .create_thread(pid, title, provider_id, model_id, effort, mode)
                 .map_err(|e| ("chat_thread_create_failed", e))?;
             Ok(json!({ "ok": true, "thread": thread }))
+        }
+        "chat.threads.fork_summary" => {
+            let thread_id = req_str(params, "threadId", "thread_id")?;
+            let mut store = LocalChatStore::open().map_err(|e| ("chat_store_failed", e))?;
+            let detail = store
+                .fork_thread_with_summary(thread_id)
+                .map_err(|e| ("chat_thread_fork_failed", e))?;
+            Ok(json!({
+                "ok": true,
+                "thread": detail.thread,
+                "messages": detail.messages,
+            }))
         }
         "chat.threads.delete" => {
             let thread_id = req_str(params, "threadId", "thread_id")?;

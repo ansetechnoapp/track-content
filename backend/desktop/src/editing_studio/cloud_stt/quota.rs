@@ -165,6 +165,24 @@ impl QuotaState {
     }
 }
 
+/// Vue lecture seule structurée des compteurs STT 0 € pour le panneau Quotas unifié.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSttProviderQuotaSnapshot {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub used_percent: f64,
+    pub summary: String,
+    pub in_cooldown: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSttQuotaSnapshot {
+    pub utc_day: String,
+    pub providers: Vec<CloudSttProviderQuotaSnapshot>,
+}
+
 pub fn now_epoch_sec() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
@@ -217,6 +235,54 @@ impl CloudSttQuotaStore {
 
     pub fn in_cooldown(&self, provider: CloudSttProviderKind, now: i64) -> bool {
         self.state.usage(provider).cooldown_until_epoch_sec > now
+    }
+
+    /// Instantané typé lecture seule des 3 moteurs STT gratuits du jour UTC.
+    pub fn snapshot(&self, now: i64) -> CloudSttQuotaSnapshot {
+        let state = self.state.clone().rolled_to(now);
+        let gemini_pct = (f64::from(state.gemini.requests) / f64::from(GEMINI_REQUESTS_PER_DAY)
+            * 100.0)
+            .clamp(0.0, 100.0);
+        let groq_req_pct =
+            f64::from(state.groq.requests) / f64::from(GROQ_REQUESTS_PER_DAY) * 100.0;
+        let groq_day_pct = state.groq.audio_seconds / GROQ_AUDIO_SECONDS_PER_DAY * 100.0;
+        let groq_hour_pct = state.groq.audio_last_hour(now) / GROQ_AUDIO_SECONDS_PER_HOUR * 100.0;
+        let groq_pct = groq_req_pct.max(groq_day_pct).max(groq_hour_pct).clamp(0.0, 100.0);
+        let cf_neurons = neurons_for(state.cloudflare.audio_seconds);
+        let cf_pct = (cf_neurons / CLOUDFLARE_SAFE_NEURONS_PER_DAY * 100.0).clamp(0.0, 100.0);
+
+        CloudSttQuotaSnapshot {
+            utc_day: state.utc_day,
+            providers: vec![
+                CloudSttProviderQuotaSnapshot {
+                    id: "gemini_stt",
+                    label: "Gemini STT",
+                    used_percent: (gemini_pct * 10.0).round() / 10.0,
+                    summary: format!("{}/{GEMINI_REQUESTS_PER_DAY} req/j", state.gemini.requests),
+                    in_cooldown: state.gemini.cooldown_until_epoch_sec > now,
+                },
+                CloudSttProviderQuotaSnapshot {
+                    id: "groq_stt",
+                    label: "Groq Whisper",
+                    used_percent: (groq_pct * 10.0).round() / 10.0,
+                    summary: format!(
+                        "{}/{GROQ_REQUESTS_PER_DAY} req · {:.0}/120 min",
+                        state.groq.requests,
+                        state.groq.audio_seconds / 60.0
+                    ),
+                    in_cooldown: state.groq.cooldown_until_epoch_sec > now,
+                },
+                CloudSttProviderQuotaSnapshot {
+                    id: "cloudflare_stt",
+                    label: "Cloudflare STT",
+                    used_percent: (cf_pct * 10.0).round() / 10.0,
+                    summary: format!(
+                        "{cf_neurons:.0}/{CLOUDFLARE_SAFE_NEURONS_PER_DAY:.0} Neurons"
+                    ),
+                    in_cooldown: state.cloudflare.cooldown_until_epoch_sec > now,
+                },
+            ],
+        }
     }
 
     /// Refuse à l'avance un lot de `requests` appels totalisant `audio_seconds` décomptées.

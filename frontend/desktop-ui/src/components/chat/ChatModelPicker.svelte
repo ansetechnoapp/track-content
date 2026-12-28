@@ -1,5 +1,6 @@
 <script lang="ts">
   import { localChat, type ChatEffort, type UnifiedChatModel } from '../../lib/localChat.svelte';
+  import { compactProviderQuotaLine } from '../../lib/localChatUsage';
 
   let open = $state(false);
   let search = $state('');
@@ -32,16 +33,21 @@
       label: string;
       ready: boolean;
       status: string;
+      quotaText: string | null;
+      quotaTone: 'neutral' | 'warn' | 'danger';
       items: UnifiedChatModel[];
     }> = [];
     for (const prov of localChat.providers) {
       const items = filteredModels.filter((m) => m.providerId === prov.providerId);
       if (items.length > 0 || (!query && filterTab === 'all')) {
+        const qLine = compactProviderQuotaLine(localChat.quotaForProvider(prov.providerId));
         groups.push({
           providerId: prov.providerId,
           label: prov.label,
           ready: prov.ready,
           status: prov.statusLabel,
+          quotaText: qLine.text,
+          quotaTone: qLine.tone,
           items,
         });
       }
@@ -220,7 +226,15 @@
           {#each groupedByProvider as group (group.providerId)}
             <div class="lc-picker-group-head">
               <span>{group.label}</span>
-              <span class:lc-status-ok={group.ready}>{group.status}</span>
+              {#if group.quotaText}
+                <span
+                  class="lcq-picker-quota"
+                  class:is-warn={group.quotaTone === 'warn'}
+                  class:is-danger={group.quotaTone === 'danger'}
+                >{group.quotaText}</span>
+              {:else}
+                <span class:lc-status-ok={group.ready}>{group.status}</span>
+              {/if}
             </div>
             {#each group.items as m (`${m.providerId}:${m.modelId}`)}
               {@const isActive =

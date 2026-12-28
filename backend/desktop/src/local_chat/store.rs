@@ -1,9 +1,15 @@
 //! Persistance SQLite WAL autonome du Chat local (`local_chat.db`).
 //!
 //! 0 octet ajouté dans `src/storage/mod.rs`. Chaque projet garde ses propres fils,
-//! brouillons, puces `tc-entity` attachées, favoris de modèles et cache de sonde CLI.
+//! brouillons, puces `tc-entity` attachées, favoris de modèles, cache de sonde CLI,
+//! contexte actif par fil (`chat_thread_usage`), cache de quotas (`chat_provider_quota_cache`)
+//! avec colonne `account_slot` extensible, journal local (`chat_usage_events`) et
+//! politique de relais (`chat_fallback_policy`).
 
-use super::providers::ChatModelSpec;
+use super::providers::{ALL_PROVIDER_IDS, ChatModelSpec};
+use super::usage::{
+    FallbackPolicy, QuotaWindowSnapshot, ThreadContextSnapshot, round1,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,55 +21,98 @@ use uuid::Uuid;
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS chat_threads (
-    thread_id TEXT PRIMARY KEY,
-    project_id TEXT NOT NULL,
-    title TEXT NOT NULL,
-    provider_id TEXT NOT NULL,
-    model_id TEXT NOT NULL,
-    effort TEXT NOT NULL DEFAULT 'medium',
-    mode TEXT NOT NULL DEFAULT 'conseil',
-    provider_session_id TEXT,
-    provider_session_provider TEXT,
-    draft_text TEXT NOT NULL DEFAULT '',
-    draft_entities_json TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL DEFAULT 'idle',
-    created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
+  thread_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  effort TEXT NOT NULL DEFAULT 'medium',
+  mode TEXT NOT NULL DEFAULT 'conseil',
+  provider_session_id TEXT,
+  provider_session_provider TEXT,
+  draft_text TEXT NOT NULL DEFAULT '',
+  draft_entities_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'idle',
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_threads_project
-    ON chat_threads(project_id, updated_at_ms DESC);
+  ON chat_threads(project_id, updated_at_ms DESC);
 
 CREATE TABLE IF NOT EXISTS chat_messages (
-    message_id TEXT PRIMARY KEY,
-    thread_id TEXT NOT NULL,
-    role TEXT NOT NULL,
-    content TEXT NOT NULL,
-    provider_id TEXT NOT NULL DEFAULT '',
-    model_id TEXT NOT NULL DEFAULT '',
-    effort TEXT NOT NULL DEFAULT 'medium',
-    mode TEXT NOT NULL DEFAULT 'conseil',
-    entities_json TEXT NOT NULL DEFAULT '[]',
-    tools_json TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL DEFAULT 'complete',
-    error_text TEXT,
-    created_at_ms INTEGER NOT NULL
+  message_id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  provider_id TEXT NOT NULL DEFAULT '',
+  model_id TEXT NOT NULL DEFAULT '',
+  effort TEXT NOT NULL DEFAULT 'medium',
+  mode TEXT NOT NULL DEFAULT 'conseil',
+  entities_json TEXT NOT NULL DEFAULT '[]',
+  tools_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'complete',
+  error_text TEXT,
+  created_at_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_thread
-    ON chat_messages(thread_id, created_at_ms ASC);
+  ON chat_messages(thread_id, created_at_ms ASC);
 
 CREATE TABLE IF NOT EXISTS chat_model_favorites (
-    provider_id TEXT NOT NULL,
-    model_id TEXT NOT NULL,
-    pinned_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (provider_id, model_id)
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  pinned_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (provider_id, model_id)
 );
 
 CREATE TABLE IF NOT EXISTS chat_provider_cache (
-    provider_id TEXT PRIMARY KEY,
-    version TEXT,
-    models_json TEXT NOT NULL DEFAULT '[]',
-    updated_at_ms INTEGER NOT NULL
+  provider_id TEXT PRIMARY KEY,
+  version TEXT,
+  models_json TEXT NOT NULL DEFAULT '[]',
+  updated_at_ms INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS chat_thread_usage (
+  thread_id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  active_context_tokens INTEGER NOT NULL DEFAULT 0,
+  context_window_max INTEGER NOT NULL DEFAULT 200000,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  session_total_tokens INTEGER NOT NULL DEFAULT 0,
+  turns_counted INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_provider_quota_cache (
+  provider_id TEXT NOT NULL,
+  account_slot TEXT NOT NULL DEFAULT 'default',
+  provenance TEXT NOT NULL DEFAULT 'unavailable',
+  primary_json TEXT,
+  secondary_json TEXT,
+  cooldown_until_ms INTEGER,
+  note TEXT,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (provider_id, account_slot)
+);
+
+CREATE TABLE IF NOT EXISTS chat_fallback_policy (
+  policy_key TEXT PRIMARY KEY DEFAULT 'default',
+  mode TEXT NOT NULL DEFAULT 'ask',
+  order_json TEXT NOT NULL DEFAULT '[\"claude_code\",\"codex_cli\",\"antigravity_cli\"]',
+  allow_claude_oauth_probe INTEGER NOT NULL DEFAULT 0,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_usage_events (
+  event_id TEXT PRIMARY KEY,
+  provider_id TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_usage_events_provider_time
+  ON chat_usage_events(provider_id, created_at_ms DESC);
 ";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -109,6 +158,16 @@ pub struct ChatMessageRecord {
 pub struct ChatThreadDetail {
     pub thread: ChatThreadSummary,
     pub messages: Vec<ChatMessageRecord>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CachedProviderQuota {
+    pub provenance: String,
+    pub primary: Option<QuotaWindowSnapshot>,
+    pub secondary: Option<QuotaWindowSnapshot>,
+    pub cooldown_until_ms: Option<i64>,
+    pub note: Option<String>,
+    pub updated_at_ms: i64,
 }
 
 pub struct LocalChatStore {
@@ -188,6 +247,50 @@ impl LocalChatStore {
             .map_err(|e| format!("Création fil chat impossible : {e}"))?;
         self.get_thread_summary(&thread_id)?
             .ok_or_else(|| "Fil chat créé introuvable.".to_owned())
+    }
+
+    /// Crée un nouveau fil léger initialisé avec un condensé compact (<= 4 200 car.) du fil source.
+    pub fn fork_thread_with_summary(&mut self, source_thread_id: &str) -> Result<ChatThreadDetail, String> {
+        let detail = self
+            .get_thread_detail(source_thread_id)?
+            .ok_or_else(|| format!("Fil source introuvable : {source_thread_id}"))?;
+        let new_title = format!("Suite · {}", detail.thread.title.chars().take(60).collect::<String>());
+        let new_thread = self.create_thread(
+            &detail.thread.project_id,
+            Some(&new_title),
+            &detail.thread.provider_id,
+            &detail.thread.model_id,
+            &detail.thread.effort,
+            &detail.thread.mode,
+        )?;
+
+        let mut summary = String::from("Résumé condensé de la discussion précédente :\n");
+        let start = detail.messages.len().saturating_sub(8);
+        for msg in &detail.messages[start..] {
+            if msg.content.trim().is_empty() {
+                continue;
+            }
+            let role = if msg.role == "user" { "Utilisateur" } else { "Assistant" };
+            let snippet: String = msg.content.trim().chars().take(420).collect();
+            let line = format!("- {role} : {snippet}\n");
+            if summary.len() + line.len() > 4_000 {
+                break;
+            }
+            summary.push_str(&line);
+        }
+        self.insert_message(
+            &new_thread.thread_id,
+            "assistant",
+            summary.trim(),
+            &detail.thread.provider_id,
+            &detail.thread.model_id,
+            &detail.thread.effort,
+            &detail.thread.mode,
+            &[],
+            "complete",
+        )?;
+        self.get_thread_detail(&new_thread.thread_id)?
+            .ok_or_else(|| "Nouveau fil introuvable après création.".to_owned())
     }
 
     pub fn list_threads(&self, project_id: Option<&str>) -> Result<Vec<ChatThreadSummary>, String> {
@@ -336,6 +439,9 @@ impl LocalChatStore {
     }
 
     pub fn delete_thread(&mut self, thread_id: &str) -> Result<bool, String> {
+        let _ = self
+            .conn
+            .execute("DELETE FROM chat_thread_usage WHERE thread_id = ?1", params![thread_id]);
         self.conn
             .execute("DELETE FROM chat_messages WHERE thread_id = ?1", params![thread_id])
             .map_err(|e| format!("Suppression messages chat impossible : {e}"))?;
@@ -362,6 +468,7 @@ impl LocalChatStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_thread_selection(
         &mut self,
         thread_id: &str,
@@ -422,6 +529,7 @@ impl LocalChatStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_message(
         &mut self,
         thread_id: &str,
@@ -578,5 +686,306 @@ impl LocalChatStore {
             )
             .map_err(|e| format!("Sauvegarde cache fournisseur impossible : {e}"))?;
         Ok(())
+    }
+
+    // ── Lots Q1/Q2 : Contexte de fil, Cache Quotas & Politique de Relais ─────
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_thread_usage(
+        &mut self,
+        thread_id: &str,
+        provider_id: &str,
+        model_id: &str,
+        active_context_tokens: u64,
+        context_window_max: u64,
+        cache_read_tokens: u64,
+        turn_total_tokens: u64,
+    ) -> Result<ThreadContextSnapshot, String> {
+        let now = now_ms();
+        let existing = self.get_thread_usage(thread_id)?;
+        let prev_total = existing.as_ref().map(|e| e.session_total_tokens).unwrap_or(0);
+        let prev_turns = existing.as_ref().map(|e| e.turns_counted).unwrap_or(0);
+        let session_total = prev_total.saturating_add(turn_total_tokens);
+        let turns_counted = prev_turns.saturating_add(1);
+        let max_w = context_window_max.max(1);
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO chat_thread_usage
+                 (thread_id, provider_id, model_id, active_context_tokens, context_window_max,
+                  cache_read_tokens, session_total_tokens, turns_counted, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    thread_id,
+                    provider_id,
+                    model_id,
+                    active_context_tokens as i64,
+                    max_w as i64,
+                    cache_read_tokens as i64,
+                    session_total as i64,
+                    i64::from(turns_counted),
+                    now
+                ],
+            )
+            .map_err(|e| format!("Sauvegarde contexte fil impossible : {e}"))?;
+        let used_percent = round1(((active_context_tokens as f64) / (max_w as f64) * 100.0).clamp(0.0, 100.0));
+        let cache_hit_percent = (active_context_tokens > 0 && cache_read_tokens > 0).then(|| {
+            round1(((cache_read_tokens.min(active_context_tokens) as f64) / (active_context_tokens as f64) * 100.0).clamp(0.0, 100.0))
+        });
+        Ok(ThreadContextSnapshot {
+            thread_id: thread_id.to_owned(),
+            provider_id: provider_id.to_owned(),
+            model_id: model_id.to_owned(),
+            active_context_tokens,
+            context_window_max: max_w,
+            used_percent,
+            cache_read_tokens,
+            cache_hit_percent,
+            session_total_tokens: session_total,
+            turns_counted,
+            updated_at_ms: now,
+        })
+    }
+
+    pub fn get_thread_usage(&self, thread_id: &str) -> Result<Option<ThreadContextSnapshot>, String> {
+        self.conn
+            .query_row(
+                "SELECT thread_id, provider_id, model_id, active_context_tokens, context_window_max,
+                        cache_read_tokens, session_total_tokens, turns_counted, updated_at_ms
+                 FROM chat_thread_usage WHERE thread_id = ?1",
+                params![thread_id],
+                |row| {
+                    let active = row.get::<_, i64>(3)?.max(0) as u64;
+                    let max_w = row.get::<_, i64>(4)?.max(1) as u64;
+                    let cache_read = row.get::<_, i64>(5)?.max(0) as u64;
+                    let used_percent =
+                        round1(((active as f64) / (max_w as f64) * 100.0).clamp(0.0, 100.0));
+                    let cache_hit_percent = (active > 0 && cache_read > 0).then(|| {
+                        round1(((cache_read.min(active) as f64) / (active as f64) * 100.0).clamp(0.0, 100.0))
+                    });
+                    Ok(ThreadContextSnapshot {
+                        thread_id: row.get(0)?,
+                        provider_id: row.get(1)?,
+                        model_id: row.get(2)?,
+                        active_context_tokens: active,
+                        context_window_max: max_w,
+                        used_percent,
+                        cache_read_tokens: cache_read,
+                        cache_hit_percent,
+                        session_total_tokens: row.get::<_, i64>(6)?.max(0) as u64,
+                        turns_counted: row.get::<_, i64>(7)?.max(0) as u32,
+                        updated_at_ms: row.get(8)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Lecture contexte fil impossible : {e}"))
+    }
+
+    pub fn record_usage_event(
+        &mut self,
+        provider_id: &str,
+        model_id: &str,
+        input_tokens: u64,
+        output_tokens: u64,
+    ) -> Result<(), String> {
+        let now = now_ms();
+        let eid = format!("uev_{}", Uuid::new_v4().simple());
+        self.conn
+            .execute(
+                "INSERT INTO chat_usage_events (event_id, provider_id, model_id, input_tokens, output_tokens, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![eid, provider_id, model_id, input_tokens as i64, output_tokens as i64, now],
+            )
+            .map_err(|e| format!("Insertion événement usage impossible : {e}"))?;
+        // Purge douce au-delà de 30 jours.
+        let cutoff = now.saturating_sub(30 * 24 * 60 * 60 * 1_000);
+        let _ = self.conn.execute(
+            "DELETE FROM chat_usage_events WHERE created_at_ms < ?1",
+            params![cutoff],
+        );
+        Ok(())
+    }
+
+    pub fn sum_local_usage_window(
+        &self,
+        provider_id: &str,
+        since_ms: i64,
+    ) -> Result<(u64, usize), String> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(SUM(input_tokens + output_tokens), 0), COUNT(*)
+                 FROM chat_usage_events
+                 WHERE provider_id = ?1 AND created_at_ms >= ?2",
+                params![provider_id, since_ms],
+                |row| Ok((row.get::<_, i64>(0)?.max(0) as u64, row.get::<_, i64>(1)?.max(0) as usize)),
+            )
+            .map_err(|e| format!("Somme usage local impossible : {e}"))
+    }
+
+    pub fn load_quota_cache(&self) -> Result<HashMap<String, CachedProviderQuota>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT provider_id, provenance, primary_json, secondary_json,
+                        cooldown_until_ms, note, updated_at_ms
+                 FROM chat_provider_quota_cache
+                 WHERE account_slot = 'default'",
+            )
+            .map_err(|e| format!("Lecture cache quotas impossible : {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let pid: String = row.get(0)?;
+                let primary_raw: Option<String> = row.get(2)?;
+                let secondary_raw: Option<String> = row.get(3)?;
+                Ok((
+                    pid,
+                    CachedProviderQuota {
+                        provenance: row.get(1)?,
+                        primary: primary_raw.and_then(|s| serde_json::from_str(&s).ok()),
+                        secondary: secondary_raw.and_then(|s| serde_json::from_str(&s).ok()),
+                        cooldown_until_ms: row.get(4)?,
+                        note: row.get(5)?,
+                        updated_at_ms: row.get(6)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut map = HashMap::new();
+        for row in rows {
+            let (k, v) = row.map_err(|e| e.to_string())?;
+            map.insert(k, v);
+        }
+        Ok(map)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_quota_cache(
+        &mut self,
+        provider_id: &str,
+        account_slot: &str,
+        provenance: &str,
+        primary: Option<&QuotaWindowSnapshot>,
+        secondary: Option<&QuotaWindowSnapshot>,
+        cooldown_until_ms: Option<i64>,
+        note: Option<&str>,
+    ) -> Result<(), String> {
+        let p_json = primary.and_then(|w| serde_json::to_string(w).ok());
+        let s_json = secondary.and_then(|w| serde_json::to_string(w).ok());
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO chat_provider_quota_cache
+                 (provider_id, account_slot, provenance, primary_json, secondary_json,
+                  cooldown_until_ms, note, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    provider_id,
+                    account_slot,
+                    provenance,
+                    p_json,
+                    s_json,
+                    cooldown_until_ms,
+                    note,
+                    now_ms()
+                ],
+            )
+            .map_err(|e| format!("Sauvegarde cache quota impossible : {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_provider_cooldown(
+        &mut self,
+        provider_id: &str,
+        cooldown_until_ms: i64,
+        note: Option<&str>,
+    ) -> Result<(), String> {
+        let existing = self.load_quota_cache()?.remove(provider_id);
+        let provenance = existing
+            .as_ref()
+            .map(|c| c.provenance.as_str())
+            .unwrap_or("unavailable");
+        self.save_quota_cache(
+            provider_id,
+            "default",
+            provenance,
+            existing.as_ref().and_then(|c| c.primary.as_ref()),
+            existing.as_ref().and_then(|c| c.secondary.as_ref()),
+            Some(cooldown_until_ms),
+            note.or(existing.as_ref().and_then(|c| c.note.as_deref())),
+        )
+    }
+
+    pub fn get_fallback_policy(&self) -> Result<FallbackPolicy, String> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT mode, order_json, allow_claude_oauth_probe
+                 FROM chat_fallback_policy WHERE policy_key = 'default'",
+                [],
+                |r| {
+                    let mode: String = r.get(0)?;
+                    let order_raw: String = r.get(1)?;
+                    let opt_in: i64 = r.get(2)?;
+                    Ok((mode, order_raw, opt_in != 0))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Lecture politique relais impossible : {e}"))?;
+        let Some((mode, order_raw, allow_opt_in)) = row else {
+            return Ok(FallbackPolicy::default());
+        };
+        let mut order: Vec<String> = serde_json::from_str(&order_raw).unwrap_or_default();
+        for pid in ALL_PROVIDER_IDS {
+            if !order.iter().any(|p| p == pid) {
+                order.push((*pid).to_owned());
+            }
+        }
+        Ok(FallbackPolicy {
+            mode: if mode == "auto" {
+                "auto".to_owned()
+            } else {
+                "ask".to_owned()
+            },
+            order,
+            allow_claude_oauth_probe: allow_opt_in,
+        })
+    }
+
+    pub fn save_fallback_policy(&mut self, policy: &FallbackPolicy) -> Result<FallbackPolicy, String> {
+        let mode = if policy.mode.eq_ignore_ascii_case("auto") {
+            "auto".to_owned()
+        } else {
+            "ask".to_owned()
+        };
+        let mut clean_order = Vec::new();
+        for item in &policy.order {
+            let trimmed = item.trim();
+            if ALL_PROVIDER_IDS.contains(&trimmed) && !clean_order.iter().any(|x| x == trimmed) {
+                clean_order.push(trimmed.to_owned());
+            }
+        }
+        for pid in ALL_PROVIDER_IDS {
+            if !clean_order.iter().any(|x| x == pid) {
+                clean_order.push((*pid).to_owned());
+            }
+        }
+        let order_json = serde_json::to_string(&clean_order).unwrap_or_else(|_| "[]".to_owned());
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO chat_fallback_policy
+                 (policy_key, mode, order_json, allow_claude_oauth_probe, updated_at_ms)
+                 VALUES ('default', ?1, ?2, ?3, ?4)",
+                params![
+                    mode,
+                    order_json,
+                    if policy.allow_claude_oauth_probe { 1i64 } else { 0i64 },
+                    now_ms()
+                ],
+            )
+            .map_err(|e| format!("Sauvegarde politique relais impossible : {e}"))?;
+        Ok(FallbackPolicy {
+            mode,
+            order: clean_order,
+            allow_claude_oauth_probe: policy.allow_claude_oauth_probe,
+        })
     }
 }

@@ -1,0 +1,408 @@
+/* Quotas, Context Window & Relais de secours (Lot Q2) — 100 % tokens.css (Clair & Sombre) */
+
+.lcq-wrap {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lcq-ring-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.lcq-ring-btn:hover,
+.lcq-ring-btn.is-open {
+  background: var(--bg-panel);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.lcq-ring-btn.is-warn {
+  color: var(--warning);
+}
+
+.lcq-ring-btn.is-danger {
+  color: var(--error);
+}
+
+.lcq-ring-svg {
+  display: block;
+  transform: rotate(-90deg);
+  flex-shrink: 0;
+}
+
+.lcq-ring-track {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 2;
+}
+
+.lcq-ring-fill {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 220ms ease;
+}
+
+.lcq-ring-btn.is-warn .lcq-ring-fill {
+  stroke: var(--warning);
+}
+
+.lcq-ring-btn.is-danger .lcq-ring-fill {
+  stroke: var(--error);
+}
+
+/* Popover flottant ancre au-dessus de la pilule */
+.lcq-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 98;
+  width: min(320px, 86vw);
+  max-height: 440px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-popup);
+  font-variant-numeric: tabular-nums;
+}
+
+.lcq-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.lcq-pop-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.lcq-pop-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.lcq-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--separator);
+}
+
+.lcq-section.first {
+  padding-top: 0;
+  border-top: none;
+}
+
+.lcq-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.lcq-ctx-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.lcq-ctx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.lcq-ctx-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* Micro-barres 4 px + repere vertical pace 1 px */
+.lcq-bar-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-app);
+  overflow: visible;
+}
+
+.lcq-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 220ms ease;
+}
+
+.lcq-bar-fill.is-warn {
+  background: var(--warning);
+}
+
+.lcq-bar-fill.is-danger {
+  background: var(--error);
+}
+
+.lcq-bar-pace {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--text-secondary);
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+.lcq-prov-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.lcq-prov-card.is-active {
+  border-color: var(--accent-stroke);
+}
+
+.lcq-prov-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.lcq-prov-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lcq-prov-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lcq-prov-tag {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.lcq-prov-tag.is-server {
+  color: var(--success);
+  border-color: var(--border);
+}
+
+.lcq-win-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lcq-win-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.lcq-win-pct {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.lcq-win-pct.is-warn {
+  color: var(--warning);
+}
+
+.lcq-win-pct.is-danger {
+  color: var(--error);
+}
+
+.lcq-note {
+  font-size: 10px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.lcq-fallback-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.lcq-order-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lcq-order-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.lcq-order-chip:hover {
+  border-color: var(--accent-stroke);
+  color: var(--text-primary);
+}
+
+.lcq-optin-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.lcq-media-details {
+  border-top: 1px solid var(--separator);
+  padding-top: 6px;
+}
+
+.lcq-media-summary {
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lcq-media-summary::-webkit-details-marker {
+  display: none;
+}
+
+.lcq-media-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.lcq-media-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Banniere de relais inline dans le fil */
+.lcq-fallback-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--warning);
+  background: var(--warning-soft);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+
+.lcq-fb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--warning);
+}
+
+.lcq-fb-desc {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.lcq-fb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Micro-statut dans ChatModelPicker */
+.lcq-picker-quota {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.lcq-picker-quota.is-warn {
+  color: var(--warning);
+}
+
+.lcq-picker-quota.is-danger {
+  color: var(--error);
+}

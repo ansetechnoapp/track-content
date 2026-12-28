@@ -56,6 +56,8 @@ fn is_read_only(method: &str) -> bool {
         "chat.models.list",
         "chat.threads.list",
         "chat.threads.get",
+        "chat.usage.status",
+        "chat.fallback.get",
         "connections.guide",
         "studio.bootstrap",
         "studio.motion.craft.catalog",

@@ -591,13 +591,19 @@ mod tests {
             "src/local_chat/providers.rs",
             "src/local_chat/store.rs",
             "src/local_chat/runner.rs",
+            "src/local_chat/usage.rs",
             "src/ui_bridge/local_chat.rs",
             "src/agent_cli/chat.rs",
             "src/agent_registry/catalog_cli_chat.rs",
             "ui/src/lib/dragEntity.ts",
             "ui/src/lib/localChat.svelte.ts",
+            "ui/src/lib/localChatUsage.ts",
             "ui/src/styles/local-chat.css",
+            "ui/src/styles/local-chat-quota.css",
+            "ui/src/components/chat/ChatInlineComposer.svelte",
             "ui/src/components/chat/ChatModelPicker.svelte",
+            "ui/src/components/chat/ChatQuotaPopover.svelte",
+            "ui/src/components/chat/ChatFallbackBanner.svelte",
             "ui/src/components/chat/WorkPanelChatView.svelte",
             "ui/src/components/screens/settings/LocalAgentSubscriptionsCard.svelte",
         ];
@@ -678,6 +684,15 @@ mod tests {
         assert!(
             !chat_css.contains('#') && !chat_css.contains("rgba("),
             "local-chat.css must use tokens.css variables exclusively"
+        );
+
+        let quota_css = fs::read_to_string(
+            source_path(manifest_dir, "ui/src/styles/local-chat-quota.css"),
+        )
+        .expect("local-chat-quota.css should be readable");
+        assert!(
+            !quota_css.contains('#') && !quota_css.contains("rgba("),
+            "local-chat-quota.css must use tokens.css variables exclusively"
         );
     }
 }

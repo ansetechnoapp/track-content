@@ -1,7 +1,7 @@
 //! Surface CLI Agent-First pour le Chat multi-abonnements intégré (`chat ...`).
 
 use super::{desktop_rpc, print_json};
-use crate::local_chat::{self, store::LocalChatStore};
+use crate::local_chat::{self, store::LocalChatStore, usage::FallbackPolicy};
 use serde_json::json;
 use std::time::Duration;
 
@@ -32,6 +32,44 @@ pub fn handle_chat_cli(args: &[String]) -> Result<(), String> {
             } else {
                 print_json(&local_chat::status_snapshot_fast())
             }
+        }
+        [action, rest @ ..] if action == "usage" => {
+            let tid = flag_value(rest, "--thread-id");
+            if has_flag(rest, "--refresh") {
+                print_json(&local_chat::refresh_usage_blocking(tid.as_deref())?)
+            } else {
+                print_json(&local_chat::usage_status_fast(tid.as_deref())?)
+            }
+        }
+        [action] if action == "fallback" => {
+            let pol = local_chat::get_fallback_policy()?;
+            print_json(&json!({ "ok": true, "policy": pol }))
+        }
+        [action, sub] if action == "fallback" && sub == "show" => {
+            let pol = local_chat::get_fallback_policy()?;
+            print_json(&json!({ "ok": true, "policy": pol }))
+        }
+        [action, sub, rest @ ..] if action == "fallback" && sub == "set" => {
+            let current = local_chat::get_fallback_policy().unwrap_or_default();
+            let mode = flag_value(rest, "--mode").unwrap_or(current.mode);
+            let order = flag_value(rest, "--order")
+                .map(|raw| {
+                    raw.split(',')
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or(current.order);
+            let allow_claude_oauth_probe = flag_value(rest, "--claude-oauth")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+                .unwrap_or(current.allow_claude_oauth_probe);
+            let saved = local_chat::set_fallback_policy(&FallbackPolicy {
+                mode,
+                order,
+                allow_claude_oauth_probe,
+            })?;
+            print_json(&json!({ "ok": true, "policy": saved }))
         }
         [action, rest @ ..] if action == "threads" => {
             let pid = flag_value(rest, "--project-id");
@@ -72,7 +110,7 @@ pub fn handle_chat_cli(args: &[String]) -> Result<(), String> {
             print_json(&result)
         }
         _ => Err(
-            "Sous-commandes attendues : chat <status|models [--refresh]|threads [--project-id <id>]|send --prompt <texte> ...|cancel --thread-id <id>>."
+            "Sous-commandes attendues : chat <status|models [--refresh]|usage [--refresh] [--thread-id <id>]|fallback [show|set --mode ask|auto --order ...]|threads [--project-id <id>]|send --prompt <texte> ...|cancel --thread-id <id>>."
                 .to_owned(),
         ),
     }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import '../../styles/local-chat.css';
+  import '../../styles/local-chat-quota.css';
   import Icon from '../Icon.svelte';
   import { localChat, formatTimecodeShort } from '../../lib/localChat.svelte';
   import {
@@ -12,6 +13,8 @@
   } from '../../lib/dragEntity';
   import ChatModelPicker from './ChatModelPicker.svelte';
   import ChatInlineComposer from './ChatInlineComposer.svelte';
+  import ChatQuotaPopover from './ChatQuotaPopover.svelte';
+  import ChatFallbackBanner from './ChatFallbackBanner.svelte';
 
   let historyOpen = $state(false);
   let modeMenuOpen = $state(false);
@@ -264,6 +267,8 @@
     <div class="lc-error-banner" role="alert">{localChat.error}</div>
   {/if}
 
+  <ChatFallbackBanner />
+
   <div class="lc-messages" bind:this={messagesEl}>
     {#if localChat.messages.length === 0}
       <div class="lc-empty-stage">
@@ -450,6 +455,8 @@
           >×</button>
         </span>
       {/each}
+
+      <ChatQuotaPopover />
     </div>
 
     {#if localChat.queuedTurn}
