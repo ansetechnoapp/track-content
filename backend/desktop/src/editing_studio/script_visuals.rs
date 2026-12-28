@@ -254,6 +254,8 @@ pub struct ScriptVisualCandidate {
     #[serde(default)]
     pub ai_generated: bool,
     #[serde(default)]
+    pub is_working_card: bool,
+    #[serde(default)]
     pub linked_clip_id: Option<String>,
 }
 

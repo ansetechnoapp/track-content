@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "storyboard-verdict.v1.schema.json",
+  "title": "Storyboard verdict request v1",
+  "description": "Verdict humain (par plan, acte ou film) ou auto-audit / hesitation agent (jamais auto-validation humaine).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "verdict"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "compositionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "planIds": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "actId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "approved",
+        "needs_revision",
+        "hesitant",
+        "agent_audited"
+      ]
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 500
+    }
+  }
+}

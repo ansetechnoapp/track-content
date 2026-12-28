@@ -154,5 +154,7 @@ pub mod studio_motion_ops;
 pub mod studio_stage_compose;
 #[path = "../../../src/ui_bridge/studio_stage_ops.rs"]
 pub mod studio_stage_ops;
+#[path = "../../../src/ui_bridge/studio_storyboard.rs"]
+pub mod studio_storyboard;
 #[path = "../../../src/ui_bridge/studio_voice_ops.rs"]
 pub mod studio_voice;

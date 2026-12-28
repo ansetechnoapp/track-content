@@ -27,6 +27,7 @@ mod recap;
 mod script_visuals;
 mod skills;
 pub mod stage_director;
+pub mod storyboard;
 pub mod frame_studio;
 pub mod vault;
 pub mod visual_formats;
@@ -258,6 +259,19 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio ai-video provenance-set <project-id> <sha256> <prov.json>",
     "editing-studio ai-video provenance-get <sha256>",
     "editing-studio ai-video ingest-receipts <project-id>",
+    "editing-studio storyboard state <project-id> [--composition-id <id>] [--act <act-id>]",
+    "editing-studio storyboard upsert-plans <request.json>",
+    "editing-studio storyboard check <project-id> [--composition-id <id>] [--act <act-id>] [--for-transfer]",
+    "editing-studio storyboard present <project-id> [--composition-id <id>] [--act <act-id>]",
+    "editing-studio storyboard events <project-id> [--composition-id <id>] [--after <seq>] [--wait-ms <ms>]",
+    "editing-studio storyboard claim-next <project-id> [--composition-id <id>] [--agent-id <id>]",
+    "editing-studio storyboard submit <project-id> <comment-id> --explanation <text> [--agent-id <id>]",
+    "editing-studio storyboard require-approved <project-id> [--composition-id <id>] [--act <act-id>]",
+    "editing-studio storyboard audit-mark <project-id> [--composition-id <id>] [--act <act-id>] [--note <text>]",
+    "editing-studio storyboard render-sheet <project-id> [--composition-id <id>] [--act <act-id>] [--per-page <n>] [--width <px>]",
+    "editing-studio storyboard animatic <project-id> [--composition-id <id>]",
+    "editing-studio storyboard drift <project-id> [--composition-id <id>]",
+    "editing-studio storyboard policy <project-id> [--pause <true|false>]",
 ];
 
 pub fn frame_review_thumbnail_export(

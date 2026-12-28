@@ -155,6 +155,8 @@ struct CandidateInput {
     #[serde(default)]
     ai_generated: bool,
     #[serde(default)]
+    is_working_card: bool,
+    #[serde(default)]
     linked_clip_id: Option<String>,
 }
 
@@ -1205,6 +1207,8 @@ struct EditRequest {
     #[serde(default)]
     composition_id: Option<String>,
     expected_revision: u64,
+    #[serde(default)]
+    user_authorization: Option<String>,
     operations: Vec<ScriptVisualEdit>,
 }
 
@@ -1227,6 +1231,25 @@ fn validate_edit_header(request: &EditRequest) -> Result<(), String> {
 pub fn edit(request_path: &str) -> Result<(), String> {
     let request: EditRequest = read_json(request_path, MAX_IMPORT_BYTES)?;
     validate_edit_header(&request)?;
+    let requests_human_approval = request.operations.iter().any(|op| {
+        matches!(
+            op,
+            ScriptVisualEdit::SetPlacementReviewState {
+                review_state: ScriptVisualPlacementReviewState::Approved,
+                ..
+            }
+        )
+    });
+    let authorized = request
+        .user_authorization
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if requests_human_approval && !authorized {
+        return Err(
+            "Un agent ne peut pas passer un placement en `approved` sans validation humaine explicite (`user_authorization`)."
+                .into(),
+        );
+    }
     #[cfg(not(test))]
     let _visuals_leases = begin_visuals_write(
         &request.project_id,
@@ -1607,6 +1630,7 @@ fn import_candidate(input: &CandidateInput) -> Result<ScriptVisualCandidate, Str
         source_skill: input.source_skill.trim().to_owned(),
         perceptual_hash: input.perceptual_hash.trim().to_owned(),
         ai_generated: input.ai_generated,
+        is_working_card: input.is_working_card,
         linked_clip_id: input.linked_clip_id.clone(),
     })
 }
@@ -1648,7 +1672,8 @@ fn auto_approval_candidate_eligible(
     candidate: &ScriptVisualCandidate,
     local_media_verified: bool,
 ) -> bool {
-    local_media_verified
+    !candidate.is_working_card
+        && local_media_verified
         && candidate.kind.can_transfer()
         && candidate.rights_declared()
         && candidate.media_is_fingerprintable()
@@ -2098,6 +2123,7 @@ mod tests {
                 source_skill: String::new(),
                 perceptual_hash: String::new(),
                 ai_generated: false,
+                is_working_card: false,
                 linked_clip_id: None,
             });
             document.placements.push(ScriptVisualPlacement {
@@ -2215,6 +2241,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         };
         let imported = import_candidate(&candidate).unwrap();
@@ -2254,6 +2281,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         };
         assert!(import_candidate(&idea).is_err());
@@ -2301,6 +2329,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         };
         let mut imported = import_candidate(&input).unwrap();
@@ -2427,6 +2456,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         };
         let auto_approved = import_placement(
@@ -2523,6 +2553,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         };
         let placement = import_placement(
@@ -2768,6 +2799,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         })
         .unwrap();
@@ -2803,6 +2835,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         })
         .unwrap();
@@ -2839,6 +2872,7 @@ mod tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         };
         apply_inspected_media_metadata(

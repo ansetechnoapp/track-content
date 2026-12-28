@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "storyboard-comment.v1.schema.json",
+  "title": "Storyboard scoped comment request v1",
+  "description": "Remarque contextuelle a portee sur le storyboard (film, acte, selection, plan, zone sur image ou mots surlignes).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "scopeKind",
+    "body"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "compositionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "scopeKind": {
+      "type": "string",
+      "enum": [
+        "film",
+        "act",
+        "selection",
+        "plan",
+        "region",
+        "words"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "note",
+        "correct",
+        "redo"
+      ]
+    },
+    "targetIds": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      }
+    },
+    "actId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "planId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "general",
+            "point",
+            "region"
+          ]
+        },
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "wordRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "startChar": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endChar": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "startUs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endUs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      }
+    }
+  }
+}

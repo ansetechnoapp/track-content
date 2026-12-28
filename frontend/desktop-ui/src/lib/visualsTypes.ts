@@ -1,4 +1,4 @@
-export type VisualsSection = 'visuals' | 'script_passages' | 'skills';
+export type VisualsSection = 'visuals' | 'storyboard' | 'script_passages' | 'skills';
 export type GalleryFilter = 'all' | 'timeline' | 'media' | 'web_references' | 'agent' | 'user_submitted';
 
 export interface TimelineVisualClip {
@@ -45,6 +45,7 @@ export interface ScriptVisualCandidate {
   media_is_fingerprintable: boolean;
   media_duration_us: number | null;
   recommended_role: 'unspecified' | 'recommended' | 'alternative';
+  is_working_card?: boolean;
 }
 
 export interface ScriptVisualPlacement {

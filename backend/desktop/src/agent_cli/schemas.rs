@@ -149,6 +149,10 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("analytics-probe-request.v1.schema.json"),
     schema!("analytics-pulse-response.v1.schema.json"),
     schema!("analytics-tiktok-import-request.v1.schema.json"),
+    schema!("storyboard-comment.v1.schema.json"),
+    schema!("storyboard-plan-upsert.v1.schema.json"),
+    schema!("storyboard-sheet-request.v1.schema.json"),
+    schema!("storyboard-verdict.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.
@@ -1098,5 +1102,64 @@ mod tests {
                 "invalid prompt request accepted: {invalid}"
             );
         }
+    }
+
+    #[test]
+    fn script_visual_edit_and_import_schemas_cover_working_card_and_authorization() {
+        let edit_schema: serde_json::Value =
+            serde_json::from_str(find("script-visual-edit.v1.schema.json").unwrap().content)
+                .unwrap();
+        let edit = jsonschema::validator_for(&edit_schema).unwrap();
+        let valid_edit = serde_json::json!({
+            "schema_version": 1,
+            "project_id": "proj-1",
+            "composition_id": "comp-1",
+            "expected_revision": 2,
+            "user_authorization": "Validé par l'utilisateur",
+            "operations": [
+                {
+                    "op": "set_placement_review_state",
+                    "placement_id": "pl-1",
+                    "review_state": "approved"
+                }
+            ]
+        });
+        assert!(edit.is_valid(&valid_edit), "valid edit with auth/comp rejected");
+
+        let import_schema: serde_json::Value = serde_json::from_str(
+            find("script-visual-agent-import.v1.schema.json")
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        let import = jsonschema::validator_for(&import_schema).unwrap();
+        let valid_import = serde_json::json!({
+            "schema_version": 1,
+            "project_id": "proj-1",
+            "expected_revision": 1,
+            "request_id": "11111111-1111-4111-8111-111111111111",
+            "candidates": [
+                {
+                    "candidate_id": "22222222-2222-4222-8222-222222222222",
+                    "kind": "image",
+                    "title": "Carte provisoire",
+                    "rationale": "Test",
+                    "recommendation_role": "recommended",
+                    "media_path": "C:/tmp/a.png",
+                    "media_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "is_working_card": true
+                }
+            ]
+        });
+        assert!(
+            import.is_valid(&valid_import),
+            "valid import with is_working_card rejected"
+        );
+        let mut invalid_import = valid_import.clone();
+        invalid_import["candidates"][0]["is_working_card"] = serde_json::json!("yes");
+        assert!(
+            !import.is_valid(&invalid_import),
+            "non-boolean is_working_card accepted"
+        );
     }
 }

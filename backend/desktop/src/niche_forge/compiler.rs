@@ -174,6 +174,9 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
             "editing-studio skills show visual_research visual_production_director",
             "editing-studio visual-formats recommend --intent <intent> --domain <domain>",
             "editing-studio visual-formats list",
+            "editing-studio storyboard check <project-id>",
+            "editing-studio storyboard render-sheet <project-id>",
+            "editing-studio storyboard require-approved <project-id>",
         ]
         .iter()
         .map(|command| (*command).to_owned())
@@ -399,12 +402,21 @@ fn compile_auto(
             let mut checks = skill
                 .map(|skill| skill.auto_checks.clone())
                 .unwrap_or_default();
+            let pause_after_storyboard = *key == "visual_shot_list"
+                && style.is_some_and(|s| s.review_policy.pause_after_storyboard);
+            let effective_gate = if pause_after_storyboard {
+                Some("review_segment")
+            } else {
+                *gate
+            };
             for extra in style_checks(key, &limits) {
                 if !checks.contains(&extra) {
                     checks.push(extra);
                 }
             }
-            if gate.is_some() && !checks.iter().any(|c| c.kind == "human_decision_resolved") {
+            if effective_gate.is_some()
+                && !checks.iter().any(|c| c.kind == "human_decision_resolved")
+            {
                 checks.push(check(
                     "human_decision_resolved",
                     "eq",
@@ -418,8 +430,8 @@ fn compile_auto(
                 phase: (*phase).to_owned(),
                 title: (*title).to_owned(),
                 objective: (*objective).to_owned(),
-                requires_human_gate: gate.is_some(),
-                decision_kind: gate.map(str::to_owned),
+                requires_human_gate: effective_gate.is_some(),
+                decision_kind: effective_gate.map(str::to_owned),
                 skill_slug: skill.map(|skill| skill.slug.clone()),
                 allowed_commands: match skill {
                     Some(skill) if !skill.allowed_commands.is_empty() => {

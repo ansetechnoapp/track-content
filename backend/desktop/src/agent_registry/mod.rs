@@ -9,6 +9,7 @@ pub mod catalog_cli_creators;
 pub mod catalog_cli_frame_studio;
 pub mod catalog_cli_niche_forge;
 pub mod catalog_cli_stage;
+pub mod catalog_cli_storyboard;
 pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
 pub mod tool_governance;
@@ -182,6 +183,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_channel_plan::cli_channel_plan_commands());
             all.extend(catalog_cli_studio::cli_studio_commands());
             all.extend(catalog_cli_studio_ext::cli_studio_ext_commands());
+            all.extend(catalog_cli_storyboard::cli_storyboard_commands());
             all.extend(catalog_live::live_commands());
             all.extend(catalog_cli_visual_formats::cli_visual_formats_commands());
             all.extend(catalog_cli_ai_video::cli_ai_video_commands());

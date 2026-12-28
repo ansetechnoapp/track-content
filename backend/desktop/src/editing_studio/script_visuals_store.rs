@@ -2102,6 +2102,7 @@ mod agent_import_tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         });
         let request_id = uuid::Uuid::new_v4().to_string();
@@ -2233,6 +2234,7 @@ mod agent_import_tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         });
         let doc_1 = store.save_script_visual_document(&doc_1).unwrap();
@@ -2268,6 +2270,7 @@ mod agent_import_tests {
             source_skill: String::new(),
             perceptual_hash: String::new(),
             ai_generated: false,
+            is_working_card: false,
             linked_clip_id: None,
         });
         let doc_2 = store.save_script_visual_document(&doc_2).unwrap();

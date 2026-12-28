@@ -133,10 +133,70 @@ pub fn handle_design_publish_comment(project_id: &str, params: &Value) -> RpcRes
 pub fn handle_design_resolve_comment(project_id: &str, params: &Value) -> RpcResult {
     let comment_id = required_str(params, "commentId")?;
     let mut store = DesignStore::open().map_err(|error| ("design_store_failed", error))?;
-    let comment = store
-        .resolve_comment(project_id, &comment_id)
-        .map_err(|error| ("design_comment_resolve_failed", error))?;
+    let comment = if opt_bool(params, "resolved", "resolved") == Some(false) {
+        store
+            .reopen_comment(project_id, &comment_id)
+            .map_err(|error| ("design_comment_reopen_failed", error))?
+    } else {
+        store
+            .resolve_comment(project_id, &comment_id)
+            .map_err(|error| ("design_comment_resolve_failed", error))?
+    };
     Ok(json!({ "comment": comment }))
+}
+
+pub fn handle_design_accept_correction(project_id: &str, params: &Value) -> RpcResult {
+    let comment_id = required_str(params, "commentId")?;
+    let mut store = DesignStore::open().map_err(|error| ("design_store_failed", error))?;
+    let comment = store
+        .accept_correction(project_id, &comment_id)
+        .map_err(|error| ("design_correction_accept_failed", error))?;
+    let board = store
+        .board(project_id)
+        .map_err(|error| ("design_board_failed", error))?;
+    Ok(json!({ "comment": comment, "board": board }))
+}
+
+pub fn handle_design_request_rework(project_id: &str, params: &Value) -> RpcResult {
+    let comment_id = required_str(params, "commentId")?;
+    let body = params
+        .get("body")
+        .or_else(|| params.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let mut store = DesignStore::open().map_err(|error| ("design_store_failed", error))?;
+    let comment = store
+        .request_rework(project_id, &comment_id, &body)
+        .map_err(|error| ("design_correction_rework_failed", error))?;
+    let board = store
+        .board(project_id)
+        .map_err(|error| ("design_board_failed", error))?;
+    Ok(json!({ "comment": comment, "board": board }))
+}
+
+pub fn handle_design_reopen_comment(project_id: &str, params: &Value) -> RpcResult {
+    let comment_id = required_str(params, "commentId")?;
+    let mut store = DesignStore::open().map_err(|error| ("design_store_failed", error))?;
+    let comment = store
+        .reopen_comment(project_id, &comment_id)
+        .map_err(|error| ("design_comment_reopen_failed", error))?;
+    let board = store
+        .board(project_id)
+        .map_err(|error| ("design_board_failed", error))?;
+    Ok(json!({ "comment": comment, "board": board }))
+}
+
+pub fn handle_design_dismiss_comment(project_id: &str, params: &Value) -> RpcResult {
+    let comment_id = required_str(params, "commentId")?;
+    let mut store = DesignStore::open().map_err(|error| ("design_store_failed", error))?;
+    let comment = store
+        .dismiss_comment(project_id, &comment_id)
+        .map_err(|error| ("design_comment_dismiss_failed", error))?;
+    let board = store
+        .board(project_id)
+        .map_err(|error| ("design_board_failed", error))?;
+    Ok(json!({ "comment": comment, "board": board }))
 }
 
 pub fn handle_design_approve_board(project_id: &str) -> RpcResult {

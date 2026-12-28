@@ -82,6 +82,12 @@ export class FrameReviewStore {
   private cache = new Map<string, FrameReviewCacheEntry>();
   private eventSubscribed = false;
 
+  private reportError(error: unknown, fallback: string): void {
+    const msg = error instanceof Error ? error.message : String(error || fallback);
+    this.error = msg;
+    app.notify('error', msg);
+  }
+
   private initRealtimeSync(): void {
     if (this.eventSubscribed) return;
     this.eventSubscribed = true;
@@ -282,7 +288,7 @@ export class FrameReviewStore {
       this.markerLabelDraft = '';
       app.notify('success', `Marqueur « ${label} » ajouté.`);
     } catch (error) {
-      this.error = error instanceof Error ? error.message : 'Ajout de marqueur impossible.';
+      this.reportError(error, 'Ajout de marqueur impossible.');
     }
   }
 
@@ -299,7 +305,6 @@ export class FrameReviewStore {
     }
   }
 
-  /** Change de vidéo source et oublie les captures de la précédente. */
   selectCaptureSource(path: string): void {
     this.selectedVideoPath = path;
     this.captureFrames = [];
@@ -341,7 +346,7 @@ export class FrameReviewStore {
       this.captureFrames = result.frames;
       if (result.frames.length > 0) this.selectedCaptureIndex = 0;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : 'Extraction impossible.';
+      this.reportError(error, 'Extraction impossible.');
     } finally {
       this.extracting = false;
     }
@@ -349,13 +354,17 @@ export class FrameReviewStore {
 
   async purgeCaptures(): Promise<void> {
     if (!this.selectedVideoPath) return;
-    const keptHashes = this.captureFrames.filter((frame) => frame.has_comment).map((frame) => frame.sha256);
-    await bridge.call('studio.frame_review.captures.purge', {
-      projectId: this.projectId,
-      videoPath: this.selectedVideoPath,
-      keptHashes,
-    });
-    await this.refreshCaptures();
+    try {
+      const keptHashes = this.captureFrames.filter((frame) => frame.has_comment).map((frame) => frame.sha256);
+      await bridge.call('studio.frame_review.captures.purge', {
+        projectId: this.projectId,
+        videoPath: this.selectedVideoPath,
+        keptHashes,
+      });
+      await this.refreshCaptures();
+    } catch (error) {
+      this.reportError(error, 'Purge impossible.');
+    }
   }
 
   async exportThumbnail(payload: Record<string, unknown>): Promise<ThumbnailExportReceipt | null> {
@@ -377,9 +386,7 @@ export class FrameReviewStore {
       );
       return result;
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Export de la miniature impossible.';
-      this.error = msg;
-      app.notify('error', msg);
+      this.reportError(error, 'Export de la miniature impossible.');
       return null;
     } finally {
       this.exportingThumbnail = false;
@@ -388,42 +395,120 @@ export class FrameReviewStore {
 
   async saveDraft(): Promise<void> {
     if (!this.projectId || !this.selectedRevisionId) return;
-    await bridge.call('studio.design.save_draft', {
-      projectId: this.projectId,
-      revisionId: this.selectedRevisionId,
-      kind: this.draftKind,
-      anchor: this.draftAnchor,
-      text: this.draftText,
-      body: this.draftText,
-    });
-    this.draftSaved = true;
+    this.error = null;
+    try {
+      await bridge.call('studio.design.save_draft', {
+        projectId: this.projectId,
+        revisionId: this.selectedRevisionId,
+        kind: this.draftKind,
+        anchor: this.draftAnchor,
+        text: this.draftText,
+        body: this.draftText,
+      });
+      this.draftSaved = true;
+    } catch (error) {
+      this.reportError(error, 'Sauvegarde du brouillon impossible.');
+    }
   }
 
   async publishComment(): Promise<void> {
     if (!this.projectId || !this.selectedRevisionId || this.draftText.trim() === '') return;
-    await bridge.call('studio.design.publish_comment', {
-      projectId: this.projectId,
-      revisionId: this.selectedRevisionId,
-      kind: this.draftKind,
-      anchor: this.draftAnchor,
-      body: this.draftText,
-    });
-    this.draftText = '';
-    await this.refreshBoard();
+    this.error = null;
+    try {
+      await bridge.call('studio.design.publish_comment', {
+        projectId: this.projectId,
+        revisionId: this.selectedRevisionId,
+        kind: this.draftKind,
+        anchor: this.draftAnchor,
+        body: this.draftText,
+      });
+      this.draftText = '';
+      this.draftSaved = false;
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Publication de la remarque impossible.');
+    }
   }
 
   async resolveComment(commentId: string, resolved: boolean): Promise<void> {
-    await bridge.call('studio.design.resolve_comment', {
-      projectId: this.projectId,
-      commentId,
-      resolved,
-    });
-    await this.refreshComments();
+    this.error = null;
+    try {
+      await bridge.call('studio.design.resolve_comment', {
+        projectId: this.projectId,
+        commentId,
+        resolved,
+      });
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Mise à jour de la remarque impossible.');
+    }
+  }
+
+  async acceptCorrection(commentId: string): Promise<void> {
+    this.error = null;
+    try {
+      await bridge.call('studio.design.accept_correction', {
+        projectId: this.projectId,
+        commentId,
+      });
+      app.notify('success', 'Correction acceptée.');
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Impossible d’accepter cette correction.');
+    }
+  }
+
+  async requestRework(commentId: string, body: string): Promise<void> {
+    this.error = null;
+    try {
+      await bridge.call('studio.design.request_rework', {
+        projectId: this.projectId,
+        commentId,
+        body,
+      });
+      app.notify('info', 'Demande de reprise envoyée.');
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Impossible de demander une reprise.');
+    }
+  }
+
+  async reopenComment(commentId: string): Promise<void> {
+    this.error = null;
+    try {
+      await bridge.call('studio.design.reopen_comment', {
+        projectId: this.projectId,
+        commentId,
+      });
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Réouverture impossible.');
+    }
+  }
+
+  async dismissComment(commentId: string): Promise<void> {
+    this.error = null;
+    try {
+      await bridge.call('studio.design.dismiss_comment', {
+        projectId: this.projectId,
+        commentId,
+      });
+      app.notify('info', 'Remarque retirée.');
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Impossible de retirer la remarque.');
+    }
   }
 
   async approveBoard(): Promise<void> {
-    await bridge.call('studio.design.approve_board', { projectId: this.projectId });
-    await this.refreshBoard();
+    this.error = null;
+    try {
+      await bridge.call('studio.design.approve_board', { projectId: this.projectId });
+      app.notify('success', 'Planche de conception validée.');
+      await this.refreshBoard();
+    } catch (error) {
+      this.reportError(error, 'Validation de la planche impossible.');
+    }
   }
 
   selectRevision(frameId: string, revisionId: string): void {

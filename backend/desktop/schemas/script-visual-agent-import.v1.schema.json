@@ -124,6 +124,7 @@
         "source_skill": {"type": "string", "maxLength": 240, "default": ""},
         "perceptual_hash": {"type": "string", "maxLength": 128, "default": ""},
         "ai_generated": {"type": "boolean", "default": false},
+        "is_working_card": {"type": "boolean", "default": false},
         "linked_clip_id": {"type": ["string", "null"], "maxLength": 200, "default": null}
       },
       "allOf": [

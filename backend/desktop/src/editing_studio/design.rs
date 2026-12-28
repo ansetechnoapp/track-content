@@ -1452,7 +1452,6 @@ impl DesignStore {
         self.comment_by_id(project_id, comment_id)
     }
 
-    #[cfg(test)]
     pub fn accept_correction(
         &mut self,
         project_id: &str,
@@ -1499,7 +1498,6 @@ impl DesignStore {
         self.comment_by_id(project_id, comment_id)
     }
 
-    #[cfg(test)]
     pub fn request_rework(
         &mut self,
         project_id: &str,
@@ -1532,6 +1530,131 @@ impl DesignStore {
             "user",
             "design.correction.reopened",
             json!({"comment_revision":next_comment_revision,"kind":kind,"anchor":serde_json::from_str::<Value>(&anchor_json).unwrap_or(Value::Null),"board_revision":next_board_revision}),
+            time,
+        )?;
+        tx.commit().map_err(|error| error.to_string())?;
+        self.comment_by_id(project_id, comment_id)
+    }
+
+    pub fn reopen_comment(
+        &mut self,
+        project_id: &str,
+        comment_id: &str,
+    ) -> Result<DesignComment, String> {
+        self.studio.active_project(project_id)?;
+        let time = now_ms();
+        let tx = self
+            .studio
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let (kind, revision, status): (String, i64, String) = tx
+            .query_row(
+                "SELECT kind,revision,status FROM studio_design_comments WHERE project_id=?1 AND comment_id=?2",
+                params![project_id, comment_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or("La remarque n’existe pas dans ce projet.")?;
+        if status != "resolved" {
+            return Err("Seule une remarque résolue peut être rouverte.".into());
+        }
+        let next_status = if kind == "note" { "open" } else { "pending" };
+        let changed = tx
+            .execute(
+                "UPDATE studio_design_comments SET status=?1,corrected_revision_id=CASE WHEN kind='note' THEN corrected_revision_id ELSE NULL END,updated_at_ms=?2 WHERE project_id=?3 AND comment_id=?4 AND revision=?5 AND status='resolved'",
+                params![next_status, time, project_id, comment_id, revision],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed != 1 {
+            return Err("La remarque a changé pendant la réouverture.".into());
+        }
+        let board_revision = if kind != "note" {
+            Some(bump_board_revision(&tx, project_id, time)?)
+        } else {
+            None
+        };
+        insert_event(
+            &tx,
+            project_id,
+            "design_comment",
+            comment_id,
+            "user",
+            "design.comment.reopened",
+            json!({
+                "comment_revision": revision,
+                "kind": kind,
+                "next_status": next_status,
+                "board_revision": board_revision,
+            }),
+            time,
+        )?;
+        tx.commit().map_err(|error| error.to_string())?;
+        self.comment_by_id(project_id, comment_id)
+    }
+
+    pub fn dismiss_comment(
+        &mut self,
+        project_id: &str,
+        comment_id: &str,
+    ) -> Result<DesignComment, String> {
+        self.studio.active_project(project_id)?;
+        let time = now_ms();
+        let tx = self
+            .studio
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let (kind, revision, status): (String, i64, String) = tx
+            .query_row(
+                "SELECT kind,revision,status FROM studio_design_comments WHERE project_id=?1 AND comment_id=?2",
+                params![project_id, comment_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or("La remarque n’existe pas dans ce projet.")?;
+        if status == "dismissed" {
+            return Err("Cette remarque est déjà retirée.".into());
+        }
+        if status == "resolved" {
+            return Err("Une remarque déjà résolue ne peut pas être retirée.".into());
+        }
+        let changed = tx
+            .execute(
+                "UPDATE studio_design_comments SET status='dismissed',updated_at_ms=?1 WHERE project_id=?2 AND comment_id=?3 AND revision=?4",
+                params![time, project_id, comment_id, revision],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed != 1 {
+            return Err("La remarque a changé pendant le retrait.".into());
+        }
+        tx.execute(
+            "UPDATE studio_design_claims SET status='released',updated_at_ms=?1 WHERE project_id=?2 AND comment_id=?3 AND status IN ('claimed','working')",
+            params![time, project_id, comment_id],
+        )
+        .map_err(|error| error.to_string())?;
+        let board_revision = if kind != "note" {
+            Some(bump_board_revision(&tx, project_id, time)?)
+        } else {
+            None
+        };
+        insert_event(
+            &tx,
+            project_id,
+            "design_comment",
+            comment_id,
+            "user",
+            "design.comment.dismissed",
+            json!({
+                "comment_revision": revision,
+                "kind": kind,
+                "previous_status": status,
+                "board_revision": board_revision,
+            }),
             time,
         )?;
         tx.commit().map_err(|error| error.to_string())?;
@@ -2822,6 +2945,122 @@ mod tests {
         let reopened_store = DesignStore::with_test_store(studio, project_root);
         assert_eq!(reopened_store.latest_event_id(PROJECT_ID).unwrap(), latest);
         drop(reopened_store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lot0_reopen_and_dismiss_comment_lifecycle_unblocks_board_approval() {
+        let (root, _project_root, mut store) = fixture();
+        let planned = plan(&mut store);
+        let mut first_revision_id = String::new();
+        for frame_order in 1..=REQUIRED_DESIGN_FRAMES_PER_SCENE as u32 {
+            let (frame_path, frame_sha) = png_source(
+                &root,
+                &format!("lot0-frame-{frame_order}.png"),
+                [frame_order as u8, 120, 90, 255],
+            );
+            let expected_board_revision = store.board(PROJECT_ID).unwrap().revision;
+            let mut request = present_request(
+                &planned,
+                frame_path,
+                frame_sha,
+                None,
+                Some(expected_board_revision),
+                None,
+                "",
+            );
+            request.frame_order = frame_order;
+            let receipt = store.present(&request).unwrap();
+            if frame_order == 1 {
+                first_revision_id = receipt.revision.revision_id;
+            }
+        }
+
+        // Note -> resolve -> reopen -> resolve
+        let note = store
+            .publish_comment(&DesignCommentDraft {
+                project_id: PROJECT_ID.into(),
+                revision_id: first_revision_id.clone(),
+                body: "Vérifier l'alignement du sous-titre.".into(),
+                kind: DesignCommentKind::Note,
+                anchor: DesignAnchor::General,
+            })
+            .unwrap();
+        assert_eq!(store.resolve_comment(PROJECT_ID, &note.comment_id).unwrap().status, "resolved");
+        assert_eq!(store.reopen_comment(PROJECT_ID, &note.comment_id).unwrap().status, "open");
+        assert_eq!(store.resolve_comment(PROJECT_ID, &note.comment_id).unwrap().status, "resolved");
+
+        // Redo -> claim -> dismiss releases active claim & unblocks board approval
+        let redo = store
+            .publish_comment(&DesignCommentDraft {
+                project_id: PROJECT_ID.into(),
+                revision_id: first_revision_id.clone(),
+                body: "Refaire la composition avec un fond plus sombre.".into(),
+                kind: DesignCommentKind::Redo,
+                anchor: DesignAnchor::General,
+            })
+            .unwrap();
+        let active_claim = store
+            .claim_next(PROJECT_ID, "design-agent")
+            .unwrap()
+            .expect("claim for redo");
+        assert!(!store.board(PROJECT_ID).unwrap().can_approve);
+        assert_eq!(store.dismiss_comment(PROJECT_ID, &redo.comment_id).unwrap().status, "dismissed");
+        let claim_status: String = store
+            .studio
+            .database
+            .connection
+            .query_row(
+                "SELECT status FROM studio_design_claims WHERE claim_id=?1",
+                [&active_claim.claim_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(claim_status, "released");
+        assert!(store.board(PROJECT_ID).unwrap().can_approve);
+
+        // Resolved correction -> reopen clears corrected_revision_id
+        let corr = store
+            .publish_comment(&DesignCommentDraft {
+                project_id: PROJECT_ID.into(),
+                revision_id: first_revision_id,
+                body: "Ajuster le contraste.".into(),
+                kind: DesignCommentKind::Correct,
+                anchor: DesignAnchor::General,
+            })
+            .unwrap();
+        let corr_claim = store.claim_next(PROJECT_ID, "design-agent").unwrap().unwrap();
+        let corr_claim = store
+            .acknowledge_claim(PROJECT_ID, &corr_claim.claim_id, "design-agent")
+            .unwrap();
+        let (c_path, c_sha) = png_source(&root, "lot0-corr-v2.png", [40, 140, 180, 255]);
+        let corr_rev = store
+            .present(&present_request(
+                &planned,
+                c_path,
+                c_sha,
+                Some(corr_claim.target.frame_id.clone()),
+                None,
+                Some((&corr, &corr_claim)),
+                "Contraste renforcé.",
+            ))
+            .unwrap();
+        assert_eq!(corr_rev.revision.revision_number, 2);
+        let accepted = store.accept_correction(PROJECT_ID, &corr.comment_id).unwrap();
+        assert_eq!(accepted.status, "resolved");
+        assert!(accepted.corrected_revision_id.is_some());
+        let reopened_corr = store.reopen_comment(PROJECT_ID, &corr.comment_id).unwrap();
+        assert_eq!(reopened_corr.status, "pending");
+        assert!(reopened_corr.corrected_revision_id.is_none());
+        assert_eq!(store.dismiss_comment(PROJECT_ID, &corr.comment_id).unwrap().status, "dismissed");
+        assert!(store.board(PROJECT_ID).unwrap().can_approve);
+        assert!(store.approve_board(PROJECT_ID).unwrap().current);
+
+        let events = store.events(PROJECT_ID, 0, 0).unwrap();
+        assert!(events.events.iter().any(|e| e.event_type == "design.comment.reopened"));
+        assert!(events.events.iter().any(|e| e.event_type == "design.comment.dismissed"));
+
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 }

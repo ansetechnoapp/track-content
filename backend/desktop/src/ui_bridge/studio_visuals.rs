@@ -592,6 +592,7 @@ pub fn handle_visuals_pick_local_media(
         source_skill: String::new(),
         perceptual_hash: String::new(),
         ai_generated: false,
+        is_working_card: false,
         linked_clip_id: None,
     };
 
@@ -666,6 +667,7 @@ pub fn handle_visuals_import_url(
         source_skill: String::new(),
         perceptual_hash: String::new(),
         ai_generated: false,
+        is_working_card: false,
         linked_clip_id: None,
     };
     let mut store = StudioStore::open().map_err(|error| ("store_open_failed", error))?;

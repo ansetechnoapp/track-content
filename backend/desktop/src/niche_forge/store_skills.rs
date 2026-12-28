@@ -937,6 +937,7 @@ pub struct ReviewPolicy {
     pub full_auto_keep_initial_angle_gate: bool,
     pub silent_self_audit_hook_30s: bool,
     pub keep_final_export_gate: bool,
+    pub pause_after_storyboard: bool,
 }
 
 impl Default for ReviewPolicy {
@@ -947,6 +948,7 @@ impl Default for ReviewPolicy {
             full_auto_keep_initial_angle_gate: true,
             silent_self_audit_hook_30s: true,
             keep_final_export_gate: true,
+            pause_after_storyboard: false,
         }
     }
 }

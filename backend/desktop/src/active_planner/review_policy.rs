@@ -87,6 +87,15 @@ fn set_human_gate_check(step: &mut ActivePlanStepRecord, enabled: bool) {
 
 pub fn apply_review_policy_to_steps(steps: &mut [ActivePlanStepRecord], policy: &ReviewPolicy) {
     for step in steps.iter_mut() {
+        if step.step_key == "visual_shot_list" {
+            set_human_gate_check(step, policy.pause_after_storyboard);
+            step.decision_kind = if policy.pause_after_storyboard {
+                Some("review_segment".to_owned())
+            } else {
+                None
+            };
+            continue;
+        }
         if step.decision_kind.is_none() {
             continue;
         }
@@ -301,6 +310,7 @@ mod tests {
             full_auto_keep_initial_angle_gate: true,
             silent_self_audit_hook_30s: false,
             keep_final_export_gate: true,
+            pause_after_storyboard: false,
         }
         .normalize()
         .unwrap();
@@ -393,6 +403,39 @@ mod tests {
         let opt2 = store.show_plan("proj_rp_opt").unwrap();
         let angle2 = opt2.steps.iter().find(|s| s.step_key == "idea_angle_selection").unwrap();
         assert!(!angle2.requires_human_gate);
+
+        // Toggle pauseAfterStoryboard on and back off on step 09 (visual_shot_list).
+        store
+            .set_review_policy(
+                "project",
+                Some("proj_rp_opt"),
+                None,
+                &json!({
+                    "mode": "full_auto_end_review",
+                    "pauseAfterStoryboard": true
+                }),
+            )
+            .unwrap();
+        let paused = store.show_plan("proj_rp_opt").unwrap();
+        let shot_paused = paused.steps.iter().find(|s| s.step_key == "visual_shot_list").unwrap();
+        assert!(shot_paused.requires_human_gate);
+        assert_eq!(shot_paused.decision_kind.as_deref(), Some("review_segment"));
+
+        store
+            .set_review_policy(
+                "project",
+                Some("proj_rp_opt"),
+                None,
+                &json!({
+                    "mode": "full_auto_end_review",
+                    "pauseAfterStoryboard": false
+                }),
+            )
+            .unwrap();
+        let resumed = store.show_plan("proj_rp_opt").unwrap();
+        let shot_resumed = resumed.steps.iter().find(|s| s.step_key == "visual_shot_list").unwrap();
+        assert!(!shot_resumed.requires_human_gate);
+        assert!(shot_resumed.decision_kind.is_none());
 
         let audit_step = opt2
             .steps

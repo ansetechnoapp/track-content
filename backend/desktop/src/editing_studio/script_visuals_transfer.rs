@@ -190,6 +190,12 @@ pub fn validate_script_visual_transfer_request(
     let candidate = document
         .candidate(&placement.candidate_id)
         .ok_or("Le candidat lié au placement n’existe plus.")?;
+    if candidate.is_working_card {
+        return Err(
+            "WORKING_CARD_BLOCKED: ce candidat est une carte de travail provisoire et ne peut pas être transféré sur la timeline."
+                .into(),
+        );
+    }
     if !candidate.kind.can_transfer() {
         return Err(
             "Seuls les fichiers image ou vidéo locaux compatibles peuvent être transférés.".into(),
@@ -403,6 +409,12 @@ pub fn transfer_script_visual_placement_with_store(
     let candidate = document
         .candidate(&placement.candidate_id)
         .ok_or("Le candidat lié au placement n’existe plus.")?;
+    if candidate.is_working_card {
+        return Err(
+            "WORKING_CARD_BLOCKED: ce candidat est une carte de travail provisoire et ne peut pas être transféré sur la timeline."
+                .into(),
+        );
+    }
     if !candidate.kind.can_transfer() {
         return Err(
             "Seuls les fichiers image ou vidéo locaux compatibles peuvent être transférés.".into(),

@@ -12,6 +12,8 @@ export interface DesignRevision {
   width: number;
   height: number;
   intent: string;
+  visual_rationale?: string;
+  motion_plan?: string;
   image_available: boolean;
   previous_revision_id: string | null;
   sha256: string;
@@ -55,6 +57,7 @@ export interface DesignComment {
   body: string;
   status: string;
   revision: number;
+  corrected_revision_id?: string | null;
   created_at_ms: number;
 }
 

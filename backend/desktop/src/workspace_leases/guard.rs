@@ -85,6 +85,12 @@ fn is_read_only(method: &str) -> bool {
         "studio.frame_studio.list",
         "studio.frame_studio.inspect",
         "studio.frame_studio.components",
+        "studio.storyboard.state",
+        "studio.storyboard.check",
+        "studio.storyboard.diff_since_visit",
+        "studio.storyboard.animatic_plan",
+        "studio.storyboard.drift",
+        "studio.storyboard.render_sheet",
     ];
     READ_METHODS.contains(&method)
         || method.starts_with("studio.player.")
@@ -151,7 +157,7 @@ pub fn map_ui_rpc_to_write_scope(
     if method.starts_with("studio.text_audio.") {
         return Some((LeaseScopeKind::Script, project_id));
     }
-    if method.starts_with("studio.visuals.") {
+    if method.starts_with("studio.visuals.") || method == "studio.storyboard.upsert_plans" {
         return Some((LeaseScopeKind::Visuals, project_id));
     }
     let timeline_mutation = method.starts_with("studio.composition.")

@@ -3,6 +3,8 @@
   import StudioTimelineStrip from '../StudioTimelineStrip.svelte';
   import FrameReviewThumbnailComposer from './FrameReviewThumbnailComposer.svelte';
   import FrameReviewClipVideo from './FrameReviewClipVideo.svelte';
+  import FrameReviewAnchorOverlay from './FrameReviewAnchorOverlay.svelte';
+  import FrameReviewCommentsSection from './FrameReviewCommentsSection.svelte';
   import { focusedClipId, formatTime, imageEntryAt, mergePlans, sourceTimeSec, videoPlans, type VideoPlan } from './frameReviewVisuals';
   import FrameDesignStudioWorkspace from '../frame-design/FrameDesignStudioWorkspace.svelte';
   import { frameReview } from '../../../lib/frameReviewStore.svelte';
@@ -17,7 +19,6 @@
   let fullscreen = $state(false);
   let columns = $state<2 | 3 | 4>(3);
   let leftWidth = $state(540);
-  let regionStart = $state<{ x: number; y: number } | null>(null);
 
   const totalBoardFrames = $derived(
     frameReview.board?.scenes.reduce((count, scene) => count + scene.frames.length, 0) ?? 0,
@@ -142,41 +143,6 @@
     }
   }
 
-  function setPoint(event: MouseEvent): void {
-    if (frameReview.draftAnchor.type !== 'point') return;
-    const element = event.currentTarget as HTMLElement;
-    const rect = element.getBoundingClientRect();
-    frameReview.draftAnchor = {
-      type: 'point',
-      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
-    };
-  }
-
-  function startRegion(event: PointerEvent): void {
-    if (frameReview.draftAnchor.type !== 'region') return;
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    regionStart = {
-      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
-    };
-  }
-
-  function finishRegion(event: PointerEvent): void {
-    if (!regionStart || frameReview.draftAnchor.type !== 'region') return;
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    const endX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const endY = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
-    frameReview.draftAnchor = {
-      type: 'region',
-      x: Math.min(regionStart.x, endX),
-      y: Math.min(regionStart.y, endY),
-      width: Math.abs(endX - regionStart.x),
-      height: Math.abs(endY - regionStart.y),
-    };
-    regionStart = null;
-  }
-
   function selectBoardRevision(frameId: string, revisionId: string): void {
     frameReview.selectRevision(frameId, revisionId);
   }
@@ -295,21 +261,18 @@
 
           <div
             class="preview-canvas"
-            onpointerdown={startRegion}
-            onpointerup={finishRegion}
-            onclick={setPoint}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') frameReview.draftAnchor = { type: 'point', x: 0.5, y: 0.5 };
-            }}
-            role="button"
-            tabindex="0"
+            role="region"
+            aria-label="Aperçu frame"
           >
             {#if frameReview.rightTab === 'design_board'}
               {#if frameReview.selectedRevision?.image_available}
-                <img
+                <FrameReviewAnchorOverlay
                   src={previewUrl(frameReview.selectedRevision.relative_path)}
                   alt="Frame de conception"
-                  style={`transform:scale(${frameReview.zoom})`}
+                  zoom={frameReview.zoom}
+                  draftAnchor={frameReview.draftAnchor}
+                  comments={frameReview.comments}
+                  onAnchorChange={(next) => (frameReview.draftAnchor = next)}
                 />
               {:else}
                 <div class="empty-preview">{frameReview.loading ? 'Chargement…' : 'Aperçu disponible dès qu’une frame est sélectionnée.'}</div>
@@ -339,7 +302,15 @@
               {#if frameReview.selectedCaptureIndex !== null}
                 {@const frame = frameReview.captureFrames[frameReview.selectedCaptureIndex]}
                 {#if frame}
-                  <img src={previewUrl(frame.file_path)} alt={`Capture ${frame.timecode_str}`} style={`transform:scale(${frameReview.zoom})`} />
+                  <FrameReviewAnchorOverlay
+                    src={previewUrl(frame.file_path)}
+                    alt={`Capture ${frame.timecode_str}`}
+                    zoom={frameReview.zoom}
+                    draftAnchor={{ type: 'general' }}
+                    comments={[]}
+                    interactive={false}
+                    onAnchorChange={() => {}}
+                  />
                 {/if}
               {:else}
                 <div class="empty-preview">Sélectionne une capture vidéo à droite.</div>
@@ -351,8 +322,14 @@
         {#if !(timelineEmpty && frameReview.rightTab === 'timeline_images')}
           <section class="comments-panel">
             <div class="panel-heading">
-              <strong>{frameReview.rightTab === 'timeline_images' ? 'Repères & informations' : 'Commentaires · Facultatif'}</strong>
-              {#if frameReview.rightTab !== 'timeline_images'}<span class="badge mono">{frameReview.comments.length}</span>{/if}
+              <strong>
+                {frameReview.rightTab === 'design_board'
+                  ? 'Commentaires · Facultatif'
+                  : frameReview.rightTab === 'video_captures'
+                    ? 'Informations de la capture'
+                    : 'Repères & informations'}
+              </strong>
+              {#if frameReview.rightTab === 'design_board'}<span class="badge mono">{frameReview.comments.length}</span>{/if}
             </div>
             {#if activeVideo}
               <div class="timeline-info-block">
@@ -401,43 +378,24 @@
               {:else}
                 <div class="empty-preview">Clique sur une vignette à droite pour afficher ses métadonnées.</div>
               {/if}
+            {:else if frameReview.rightTab === 'design_board'}
+              <FrameReviewCommentsSection />
             {:else}
-              <div class="comments-layout">
-                <div class="comments-list">
-                  {#each frameReview.comments as comment (comment.comment_id)}
-                    <div class="comment-card">
-                      <div class="comment-meta">
-                        <strong>{comment.kind === 'correct' ? 'Corriger' : comment.kind === 'redo' ? 'Refaire' : 'Remarque'} · v{comment.revision}</strong>
-                        <button type="button" class="btn xs" onclick={() => void frameReview.resolveComment(comment.comment_id, comment.status !== 'resolved')}>
-                          {comment.status === 'resolved' ? 'Rouvrir' : 'Résoudre'}
-                        </button>
-                      </div>
-                      <p>{comment.body}</p>
-                    </div>
-                  {:else}
-                    <div class="empty-preview">Aucun retour requis pour continuer.</div>
-                  {/each}
+              {#if frameReview.selectedCaptureIndex !== null && frameReview.captureFrames[frameReview.selectedCaptureIndex]}
+                {@const cap = frameReview.captureFrames[frameReview.selectedCaptureIndex]}
+                <div class="timeline-info-block">
+                  <div class="details-grid">
+                    <div><span>Timecode</span><strong class="mono">{cap.timecode_str}</strong></div>
+                    <div><span>Frame</span><strong class="mono">#{cap.frame_number}</strong></div>
+                    <div><span>Taille</span><strong class="mono">{(cap.file_size_bytes / 1024).toFixed(1)} Ko</strong></div>
+                    <div><span>Commentée</span><strong>{cap.has_comment ? 'Oui' : 'Non'}</strong></div>
+                    <div><span>SHA-256</span><strong class="mono">{cap.sha256.slice(0, 8)}</strong></div>
+                  </div>
+                  <div class="asset-path mono" title={cap.file_path}>{cap.file_path}</div>
                 </div>
-                <div class="comment-form">
-                  <span class="muted">Nouvelle remarque · version ciblée</span>
-                  <div class="kind-row">
-                    <button type="button" class:active={frameReview.draftKind === 'correct'} onclick={() => (frameReview.draftKind = 'correct')}>Corriger</button>
-                    <button type="button" class:active={frameReview.draftKind === 'redo'} onclick={() => (frameReview.draftKind = 'redo')}>Refaire</button>
-                    <button type="button" class:active={frameReview.draftKind === 'note'} onclick={() => (frameReview.draftKind = 'note')}>Remarque</button>
-                  </div>
-                  <div class="anchor-row">
-                    <button type="button" class:active={frameReview.draftAnchor.type === 'general'} onclick={() => (frameReview.draftAnchor = { type: 'general' })}>Texte</button>
-                    <button type="button" class:active={frameReview.draftAnchor.type === 'point'} onclick={() => (frameReview.draftAnchor = { type: 'point', x: 0.5, y: 0.5 })}>Point</button>
-                    <button type="button" class:active={frameReview.draftAnchor.type === 'region'} onclick={() => (frameReview.draftAnchor = { type: 'region', x: 0.25, y: 0.25, width: 0.5, height: 0.5 })}>Zone</button>
-                  </div>
-                  <textarea class="text-area" bind:value={frameReview.draftText} oninput={() => (frameReview.draftSaved = false)} placeholder="Écrire le retour…" rows="3"></textarea>
-                  <div class="comment-actions">
-                    <span>{frameReview.draftSaved ? 'Brouillon sauvegardé' : ''}</span>
-                    <button type="button" class="btn sm" onclick={() => void frameReview.saveDraft()}>Sauvegarder</button>
-                    <button type="button" class="btn sm primary" disabled={!frameReview.draftText.trim()} onclick={() => void frameReview.publishComment()}>Publier</button>
-                  </div>
-                </div>
-              </div>
+              {:else}
+                <div class="empty-preview">Sélectionne une capture vidéo à droite pour afficher ses métadonnées.</div>
+              {/if}
             {/if}
           </section>
         {/if}
@@ -587,8 +545,20 @@
                 <strong>Frames de conception</strong>
                 <span class="badge" class:success={frameReview.board?.approval_current}>{frameReview.board?.approval_current ? 'Validée' : 'À vérifier'}</span>
               </div>
-              <button type="button" class="btn sm" onclick={() => (fullscreen = true)}>Agrandir</button>
+              <div class="board-toolbar-actions">
+                <button
+                  type="button"
+                  class="btn sm primary"
+                  disabled={!frameReview.board?.can_approve}
+                  title={frameReview.board?.block_reason ?? 'Valider cette planche de conception'}
+                  onclick={() => void frameReview.approveBoard()}
+                >Valider la planche</button>
+                <button type="button" class="btn sm" onclick={() => (fullscreen = true)}>Agrandir</button>
+              </div>
             </div>
+            {#if frameReview.board && !frameReview.board.can_approve && frameReview.board.block_reason}
+              <div class="board-block-banner" role="status">{frameReview.board.block_reason}</div>
+            {/if}
             {#each frameReview.board?.scenes ?? [] as scene (scene.scene_id)}
               <section class="scene-section">
                 <h3>{scene.sequence}. {scene.title}</h3>
@@ -706,7 +676,13 @@
           {#each [2, 3, 4] as count}
             <button type="button" class="btn xs" class:active={columns === count} onclick={() => (columns = count as 2 | 3 | 4)}>{count}</button>
           {/each}
-          <button type="button" class="btn sm primary" onclick={() => void frameReview.approveBoard()}>Valider la planche</button>
+          <button
+            type="button"
+            class="btn sm primary"
+            disabled={!frameReview.board?.can_approve}
+            title={frameReview.board?.block_reason ?? 'Valider cette planche de conception'}
+            onclick={() => void frameReview.approveBoard()}
+          >Valider la planche</button>
           <button type="button" class="btn sm" onclick={() => (fullscreen = false)}>Fermer</button>
         </div>
       </div>
@@ -734,7 +710,9 @@
   .preview-panel,.comments-panel { border:1px solid var(--border-subtle); background:var(--bg-panel); border-radius:var(--radius-panel); min-height:0; }
   .preview-panel { flex:1 1 60%; display:flex; flex-direction:column; overflow:hidden; }
   .comments-panel { flex:0 1 40%; overflow:auto; padding:10px; }
-  .preview-toolbar,.board-toolbar,.tab-toolbar,.capture-status,.comment-actions,.panel-heading,.comment-meta { display:flex; align-items:center; gap:6px; }
+  .preview-toolbar,.board-toolbar,.tab-toolbar,.capture-status,.panel-heading { display:flex; align-items:center; gap:6px; }
+  .board-toolbar-actions { display:inline-flex; align-items:center; gap:6px; }
+  .board-block-banner { margin-bottom:8px; padding:6px 9px; border-radius:6px; background:var(--warning-soft); border:1px solid var(--border-subtle); color:var(--text-primary); font-size:11px; }
   .preview-toolbar { height:38px; padding:0 10px; border-bottom:1px solid var(--separator); background:var(--bg-surface); flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
   .preview-toolbar strong { font-size:10.5px; letter-spacing:.06em; white-space:nowrap; flex-shrink:0; color:var(--text-secondary); }
   .preview-tools-right { margin-left:auto; display:inline-flex; align-items:center; gap:5px; flex-shrink:0; }
@@ -763,7 +741,8 @@
   .timeline-grid,.capture-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(calc(144px * var(--grid-scale, 1)),1fr)); gap:8px; }
   .timeline-card,.capture-grid button,.board-grid button,.fullscreen-board button { border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-primary); border-radius:7px; overflow:hidden; padding:0; text-align:left; cursor:pointer; }
   .timeline-card.selected,.capture-grid button.selected,.board-grid button.selected { outline:2px solid var(--accent); background:var(--bg-selection); }
-  .timeline-card img,.timeline-card video,.capture-grid img,.board-grid img,.fullscreen-board img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; }
+  .timeline-card video { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; }
+  .timeline-card img,.capture-grid img,.board-grid img,.fullscreen-board img { width:100%; aspect-ratio:16/9; object-fit:contain; background:var(--bg-canvas); display:block; }
   .card-meta { padding:6px 7px; display:flex; flex-direction:column; gap:2px; }
   .card-name { font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .card-sub { font-size:10px; color:var(--text-muted); }
@@ -777,17 +756,6 @@
   .scene-section h3 { font-size:12px; margin:10px 0 6px; }
   .board-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
   .capture-status { justify-content:space-between; margin-bottom:8px; }
-  .comments-layout { display:grid; grid-template-columns:minmax(160px,.55fr) minmax(220px,.45fr); gap:10px; height:calc(100% - 28px); }
-  .comments-list,.comment-form { min-height:0; overflow:auto; }
-  .comment-card { border:1px solid var(--border-subtle); border-radius:6px; padding:8px; margin-bottom:8px; background:var(--bg-surface); }
-  .comment-card p { margin:6px 0 0; font-size:12px; }
-  .comment-meta { justify-content:space-between; }
-  .comment-form { display:flex; flex-direction:column; gap:7px; }
-  .kind-row,.anchor-row { display:flex; gap:5px; }
-  .kind-row button,.anchor-row button { flex:1; height:26px; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-primary); border-radius:5px; font-size:11px; cursor:pointer; }
-  .kind-row button.active,.anchor-row button.active { border-color:var(--accent-stroke); background:var(--bg-selection); color:var(--accent); font-weight:600; }
-  .comment-actions { justify-content:flex-end; }
-  .comment-actions span { margin-right:auto; color:var(--text-secondary); font-size:10px; }
   .details-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
   .details-grid div { display:flex; flex-direction:column; }
   .details-grid span { color:var(--text-muted); font-size:10px; }

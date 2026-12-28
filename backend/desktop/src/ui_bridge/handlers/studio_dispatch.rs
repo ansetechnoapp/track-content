@@ -8,7 +8,8 @@ use crate::ui_bridge::{
     motion,
     protocol::PushEvent,
     render_controller, studio_assets, studio_audio, studio_catalog, studio_comparison, studio_data,
-    studio_frame_review, studio_frame_studio, studio_motion_ops, studio_rhythm, studio_stage_ops, studio_text_audio,
+    studio_frame_review, studio_frame_studio, studio_motion_ops, studio_rhythm, studio_stage_ops,
+    studio_storyboard, studio_text_audio,
     studio_timeline_ops, studio_vault, studio_video_review, studio_visuals, studio_voice, studio_x4_ops,
     studio_x5_ops, studio_x6_ops, studio_x7_ops, workspace_data,
 };
@@ -271,7 +272,51 @@ pub(super) fn dispatch(
         "studio.design.resolve_comment" => {
             studio_frame_review::handle_design_resolve_comment(pid, params)
         }
+        "studio.design.accept_correction" => {
+            studio_frame_review::handle_design_accept_correction(pid, params)
+        }
+        "studio.design.request_rework" => {
+            studio_frame_review::handle_design_request_rework(pid, params)
+        }
+        "studio.design.reopen_comment" => {
+            studio_frame_review::handle_design_reopen_comment(pid, params)
+        }
+        "studio.design.dismiss_comment" => {
+            studio_frame_review::handle_design_dismiss_comment(pid, params)
+        }
         "studio.design.approve_board" => studio_frame_review::handle_design_approve_board(pid),
+        m if m.starts_with("studio.storyboard.") => {
+            let res = studio_storyboard::dispatch(m, pid, params);
+            if res.is_ok()
+                && matches!(
+                    m,
+                    "studio.storyboard.upsert_plans"
+                        | "studio.storyboard.mark_opened"
+                        | "studio.storyboard.add_comment"
+                        | "studio.storyboard.accept_correction"
+                        | "studio.storyboard.request_rework"
+                        | "studio.storyboard.reopen_comment"
+                        | "studio.storyboard.dismiss_comment"
+                        | "studio.storyboard.set_verdict"
+                        | "studio.storyboard.approve_act"
+                        | "studio.storyboard.approve_all"
+                        | "studio.storyboard.set_pause_policy"
+                        | "studio.storyboard.mark_visit"
+                )
+            {
+                events.push(PushEvent::new(
+                    "studio.storyboard.updated",
+                    json!({ "projectId": pid, "method": m }),
+                ));
+                if m == "studio.storyboard.set_pause_policy" {
+                    events.push(PushEvent::new(
+                        "active_planner.updated",
+                        json!({ "projectId": pid, "source": "storyboard.set_pause_policy" }),
+                    ));
+                }
+            }
+            res
+        }
         "studio.frame_review.timeline_images.list" => {
             studio_frame_review::handle_timeline_images_list(pid, params)
         }

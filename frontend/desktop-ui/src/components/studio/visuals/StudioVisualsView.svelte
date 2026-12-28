@@ -3,6 +3,7 @@
   import StudioPreviewStage from '../StudioPreviewStage.svelte';
   import VisualsTimeline from './VisualsTimeline.svelte';
   import VisualsAiVideoBadge from './VisualsAiVideoBadge.svelte';
+  import VisualsStoryboardView from './VisualsStoryboardView.svelte';
   import TabSkills from '../TabSkills.svelte';
   import StudioSkillModals from '../StudioSkillModals.svelte';
   import {
@@ -12,6 +13,7 @@
   } from './visualsTimelineHelpers';
   import { app } from '../../../lib/state.svelte';
   import { visuals } from '../../../lib/visualsStore.svelte';
+  import { storyboard } from '../../../lib/storyboardStore.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import ZoneLockShield from '../ZoneLockShield.svelte';
   import { bridge } from '../../../lib/ipc';
@@ -81,7 +83,10 @@
     const projectId = app.activeProject.projectId;
     const compositionId = studio.activeCompId;
     if (projectId) {
-      untrack(() => void visuals.ensureLoaded(projectId, compositionId));
+      untrack(() => {
+        void visuals.ensureLoaded(projectId, compositionId);
+        void storyboard.ensureLoaded(projectId, compositionId);
+      });
     }
   });
 
@@ -94,7 +99,7 @@
     return () => observer.disconnect();
   });
 
-  function selectSection(section: 'visuals' | 'script_passages' | 'skills'): void {
+  function selectSection(section: 'visuals' | 'storyboard' | 'skills'): void {
     visuals.section = section;
   }
 
@@ -189,9 +194,31 @@
   <header class="visuals-header">
     <nav class="visuals-tabs" aria-label="Sections Visuels">
       <button type="button" class:active={visuals.section === 'visuals'} onclick={() => selectSection('visuals')}>Visuels</button>
-      <button type="button" class:active={visuals.section === 'script_passages'} onclick={() => selectSection('script_passages')}>Script &amp; Passages</button>
+      <button type="button" class:active={visuals.section === 'storyboard' || visuals.section === 'script_passages'} onclick={() => selectSection('storyboard')}>Storyboard</button>
       <button type="button" class:active={visuals.section === 'skills'} onclick={() => selectSection('skills')}>Skills</button>
     </nav>
+    <div class="visuals-policy-switch" role="group" aria-label="Comportement de l’agent après le storyboard">
+      <button
+        type="button"
+        class="visuals-seg-btn"
+        class:active={!storyboard.state?.pauseAfterStoryboard}
+        disabled={storyboard.busy || !app.activeProject.projectId}
+        title="Par défaut : l’agent continue jusqu’au rendu final sans s’arrêter"
+        onclick={() => void storyboard.setPauseAfterStoryboard(false)}
+      >
+        ⚡ Auto continu
+      </button>
+      <button
+        type="button"
+        class="visuals-seg-btn"
+        class:active={Boolean(storyboard.state?.pauseAfterStoryboard)}
+        disabled={storyboard.busy || !app.activeProject.projectId}
+        title="L’agent s’arrête une fois le storyboard prêt pour ta vérification"
+        onclick={() => void storyboard.setPauseAfterStoryboard(true)}
+      >
+        ✋ Pause après storyboard
+      </button>
+    </div>
     <div class="visuals-counts mono">
       {plural(visuals.state?.candidateCount ?? 0, 'proposition')} · {plural(visuals.state?.placementCount ?? 0, 'placement')} · {visuals.state?.toIllustrateCount ?? 0} à illustrer
     </div>
@@ -489,22 +516,9 @@
         {/if}
       </section>
     </div>
-  {:else if visuals.section === 'script_passages'}
-    <section class="studio-island sections-full" style="position:relative;">
-      <ZoneLockShield
-        projectId={app.activeProject.projectId}
-        scope="visuals"
-        resourceId={app.activeProject.projectId || '*'}
-        zoneLabel="Visuels"
-      />
-      <div class="panel-title">Script &amp; Passages ({passages.length})</div>
-      {#each passages as passage (passage.passage_id)}
-        <button type="button" class="passage-row" class:selected={visuals.selectedPassageId === passage.passage_id} onclick={() => (visuals.selectedPassageId = passage.passage_id)}>
-          <strong class="mono">{passage.act_label || passage.act_id || 'Passage'} · {formatSec(passage.start_us)}–{formatSec(passage.end_us)}</strong>
-          <span>{passage.text}</span>
-        </button>
-      {/each}
-      {#if passages.length === 0}<div class="empty-state">Aucun passage synchronisé.</div>{/if}
+  {:else if visuals.section === 'storyboard' || visuals.section === 'script_passages'}
+    <section class="studio-island sections-full storyboard-host" style="position:relative;">
+      <VisualsStoryboardView showPolicySwitch={false} />
     </section>
   {:else}
     <section class="studio-island sections-full">
@@ -557,6 +571,11 @@
   .visuals-tabs { display:flex; gap:4px; }
   .visuals-tabs button,.compact-tabs button { border:0; background:transparent; color:var(--text-secondary); padding:6px 10px; border-radius:6px; font-size:12px; cursor:pointer; }
   .visuals-tabs button.active,.compact-tabs button.active { color:var(--accent); background:var(--bg-selection); font-weight:600; }
+  .visuals-policy-switch { display:inline-flex; border:1px solid var(--border-subtle); border-radius:999px; padding:2px; background:var(--bg-surface); gap:2px; flex-shrink:0; }
+  .visuals-seg-btn { border:0; background:transparent; color:var(--text-secondary); padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap; }
+  .visuals-seg-btn.active { background:var(--bg-selection); color:var(--accent); }
+  .visuals-seg-btn:disabled { opacity:.5; cursor:not-allowed; }
+  .storyboard-host { padding:0; overflow:hidden; display:flex; flex-direction:column; flex:1 1 auto; }
   .visuals-counts { margin-left:auto; font-size:11.5px; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .quality-badge { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:4px 9px; background:var(--success-soft); color:var(--success); font-size:11px; font-weight:600; flex-shrink:0; }
   .quality-badge.neutral { background:var(--bg-surface); color:var(--text-secondary); border:1px solid var(--border-subtle); }
@@ -598,8 +617,6 @@
   .passage-preview { margin:0; font-size:12px; line-height:1.45; color:var(--text-primary); }
   .inspect-actions { display:flex; flex-wrap:wrap; gap:6px; }
   .sections-full { grid-row:auto; height:100%; padding:12px; }
-  .passage-row { width:100%; display:flex; flex-direction:column; gap:4px; text-align:left; margin:4px 0; border:1px solid var(--border-subtle); background:var(--bg-surface); color:var(--text-primary); border-radius:8px; padding:8px; cursor:pointer; }
-  .passage-row.selected { border-color:var(--accent); background:var(--bg-selection); }
   .row-resizer { height:6px; flex:0 0 auto; cursor:ns-resize; border-radius:4px; background:transparent; transition:background .15s; }
   .row-resizer:hover { background:var(--accent-soft); }
   .visuals-timeline-wrap { min-height:170px; overflow:visible; display:flex; flex-direction:column; }

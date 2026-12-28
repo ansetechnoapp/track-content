@@ -563,6 +563,26 @@ mod tests {
             "ui/src/components/studio/text/textAudioTimelineAdapter.ts",
             "ui/src/components/studio/visuals/visualsTimelineAdapter.ts",
             "ui/src/components/studio/visuals/VisualsTimelineHeaders.svelte",
+            "src/editing_studio/storyboard/mod.rs",
+            "src/editing_studio/storyboard/store.rs",
+            "src/editing_studio/storyboard/check.rs",
+            "src/editing_studio/storyboard/sheet.rs",
+            "src/editing_studio/storyboard/tests.rs",
+            "src/ui_bridge/studio_storyboard.rs",
+            "src/agent_cli/editing_studio/storyboard.rs",
+            "src/agent_registry/catalog_cli_storyboard.rs",
+            "schemas/storyboard-comment.v1.schema.json",
+            "schemas/storyboard-plan-upsert.v1.schema.json",
+            "schemas/storyboard-sheet-request.v1.schema.json",
+            "schemas/storyboard-verdict.v1.schema.json",
+            "ui/src/components/studio/frame-review/FrameReviewAnchorOverlay.svelte",
+            "ui/src/components/studio/frame-review/FrameReviewCommentsSection.svelte",
+            "ui/src/components/studio/visuals/VisualsStoryboardView.svelte",
+            "ui/src/components/studio/visuals/VisualsStoryboardPlanDetail.svelte",
+            "ui/src/components/studio/visuals/VisualsStoryboardAnimatic.svelte",
+            "ui/src/lib/storyboardTypes.ts",
+            "ui/src/lib/storyboardStore.svelte.ts",
+            "ui/src/styles/studio-storyboard.css",
         ];
         for rel in expected_paths {
             assert!(
@@ -623,6 +643,15 @@ mod tests {
         assert!(
             !css.contains('#') && !css.contains("rgba("),
             "timeline-canvas-profiles.css must use tokens.css variables exclusively"
+        );
+
+        let sb_css = fs::read_to_string(
+            source_path(manifest_dir, "ui/src/styles/studio-storyboard.css"),
+        )
+        .expect("studio-storyboard.css should be readable");
+        assert!(
+            !sb_css.contains('#') && !sb_css.contains("rgba("),
+            "studio-storyboard.css must use tokens.css variables exclusively"
         );
     }
 }

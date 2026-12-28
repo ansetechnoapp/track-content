@@ -211,6 +211,25 @@ pub fn evaluate_script_visuals(
             continue;
         }
         let is_placed = placed_candidate_ids.contains(candidate.candidate_id.as_str());
+        if candidate.is_working_card && (is_placed || strict) {
+            ghost_candidates += 1;
+            errors.push(ScriptVisualDiagnostic {
+                code: "WORKING_CARD_BLOCKED".into(),
+                severity: "error".into(),
+                message: format!(
+                    "Le candidat « {} » est une carte de travail provisoire (interdit au montage et à l’export final).",
+                    candidate.title
+                ),
+                candidate_ids: vec![candidate.candidate_id.clone()],
+                placement_ids: active_placements
+                    .iter()
+                    .filter(|p| p.candidate_id == candidate.candidate_id)
+                    .map(|p| p.placement_id.clone())
+                    .collect(),
+                passage_ids: candidate.passage_ids.clone(),
+                ..Default::default()
+            });
+        }
         if !candidate.kind.can_transfer() {
             if is_placed {
                 ghost_candidates += 1;
@@ -1104,6 +1123,7 @@ mod script_visuals_check_tests {
                 source_skill: "search-stock-video-public".into(),
                 perceptual_hash: format!("000000000000000{reuse_idx}"),
                 ai_generated: false,
+                is_working_card: false,
                 linked_clip_id: None,
             });
             doc.placements.push(ScriptVisualPlacement {
@@ -1206,6 +1226,7 @@ mod script_visuals_check_tests {
                 source_skill: "search-wikimedia-archives".into(),
                 perceptual_hash: format!("aabbccddeeff000{i}"),
                 ai_generated: false,
+                is_working_card: false,
                 linked_clip_id: Some(clip_id.clone()),
             });
             doc.placements.push(ScriptVisualPlacement {

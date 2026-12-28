@@ -468,7 +468,7 @@ pub(super) fn initialize_schema(
                    anchor_type TEXT NOT NULL CHECK(anchor_type IN ('general','point','region')),
                    anchor_json TEXT NOT NULL,
                    body TEXT NOT NULL,
-                   status TEXT NOT NULL CHECK(status IN ('pending','in_progress','to_verify','resolved','blocked','open')),
+                   status TEXT NOT NULL CHECK(status IN ('pending','in_progress','to_verify','resolved','dismissed','blocked','open')),
                    revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
                    corrected_revision_id TEXT REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT,
                    created_at_ms INTEGER NOT NULL,
@@ -858,6 +858,8 @@ pub(super) fn initialize_schema(
         if current_schema_version < 18 {
             migrate_script_visual_documents_per_chronology(connection)?;
         }
+        // Idempotent table check without bumping user_version (storage/mod.rs stays untouched at v18).
+        migrate_design_comments_allow_dismissed(connection)?;
 
     Ok(())
 }
@@ -1121,6 +1123,63 @@ fn migrate_script_visual_documents_per_chronology(connection: &mut Connection) -
     let restore_fk = connection.execute_batch("PRAGMA foreign_keys = ON;");
     migration_result?;
     restore_fk.map_err(|error| format!("Impossible de réactiver les clés étrangères après migration v18 : {error}"))?;
+    Ok(())
+}
+
+fn migrate_design_comments_allow_dismissed(connection: &mut Connection) -> Result<(), String> {
+    let table_sql: Option<String> = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='studio_design_comments'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(sql) = table_sql else {
+        return Ok(());
+    };
+    if sql.contains("'dismissed'") {
+        return Ok(());
+    }
+
+    connection
+        .execute_batch("PRAGMA foreign_keys = OFF;")
+        .map_err(|error| format!("Impossible de suspendre les clés étrangères pour la migration dismissed : {error}"))?;
+    let migration_result = connection
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+             DROP TABLE IF EXISTS studio_design_comments_dismissed_fix;
+             CREATE TABLE studio_design_comments_dismissed_fix (
+               comment_id TEXT PRIMARY KEY,
+               project_id TEXT NOT NULL REFERENCES project_registry(project_id) ON DELETE RESTRICT,
+               revision_id TEXT NOT NULL REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT,
+               kind TEXT NOT NULL CHECK(kind IN ('correct','redo','note')),
+               anchor_type TEXT NOT NULL CHECK(anchor_type IN ('general','point','region')),
+               anchor_json TEXT NOT NULL,
+               body TEXT NOT NULL,
+               status TEXT NOT NULL CHECK(status IN ('pending','in_progress','to_verify','resolved','dismissed','blocked','open')),
+               revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
+               corrected_revision_id TEXT REFERENCES studio_design_revisions(revision_id) ON DELETE RESTRICT,
+               created_at_ms INTEGER NOT NULL,
+               updated_at_ms INTEGER NOT NULL
+             );
+             INSERT INTO studio_design_comments_dismissed_fix
+               (comment_id, project_id, revision_id, kind, anchor_type, anchor_json, body, status, revision, corrected_revision_id, created_at_ms, updated_at_ms)
+             SELECT
+               comment_id, project_id, revision_id, kind, anchor_type, anchor_json, body, status, revision, corrected_revision_id, created_at_ms, updated_at_ms
+             FROM studio_design_comments;
+             DROP TABLE studio_design_comments;
+             ALTER TABLE studio_design_comments_dismissed_fix RENAME TO studio_design_comments;
+             CREATE INDEX IF NOT EXISTS studio_design_comments_revision ON studio_design_comments(revision_id,created_at_ms);
+             CREATE INDEX IF NOT EXISTS studio_design_comments_queue ON studio_design_comments(project_id,status,created_at_ms);
+             COMMIT;",
+        )
+        .map_err(|error| format!("Impossible de migrer studio_design_comments (statut dismissed) : {error}"));
+    if migration_result.is_err() {
+        let _ = connection.execute_batch("ROLLBACK;");
+    }
+    let restore_fk = connection.execute_batch("PRAGMA foreign_keys = ON;");
+    migration_result?;
+    restore_fk.map_err(|error| format!("Impossible de réactiver les clés étrangères après migration dismissed : {error}"))?;
     Ok(())
 }
 

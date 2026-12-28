@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "storyboard-sheet-request.v1.schema.json",
+  "title": "Storyboard paginated contact sheet request v1",
+  "description": "Genere les images composites A-roll/B-roll et les planches-contacts PNG 4x3 paginees pour auto-audit multimodal agent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "compositionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "actId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "perPage": {
+      "type": "integer",
+      "minimum": 4,
+      "maximum": 16
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 640,
+      "maximum": 2560
+    },
+    "includeKeyframes": {
+      "type": "boolean"
+    }
+  }
+}

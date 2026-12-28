@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "storyboard-plan-upsert.v1.schema.json",
+  "title": "Storyboard plan upsert request v1",
+  "description": "Enrichit ou regroupe les plans du storyboard sur le SSOT ScriptVisualDocument (1..N vignettes sans plafond 12, apercu composite A-roll/B-roll, verrou carte de travail).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projectId",
+    "plans"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "compositionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "plans": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 400,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planId",
+          "passageIds"
+        ],
+        "properties": {
+          "planId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "actId": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "actLabel": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "passageIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 40,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "formatId": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "targetMedium": {
+            "type": "string",
+            "maxLength": 48
+          },
+          "intent": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "focus": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "onScreenText": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "motionNote": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "transitionOut": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "soundCue": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "hesitationNote": {
+            "type": "string",
+            "maxLength": 280
+          },
+          "isWorkingCard": {
+            "type": "boolean"
+          },
+          "timingCues": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "offsetMs",
+                "action",
+                "element"
+              ],
+              "properties": {
+                "offsetMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "action": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "element": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160
+                }
+              }
+            }
+          },
+          "keyframes": {
+            "type": "array",
+            "maxItems": 120,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "label"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                },
+                "timeOffsetMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "caption": {
+                  "type": "string",
+                  "maxLength": 240
+                },
+                "imagePath": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "sourceKind": {
+                  "type": "string",
+                  "enum": [
+                    "still",
+                    "video_frame",
+                    "live_scene_still",
+                    "intention_card"
+                  ]
+                },
+                "overlayNote": {
+                  "type": "string",
+                  "maxLength": 240
+                }
+              }
+            }
+          },
+          "videoOverlay": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sourceRole": {
+                "type": "string",
+                "enum": [
+                  "a_roll",
+                  "b_roll"
+                ]
+              },
+              "videoPath": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "sampleTimeSec": {
+                "type": "number",
+                "minimum": 0
+              },
+              "cropOrZoom": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "overlayText": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "overlayGraphic": {
+                "type": "string",
+                "maxLength": 180
+              },
+              "worldOrGrade": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "subjectMaskEffect": {
+                "type": "string",
+                "maxLength": 120
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
