@@ -1,7 +1,8 @@
 <script lang="ts">
   import { app } from '../../../lib/state.svelte';
   import { bridge } from '../../../lib/ipc';
-  import { clampToViewport } from '../../../lib/layoutGuards';
+  import { createDragEntity, sendEntityToChat } from '../../../lib/dragEntity';
+  import { clampToViewport, portalToBody } from '../../../lib/layoutGuards';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import {
@@ -80,8 +81,9 @@
     <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
     <div
       class="tl-ctx-menu"
-      style="left:{ctxMenu.x}px; top:{ctxMenu.y}px;"
-      use:clampToViewport={{ x: ctxMenu.x, y: ctxMenu.y }}
+      style="left:{ctxMenu.x}px; top:{ctxMenu.y}px; max-height:calc(100vh - 16px); overflow-y:auto;"
+      use:portalToBody
+      use:clampToViewport={{ x: ctxMenu.x, y: ctxMenu.y, anchorTop: ctxMenu.y }}
       onclick={(e) => e.stopPropagation()}
     >
       {#if ctxMenu.kind === 'chrono'}
@@ -277,6 +279,29 @@
         {@const variations = comp?.clip_visual_variations?.[targetClip.clipId]}
         {@const canSubrenderClip = targetClip.durationUs >= 1_000_000 && targetClip.durationUs <= 30_000_000}
         <div class="tl-ctx-title" title={targetClip.label}>{targetClip.label}</div>
+
+        <button
+          class="tl-ctx-item"
+          onclick={() => {
+            sendEntityToChat(
+              createDragEntity({
+                kind: 'clip',
+                id: targetClip.clipId,
+                label: targetClip.label,
+                detail: `${targetClip.kind} · ${(targetClip.startUs / 1_000_000).toFixed(1)}s`,
+                startUs: targetClip.startUs,
+                endUs: targetClip.startUs + targetClip.durationUs,
+                projectId: app.activeProject.projectId,
+                compositionId: comp?.composition_id,
+              }),
+              { openPanel: true },
+            );
+            ctxMenu = null;
+          }}
+        >
+          <span>Envoyer au Chat</span><span class="tl-ctx-kbd">Ctrl+Maj+J</span>
+        </button>
+        <div class="tl-ctx-sep"></div>
 
         <!-- Actions rapides de découpe & édition (L1) -->
         <button
@@ -535,11 +560,13 @@
     <div
       class="tl-ctx-menu tl-ctx-submenu"
       tabindex="-1"
-      style="left:{transferAnchor.right - 2}px; top:{transferAnchor.top - 5}px;"
+      style="left:{transferAnchor.right - 2}px; top:{transferAnchor.top - 5}px; max-height:calc(100vh - 16px); overflow-y:auto;"
+      use:portalToBody
       use:clampToViewport={{
         x: transferAnchor.right - 2,
         y: transferAnchor.top - 5,
         anchorLeft: transferAnchor.left,
+        anchorTop: transferAnchor.top,
         flipSide: true,
       }}
       role="menu"

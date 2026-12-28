@@ -10,6 +10,7 @@ mod autopilot;
 mod benchmark;
 mod capcut;
 mod channel_plan;
+mod chat;
 mod connections;
 mod creators;
 pub mod desktop;
@@ -122,6 +123,7 @@ pub fn run_with_host(args: &[String], host: &dyn DesktopCommandHost) -> Result<(
 }
 
 fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String> {
+    crate::local_chat::guard::assert_cli_allowed_in_chat_mode(args)?;
     if matches!(
         args.first().map(String::as_str),
         Some("sites" | "hyperframes" | "desktop")
@@ -152,6 +154,7 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, rest @ ..] if command == "connections" => {
             connections::handle_connections_cli(rest)
         }
+        [command, rest @ ..] if command == "chat" => chat::handle_chat_cli(rest),
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
         [command, rest @ ..] if command == "analytics" => print_json(&analytics::dispatch(rest)?),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
@@ -1411,6 +1414,7 @@ fn print_help() {
   niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
   active-planner status|list|init|show|next|complete|block|insert-step|skip|receipts\n\
   channel-plan summary|board|pillars|items|launch\n\
+  chat status|models [--refresh]|threads [--project-id <id>]|send --prompt <texte> ...|cancel --thread-id <id>\n\
   Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
   desktop inspect [--depth summary|full] [--domains <list>]\n\
   settings show\n\

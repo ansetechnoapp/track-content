@@ -25,6 +25,7 @@
   import { studio } from '../../lib/studio.svelte';
   import { tooltip } from '../../lib/tooltip';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
+  import { workspaceLayout } from '../../lib/workspaceLayout.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
 
   const loadTabSequences = () => import('./TabSequences.svelte');
@@ -79,15 +80,22 @@
   const compact = $derived(rootWidth < 920);
   const isMediumTier = $derived(!compact && rootWidth < 1220);
   const rightInspectorCollapsed = $derived(
-    manualInspectorCollapsed !== null
-      ? manualInspectorCollapsed
-      : isMediumTier && !timelineView && !leftDrawerCollapsed,
+    workspaceLayout.shareRightColumnWithInspector
+      ? true
+      : manualInspectorCollapsed !== null
+        ? manualInspectorCollapsed
+        : isMediumTier && !timelineView && !leftDrawerCollapsed,
   );
 
-  // When a clip is selected on medium tier, reveal the contextual inspector automatically
+  // When a clip is selected on medium tier, reveal the contextual inspector automatically (unless Copilote owns right column)
   $effect(() => {
     const sel = studio.selectedClipId;
-    if (isMediumTier && sel && manualInspectorCollapsed === true) {
+    if (
+      !workspaceLayout.shareRightColumnWithInspector &&
+      isMediumTier &&
+      sel &&
+      manualInspectorCollapsed === true
+    ) {
       manualInspectorCollapsed = false;
       leftDrawerCollapsed = true;
     }
@@ -181,6 +189,11 @@
   }
 
   function toggleInspectorCollapsed(): void {
+    if (workspaceLayout.shareRightColumnWithInspector) {
+      app.closeWorkPanel();
+      manualInspectorCollapsed = false;
+      return;
+    }
     const next = !rightInspectorCollapsed;
     manualInspectorCollapsed = next;
     if (!next && isMediumTier) {
@@ -520,7 +533,12 @@
             type="button"
             class="studio-rail-btn"
             aria-label="Ouvrir l’inspecteur"
-            use:tooltip={{ label: 'Inspecteur', detail: 'Ouvrir les propriétés du clip ou du projet' }}
+            use:tooltip={{
+              label: 'Inspecteur',
+              detail: workspaceLayout.shareRightColumnWithInspector
+                ? 'Basculer de Copilote vers l’Inspecteur'
+                : 'Ouvrir les propriétés du clip ou du projet',
+            }}
             onclick={toggleInspectorCollapsed}
           >
             <Icon name="rightPanel" size={15} />

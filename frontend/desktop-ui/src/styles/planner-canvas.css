@@ -167,13 +167,13 @@
 }
 .pc-creator-name { font-size: 10.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-island {
-  position: absolute; border-radius: var(--radius-card); border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  position: absolute; border-radius: var(--radius-card); border: 1.5px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 84%, transparent);
 }
 .pc-island-head {
   display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
-  border-bottom: 1px solid var(--border-subtle); font-size: 10px; font-weight: 700;
-  text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-muted);
+  border-bottom: 1px solid var(--border); font-size: 10px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-secondary);
 }
 .pc-node { position: absolute; }
 

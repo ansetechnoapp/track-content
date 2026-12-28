@@ -15,6 +15,7 @@
   const loadWorkPanelGovernance = () => import('./governance/WorkPanelGovernanceView.svelte');
   const loadWorkPanelMediaViewer = () => import('./WorkPanelMediaViewer.svelte');
   const loadWorkPanelDecisionQueue = () => import('./WorkPanelDecisionQueue.svelte');
+  const loadWorkPanelChatView = () => import('./chat/WorkPanelChatView.svelte');
 
   let terminalTabs = $state<Array<{ id: string; title: string; log: string[]; input: string; busy: boolean }>>([
     {
@@ -27,15 +28,6 @@
   ]);
   let activeTerminalId = $state('term-1');
 
-  const PANEL_TOOL_CARDS: Array<{ id: string; label: string; icon: string }> = [
-    { id: 'governance', label: 'Gouvernance', icon: 'bell' },
-    { id: 'browser', label: 'Navigateur', icon: 'browser' },
-    { id: 'journal', label: 'Journal', icon: 'list' },
-    { id: 'ports', label: 'Ports', icon: 'views' },
-    { id: 'terminal', label: 'Terminal', icon: 'terminal' },
-    { id: 'media_viewer', label: 'Visionneuse média', icon: 'media' },
-  ];
-
   const QUICK_SWITCH_TABS = [
     { id: 'home', label: 'Copilote' },
     { id: 'governance', label: 'Gouvernance' },
@@ -43,6 +35,12 @@
   ] as const;
 
   const isOverlay = $derived(workspaceLayout.workPanelAsOverlay);
+  const activityCount = $derived(
+    studioLiveSync.projectActivity.length +
+      app.agentMessages.length +
+      targetedEdits.badgeCount +
+      (app.homeSummary?.operations.length ?? 0),
+  );
 
   async function runTerminalCommand(tabId: string): Promise<void> {
     const tab = terminalTabs.find((t) => t.id === tabId);
@@ -94,7 +92,6 @@
 
     function onMove(ev: PointerEvent): void {
       const delta = isRight ? startPos - ev.clientX : startPos - ev.clientY;
-      // Un simple clic sur la poignée ne masque pas la page.
       if (delta !== 0) workspaceLayout.panelResizing = true;
       app.resizeWorkPanel(startSize + delta);
     }
@@ -112,19 +109,12 @@
   }
 
   function resetPanelSize(): void {
-    app.resizeWorkPanel(app.effectiveDock === 'right' ? 420 : 280);
+    app.resizeWorkPanel(app.effectiveDock === 'right' ? 400 : 280);
   }
 </script>
 
 {#if app.workPanelVisible}
-  {#if isOverlay}
-    <button
-      type="button"
-      class="wp-overlay-scrim"
-      aria-label="Fermer le panneau latéral"
-      onclick={() => app.closeWorkPanel()}
-    ></button>
-  {:else if !app.workPanelExpanded}
+  {#if !isOverlay && !app.workPanelExpanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="wp-resizer"
@@ -142,7 +132,7 @@
     style={app.workPanelExpanded || isOverlay
       ? ''
       : app.effectiveDock === 'right'
-        ? `width:${app.workPanelWidth}px;`
+        ? `width:${workspaceLayout.shareRightColumnWithInspector ? Math.min(app.workPanelWidth, 400) : app.workPanelWidth}px;`
         : `height:${app.workPanelHeight}px;`}
   >
     <header class="wp-header">
@@ -171,7 +161,7 @@
           type="button"
           class="icon-btn"
           style="width:22px; height:22px; flex-shrink:0;"
-          title="Ouvrir un autre outil dans le panneau"
+          title="Ouvrir un autre outil dans le panneau (Navigateur, Terminal, Journal, Ports, Visionneuse)"
           aria-label="Ouvrir un autre outil dans le panneau"
           onclick={(event) => app.openPopover('work-panel-add', event.currentTarget)}
         >
@@ -180,6 +170,16 @@
       </div>
 
       <div class="wp-header-actions">
+        {#if workspaceLayout.shareRightColumnWithInspector}
+          <button
+            type="button"
+            class="btn xs"
+            title="Basculer vers l’Inspecteur Studio"
+            onclick={() => app.closeWorkPanel()}
+          >
+            ⇄ Inspecteur
+          </button>
+        {/if}
         <button
           type="button"
           class="icon-btn"
@@ -201,96 +201,54 @@
       </div>
     </header>
 
-    <div class="wp-body">
+    <div class="wp-body" class:wp-body-chat={app.workPanelActiveTab === 'home'}>
       {#if app.workPanelActiveTab === 'home'}
-        <div>
-          <div class="panel-eyebrow">Votre espace de travail</div>
-          <div class="wp-subtitle">
-            {app.activeProject.title || 'Aucun projet actif'}
-          </div>
-        </div>
-
-        <div class="wp-kpi-row">
-          <div class="wp-kpi">
-            <div class="muted">PROJET ACTIF</div>
-            <strong>{app.activeProject.folderId || '—'}</strong>
-          </div>
-          <div class="wp-kpi">
-            <div class="muted">EN COURS</div>
-            <strong>{app.homeSummary?.counts.operationsTotal ?? 0}</strong>
-          </div>
-          <div class="wp-kpi">
-            <div class="muted">À REPRENDRE</div>
-            <strong class:warn-txt={app.unresolvedIssueCount > 0}>{app.unresolvedIssueCount}</strong>
-          </div>
-        </div>
-
         <AsyncView loader={loadWorkPanelDecisionQueue} compact />
 
-        <div class="wp-section-label">Outils locaux</div>
-        <div class="wp-views-grid">
-          {#each PANEL_TOOL_CARDS as tool (tool.id)}
-            <button type="button" class="wp-view-card" onclick={() => app.openWorkPanelTab(tool.id)}>
-              <Icon name={tool.icon} size={14} />
-              <span>{tool.label}</span>
-            </button>
-          {/each}
-        </div>
+        {#if activityCount > 0}
+          <details class="wp-activity-fold">
+            <summary class="wp-activity-summary">
+              <span>Activité & Retouches ({activityCount})</span>
+              <button
+                type="button"
+                class="wp-link-btn"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  app.openScreen('home');
+                }}
+              >
+                Tout voir ›
+              </button>
+            </summary>
 
-        {#if app.agentMessages.length > 0}
-          <div class="wp-section-label">Messages des agents</div>
-          <div class="wp-agent-messages" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;">
-            {#each app.agentMessages.slice(0, 5) as msg, idx (msg.message_id ?? idx)}
-              <div class="empty-box" style="text-align:left;padding:8px 10px;">
-                <div style="font-size:11px;font-weight:700;color:var(--accent);">{msg.agent_id || 'Agent'}</div>
-                {#if msg.text}
-                  <div style="font-size:12px;color:var(--text);margin-top:2px;">{msg.text}</div>
-                {/if}
-                {#if msg.links && msg.links.length > 0}
-                  <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;">
-                    {#each msg.links as link (link.url)}
-                      <a href={link.url} target="_blank" rel="noreferrer" class="wp-link-btn">{link.label}</a>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-
-        <div class="wp-section-head">
-          <span class="wp-section-label">Activité récente</span>
-          <button type="button" class="wp-link-btn" onclick={() => app.openScreen('home')}>
-            Opérations et résultats ›
-          </button>
-        </div>
-
-        {#if studioLiveSync.projectActivity.length > 0}
-          <AgentActivityList limit={5} />
-        {/if}
-        {#if targetedEdits.badgeCount > 0}
-          <div class="wp-retouch"><span class="badge accent">✦ {targetedEdits.badgeCount}</span> retouche(s) en attente d’un agent</div>
-        {/if}
-
-        {#if (app.homeSummary?.operations.length ?? 0) === 0 && (app.homeSummary?.scriptRuns.length ?? 0) === 0 && studioLiveSync.projectActivity.length === 0}
-          <div class="empty-box">Aucune activité récente enregistrée pour ce projet.</div>
-        {:else if (app.homeSummary?.operations.length ?? 0) > 0}
-          <div class="wp-activity-list">
-            {#each (app.homeSummary?.operations ?? []).slice(0, 5) as op (op.operation_id)}
-              <div class="studio-card">
-                <div class="studio-card-head">
-                  <span class="studio-card-title">{op.tool_id}</span>
-                  <span class="badge" class:err={op.status === 'failed'} class:success={op.status === 'completed'}>
-                    {op.status}
-                  </span>
+            <div class="wp-activity-fold-body">
+              {#if app.agentMessages.length > 0}
+                <div class="wp-agent-messages">
+                  {#each app.agentMessages.slice(0, 5) as msg, idx (msg.message_id ?? idx)}
+                    <div class="empty-box" style="text-align:left;padding:8px 10px;">
+                      <div style="font-size:11px;font-weight:700;color:var(--accent);">{msg.agent_id || 'Agent'}</div>
+                      {#if msg.text}
+                        <div style="font-size:12px;color:var(--text-primary);margin-top:2px;">{msg.text}</div>
+                      {/if}
+                    </div>
+                  {/each}
                 </div>
-                {#if op.summary}
-                  <div class="studio-card-desc">{op.summary}</div>
-                {/if}
-              </div>
-            {/each}
-          </div>
+              {/if}
+
+              {#if studioLiveSync.projectActivity.length > 0}
+                <AgentActivityList limit={5} />
+              {/if}
+
+              {#if targetedEdits.badgeCount > 0}
+                <div class="wp-retouch">
+                  <span class="badge accent">✦ {targetedEdits.badgeCount}</span> retouche(s) en attente d’un agent externe
+                </div>
+              {/if}
+            </div>
+          </details>
         {/if}
+
+        <AsyncView loader={loadWorkPanelChatView} compact />
 
       {:else if app.workPanelActiveTab === 'browser'}
         <AsyncView loader={loadNavigatorWorkspace} props={{ mode: 'dock' }} compact />
@@ -402,7 +360,11 @@
 {/if}
 
 <style>
-  .wp-subtitle { font-size: 14px; font-weight: 700; margin-top: 2px; }
+  .wp-body-chat {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
   .wp-section-label {
     font-size: 10px;
     font-weight: 700;
@@ -427,43 +389,38 @@
     padding: 0;
   }
   .wp-link-btn:hover { text-decoration: underline; }
-  .wp-kpi-row {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 6px;
-  }
-  .wp-kpi {
-    background: var(--bg-surface);
+  .wp-activity-fold {
+    flex: 0 0 auto;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    padding: 8px 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 11px;
-  }
-  .wp-kpi strong { font-size: 16px; font-variant-numeric: tabular-nums; }
-  .warn-txt { color: var(--warning); }
-  .wp-views-grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 6px;
-  }
-  .wp-view-card {
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    padding: 8px 10px;
+    padding: 5px 8px;
+  }
+  .wp-activity-summary {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
-    font-size: 12px;
-    font-weight: 500;
     cursor: pointer;
-    text-align: left;
-    transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    list-style: none;
   }
-  .wp-view-card:hover { background: var(--bg-surface-hover); border-color: var(--accent-stroke); color: var(--accent); }
+  .wp-activity-summary::-webkit-details-marker { display: none; }
+  .wp-activity-fold-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+  .wp-agent-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
   .wp-activity-list { display: flex; flex-direction: column; gap: 6px; }
   .term-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .term-console {

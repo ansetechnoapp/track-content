@@ -114,14 +114,29 @@ class WorkspaceLayoutStore {
   }
 
   /**
-   * Prevents the 4th column (WorkPanel / Gouvernance) from crushing the Program Viewer (S6, M21).
-   * In Studio below 1500px CSS (or anywhere on M/S tiers), WorkPanel floats cleanly as a dismissible drawer.
+   * Entre 1080 px et 1499 px CSS en mode Studio (dont 1360×860 par défaut),
+   * le panneau Copilote/Chat partage la colonne droite avec l'Inspecteur (bascule 1 clic)
+   * afin de préserver la suprématie du Lecteur ET un glisser-déposer direct sans voile modal.
+   */
+  get shareRightColumnWithInspector(): boolean {
+    return (
+      app.isStudio &&
+      app.workPanelVisible &&
+      !app.workPanelExpanded &&
+      app.effectiveDock === 'right' &&
+      this.viewportWidth >= 1080 &&
+      this.viewportWidth < 1500
+    );
+  }
+
+  /**
+   * Le mode tiroir flottant est réservé aux fenêtres très étroites (< 1080 px CSS).
+   * Aucun voile modal bloquant n'est posé en mode Studio afin de laisser le Drag-and-Drop actif.
    */
   get workPanelAsOverlay(): boolean {
     if (app.workPanelExpanded) return false;
     if (app.effectiveDock === 'bottom') return false;
-    if (app.isStudio) return this.viewportWidth < 1500;
-    return this.viewportWidth < 1200;
+    return this.viewportWidth < 1080;
   }
 
   get activeStudioPillar(): StudioPillarId {

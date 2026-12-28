@@ -1,6 +1,14 @@
 import type { UnifiedClipRef } from '../../../lib/studio.svelte';
 import { alignToFrame } from './timelineHelpers';
 import { studioX5 } from '../../../lib/studio/studioX5.svelte';
+import {
+  beginCanvasPointerDrag,
+  cancelCanvasPointerDrag,
+  createDragEntity,
+  finishCanvasPointerDrag,
+  hasActiveCanvasPointerDrag,
+  updateCanvasPointerDrag,
+} from '../../../lib/dragEntity';
 
 export interface ClipDragOrigin {
   clipId: string;
@@ -254,7 +262,6 @@ export function findLaneHitWithLock(
     ? Math.max(0, tracksScrollEl.scrollHeight - tracksScrollEl.clientHeight)
     : 0;
 
-  // 1. Curseur au-dessus du viewport visible (sur la regle fixe)
   if (scrollRect && clientY < scrollRect.top) {
     if (scrollTop <= 2) {
       return {
@@ -277,7 +284,6 @@ export function findLaneHitWithLock(
     };
   }
 
-  // 2. Curseur sous le viewport visible alors qu'il reste encore du scroll vers le bas
   if (scrollRect && clientY > scrollRect.bottom && scrollTop < maxScrollTop - 2) {
     let visibleLast = lanes[lanes.length - 1];
     for (let i = lanes.length - 1; i >= 0; i -= 1) {
@@ -296,7 +302,6 @@ export function findLaneHitWithLock(
     };
   }
 
-  // 3. Haut de la toute premiere piste quand scrollTop == 0 (zone d'insertion index 0)
   if (clientY <= firstRect.top + 4 && scrollTop <= 2) {
     return {
       trackId: null,
@@ -462,6 +467,26 @@ export function updateClipDragOnMove(
   const bypassSnap = pointer.ctrlKey;
 
   if (current.mode === 'move') {
+    // Pont pointeur sortant Timeline <canvas> -> Chat (0 octet ajouté à StudioTimelineStrip.svelte)
+    if (!hasActiveCanvasPointerDrag()) {
+      const anchor = ctx.allClips.find((c) => c.clipId === current.clipId);
+      if (anchor) {
+        beginCanvasPointerDrag(
+          createDragEntity({
+            kind: 'clip',
+            id: anchor.clipId,
+            label: anchor.label,
+            detail: `${anchor.kind} · ${(anchor.startUs / 1_000_000).toFixed(1)}s`,
+            startUs: anchor.startUs,
+            endUs: anchor.startUs + anchor.durationUs,
+          }),
+          pointer.clientX,
+          pointer.clientY,
+        );
+      }
+    }
+    const overChat = updateCanvasPointerDrag(pointer.clientX, pointer.clientY);
+
     const lane = findLaneHitWithLock(
       ctx.lanesInnerEl,
       pointer.clientY,
@@ -536,13 +561,13 @@ export function updateClipDragOnMove(
       deltaUs,
       previewStartUs,
       previewTrackId: nextTrackId,
-      createTrackOnDrop,
-      insertTrackAtIndex,
-      willAutoStack,
-      targetTrackIncompatible,
-      targetTrackLocked: lane.trackLocked,
-      snapGuideUs,
-      collision,
+      createTrackOnDrop: overChat ? false : createTrackOnDrop,
+      insertTrackAtIndex: overChat ? null : insertTrackAtIndex,
+      willAutoStack: overChat ? false : willAutoStack,
+      targetTrackIncompatible: overChat ? false : targetTrackIncompatible,
+      targetTrackLocked: overChat ? false : lane.trackLocked,
+      snapGuideUs: overChat ? null : snapGuideUs,
+      collision: overChat ? false : collision,
     };
     return { next, becameMoved };
   }
@@ -630,6 +655,9 @@ export async function commitClipDragAction(
   },
 ): Promise<void> {
   if (d.mode === 'move') {
+    if (finishCanvasPointerDrag(d.pointerX, d.pointerY)) {
+      return;
+    }
     const trackChanged =
       d.insertTrackAtIndex !== null || d.createTrackOnDrop || d.previewTrackId !== d.origTrackId;
     const startChanged = d.deltaUs !== 0;
@@ -647,6 +675,7 @@ export async function commitClipDragAction(
             : {}),
     });
   } else if (d.mode === 'trim-left') {
+    cancelCanvasPointerDrag();
     if (
       d.previewStartUs === d.origStartUs &&
       d.previewDurationUs === d.origDurationUs &&
@@ -660,7 +689,10 @@ export async function commitClipDragAction(
       ...(d.hasSourceIn ? { sourceInUs: d.previewSourceInUs } : {}),
     });
   } else if (d.previewDurationUs !== d.origDurationUs) {
+    cancelCanvasPointerDrag();
     await actions.moveOrTrimClip(d.clipId, { durationUs: d.previewDurationUs });
+  } else {
+    cancelCanvasPointerDrag();
   }
 }
 

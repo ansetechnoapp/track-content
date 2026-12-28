@@ -7,6 +7,7 @@
   } from '../../../lib/connectionsHub.svelte';
   import ConnectionServiceCard from './ConnectionServiceCard.svelte';
   import ConnectionGuidePopover from './ConnectionGuidePopover.svelte';
+  import LocalAgentSubscriptionsCard from './LocalAgentSubscriptionsCard.svelte';
 
   type FilterMode = 'all' | 'oauth' | 'api_key' | 'connected';
 
@@ -138,6 +139,8 @@
       </button>
     </div>
   </div>
+
+  <LocalAgentSubscriptionsCard />
 
   {#if connectionsHub.error}
     <div class="conn-banner err" role="alert">{connectionsHub.error}</div>

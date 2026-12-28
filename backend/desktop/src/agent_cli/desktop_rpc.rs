@@ -111,6 +111,7 @@ fn parse_options(args: &[String]) -> Result<CallOptions, String> {
 
 fn run(method: &str, args: &[String]) -> Result<Value, String> {
     let options = parse_options(args)?;
+    crate::local_chat::guard::assert_rpc_allowed_in_chat_mode(method, &options.params)?;
     authorize(method, options.authorization.as_deref())?;
     let result = call_confirmed(method, options.params, options.timeout)?;
     Ok(json!({"schema_version": 1, "method": method, "result": result}))

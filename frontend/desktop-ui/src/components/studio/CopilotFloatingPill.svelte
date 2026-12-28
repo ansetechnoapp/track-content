@@ -1,10 +1,17 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Icon from '../Icon.svelte';
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { autopilot } from '../../lib/autopilot.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
   import { targetedEdits } from '../../lib/studio/targetedEdits.svelte';
+  import {
+    hasDragEntityPayload,
+    readDragEntity,
+    sendEntityToChat,
+    subscribeCanvasPointerDrag,
+  } from '../../lib/dragEntity';
   import { tooltip } from '../../lib/tooltip';
 
   const visible = $derived(!app.workPanelVisible && !studio.expandedPreviewOpen);
@@ -15,6 +22,14 @@
       (l) => l.projectId === projectId && l.ownerKind !== 'human_ui',
     ).length,
   );
+  let dragOver = $state(false);
+  let canvasPointerOver = $state(false);
+
+  onMount(() => {
+    return subscribeCanvasPointerDrag((snap) => {
+      canvasPointerOver = Boolean(snap?.overChatDropzone);
+    });
+  });
 
   $effect(() => {
     const pid = projectId;
@@ -27,6 +42,22 @@
   function handleClick(): void {
     app.openWorkPanelTab(pendingDecisions > 0 ? 'governance' : 'home');
   }
+
+  function handleDragOver(e: DragEvent): void {
+    if (!hasDragEntityPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    dragOver = true;
+  }
+
+  function handleDrop(e: DragEvent): void {
+    dragOver = false;
+    const entity = readDragEntity(e.dataTransfer);
+    if (!entity) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sendEntityToChat(entity, { openPanel: true });
+  }
 </script>
 
 {#if visible}
@@ -35,10 +66,18 @@
     class="copilot-floating-pill"
     class:has-decisions={pendingDecisions > 0}
     class:has-agent={pendingDecisions === 0 && activeAgentCount > 0}
-    use:tooltip={{ label: 'Ouvrir le Copilote & Décisions', shortcut: 'Ctrl+J' }}
+    class:is-drop-over={dragOver || canvasPointerOver}
+    data-tc-dropzone="copilot-pill"
+    use:tooltip={{ label: 'Ouvrir le Copilote & Chat (ou déposer un élément)', shortcut: 'Ctrl+J' }}
     onclick={handleClick}
+    ondragover={handleDragOver}
+    ondragleave={() => (dragOver = false)}
+    ondrop={handleDrop}
   >
-    {#if pendingDecisions > 0}
+    {#if dragOver || canvasPointerOver}
+      <Icon name="sparkles" size={13} />
+      <span>Déposer dans le Chat</span>
+    {:else if pendingDecisions > 0}
       <Icon name="bell" size={13} />
       <span>Décisions ({pendingDecisions})</span>
     {:else if activeAgentCount > 0}
@@ -84,10 +123,11 @@
     font-size: 10.5px;
   }
 
-  .copilot-floating-pill:hover {
-    background: var(--bg-surface-hover);
+  .copilot-floating-pill:hover,
+  .copilot-floating-pill.is-drop-over {
+    background: var(--accent-soft);
     color: var(--accent);
-    border-color: var(--accent-stroke);
+    border-color: var(--accent);
   }
 
   .copilot-floating-pill.has-decisions {

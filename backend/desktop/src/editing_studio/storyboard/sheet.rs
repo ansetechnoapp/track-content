@@ -86,7 +86,7 @@ pub fn ensure_plan_composite_preview(
     let _ = fs::create_dir_all(cache_dir);
     let mut hasher = Sha256::new();
     hasher.update(plan.fingerprint.as_bytes());
-    hasher.update(format!("{width}x{height}").as_bytes());
+    hasher.update(format!("{width}x{height}:nonblack-v2").as_bytes());
     let key = format!("{:x}", hasher.finalize());
     let dest = cache_dir.join(format!("plan_{}_{}.png", plan.sequence, &key[..12]));
     if dest.is_file() {
@@ -364,12 +364,20 @@ fn render_plan_tile_image(plan: &StoryboardPlanView, w: u32, h: u32) -> RgbaImag
             .and_then(|e| e.to_str())
             .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "mov" | "webm" | "mkv"));
         if is_video_ext {
-            let sample = plan
+            let raw_sample = plan
                 .video_overlay
                 .as_ref()
                 .map(|v| v.sample_time_sec)
-                .unwrap_or(0.5);
+                .unwrap_or(0.0);
             let dur_sec = (plan.duration_us.max(0) as f64) / 1_000_000.0;
+            // Évite l'échantillonnage noir à t = 0.0 s (fade-in / intro d'animation).
+            let sample = if raw_sample.is_finite() && raw_sample > 0.05 {
+                raw_sample
+            } else if dur_sec.is_finite() && dur_sec > 0.4 {
+                (dur_sec * 0.35).clamp(0.4, 2.5)
+            } else {
+                0.5
+            };
             if let Some(frame) = decode_video_still(p, sample, dur_sec, w, h) {
                 compose_contain(&mut canvas, &frame);
                 has_base_image = true;
@@ -543,6 +551,40 @@ fn draw_video_overlay_preview(canvas: &mut RgbaImage, vo: &StoryboardVideoOverla
     }
 }
 
+fn is_frame_nearly_black(img: &RgbaImage) -> bool {
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        return true;
+    }
+    let step_x = (w / 12).max(1);
+    let step_y = (h / 8).max(1);
+    let mut sum_luma = 0.0_f64;
+    let mut count = 0u64;
+    let mut y = step_y / 2;
+    while y < h {
+        let mut x = step_x / 2;
+        while x < w {
+            let px = img.get_pixel(x, y);
+            let luma = 0.299 * f64::from(px[0]) + 0.587 * f64::from(px[1]) + 0.114 * f64::from(px[2]);
+            sum_luma += luma;
+            count += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    count == 0 || (sum_luma / (count as f64)) < 12.0
+}
+
+fn push_unique_seek(attempts: &mut Vec<f64>, candidate: f64) {
+    if !candidate.is_finite() {
+        return;
+    }
+    let clamped = candidate.max(0.0);
+    if attempts.iter().all(|existing| (*existing - clamped).abs() > 0.08) {
+        attempts.push(clamped);
+    }
+}
+
 fn decode_video_still(
     path: &Path,
     time_sec: f64,
@@ -552,22 +594,15 @@ fn decode_video_still(
 ) -> Option<RgbaImage> {
     let ffmpeg = crate::editing_studio::motion_craft::local_ffmpeg_exe();
     let mut attempts = Vec::new();
-    let primary = if time_sec.is_finite() {
-        time_sec.max(0.0)
-    } else {
-        0.0
-    };
-    attempts.push(primary);
-    if duration_sec.is_finite() && duration_sec > 0.0 {
-        let quarter = (duration_sec * 0.25).max(0.0);
-        if (quarter - primary).abs() > 0.05 {
-            attempts.push(quarter);
-        }
+    push_unique_seek(&mut attempts, time_sec);
+    if duration_sec.is_finite() && duration_sec > 0.4 {
+        push_unique_seek(&mut attempts, (duration_sec * 0.35).clamp(0.4, 2.5));
+        push_unique_seek(&mut attempts, (duration_sec * 0.65).clamp(0.8, 4.5));
     }
-    if attempts.iter().all(|t| *t > 0.05) {
-        attempts.push(0.0);
-    }
+    push_unique_seek(&mut attempts, 1.2);
+    push_unique_seek(&mut attempts, 0.0);
 
+    let mut fallback: Option<RgbaImage> = None;
     for seek_sec in attempts {
         let Ok(output) = crate::system_command::background_command(&ffmpeg)
             .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
@@ -583,13 +618,20 @@ fn decode_video_still(
         else {
             continue;
         };
-        if output.status.success() && !output.stdout.is_empty()
+        if output.status.success()
+            && !output.stdout.is_empty()
             && let Ok(img) = image::load_from_memory(&output.stdout)
         {
-            return Some(img.to_rgba8());
+            let rgba = img.to_rgba8();
+            if !is_frame_nearly_black(&rgba) {
+                return Some(rgba);
+            }
+            if fallback.is_none() {
+                fallback = Some(rgba);
+            }
         }
     }
-    None
+    fallback
 }
 
 fn compose_contain(canvas: &mut RgbaImage, src: &RgbaImage) {
@@ -682,4 +724,18 @@ fn draw_text_line(
 fn format_mmss(us: i64) -> String {
     let total_sec = (us.max(0) / 1_000_000) as u64;
     format!("{:02}:{:02}", total_sec / 60, total_sec % 60)
+}
+
+#[cfg(test)]
+mod nonblack_tests {
+    use super::is_frame_nearly_black;
+    use image::{Rgba, RgbaImage};
+
+    #[test]
+    fn is_frame_nearly_black_detects_dark_vs_visible_frames() {
+        let dark = RgbaImage::from_pixel(64, 36, Rgba([4, 5, 6, 255]));
+        assert!(is_frame_nearly_black(&dark));
+        let bright = RgbaImage::from_pixel(64, 36, Rgba([96, 110, 128, 255]));
+        assert!(!is_frame_nearly_black(&bright));
+    }
 }

@@ -6,8 +6,8 @@ pub use tc_core::{
 pub use tc_studio::{
     active_planner, autopilot, capability_lab, channel_analytics, channel_plan, connections_hub,
     creators_radar,
-    dossiers, editing_studio, google_drive, motion, motion_templates, niche_forge, planner,
-    project_coordinator, project_registry_sync, quiz_video, services, speech,
+    dossiers, editing_studio, google_drive, local_chat, motion, motion_templates, niche_forge,
+    planner, project_coordinator, project_registry_sync, quiz_video, services, speech,
 };
 pub use tc_agent_cli::{
     agent_cli, agent_contract, agent_registry, agent_runtime, dynamic_text_cli_support,

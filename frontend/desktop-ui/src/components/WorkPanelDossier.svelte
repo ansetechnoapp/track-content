@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import Icon from './Icon.svelte';
+  import { activePlanner } from '../lib/activePlanner.svelte';
   import { app } from '../lib/state.svelte';
   import { bridge } from '../lib/ipc';
 
   type DocSubTab = 'Info.md' | 'plan.md' | 'Prompts.md' | 'users.md' | 'fiches';
 
   let selectedFolderId = $state('');
+  let lastSyncedActiveFolder = $state('');
   let activeSubTab = $state<DocSubTab>('plan.md');
   let usersDraft = $state('');
   let usersBaseSha = $state('');
@@ -15,12 +17,38 @@
   let conflictInfo = $state<{ currentContent: string; currentSha256: string } | null>(null);
   let expandedPrompt = $state<string | null>(null);
 
+  const liveActivePlan = $derived(
+    activePlanner.plan && activePlanner.plan.projectId === app.activeProject.projectId
+      ? activePlanner.plan
+      : null,
+  );
+
   onMount(() => {
     void app.loadDossierList();
-    if (!app.dossierView && app.activeProject.folderId) {
-      selectedFolderId = app.activeProject.folderId;
-      void app.loadDossier(selectedFolderId);
+    const activeFolder = app.activeProject.folderId.trim();
+    if (activeFolder) {
+      lastSyncedActiveFolder = activeFolder;
+      selectedFolderId = activeFolder;
+      if (!app.dossierView || app.dossierView.project.folderId !== activeFolder) {
+        void app.loadDossier(activeFolder);
+      }
     }
+  });
+
+  // Synchronisation stricte au changement de projet actif : empêche toute fuite inter-projets sur users.md.
+  $effect(() => {
+    const activeFolder = app.activeProject.folderId.trim();
+    if (!activeFolder || activeFolder === lastSyncedActiveFolder) return;
+    untrack(() => {
+      lastSyncedActiveFolder = activeFolder;
+      selectedFolderId = activeFolder;
+      usersDraft = '';
+      usersBaseSha = '';
+      usersDirty = false;
+      conflictInfo = null;
+      expandedPrompt = null;
+      void app.loadDossier(activeFolder);
+    });
   });
 
   $effect(() => {
@@ -61,13 +89,23 @@
 
   async function selectFolder(folderId: string): Promise<void> {
     selectedFolderId = folderId;
+    usersDraft = '';
+    usersBaseSha = '';
     usersDirty = false;
     conflictInfo = null;
     await app.loadDossier(folderId);
   }
 
   async function saveUsers(): Promise<void> {
-    if (!selectedFolderId || !usersBaseSha || savingUsers) return;
+    if (
+      !selectedFolderId ||
+      !usersBaseSha ||
+      savingUsers ||
+      !app.dossierView ||
+      app.dossierView.project.folderId !== selectedFolderId
+    ) {
+      return;
+    }
     savingUsers = true;
     try {
       const res = await bridge.call<{
@@ -85,7 +123,7 @@
         usersBaseSha = res.sha256;
         usersDirty = false;
         conflictInfo = null;
-        if (app.dossierView) {
+        if (app.dossierView && app.dossierView.project.folderId === selectedFolderId) {
           app.dossierView = {
             ...app.dossierView,
             usersSha256: res.sha256,
@@ -165,7 +203,7 @@
     <div class="dossier-tabs">
       {#each [
         ['Info.md', 'Info.md'],
-        ['plan.md', planProgress.total > 0 ? `plan.md (${planProgress.checked}/${planProgress.total})` : 'plan.md'],
+        ['plan.md', liveActivePlan ? `plan.md (${liveActivePlan.completedSteps}/${liveActivePlan.totalSteps})` : planProgress.total > 0 ? `plan.md (${planProgress.checked}/${planProgress.total})` : 'plan.md'],
         ['Prompts.md', 'Prompts.md'],
         ['users.md', usersDirty ? 'users.md ●' : 'users.md'],
         ['fiches', `Fiches (${app.dossierView.prompts.length})`],
@@ -260,6 +298,23 @@
         </div>
       {/if}
     {:else}
+      {#if activeSubTab === 'plan.md' && liveActivePlan && app.dossierView.project.folderId === app.activeProject.folderId}
+        <div class="dossier-plan-sync">
+          <span>
+            Plan actif SQLite : <strong>{liveActivePlan.completedSteps}/{liveActivePlan.totalSteps}</strong> étapes
+          </span>
+          <button
+            type="button"
+            class="btn xs primary"
+            onclick={() => {
+              activePlanner.setWorkspaceMode('plan');
+              app.openScreen('planner_canvas');
+            }}
+          >
+            Ouvrir Plan & Atelier ›
+          </button>
+        </div>
+      {/if}
       <pre class="doc-pre mono">{app.dossierView.documents[activeSubTab] || '(Document vide)'}</pre>
     {/if}
   {:else}
@@ -277,6 +332,18 @@
     background: var(--bg-app);
     padding: 3px;
     border-radius: var(--radius-capsule);
+  }
+  .dossier-plan-sync {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-stroke);
+    font-size: 11px;
+    color: var(--text-primary);
   }
   .users-actions {
     display: flex;

@@ -496,15 +496,19 @@
 .drawer-scrim {
   position: fixed;
   inset: var(--titlebar-h) 0 0 0;
-  background: rgba(0, 0, 0, 0.48);
+  background: rgba(0, 0, 0, 0.42);
   z-index: 82;
   display: flex;
+  align-items: flex-start;
   justify-content: flex-end;
   padding: 10px 14px;
 }
 .library-drawer {
-  width: min(540px, 52vw);
+  width: min(520px, 50vw);
+  max-height: calc(100vh - var(--titlebar-h) - 24px);
+  height: auto;
   background: var(--bg-panel);
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 14px;
   display: flex;

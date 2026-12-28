@@ -28,6 +28,8 @@ pub mod dossiers;
 pub mod editing_studio;
 #[path = "../../../src/google_drive/mod.rs"]
 pub mod google_drive;
+#[path = "../../../src/local_chat/mod.rs"]
+pub mod local_chat;
 #[path = "../../../src/motion.rs"]
 pub mod motion;
 #[path = "../../../src/motion_templates.rs"]

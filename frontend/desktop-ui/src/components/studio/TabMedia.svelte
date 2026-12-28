@@ -4,6 +4,7 @@
   import TabMediaSubprojects from './TabMediaSubprojects.svelte';
   import BulkActionBar from './BulkActionBar.svelte';
   import { bridge } from '../../lib/ipc';
+  import { createDragEntity, setDragEntity } from '../../lib/dragEntity';
   import { app } from '../../lib/state.svelte';
   import { formatDurationShort, studio, type MediaSortOrder, type MediaTypeFilter } from '../../lib/studio.svelte';
 
@@ -99,10 +100,24 @@
     }
   }
 
-  function startDragMedia(event: DragEvent, payload: { assetId?: string; sourcePath?: string; kind: string }): void {
+  function startDragMedia(
+    event: DragEvent,
+    payload: { assetId?: string; sourcePath?: string; kind: string; name?: string },
+  ): void {
     if (!event.dataTransfer) return;
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData('application/x-tc-media', JSON.stringify(payload));
+    setDragEntity(
+      event.dataTransfer,
+      createDragEntity({
+        kind: 'media_asset',
+        id: payload.assetId ?? payload.sourcePath ?? 'media',
+        label: payload.name ?? 'Média',
+        path: payload.sourcePath,
+        detail: `Média ${payload.kind}`,
+        projectId: app.activeProject.projectId || undefined,
+      }),
+    );
   }
 
   function openMediaMenu(
@@ -364,7 +379,7 @@
               class:selected={studio.selectedImageAssetIds.includes(asset.asset_id)}
               class:missing={asset.missing}
               draggable="true"
-              ondragstart={(e) => startDragMedia(e, { assetId: asset.asset_id, kind: asset.kind })}
+              ondragstart={(e) => startDragMedia(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name, sourcePath: asset.path || undefined })}
               oncontextmenu={(e) =>
                 openMediaMenu(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name })}
               onclick={() => {
@@ -463,7 +478,7 @@
             <div
               class="media-list-row"
               draggable="true"
-              ondragstart={(e) => startDragMedia(e, { assetId: asset.asset_id, kind: asset.kind })}
+              ondragstart={(e) => startDragMedia(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name, sourcePath: asset.path || undefined })}
               oncontextmenu={(e) =>
                 openMediaMenu(e, { assetId: asset.asset_id, kind: asset.kind, name: asset.name })}
             >
@@ -534,7 +549,7 @@
           <div
             class="media-card"
             draggable="true"
-            ondragstart={(e) => startDragMedia(e, { sourcePath: item.path, kind: item.kind })}
+            ondragstart={(e) => startDragMedia(e, { sourcePath: item.path, kind: item.kind, name: item.name })}
             oncontextmenu={(e) =>
               openMediaMenu(e, { path: item.path, kind: item.kind, name: item.name })}
           >
@@ -584,7 +599,7 @@
           <div
             class="media-list-row"
             draggable="true"
-            ondragstart={(e) => startDragMedia(e, { sourcePath: item.path, kind: item.kind })}
+            ondragstart={(e) => startDragMedia(e, { sourcePath: item.path, kind: item.kind, name: item.name })}
             oncontextmenu={(e) =>
               openMediaMenu(e, { path: item.path, kind: item.kind, name: item.name })}
           >
@@ -706,7 +721,7 @@
           class="media-card"
           draggable={Boolean(item.localPath)}
           ondragstart={(e) => {
-            if (item.localPath) startDragMedia(e, { sourcePath: item.localPath, kind: itemKind });
+            if (item.localPath) startDragMedia(e, { sourcePath: item.localPath, kind: itemKind, name: item.title || item.mediaId });
           }}
         >
           <div class="media-thumb">

@@ -17,6 +17,91 @@ const UI_V2_OPERATOR: &str = "ui_v2";
 const CODE_PREVIEW_LIMIT: u64 = 512 * 1024;
 const HOME_HISTORY_PAGE_LIMIT: usize = 200;
 
+/// Lecture seule SSOT du plan actif (`active_plans` + `active_plan_steps`) pour aligner
+/// `Accueil agents` avec `Plan & Atelier` sans jamais déclencher d'écriture SQLite.
+fn load_active_planner_dashboard_plan(database: &Database, project_id: &str) -> Option<Value> {
+    let (plan_id, title, status): (String, String, String) = database
+        .connection
+        .query_row(
+            "SELECT plan_id, title, status FROM active_plans WHERE project_id = ?1 ORDER BY updated_at_ms DESC LIMIT 1",
+            rusqlite::params![project_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .ok()?;
+
+    let mut stmt = database
+        .connection
+        .prepare(
+            "SELECT step_id, order_index, phase, title, status FROM active_plan_steps WHERE plan_id = ?1 ORDER BY order_index ASC",
+        )
+        .ok()?;
+    let rows = stmt
+        .query_map(rusqlite::params![&plan_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        })
+        .ok()?;
+
+    let mut completed = 0usize;
+    let mut running = 0usize;
+    let mut awaiting_review = 0usize;
+    let mut needs_attention = 0usize;
+    let mut waiting = 0usize;
+    let mut tasks = Vec::new();
+
+    for row in rows.flatten() {
+        let (step_id, order_index, phase, step_title, raw_status) = row;
+        let mapped_status = match raw_status.as_str() {
+            "done" | "skipped" => {
+                completed += 1;
+                "completed"
+            }
+            "active" => {
+                running += 1;
+                "running"
+            }
+            "waiting_human" => {
+                awaiting_review += 1;
+                "awaiting_review"
+            }
+            "blocked" => {
+                needs_attention += 1;
+                "blocked"
+            }
+            _ => {
+                waiting += 1;
+                "pending"
+            }
+        };
+        tasks.push(json!({
+            "task_id": step_id,
+            "title": format!("{order_index:02} · {step_title}"),
+            "status": mapped_status,
+            "phase": phase,
+        }));
+    }
+
+    Some(json!({
+        "source": "active_planner",
+        "runId": plan_id,
+        "title": title,
+        "recipe": "Plan Actif",
+        "status": status,
+        "total": tasks.len(),
+        "completed": completed,
+        "running": running,
+        "awaitingReview": awaiting_review,
+        "needsAttention": needs_attention,
+        "waiting": waiting,
+        "tasks": tasks,
+    }))
+}
+
 pub fn handle_home_summary(project_id: &str) -> Result<Value, (&'static str, String)> {
     let database = Database::open().map_err(|error| ("db_open_failed", error))?;
     let (script_runs, scripts_total) = read_recent_agent_script_runs(HOME_HISTORY_PAGE_LIMIT);
@@ -107,38 +192,42 @@ pub fn handle_home_summary(project_id: &str) -> Result<Value, (&'static str, Str
         .cloned()
         .collect();
     let recent_plan_runs: Vec<_> = project_runs.iter().take(3).cloned().collect();
-    let dashboard_plan = project_runs
-        .first()
-        .and_then(|run| database.load_plan(&run.run_id).ok())
-        .map(|plan| {
-            let mut completed = 0usize;
-            let mut running = 0usize;
-            let mut awaiting_review = 0usize;
-            let mut needs_attention = 0usize;
-            let mut waiting = 0usize;
-            for task in &plan.tasks {
-                match task.status.as_str() {
-                    "completed" => completed += 1,
-                    "running" | "in_progress" => running += 1,
-                    "awaiting_review" => awaiting_review += 1,
-                    "failed" | "blocked" | "needs_attention" => needs_attention += 1,
-                    _ => waiting += 1,
+    let active_planner_plan = load_active_planner_dashboard_plan(&database, project_id);
+    let has_active_planner_plan = active_planner_plan.is_some();
+    let dashboard_plan = active_planner_plan.or_else(|| {
+        project_runs
+            .first()
+            .and_then(|run| database.load_plan(&run.run_id).ok())
+            .map(|plan| {
+                let mut completed = 0usize;
+                let mut running = 0usize;
+                let mut awaiting_review = 0usize;
+                let mut needs_attention = 0usize;
+                let mut waiting = 0usize;
+                for task in &plan.tasks {
+                    match task.status.as_str() {
+                        "completed" => completed += 1,
+                        "running" | "in_progress" => running += 1,
+                        "awaiting_review" => awaiting_review += 1,
+                        "failed" | "blocked" | "needs_attention" => needs_attention += 1,
+                        _ => waiting += 1,
+                    }
                 }
-            }
-            json!({
-                "runId": plan.run_id,
-                "title": plan.project_title,
-                "recipe": plan.recipe_id,
-                "status": plan.status,
-                "total": plan.tasks.len(),
-                "completed": completed,
-                "running": running,
-                "awaitingReview": awaiting_review,
-                "needsAttention": needs_attention,
-                "waiting": waiting,
-                "tasks": plan.tasks,
+                json!({
+                    "runId": plan.run_id,
+                    "title": plan.project_title,
+                    "recipe": plan.recipe_id,
+                    "status": plan.status,
+                    "total": plan.tasks.len(),
+                    "completed": completed,
+                    "running": running,
+                    "awaitingReview": awaiting_review,
+                    "needsAttention": needs_attention,
+                    "waiting": waiting,
+                    "tasks": plan.tasks,
+                })
             })
-        });
+    });
 
     let mut issues = Vec::new();
     if let Some(plan_val) = &dashboard_plan
@@ -201,7 +290,7 @@ pub fn handle_home_summary(project_id: &str) -> Result<Value, (&'static str, Str
             "scriptsTotal": scripts_total,
             "activeScripts": active_script_count,
             "unresolvedIssues": issues.len(),
-            "recentPlansTotal": recent_plan_runs.len(),
+            "recentPlansTotal": recent_plan_runs.len().max(usize::from(has_active_planner_plan)),
         },
         "dashboardPlan": dashboard_plan,
         "planRuns": project_runs,

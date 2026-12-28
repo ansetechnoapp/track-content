@@ -28,6 +28,11 @@
   );
   const durationSec = $derived(effectiveDurationUs / 1_000_000);
 
+  function restingSampleSec(dur: number): number {
+    if (!Number.isFinite(dur) || dur <= 0) return 0;
+    return Math.min(0.8, Math.max(0.12, dur * 0.25));
+  }
+
   $effect(() => {
     return () => {
       if (rafId) {
@@ -43,7 +48,7 @@
     if (Number.isFinite(el.duration) && el.duration > 0) {
       detectedDurationUs = Math.round(el.duration * 1_000_000);
       if (!hovering && el.readyState >= 1) {
-        el.currentTime = Math.min(0.1, el.duration * 0.05);
+        el.currentTime = restingSampleSec(el.duration);
       }
     }
   }
@@ -89,7 +94,7 @@
     hovering = false;
     const el = videoEl;
     if (el && el.readyState >= 1 && Number.isFinite(durationSec) && durationSec > 0) {
-      el.currentTime = Math.min(0.1, durationSec * 0.05);
+      el.currentTime = restingSampleSec(durationSec);
     }
   }
 </script>

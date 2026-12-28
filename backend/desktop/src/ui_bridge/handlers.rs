@@ -71,6 +71,7 @@ pub struct BridgeContext {
     pub screenshot_rx: Mutex<std::sync::mpsc::Receiver<ScreenshotRequest>>,
     pub cef_lifecycle: Mutex<Value>,
     pub proxy_jobs: Arc<crate::editing_studio::proxies::ProxyJobManager>,
+    pub chat_manager: Arc<crate::local_chat::runner::ChatManager>,
 }
 
 impl BridgeContext {
@@ -156,6 +157,7 @@ impl BridgeContext {
             picked_media_paths: Mutex::new(std::collections::VecDeque::new()),
             cef_lifecycle: Mutex::new(serde_json::json!({})),
             proxy_jobs: Arc::new(crate::editing_studio::proxies::ProxyJobManager::default()),
+            chat_manager: Arc::new(crate::local_chat::runner::ChatManager::new()),
             hub,
         }
     }
@@ -525,6 +527,10 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
             // Domaines dédiés avec préfixe
             m if m.starts_with("connections.") => {
                 super::connections::dispatch(m, &request.params)
+            }
+            m if m.starts_with("chat.") => {
+                let pid = resolve_pid(&request.params);
+                super::local_chat::dispatch(m, &pid, &request.params, context)
             }
             m if m.starts_with("motion.") => {
                 let pid = resolve_pid(&request.params);

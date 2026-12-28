@@ -585,6 +585,21 @@ mod tests {
             "ui/src/lib/storyboardTypes.ts",
             "ui/src/lib/storyboardStore.svelte.ts",
             "ui/src/styles/studio-storyboard.css",
+            "src/local_chat/mod.rs",
+            "src/local_chat/process_group.rs",
+            "src/local_chat/guard.rs",
+            "src/local_chat/providers.rs",
+            "src/local_chat/store.rs",
+            "src/local_chat/runner.rs",
+            "src/ui_bridge/local_chat.rs",
+            "src/agent_cli/chat.rs",
+            "src/agent_registry/catalog_cli_chat.rs",
+            "ui/src/lib/dragEntity.ts",
+            "ui/src/lib/localChat.svelte.ts",
+            "ui/src/styles/local-chat.css",
+            "ui/src/components/chat/ChatModelPicker.svelte",
+            "ui/src/components/chat/WorkPanelChatView.svelte",
+            "ui/src/components/screens/settings/LocalAgentSubscriptionsCard.svelte",
         ];
         for rel in expected_paths {
             assert!(
@@ -654,6 +669,15 @@ mod tests {
         assert!(
             !sb_css.contains('#') && !sb_css.contains("rgba("),
             "studio-storyboard.css must use tokens.css variables exclusively"
+        );
+
+        let chat_css = fs::read_to_string(
+            source_path(manifest_dir, "ui/src/styles/local-chat.css"),
+        )
+        .expect("local-chat.css should be readable");
+        assert!(
+            !chat_css.contains('#') && !chat_css.contains("rgba("),
+            "local-chat.css must use tokens.css variables exclusively"
         );
     }
 }

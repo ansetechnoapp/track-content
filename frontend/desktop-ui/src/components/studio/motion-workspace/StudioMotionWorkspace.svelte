@@ -200,11 +200,12 @@
 
 <div class="motion-workspace-shell" bind:clientWidth={rootWidth} bind:clientHeight={rootHeight}>
   <div class="motion-workspace-top">
+    <!-- Mutuellement exclusif en mode Plateau : ouvrir un tiroir gauche masque temporairement le Casting afin de ne jamais écraser le lecteur. -->
     {#if motionWorkspace.workspaceMode === 'live_scene'}
       <LiveSceneLayersPanel />
-    {:else if motionWorkspace.workspaceMode === 'stage'}
+    {:else if motionWorkspace.workspaceMode === 'stage' && !motionWorkspace.leftDrawerTab}
       <MotionStageCastPanel />
-    {:else}
+    {:else if motionWorkspace.workspaceMode !== 'stage'}
       <MotionToolRail />
     {/if}
 
@@ -214,7 +215,7 @@
           type="button"
           class="motion-tab-btn"
           style="position:absolute;top:6px;right:6px;z-index:10;padding:2px 6px;"
-          title="Fermer le panneau"
+          title={motionWorkspace.workspaceMode === 'stage' ? 'Fermer et revenir au Plateau' : 'Fermer le panneau'}
           onclick={() => (motionWorkspace.leftDrawerTab = null)}
         >
           ×

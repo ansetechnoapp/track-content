@@ -189,10 +189,11 @@ export function buildAudioCanvasTracks(params: {
           const shade = treatmentFor(clip.clip_id);
           const asset = comp?.assets.find((i) => i.asset_id === clip.asset_id);
           const pts = envelopeDrag?.clipId === clip.clip_id ? envelopeDrag.points : (shade.envelope ?? []);
+          const isShortClip = draft.durationUs < 2_000_000;
           return {
             id: clip.clip_id, trackId: bus.id, kind: bus.kind, startUs: Math.max(0, draft.startUs), durationUs: Math.max(1, draft.durationUs),
-            label: `${shade.anchor ? '⚓ ' : ''}${asset?.name ?? clip.clip_id}`,
-            sublabel: `${shade.ducking ? 'DUCK · ' : ''}${formatAudioClock(draft.durationUs)}`,
+            label: `${shade.anchor && !isShortClip ? '⚓ ' : ''}${asset?.name ?? clip.clip_id}`,
+            sublabel: isShortClip ? undefined : `${shade.ducking ? 'DUCK · ' : ''}${formatAudioClock(draft.durationUs)}`,
             badge: clip.voiceover_generation?.status === 'candidate' ? 'CANDIDAT' : undefined,
             colorToken: bus.token, selected: selectedClipId === clip.clip_id, locked: Boolean(flags?.locked), muted: Boolean(shade.muted || flags?.muted),
             candidate: clip.voiceover_generation?.status === 'candidate',

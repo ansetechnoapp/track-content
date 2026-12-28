@@ -1,7 +1,7 @@
 /**
  * Store Svelte 5 de la Vue 4 — Atelier « Texte » (`text_audio_workshop`).
  *
- * Porte l'état UI local de `EditingStudioUiState` (`egui`) et délègue toutes les
+ * Porte l'état UI local de `EditingStudioUiState` et délègue toutes les
  * mutations au pont RPC `studio.text_audio.*` (`src/ui_bridge/studio_text_audio.rs`).
  * Le cœur métier (passages, traitements, projection script ↔ timeline, diagnostics)
  * n'est jamais recalculé ici.
@@ -211,20 +211,20 @@ export class TextAudioStore {
     bridge.onEvent((event, payload) => {
       if (event !== 'studio.composition.updated') return;
       const ev = payload as { projectId?: string } | null;
-      if (
-        ev?.projectId === app.activeProject.projectId &&
-        app.isStudio &&
-        app.studioView === 'text_audio_workshop' &&
-        !this.busy &&
-        !this.scriptSyncPending &&
-        !studio.timelineDragActive
-      ) {
-        void this.refresh();
+      if (ev?.projectId !== app.activeProject.projectId) return;
+      if (app.isStudio && app.studioView === 'text_audio_workshop') {
+        if (!this.busy && !this.scriptSyncPending && !studio.timelineDragActive) {
+          void this.refresh();
+        }
+      } else if (!this.scriptSyncPending) {
+        // Invalide le cache hors-vue pour garantir la fraîcheur au retour dans l'atelier Texte.
+        this.initializedKey = '';
       }
     });
     app.onProjectChanged(() => {
       void this.flushScriptDraft();
       this.state = null;
+      this.initializedKey = '';
       this.selectedPassageId = null;
       void this.refresh();
     });
@@ -440,6 +440,14 @@ export class TextAudioStore {
         !this.passages.some((passage) => passage.passage_id === this.selectedPassageId)
       ) {
         this.selectedPassageId = null;
+      }
+      if (!this.selectedPassageId && this.passages.length > 0) {
+        const atPlayhead = this.passages.find(
+          (p) => studio.playheadUs >= p.start_us && studio.playheadUs < p.end_us,
+        );
+        if (atPlayhead) {
+          this.selectedPassageId = atPlayhead.passage_id;
+        }
       }
       this.syncTreatmentDraft();
     } catch (err) {

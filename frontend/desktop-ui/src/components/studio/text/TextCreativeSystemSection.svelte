@@ -4,6 +4,7 @@
   import { studio } from '../../../lib/studio.svelte';
   import { textAudio } from '../../../lib/textAudio.svelte';
   import { CREATIVE_COST_PROFILE_LABELS, PASSAGE_REVIEW_LABELS } from '../../../lib/catalog';
+  import MediaHoverScrubThumb from '../MediaHoverScrubThumb.svelte';
 
   const catalog = $derived(textAudio.catalog);
   const creative = $derived(textAudio.textAudio?.creative ?? {});
@@ -149,13 +150,15 @@
                 studio.seek(activePassage.start_us);
               }}
             >
-              {#if item.localPath && item.kind === 'video'}
-                <video src={bridge.mediaUrl(item.localPath)} muted preload="metadata"></video>
-              {:else if item.localPath}
-                <img src={bridge.mediaUrl(item.localPath)} alt={item.name} loading="lazy" />
-              {:else}
-                <span class="pi-thumb-fallback">{item.kind}</span>
-              {/if}
+              <div class="pi-thumb-box">
+                {#if item.localPath && item.kind === 'video'}
+                  <MediaHoverScrubThumb path={item.localPath} alt={item.name} />
+                {:else if item.localPath}
+                  <img src={bridge.mediaUrl(item.localPath)} alt={item.name} loading="lazy" draggable="false" />
+                {:else}
+                  <span class="pi-thumb-fallback">{item.kind}</span>
+                {/if}
+              </div>
               <span class="pi-visual-name">{item.name}</span>
             </button>
           {/each}
@@ -353,18 +356,23 @@
   .pi-visual-tile:hover {
     border-color: var(--accent);
   }
-  .pi-visual-tile img,
-  .pi-visual-tile video {
+  .pi-thumb-box {
     width: 100%;
     aspect-ratio: 16 / 9;
+    overflow: hidden;
+    background: var(--bg-app);
+  }
+  .pi-thumb-box img {
+    width: 100%;
+    height: 100%;
     object-fit: cover;
     display: block;
-    background: var(--bg-app);
   }
   .pi-thumb-fallback {
     display: grid;
     place-items: center;
-    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: 100%;
     font-size: 10px;
     color: var(--text-muted);
     background: var(--bg-app);

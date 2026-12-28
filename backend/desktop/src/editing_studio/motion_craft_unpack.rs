@@ -147,7 +147,18 @@ fn push_text(
     if text.trim().is_empty() || duration_us < 100_000 {
         return;
     }
-    let track_id = allocate_free_track(comp, "Motion · Texte", start_us, duration_us, true);
+    let snippet: String = text
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(10)
+        .collect();
+    let track_label = if snippet.is_empty() {
+        "MC · Texte".to_owned()
+    } else {
+        format!("MC · {snippet}")
+    };
+    let track_id = allocate_free_track(comp, &track_label, start_us, duration_us, true);
     let cid = format!("mcl_txt_{}", uuid::Uuid::new_v4().simple());
     comp.text_clips.push(TextClip {
         clip_id: cid.clone(),

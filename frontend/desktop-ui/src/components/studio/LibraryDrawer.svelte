@@ -76,7 +76,7 @@
           </button>
         </div>
 
-        <div style="display:flex; flex-direction:column; gap:6px; overflow-y:auto; flex:1;">
+        <div class="lib-list-scroll">
           {#if filteredComps.length === 0}
             <div class="empty-box">Aucune composition enregistrée dans ce projet.</div>
           {:else}
@@ -163,7 +163,7 @@
           {/if}
         </div>
       {:else}
-        <div style="display:flex; flex-direction:column; gap:6px; overflow-y:auto; flex:1;">
+        <div class="lib-list-scroll">
           <RenderLibraryTab />
         </div>
       {/if}
@@ -172,6 +172,13 @@
 {/if}
 
 <style>
+  .lib-list-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+    max-height: calc(100vh - 220px);
+  }
   .lib-comp-title {
     display: inline-flex;
     align-items: center;

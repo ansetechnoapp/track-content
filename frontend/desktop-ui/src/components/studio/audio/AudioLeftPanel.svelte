@@ -42,8 +42,8 @@
     type="button"
     class="studio-tab aa-lib-btn"
     class:active={studio.libraryDrawerOpen}
-    title="Ouvrir la bibliothèque média du projet (tiroir droit)"
-    aria-label="Ouvrir la bibliothèque média du projet"
+    title="Ouvrir la bibliothèque du projet"
+    aria-label="Ouvrir la bibliothèque du projet"
     onclick={() => (studio.libraryDrawerOpen = !studio.libraryDrawerOpen)}
   >
     <Icon name="folder" size={13} />
@@ -77,8 +77,12 @@
   .aa-tabbar {
     flex: 0 0 auto;
     align-items: center;
-    flex-wrap: wrap;
-    row-gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .aa-tabbar::-webkit-scrollbar {
+    display: none;
   }
   .aa-lib-btn {
     margin-left: auto;
@@ -86,6 +90,7 @@
     align-items: center;
     justify-content: center;
     padding: 4px 7px;
+    flex-shrink: 0;
   }
   .aa-panel-body {
     flex: 1 1 auto;

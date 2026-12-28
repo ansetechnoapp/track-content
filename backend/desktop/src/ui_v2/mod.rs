@@ -144,7 +144,8 @@ pub fn run(dev_url: Option<String>) -> Result<(), String> {
         .with_min_inner_size(tao::dpi::LogicalSize::new(980.0_f64, 680.0_f64));
     #[cfg(windows)]
     {
-        builder = builder.with_decorations(false);
+        // Masquée jusqu'à l'attachement de WebView2 thématisé pour éviter l'écran blanc au boot.
+        builder = builder.with_decorations(false).with_visible(false);
     }
     let window = builder
         .build(&event_loop)
@@ -234,6 +235,8 @@ struct UiV2HostApp {
     boot_appearance: &'static str,
     #[cfg(windows)]
     native_theme: Option<appearance::NativeTheme>,
+    #[cfg(windows)]
+    window_revealed: bool,
 }
 
 impl UiV2HostApp {
@@ -277,6 +280,8 @@ impl UiV2HostApp {
             boot_appearance: stored_appearance(),
             #[cfg(windows)]
             native_theme: None,
+            #[cfg(windows)]
+            window_revealed: false,
         }
     }
 
@@ -324,8 +329,17 @@ impl UiV2HostApp {
     }
 
     #[cfg(windows)]
+    fn reveal_window_once(&mut self, window: &Window) {
+        if !self.window_revealed {
+            window.set_visible(true);
+            self.window_revealed = true;
+        }
+    }
+
+    #[cfg(windows)]
     fn ensure_webview(&mut self, window: &Window, rect: HostRect) {
         if self.webview.is_some() || self.init_error.is_some() {
+            self.reveal_window_once(window);
             return;
         }
         let children_before = cef_compositor::CefWebViewCompositor::snapshot_direct_children(window);
@@ -355,11 +369,13 @@ impl UiV2HostApp {
                 self.last_rect = Some(rect);
                 self.cef_compositor
                     .register_webview_child(window, &children_before);
+                self.reveal_window_once(window);
             }
             Err(error) => {
                 self.init_error = Some(format!(
                     "Impossible d’initialiser la surface WebView2 UI v2 : {error}"
                 ));
+                self.reveal_window_once(window);
             }
         }
     }

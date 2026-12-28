@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { activePlanner } from '../../../lib/activePlanner.svelte';
   import { app } from '../../../lib/state.svelte';
   import { homeStore } from '../../../lib/home.svelte';
   import type { HomeDashboardPlan, HomePlanSummary, HomeScriptRun, HomeIssueItem } from '../../../lib/types';
@@ -32,7 +33,8 @@
 
   function openPlan(runId: string): void {
     homeStore.operationsSelection = `plan:${runId}`;
-    app.openScreen('production');
+    activePlanner.setWorkspaceMode('plan');
+    app.openScreen('planner_canvas');
   }
 
   function openScriptDetails(runId?: string): void {

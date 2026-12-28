@@ -16,6 +16,10 @@
     }
     return rank > 1 ? `${base} (${rank})` : base;
   }
+
+  function closeOtherTabs(): void {
+    app.openTabs = [app.screen];
+  }
 </script>
 
 {#if !hidden}
@@ -59,5 +63,16 @@
     >
       <Icon name="plus" size={13} />
     </button>
+    {#if app.openTabs.length > 4}
+      <button
+        type="button"
+        class="btn xs"
+        style="margin-left:auto; flex-shrink:0;"
+        title="Fermer les autres onglets ouverts"
+        onclick={closeOtherTabs}
+      >
+        Fermer les autres
+      </button>
+    {/if}
   </div>
 {/if}

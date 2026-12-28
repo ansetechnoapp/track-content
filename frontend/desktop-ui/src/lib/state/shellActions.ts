@@ -43,6 +43,8 @@ export async function activateProjectAction(
   const archived = target.archivedProjects.find((p) => p.project_id === projectId);
   if (archived?.archived) return;
   target.closePopover();
+  target.dossierView = null;
+  target.dossierError = null;
   try {
     await bridge.call('projects.activate', { projectId });
     await target.bootstrap();
@@ -199,6 +201,8 @@ export async function confirmCreateAction(target: ShellActionTarget): Promise<vo
     target.createModalOpen = false;
     target.createTitle = '';
     target.createPreview = null;
+    target.dossierView = null;
+    target.dossierError = null;
     await target.bootstrap();
     target.openScreen('editing_studio');
     target.notify('success', 'Nouveau projet créé.');

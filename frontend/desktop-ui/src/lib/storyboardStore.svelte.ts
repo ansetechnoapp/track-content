@@ -118,9 +118,22 @@ export class StoryboardStore {
       if (!msg.projectId || msg.projectId === app.activeProject.projectId) {
         if (app.isStudio && app.studioView === 'script_visuals') {
           void this.refresh();
+        } else {
+          // Invalide le cache hors-vue pour garantir des données fraîches au retour dans Storyboard.
+          this.activeKey = '';
         }
       }
     });
+  }
+
+  /** Aligne la sélection sur le plan couvrant la tête de lecture courante (SSOT temporel). */
+  syncSelectionToPlayhead(playheadUs = studio.playheadUs): void {
+    const plans = this.state?.plans ?? [];
+    if (plans.length === 0 || this.selectedPlanIds.length > 0) return;
+    const match = plans.find((p) => playheadUs >= p.startUs && playheadUs < p.endUs);
+    if (match) {
+      this.selectedPlanIds = [match.planId];
+    }
   }
 
   async ensureLoaded(
@@ -147,6 +160,7 @@ export class StoryboardStore {
       });
       if (this.activeKey === key) {
         this.state = result;
+        this.syncSelectionToPlayhead(studio.playheadUs);
       }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);

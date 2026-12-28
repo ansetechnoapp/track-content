@@ -23,7 +23,16 @@ fn map_err(error: String) -> (&'static str, String) {
 
 pub fn dispatch(method: &str, params: &Value) -> Result<Value, (&'static str, String)> {
     match method {
-        "connections.status" => connections_hub::connections_status().map_err(map_err),
+        "connections.status" => {
+            let mut status = connections_hub::connections_status().map_err(map_err)?;
+            if let Some(obj) = status.as_object_mut() {
+                obj.insert(
+                    "localAgentSubscriptions".to_owned(),
+                    crate::local_chat::status_snapshot_fast(),
+                );
+            }
+            Ok(status)
+        }
         "connections.guide" => {
             let service = req_str(params, "service", "service_id")?;
             connections_hub::get_guide(service).map_err(map_err)

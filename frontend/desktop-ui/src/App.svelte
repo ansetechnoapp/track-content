@@ -192,7 +192,6 @@
     items.push({
       id: 'toggle-sidebar',
       label: app.sidebarOpen ? 'Masquer la barre latérale' : 'Afficher la barre latérale',
-      // Dans le Navigateur, ce raccourci replie le rail.
       shortcut: app.isBrowser ? undefined : 'Ctrl+Maj+B',
       icon: 'sidebar',
       action: () => app.toggleSidebar(),
@@ -307,6 +306,12 @@
       })
       .catch((error: unknown) => console.error('Initialisation du contrôle agent impossible.', error));
     const onCreatorsRadarProduce = () => void startProductionFromRadar();
+    const onOpenChatPanel = () => {
+      app.openWorkPanelTab('home');
+      void import('./lib/localChat.svelte')
+        .then(({ localChat }) => localChat.init())
+        .catch(() => undefined);
+    };
 
     const onKeydown = async (event: KeyboardEvent) => {
       if (
@@ -330,6 +335,16 @@
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
         event.preventDefault();
         app.toggleWorkPanel();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        void import('./lib/localChat.svelte')
+          .then(({ localChat }) => {
+            localChat.init();
+            localChat.sendActiveStudioSelectionToChat();
+          })
+          .catch(() => undefined);
         return;
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
@@ -425,6 +440,7 @@
     window.addEventListener('wheel', onWindowWheel, { passive: false });
     window.addEventListener('contextmenu', handleGlobalContextMenu);
     window.addEventListener('creators-radar-produce', onCreatorsRadarProduce);
+    window.addEventListener('tc:open-chat-panel', onOpenChatPanel);
     return () => {
       disposed = true;
       stopLayout();
@@ -436,6 +452,7 @@
       window.removeEventListener('wheel', onWindowWheel);
       window.removeEventListener('contextmenu', handleGlobalContextMenu);
       window.removeEventListener('creators-radar-produce', onCreatorsRadarProduce);
+      window.removeEventListener('tc:open-chat-panel', onOpenChatPanel);
     };
   });
 </script>

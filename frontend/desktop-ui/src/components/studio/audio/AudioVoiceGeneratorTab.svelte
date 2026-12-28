@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import { audio } from '../../../lib/audio.svelte';
   import { studio } from '../../../lib/studio.svelte';
+  import { textAudio } from '../../../lib/textAudio.svelte';
   import { app } from '../../../lib/state.svelte';
   import { voiceStudio } from '../../../lib/voiceStudio.svelte';
   import type {
@@ -41,6 +42,7 @@
   let normalizeLufs = $state(true);
   let skipDuplicates = $state(true);
   let text = $state('');
+  let userEditedText = $state(false);
   let textareaEl = $state<HTMLTextAreaElement | null>(null);
   let spellcheckToggle = $state<boolean | null>(null);
   let submitting = $state(false);
@@ -52,7 +54,12 @@
   );
   let effectiveCompositionId = $derived(compositionId || studio.activeComp?.composition_id || '');
   let effectiveScriptText = $derived(
-    scriptText || audio.passages.map((passage) => passage.text).join('\n\n'),
+    scriptText.trim() ||
+      audio.passages
+        .map((passage) => passage.text)
+        .join('\n\n')
+        .trim() ||
+      textAudio.scriptText.trim(),
   );
   let selectedVoiceClip = $derived.by(() => {
     if (audio.selectedClip && audio.selectedClip.kind === 'voiceover') return audio.selectedClip;
@@ -101,10 +108,19 @@
   let defaultProvider = $derived(voiceStudio.resolveDefaultProvider());
   let auditionTooLong = $derived(purpose === 'audition' && charCount > 600);
 
+  function extractFirstTwoSentences(raw: string): string {
+    const sentences = raw.match(/[^.!?]+[.!?]+/g) ?? [];
+    const kept = sentences.slice(0, 2).join(' ').trim();
+    return kept || raw.slice(0, 280).trim();
+  }
+
   onMount(() => {
     voiceStudio.initListeners();
     void voiceStudio.refreshStatus();
     void voiceStudio.loadCatalog(false);
+    if (!textAudio.dataInitialized && effectiveProjectId) {
+      void textAudio.refresh();
+    }
     void voiceStudio.loadSessions().then(() => {
       if (!voiceStudio.userPickedSubTab && projectTakesCount > 0) voiceStudio.activeSubTab = 'takes';
     });
@@ -112,11 +128,31 @@
     if (selected?.voiceover_generation?.status === 'candidate') {
       purpose = 'segment';
       text = selected.voiceover_generation.source_text ?? selected.narration_text ?? '';
+      userEditedText = text.trim().length > 0;
     }
   });
 
+  let lastHydratedProject = '';
   $effect(() => {
-    if (effectiveProjectId) voiceStudio.activeProjectId = effectiveProjectId;
+    if (!effectiveProjectId) return;
+    voiceStudio.activeProjectId = effectiveProjectId;
+    if (effectiveProjectId !== lastHydratedProject) {
+      lastHydratedProject = effectiveProjectId;
+      untrack(() => {
+        userEditedText = false;
+        text = '';
+      });
+    }
+  });
+
+  // Synchronisation SSOT Texte -> Audio Voix : pré-remplit automatiquement si le champ est vierge.
+  $effect(() => {
+    const src = effectiveScriptText;
+    if (!src) return;
+    untrack(() => {
+      if (userEditedText || text.trim().length > 0) return;
+      text = purpose === 'audition' && src.length > 520 ? extractFirstTwoSentences(src) : src;
+    });
   });
 
   $effect(() => {
@@ -197,6 +233,7 @@
   });
 
   function insertTagAtCursor(tag: string) {
+    userEditedText = true;
     if (!textareaEl) {
       text = `${text} ${tag}`.trim();
       return;
@@ -214,9 +251,17 @@
   }
 
   function keepFirstTwoSentences() {
-    const sentences = text.match(/[^.!?]+[.!?]+/g) ?? [];
-    const kept = sentences.slice(0, 2).join(' ').trim();
-    text = kept || text.slice(0, 240);
+    userEditedText = true;
+    text = extractFirstTwoSentences(text);
+  }
+
+  function loadFullScript() {
+    if (!effectiveScriptText) return;
+    userEditedText = true;
+    text = effectiveScriptText;
+    if (effectiveScriptText.length > 600 && purpose === 'audition') {
+      purpose = 'full_narration';
+    }
   }
 
   function defaultVoiceIds(next: 'edge_tts' | 'gemini'): string[] {
@@ -274,6 +319,7 @@
     }
     voiceIds = [session.voiceId];
     if (session.sourceText && session.sourceText.trim().length > 0) {
+      userEditedText = true;
       text = session.sourceText;
     }
     if (session.mode === 'duo') {
@@ -397,7 +443,12 @@
         type="button"
         title="Générer une narration complète avec découpage automatique"
         class:active={purpose === 'full_narration'}
-        onclick={() => (purpose = 'full_narration')}
+        onclick={() => {
+          purpose = 'full_narration';
+          if (effectiveScriptText && (!userEditedText || text.trim().length < effectiveScriptText.length)) {
+            text = effectiveScriptText;
+          }
+        }}
       >2 · Complet</button>
       <button
         type="button"
@@ -498,11 +549,11 @@
       </div>
     {/if}
 
-    {#if purpose === 'full_narration' && effectiveScriptText}
+    {#if effectiveScriptText && text.trim() !== effectiveScriptText}
       <div class="vg-banner">
-        <span>Découpage Quota-Safe automatique.</span>
-        <button type="button" class="vg-secondary" onclick={() => (text = effectiveScriptText)}>
-          Charger le script de l'onglet Texte
+        <span>Script de l'onglet Texte disponible ({effectiveScriptText.length} car.).</span>
+        <button type="button" class="vg-secondary" onclick={loadFullScript}>
+          Charger le script complet
         </button>
       </div>
     {/if}
@@ -512,7 +563,10 @@
         <button
           type="button"
           class="vg-secondary"
-          onclick={() => (text = selectedVoiceClip?.narration_text ?? '')}
+          onclick={() => {
+            userEditedText = true;
+            text = selectedVoiceClip?.narration_text ?? '';
+          }}
         >
           Charger texte du clip
         </button>
@@ -522,6 +576,7 @@
     <textarea
       bind:this={textareaEl}
       bind:value={text}
+      oninput={() => (userEditedText = true)}
       lang="fr"
       spellcheck={spellcheckEnabled}
       rows="6"

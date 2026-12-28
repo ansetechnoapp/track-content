@@ -48,6 +48,7 @@ class SkillsHubStore {
   measuredMissionBytes = $state<number | null>(null);
   measuringMission = $state(false);
   loading = $state(false);
+  initialized = $state(false);
 
   private loadedOnce = false;
 
@@ -115,6 +116,7 @@ class SkillsHubStore {
         }
       }
     } finally {
+      this.initialized = true;
       this.loading = false;
     }
   }

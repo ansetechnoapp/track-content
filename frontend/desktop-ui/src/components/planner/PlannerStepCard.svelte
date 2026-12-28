@@ -243,14 +243,14 @@
 /* ---------- Cartes d'étapes ---------- */
 .pc-card {
   width: 100%; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;
-  padding: 9px 10px; border-radius: var(--radius-card); border: 1px solid var(--border);
+  padding: 9px 10px; border-radius: var(--radius-card); border: 1.5px solid var(--border);
   background: var(--bg-elevated); color: var(--text-secondary); box-shadow: var(--shadow-capsule);
   cursor: pointer; overflow: hidden;
   transition: box-shadow 160ms var(--ease-smooth), border-color 160ms var(--ease-smooth);
 }
 .pc-card:hover { border-color: var(--border-strong); }
 .pc-card.is-selected { outline: 2px solid var(--accent-stroke); outline-offset: 1px; }
-.pc-card.is-pending { opacity: 0.72; }
+.pc-card.is-pending { opacity: 0.9; }
 .pc-card.is-active {
   border-color: var(--accent-stroke);
   box-shadow: 0 0 0 1px var(--accent-stroke), 0 0 18px color-mix(in srgb, var(--accent) 26%, transparent);
@@ -263,17 +263,17 @@
 }
 @keyframes pc-pulse { 50% { border-color: var(--warning); } }
 .pc-card-head { display: flex; align-items: center; gap: 5px; font-size: 9px; }
-.pc-num { font-family: var(--font-mono); color: var(--text-muted); }
+.pc-num { font-family: var(--font-mono); color: var(--text-secondary); }
 .pc-badge {
-  padding: 0 5px; border-radius: var(--radius-pill); border: 1px solid var(--border-subtle);
-  background: var(--bg-subtle); color: var(--text-muted); font-size: 8.5px; font-weight: 700;
+  padding: 0 5px; border-radius: var(--radius-pill); border: 1px solid var(--border);
+  background: var(--bg-subtle); color: var(--text-secondary); font-size: 8.5px; font-weight: 700;
   letter-spacing: 0.04em; line-height: 14px;
 }
 .is-done .pc-badge { color: var(--success); background: var(--success-soft); border-color: color-mix(in srgb, var(--success) 34%, transparent); }
 .is-active .pc-badge { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-stroke); }
 .is-waiting .pc-badge { color: var(--warning); background: var(--warning-soft); border-color: color-mix(in srgb, var(--warning) 34%, transparent); }
 .is-blocked .pc-badge { color: var(--error); background: var(--error-soft); border-color: color-mix(in srgb, var(--error) 34%, transparent); }
-.pc-attempts { margin-left: auto; font-family: var(--font-mono); font-size: 8.5px; color: var(--text-muted); }
+.pc-attempts { margin-left: auto; font-family: var(--font-mono); font-size: 8.5px; color: var(--text-secondary); }
 .pc-card-title {
   font-size: 11.5px; font-weight: 600; color: var(--text-primary);
   display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -285,7 +285,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .pc-artifact, .pc-objective {
-  font-size: 10px; line-height: 1.35; color: var(--text-muted);
+  font-size: 10px; line-height: 1.35; color: var(--text-secondary);
   display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .pc-checkline { display: flex; align-items: center; gap: 6px; margin-top: auto; }

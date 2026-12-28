@@ -1,5 +1,7 @@
 <script lang="ts">
   import { formatTimecode, studio } from '../../../lib/studio.svelte';
+  import { app } from '../../../lib/state.svelte';
+  import { createDragEntity, sendEntityToChat } from '../../../lib/dragEntity';
 
   let {
     fps,
@@ -11,6 +13,40 @@
 
   let shareChipScroller = $state<HTMLElement | null>(null);
   const comp = $derived(studio.activeComp);
+
+  function sendTargetsToChat(): void {
+    for (const target of studio.shareTargets) {
+      if (target.kind === 'range') {
+        const rangeLabel = `${formatTimecode(target.startUs, fps)}–${formatTimecode(target.endUs, fps)}`;
+        sendEntityToChat(
+          createDragEntity({
+            kind: 'time_range',
+            id: `${Math.round(target.startUs / 1000)}-${Math.round(target.endUs / 1000)}`,
+            label: `Plage ${rangeLabel}`,
+            startUs: target.startUs,
+            endUs: target.endUs,
+            projectId: app.activeProject.projectId,
+            compositionId: comp?.composition_id,
+          }),
+          { openPanel: true },
+        );
+      } else {
+        const clip = studio.allClips.find((c) => c.clipId === target.clipId);
+        sendEntityToChat(
+          createDragEntity({
+            kind: 'clip',
+            id: target.clipId,
+            label: clip?.label ?? target.clipId.slice(0, 8),
+            startUs: clip?.startUs,
+            endUs: clip ? clip.startUs + clip.durationUs : undefined,
+            projectId: app.activeProject.projectId,
+            compositionId: comp?.composition_id,
+          }),
+          { openPanel: true },
+        );
+      }
+    }
+  }
 </script>
 
 <!-- Barre À PARTAGER (`share_selection.rs::selection_bar`) -->
@@ -102,6 +138,14 @@
   </div>
   <div style="display:flex; gap:5px; flex-shrink:0;">
     <button
+      class="btn xs primary"
+      disabled={studio.shareTargets.length === 0}
+      title="Joindre ces cibles directement dans le Chat intégré"
+      onclick={sendTargetsToChat}
+    >
+      → Chat
+    </button>
+    <button
       class="btn xs"
       disabled={studio.shareTargets.length === 0}
       onclick={() => studio.clearShareTargets()}
@@ -137,34 +181,29 @@
     align-items: center;
     gap: 6px;
     overflow-x: auto;
+    scrollbar-width: none;
   }
+  .tl-share-chips::-webkit-scrollbar { display: none; }
   .tl-share-chip {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 2px 6px;
-    border-radius: 4px;
+    gap: 6px;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-subtle);
     background: var(--bg-surface);
-    border: 1px solid var(--accent);
-    font-size: 10.5px;
-    color: var(--text-primary);
+    font-size: 11px;
     white-space: nowrap;
   }
   .tl-share-scope {
-    border: 1px solid var(--separator);
-    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-panel);
     color: var(--text-secondary);
-    border-radius: 3px;
+    border-radius: var(--radius-pill);
+    padding: 1px 6px;
     font-size: 10px;
-    height: 16px;
-    padding: 0 4px;
     cursor: pointer;
-    white-space: nowrap;
-  }
-  .tl-share-scope:hover {
-    border-color: var(--accent);
-    color: var(--text-primary);
   }
   .tl-share-x {
     border: none;
@@ -172,6 +211,6 @@
     color: var(--text-muted);
     cursor: pointer;
     padding: 0 2px;
-    font-size: 12px;
+    font-size: 13px;
   }
 </style>

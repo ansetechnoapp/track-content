@@ -14,6 +14,7 @@ mod embedded_ui;
 pub mod handlers;
 pub mod home;
 pub mod inspect;
+pub mod local_chat;
 pub mod motion;
 pub mod niche_forge;
 #[cfg(test)]
@@ -322,6 +323,7 @@ impl UiBridgeServer {
 impl Drop for UiBridgeServer {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
+        self.context.chat_manager.cancel_all();
         if let Some(path) = self.session_file.take() {
             remove_ui_v2_session_receipt_if_owned(&path, std::process::id(), self.port);
         }

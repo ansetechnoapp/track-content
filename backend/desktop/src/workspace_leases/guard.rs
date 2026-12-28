@@ -52,6 +52,10 @@ fn is_read_only(method: &str) -> bool {
         "export_cancel", "reveal",
     ];
     const READ_METHODS: &[&str] = &[
+        "chat.status",
+        "chat.models.list",
+        "chat.threads.list",
+        "chat.threads.get",
         "connections.guide",
         "studio.bootstrap",
         "studio.motion.craft.catalog",

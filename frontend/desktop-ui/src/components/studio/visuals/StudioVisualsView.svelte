@@ -6,6 +6,8 @@
   import VisualsStoryboardView from './VisualsStoryboardView.svelte';
   import TabSkills from '../TabSkills.svelte';
   import StudioSkillModals from '../StudioSkillModals.svelte';
+  import MediaHoverScrubThumb from '../MediaHoverScrubThumb.svelte';
+  import { createDragEntity, setDragEntity } from '../../../lib/dragEntity';
   import {
     candidateMediaPath,
     candidatePreviewUrl as helperCandidatePreviewUrl,
@@ -341,8 +343,8 @@
                 onkeydown={(e) => e.key === 'Enter' && visuals.selectTimelineClip(clip.clipId)}
               >
                 <div class="candidate-thumb">
-                  {#if thumbUrl && clip.kind === 'video'}
-                    <video src={thumbUrl} muted preload="metadata" draggable="false"></video>
+                  {#if clip.localPath && clip.kind === 'video'}
+                    <MediaHoverScrubThumb path={clip.localPath} durationUs={clip.durationUs} alt={clip.name} />
                   {:else if thumbUrl}
                     <img src={thumbUrl} alt={clip.name} loading="lazy" draggable="false" />
                   {:else}
@@ -361,6 +363,7 @@
           {:else}
             {#each candidates.filter((candidate) => candidateFilter(candidate) && candidate.label.toLowerCase().includes(visuals.gallerySearch.toLowerCase())) as candidate (candidate.candidate_id)}
               {@const thumbUrl = candidatePreviewUrl(candidate)}
+              {@const mediaPath = candidateMediaPath(candidate)}
               <div
                 class="candidate-card"
                 class:selected={visuals.selectedCandidateId === candidate.candidate_id}
@@ -376,7 +379,18 @@
                       candidateId: candidate.candidate_id,
                       label: candidate.label,
                       kind: candidate.kind,
-                      localPath: candidateMediaPath(candidate),
+                      localPath: mediaPath,
+                    }),
+                  );
+                  setDragEntity(
+                    e.dataTransfer,
+                    createDragEntity({
+                      kind: 'media_asset',
+                      id: candidate.candidate_id,
+                      label: candidate.label,
+                      path: mediaPath || undefined,
+                      detail: `Candidat ${candidate.kind}`,
+                      projectId: app.activeProject.projectId || undefined,
                     }),
                   );
                 }}
@@ -384,7 +398,9 @@
                 onkeydown={(e) => e.key === 'Enter' && (visuals.selectedCandidateId = candidate.candidate_id)}
               >
                 <div class="candidate-thumb">
-                  {#if thumbUrl && candidate.kind === 'video'}
+                  {#if mediaPath && candidate.kind === 'video'}
+                    <MediaHoverScrubThumb path={mediaPath} alt={candidate.label} />
+                  {:else if thumbUrl && candidate.kind === 'video'}
                     <video src={thumbUrl} muted preload="metadata" draggable="false"></video>
                   {:else if thumbUrl}
                     <img src={thumbUrl} alt={candidate.label} loading="lazy" draggable="false" />

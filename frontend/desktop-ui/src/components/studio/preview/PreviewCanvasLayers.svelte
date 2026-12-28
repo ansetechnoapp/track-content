@@ -65,9 +65,13 @@
   let gpuFailed = $state(false);
   /** Avance quand un média finit de se décoder : la tête de lecture, elle, n’a pas bougé. */
   let mediaTick = $state(0);
+  /** Empêche de masquer les calques CSS (`opacity: 0`) avant la 1re image WebGL réellement peinte. */
+  let gpuRenderedCompKey = $state('');
   let imageRefs: Record<string, HTMLImageElement> = {};
 
+  const currentCompKey = $derived(`${comp.composition_id}:${comp.revision}`);
   const useGpu = $derived(frame.gpu && !gpuFailed);
+  const gpuReadyForComp = $derived(useGpu && gpuRenderedCompKey === currentCompKey);
   const checkerboard = $derived(overlayPrefs.alphaCheckerboard && frame.background.mode !== 'solid');
   const QUALITY_RATIO = { full: 1, half: 0.5, quarter: 0.25 } as const;
 
@@ -94,15 +98,21 @@
     const canvas = webglCanvasEl;
     if (!canvas || !useGpu || isSuspendedByExpanded) return;
     webglCompositor ??= new WebGL2Compositor(canvas, {
-      onContextLost: () => (gpuFailed = true),
-      onContextRestored: () => (gpuFailed = false),
+      onContextLost: () => {
+        gpuRenderedCompKey = '';
+        gpuFailed = true;
+      },
+      onContextRestored: () => {
+        gpuFailed = false;
+        mediaTick += 1;
+      },
     });
     if (!webglCompositor.isAvailable()) {
       gpuFailed = true;
       return;
     }
     const layers = buildGpuLayers(comp, frame.media, playheadUs, { sourceOf, adjust, maskOverride });
-    // Un média encore en décodage : l’image précédente reste affichée jusqu’à son arrivée.
+    // Un média encore en décodage : on conserve le rendu CSS visible jusqu'à la 1re frame WebGL.
     if (!layers) return;
     const drawn = webglCompositor.renderFrame({
       width: comp.width,
@@ -110,7 +120,12 @@
       pixelRatio: QUALITY_RATIO[previewQuality],
       layers,
     });
-    if (!drawn) gpuFailed = true;
+    if (drawn) {
+      gpuRenderedCompKey = currentCompKey;
+    } else {
+      gpuRenderedCompKey = '';
+      gpuFailed = true;
+    }
   });
 
   $effect(() => () => {
@@ -133,15 +148,20 @@
   }
 
   function layerStyle(layer: StageVisualLayer): string {
-    return useGpu ? 'opacity:0;' : computeVisualLayerStyle({ comp, layer, timeUs: playheadUs, adjust, maskOverride });
+    return gpuReadyForComp ? 'opacity:0;' : computeVisualLayerStyle({ comp, layer, timeUs: playheadUs, adjust, maskOverride });
   }
 
   function primeVideo(el: HTMLVideoElement, layer: StageVisualLayer): void {
     const clipRate = comp.video_playback_rates?.[layer.clipId] ?? 1.0;
+    const target = computeVideoTargetSec(playheadUs, layer.startUs, layer.sourceInUs, clipRate);
     try {
-      el.currentTime = computeVideoTargetSec(playheadUs, layer.startUs, layer.sourceInUs, clipRate);
+      // Un assignement 0 -> 0 est ignoré par Chromium tant qu'aucune frame n'a été décodée : on pousse 0.001 s.
+      el.currentTime = target <= 0.001 && el.readyState < 2 ? 0.001 : target;
     } catch {
       // métadonnées pas encore prêtes
+    }
+    if (el.readyState >= 2) {
+      mediaTick += 1;
     }
     if (playing && !isSuspendedByExpanded) void el.play().catch(() => undefined);
   }
@@ -216,6 +236,7 @@
             onloadeddata={() => (mediaTick += 1)}
             onseeked={() => (mediaTick += 1)}
             oncanplay={(e) => {
+              mediaTick += 1;
               onClipLoadState(layer.clipId, false, null);
               if (playing && !isSuspendedByExpanded && e.currentTarget.paused) {
                 void e.currentTarget.play().catch(() => undefined);
@@ -238,7 +259,7 @@
         width={comp.width}
         height={comp.height}
         class="stage-webgl-canvas"
-        style="z-index:{frame.canvasZ};display:{useGpu ? 'block' : 'none'};"
+        style="z-index:{frame.canvasZ};display:{gpuReadyForComp ? 'block' : 'none'};"
       ></canvas>
 
       {@render sceneLayer?.()}

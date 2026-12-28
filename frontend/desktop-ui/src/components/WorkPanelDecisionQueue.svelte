@@ -57,6 +57,18 @@
     Math.max(0, autopilot.channelPendingCount - autopilot.pendingCount),
   );
 
+  const visible = $derived.by(() => {
+    const st = autopilot.activeRun?.status ?? 'idle';
+    return (
+      autopilot.pendingCount > 0 ||
+      extraChannelCount > 0 ||
+      st === 'running' ||
+      st === 'waiting_human' ||
+      st === 'paused' ||
+      st === 'failed'
+    );
+  });
+
   async function toggleRun(): Promise<void> {
     const pid = app.activeProject.projectId;
     if (!pid || workspaceHub.locked || autopilot.busy) return;
@@ -76,55 +88,57 @@
   }
 </script>
 
-<section class="wp-gov-capsule" aria-label="Statut Gouvernance et Décisions">
-  <div class="wp-gov-top">
-    <div class="wp-gov-meta">
-      <span class="wp-gov-eyebrow">GOUVERNANCE · DÉCISIONS ◆</span>
-      <span class="wp-gov-pill tone-{runTone}">{runStatusLabel}</span>
-      <span class="wp-gov-phase">{STAGE_LABELS[effectiveStage]}</span>
+{#if visible}
+  <section class="wp-gov-capsule" aria-label="Statut Gouvernance et Décisions">
+    <div class="wp-gov-top">
+      <div class="wp-gov-meta">
+        <span class="wp-gov-eyebrow">GOUVERNANCE · DÉCISIONS ◆</span>
+        <span class="wp-gov-pill tone-{runTone}">{runStatusLabel}</span>
+        <span class="wp-gov-phase">{STAGE_LABELS[effectiveStage]}</span>
+      </div>
+      <div class="wp-gov-counts">
+        <span class="wp-gov-count" class:is-warn={autopilot.pendingCount > 0}>
+          {autopilot.pendingCount > 0
+            ? `${autopilot.pendingCount} à trancher`
+            : '0 en attente'}
+        </span>
+        {#if extraChannelCount > 0}
+          <span class="wp-gov-extra">+{extraChannelCount} chaîne</span>
+        {/if}
+      </div>
     </div>
-    <div class="wp-gov-counts">
-      <span class="wp-gov-count" class:is-warn={autopilot.pendingCount > 0}>
-        {autopilot.pendingCount > 0
-          ? `${autopilot.pendingCount} à trancher`
-          : '0 en attente'}
-      </span>
-      {#if extraChannelCount > 0}
-        <span class="wp-gov-extra">+{extraChannelCount} chaîne</span>
-      {/if}
-    </div>
-  </div>
 
-  <div class="wp-gov-actions">
-    <button
-      type="button"
-      class="btn primary sm"
-      onclick={() => app.openWorkPanelTab('governance')}
-    >
-      Ouvrir ici
-    </button>
-    <button
-      type="button"
-      class="btn sm"
-      title="Ouvrir en plein écran"
-      aria-label="Ouvrir Gouvernance en plein écran"
-      onclick={() => app.openScreen('governance')}
-    >
-      ↗
-    </button>
-    <button
-      type="button"
-      class="btn sm"
-      disabled={workspaceHub.locked || autopilot.busy || !app.activeProject.projectId}
-      onclick={() => void toggleRun()}
-    >
-      {toggleLabel}
-    </button>
-    <button type="button" class="btn ghost sm" onclick={openPlan}>
-      Plan Projet
-    </button>
-  </div>
-</section>
+    <div class="wp-gov-actions">
+      <button
+        type="button"
+        class="btn primary sm"
+        onclick={() => app.openWorkPanelTab('governance')}
+      >
+        Ouvrir ici
+      </button>
+      <button
+        type="button"
+        class="btn sm"
+        title="Ouvrir en plein écran"
+        aria-label="Ouvrir Gouvernance en plein écran"
+        onclick={() => app.openScreen('governance')}
+      >
+        ↗
+      </button>
+      <button
+        type="button"
+        class="btn sm"
+        disabled={workspaceHub.locked || autopilot.busy || !app.activeProject.projectId}
+        onclick={() => void toggleRun()}
+      >
+        {toggleLabel}
+      </button>
+      <button type="button" class="btn ghost sm" onclick={openPlan}>
+        Plan Projet
+      </button>
+    </div>
+  </section>
+{/if}
 
 <style>
   .wp-gov-capsule { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--radius-panel); background: var(--bg-surface); border: 1px solid var(--border); }

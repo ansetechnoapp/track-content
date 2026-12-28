@@ -1,0 +1,1116 @@
+//! Adaptateur d'exécution non-interactive et streaming coalescé (35 ms)
+//! au-dessus de Claude Code, Codex CLI et Antigravity (`agy.exe`).
+//!
+//! - Zéro harnais maison : délègue aux CLI locaux sur les abonnements existants.
+//! - Arbre de processus protégé par `ChatProcessGroup` (`KILL_ON_JOB_CLOSE`).
+//! - Prompt injecté sur `stdin` puis `drop(stdin)` immédiat (zéro blocage interactif).
+//! - Lignes `stdout` bornées à `256 Ko` et diffusion WebSocket coalescée toutes les `35 ms`.
+//! - Switch de fournisseur sans perte de contexte grâce au condensé SQLite local.
+
+use super::guard::{ENV_ACCESS_MODE, ENV_AGENT_LABEL, ENV_OWNER_ID};
+use super::process_group::ChatProcessGroup;
+use super::providers::{
+    PROVIDER_ANTIGRAVITY, PROVIDER_CLAUDE, PROVIDER_CODEX, build_binary_command,
+    resolve_antigravity_binary, resolve_claude_binary, resolve_codex_binary,
+};
+use super::store::{ChatMessageRecord, LocalChatStore};
+use crate::events::{EventHub, PushEvent};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const MAX_STDOUT_LINE_BYTES: usize = 256 * 1024;
+const STREAM_COALESCE_MS: u64 = 35;
+const MAX_HANDOFF_CHARS: usize = 4_200;
+
+struct TempFileGuard(Option<PathBuf>);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSendRequest {
+    pub project_id: String,
+    pub thread_id: Option<String>,
+    pub prompt: String,
+    pub provider_id: String,
+    pub model_id: String,
+    #[serde(default = "default_effort")]
+    pub effort: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub entities: Vec<Value>,
+    #[serde(default)]
+    pub studio_context: Option<Value>,
+}
+
+fn default_effort() -> String {
+    "medium".to_owned()
+}
+
+fn default_mode() -> String {
+    "conseil".to_owned()
+}
+
+struct ActiveRun {
+    group: ChatProcessGroup,
+    cancelled: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+pub struct ChatManager {
+    active_runs: Mutex<HashMap<String, Arc<ActiveRun>>>,
+}
+
+impl Drop for ChatManager {
+    fn drop(&mut self) {
+        self.cancel_all();
+    }
+}
+
+impl ChatManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_thread_running(&self, thread_id: &str) -> bool {
+        self.active_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(thread_id)
+    }
+
+    pub fn cancel_thread(&self, thread_id: &str) -> bool {
+        let run = self
+            .active_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(thread_id)
+            .cloned();
+        if let Some(active) = run {
+            active.cancelled.store(true, Ordering::Release);
+            active.group.terminate();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        let runs: Vec<Arc<ActiveRun>> = self
+            .active_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for run in runs {
+            run.cancelled.store(true, Ordering::Release);
+            run.group.terminate();
+        }
+    }
+
+    /// Lance un tour de conversation asynchrone et retourne immédiatement les IDs persistés.
+    pub fn start_turn(
+        self: &Arc<Self>,
+        req: ChatSendRequest,
+        hub: Option<Arc<EventHub>>,
+    ) -> Result<Value, String> {
+        let prompt_clean = req.prompt.trim();
+        if prompt_clean.is_empty() {
+            return Err("Le message ne peut pas être vide.".to_owned());
+        }
+        let provider_id = normalize_provider_id(&req.provider_id)?;
+        let mode = normalize_mode(&req.mode);
+        let effort = normalize_effort(&req.effort);
+        let model_id = req.model_id.trim();
+        if model_id.is_empty() {
+            return Err("Un modèle doit être sélectionné.".to_owned());
+        }
+
+        let mut store = LocalChatStore::open()?;
+        let thread = match req.thread_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(tid) => store
+                .get_thread_summary(tid)?
+                .ok_or_else(|| format!("Fil de discussion introuvable : {tid}"))?,
+            None => store.create_thread(
+                &req.project_id,
+                Some(prompt_clean),
+                provider_id,
+                model_id,
+                effort,
+                mode,
+            )?,
+        };
+
+        if self.is_thread_running(&thread.thread_id) {
+            return Err("THREAD_BUSY: une réponse est déjà en cours sur ce fil.".to_owned());
+        }
+
+        let prior_messages = store
+            .get_thread_detail(&thread.thread_id)?
+            .map(|d| d.messages)
+            .unwrap_or_default();
+
+        let user_msg = store.insert_message(
+            &thread.thread_id,
+            "user",
+            prompt_clean,
+            provider_id,
+            model_id,
+            effort,
+            mode,
+            &req.entities,
+            "complete",
+        )?;
+        let assistant_msg = store.insert_message(
+            &thread.thread_id,
+            "assistant",
+            "",
+            provider_id,
+            model_id,
+            effort,
+            mode,
+            &[],
+            "streaming",
+        )?;
+        let _ = store.save_draft(&thread.thread_id, "", &[]);
+        store.update_thread_selection(
+            &thread.thread_id,
+            provider_id,
+            model_id,
+            effort,
+            mode,
+            "running",
+            Some(prompt_clean),
+        )?;
+
+        let same_provider = thread.provider_session_provider.as_deref() == Some(provider_id);
+        let resume_session_id = if same_provider {
+            thread.provider_session_id.clone()
+        } else {
+            None
+        };
+        let needs_handoff = !prior_messages.is_empty() && resume_session_id.is_none();
+
+        let full_prompt = compose_turn_prompt(
+            prompt_clean,
+            mode,
+            &req.project_id,
+            req.studio_context.as_ref(),
+            &req.entities,
+            if needs_handoff { &prior_messages } else { &[] },
+        );
+
+        let group = ChatProcessGroup::create()?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let active_run = Arc::new(ActiveRun {
+            group,
+            cancelled: Arc::clone(&cancelled),
+        });
+        self.active_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(thread.thread_id.clone(), Arc::clone(&active_run));
+
+        let manager = Arc::clone(self);
+        let thread_id = thread.thread_id.clone();
+        let assistant_id = assistant_msg.message_id.clone();
+        let provider_owned = provider_id.to_owned();
+        let model_owned = model_id.to_owned();
+        let effort_owned = effort.to_owned();
+        let mode_owned = mode.to_owned();
+
+        let spawn_result = thread::Builder::new()
+            .name(format!("tc-chat-{}", &thread_id[..thread_id.len().min(10)]))
+            .spawn(move || {
+                run_worker_turn(
+                    manager,
+                    active_run,
+                    hub,
+                    thread_id,
+                    assistant_id,
+                    provider_owned,
+                    model_owned,
+                    effort_owned,
+                    mode_owned,
+                    resume_session_id,
+                    full_prompt,
+                );
+            });
+        if let Err(e) = spawn_result {
+            self.active_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&thread.thread_id);
+            if let Ok(mut cleanup_store) = LocalChatStore::open() {
+                let err_msg = format!("Impossible de lancer le thread Chat : {e}");
+                let _ = cleanup_store.finalize_message(
+                    &assistant_msg.message_id,
+                    "",
+                    &[],
+                    "error",
+                    Some(&err_msg),
+                );
+                let _ = cleanup_store.update_thread_status_and_session(
+                    &thread.thread_id,
+                    "error",
+                    None,
+                    None,
+                );
+            }
+            return Err(format!("Impossible de lancer le thread Chat : {e}"));
+        }
+
+        Ok(json!({
+            "ok": true,
+            "threadId": thread.thread_id,
+            "userMessage": user_msg,
+            "assistantMessage": assistant_msg,
+        }))
+    }
+}
+
+pub fn normalize_provider_id(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "claude_code" | "claude" => Ok(PROVIDER_CLAUDE),
+        "codex_cli" | "codex" => Ok(PROVIDER_CODEX),
+        "antigravity_cli" | "antigravity" | "agy" => Ok(PROVIDER_ANTIGRAVITY),
+        other => Err(format!(
+            "Fournisseur inconnu : {other} (attendu claude_code | codex_cli | antigravity_cli)."
+        )),
+    }
+}
+
+pub fn normalize_mode(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "studio" | "action" | "edit" => "studio",
+        _ => "conseil",
+    }
+}
+
+pub fn normalize_effort(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "low" | "rapide" => "low",
+        "high" | "eleve" | "élevé" => "high",
+        "xhigh" | "max" => "xhigh",
+        _ => "medium",
+    }
+}
+
+/// Construit le prompt envoyé au CLI local (ancrage Studio compact + puces + handoff si switch).
+pub fn compose_turn_prompt(
+    user_prompt: &str,
+    mode: &str,
+    project_id: &str,
+    studio_context: Option<&Value>,
+    entities: &[Value],
+    handoff_history: &[ChatMessageRecord],
+) -> String {
+    let mut parts = Vec::new();
+    let mode_rule = if mode == "studio" {
+        "Mode Studio (action) : tu peux agir sur le projet via les commandes CLI natives `track-content-desktop` tout en respectant les garde-fous humains. Cite les timecodes exacts (MM:SS.cc) et identifiants de clips modifiés."
+    } else {
+        "Mode Conseil (lecture seule stricte) : analyse, conseille et réponds sans modifier aucun fichier ni la base SQLite. Cite les timecodes exacts (MM:SS.cc) et clips pertinents."
+    };
+    parts.push(format!("[Track Content Studio · projet={project_id}]\n{mode_rule}"));
+
+    if let Some(ctx) = studio_context.filter(|v| !v.is_null())
+        && let Ok(compact) = serde_json::to_string(ctx)
+    {
+        let capped: String = compact.chars().take(1_200).collect();
+        parts.push(format!("[Contexte Studio actif]\n{capped}"));
+    }
+
+    if !entities.is_empty() {
+        let mut lines = vec!["[Éléments glissés/référencés par l'utilisateur]".to_owned()];
+        for ent in entities.iter().take(12) {
+            if let Ok(s) = serde_json::to_string(ent) {
+                lines.push(format!("- {}", s.chars().take(320).collect::<String>()));
+            }
+        }
+        parts.push(lines.join("\n"));
+    }
+
+    if !handoff_history.is_empty() {
+        let mut summary = String::from("[Reprise de conversation après changement de modèle — derniers échanges]\n");
+        let start = handoff_history.len().saturating_sub(8);
+        for msg in &handoff_history[start..] {
+            if msg.content.trim().is_empty() {
+                continue;
+            }
+            let role = if msg.role == "user" { "Utilisateur" } else { "Assistant" };
+            let snippet: String = msg.content.trim().chars().take(480).collect();
+            let line = format!("- {role}: {snippet}\n");
+            if summary.len() + line.len() > MAX_HANDOFF_CHARS {
+                break;
+            }
+            summary.push_str(&line);
+        }
+        parts.push(summary);
+    }
+
+    parts.push(format!("[Demande utilisateur]\n{user_prompt}"));
+    parts.join("\n\n")
+}
+
+/// Construit la commande spécifique au fournisseur selon les flags vérifiés sur Windows.
+pub fn build_provider_command(
+    provider_id: &str,
+    model_id: &str,
+    effort: &str,
+    mode: &str,
+    resume_session_id: Option<&str>,
+    cwd: &Path,
+    prompt_for_agy_arg: Option<&str>,
+) -> Result<(std::process::Command, bool), String> {
+    match provider_id {
+        PROVIDER_CLAUDE => {
+            let bin = resolve_claude_binary().ok_or_else(|| {
+                "Claude Code CLI introuvable (`claude.exe`). Vérifie l'installation ou lance `claude login`.".to_owned()
+            })?;
+            // INTERDICTION absolue de `--bare` (désactive OAuth/Keychain et exige ANTHROPIC_API_KEY).
+            let mut args: Vec<String> = vec![
+                "-p".to_owned(),
+                "--output-format".to_owned(),
+                "stream-json".to_owned(),
+                "--include-partial-messages".to_owned(),
+                "--verbose".to_owned(),
+                "--permission-prompts".to_owned(),
+                "none".to_owned(),
+                "--model".to_owned(),
+                model_id.to_owned(),
+                "--effort".to_owned(),
+                effort.to_owned(),
+            ];
+            if mode == "studio" {
+                args.extend([
+                    "--permission-mode".to_owned(),
+                    "acceptEdits".to_owned(),
+                    "--allowedTools".to_owned(),
+                    "Read,Glob,Grep,Edit,Write,Bash".to_owned(),
+                ]);
+            } else {
+                args.extend([
+                    "--permission-mode".to_owned(),
+                    "plan".to_owned(),
+                    "--tools".to_owned(),
+                    "Read,Glob,Grep".to_owned(),
+                ]);
+            }
+            if let Some(sid) = resume_session_id.filter(|s| !s.trim().is_empty()) {
+                args.extend(["--resume".to_owned(), sid.to_owned()]);
+            }
+            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut cmd = build_binary_command(&bin, &arg_refs);
+            cmd.current_dir(cwd);
+            Ok((cmd, true))
+        }
+        PROVIDER_CODEX => {
+            let bin = resolve_codex_binary().ok_or_else(|| {
+                "Codex CLI introuvable. Installe `@openai/codex` et connecte ton abonnement (`codex login`).".to_owned()
+            })?;
+            let sandbox = if mode == "studio" {
+                "workspace-write"
+            } else {
+                "read-only"
+            };
+            let effort_cfg = format!("model_reasoning_effort=\"{effort}\"");
+            let sandbox_cfg = format!("sandbox_mode=\"{sandbox}\"");
+            let mut args: Vec<String> = vec!["exec".to_owned()];
+            if let Some(sid) = resume_session_id.filter(|s| !s.trim().is_empty()) {
+                args.extend([
+                    "resume".to_owned(),
+                    sid.to_owned(),
+                    "-".to_owned(),
+                    "--json".to_owned(),
+                    "-m".to_owned(),
+                    model_id.to_owned(),
+                    "-c".to_owned(),
+                    effort_cfg,
+                    "-c".to_owned(),
+                    sandbox_cfg,
+                    "-c".to_owned(),
+                    "approval_policy=\"never\"".to_owned(),
+                ]);
+            } else {
+                args.extend([
+                    "--json".to_owned(),
+                    "-C".to_owned(),
+                    cwd.to_string_lossy().into_owned(),
+                    "-m".to_owned(),
+                    model_id.to_owned(),
+                    "-c".to_owned(),
+                    effort_cfg,
+                    "-s".to_owned(),
+                    sandbox.to_owned(),
+                    "-c".to_owned(),
+                    "approval_policy=\"never\"".to_owned(),
+                    "-".to_owned(),
+                ]);
+            }
+            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut cmd = build_binary_command(&bin, &arg_refs);
+            cmd.current_dir(cwd);
+            Ok((cmd, true))
+        }
+        PROVIDER_ANTIGRAVITY => {
+            let bin = resolve_antigravity_binary().ok_or_else(|| {
+                "Antigravity CLI (`~/.gemini/bin/agy.exe`) introuvable sur ce poste.".to_owned()
+            })?;
+            let agy_mode = if mode == "studio" { "auto" } else { "plan" };
+            let mut args: Vec<String> = vec![
+                "-p".to_owned(),
+                prompt_for_agy_arg.unwrap_or("").to_owned(),
+                "--output-format".to_owned(),
+                "stream-json".to_owned(),
+                "--mode".to_owned(),
+                agy_mode.to_owned(),
+                "--sandbox".to_owned(),
+                "--model".to_owned(),
+                model_id.to_owned(),
+                "--effort".to_owned(),
+                effort.to_owned(),
+            ];
+            if let Some(cid) = resume_session_id.filter(|s| !s.trim().is_empty()) {
+                args.extend(["--conversation".to_owned(), cid.to_owned()]);
+            }
+            let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut cmd = build_binary_command(&bin, &arg_refs);
+            cmd.current_dir(cwd);
+            Ok((cmd, false))
+        }
+        other => Err(format!("Fournisseur non supporté : {other}")),
+    }
+}
+
+/// Événement normalisé extrait d'une ligne JSONL émise par Claude, Codex ou Antigravity.
+#[derive(Default, Debug, PartialEq)]
+pub struct ParsedStreamLine {
+    pub delta_text: Option<String>,
+    pub replace_text: Option<String>,
+    pub is_final_result: bool,
+    pub session_id: Option<String>,
+    pub tool_event: Option<Value>,
+    pub error_message: Option<String>,
+}
+
+/// Parse tolérant d'une ligne JSONL multi-harnais (`claude` / `codex` / `agy`).
+pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStreamLine {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+        return ParsedStreamLine::default();
+    }
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return ParsedStreamLine {
+            delta_text: Some(format!("{trimmed}\n")),
+            ..Default::default()
+        };
+    };
+
+    let mut parsed = ParsedStreamLine::default();
+    parsed.session_id = val
+        .get("session_id")
+        .or_else(|| val.get("sessionId"))
+        .or_else(|| val.get("thread_id"))
+        .or_else(|| val.get("conversation_id"))
+        .or_else(|| val.get("conversationId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+
+    let kind = val.get("type").and_then(Value::as_str).unwrap_or("");
+
+    if kind == "error" || val.get("is_error").and_then(Value::as_bool) == Some(true) {
+        parsed.error_message = val
+            .pointer("/error/message")
+            .or_else(|| val.get("message"))
+            .or_else(|| val.get("result"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        return parsed;
+    }
+
+    if kind == "stream_event" {
+        if let Some(delta) = val.pointer("/event/delta/text").and_then(Value::as_str) {
+            parsed.delta_text = Some(delta.to_owned());
+            return parsed;
+        }
+        if let Some(tool_name) = val
+            .pointer("/event/content_block/name")
+            .and_then(Value::as_str)
+        {
+            parsed.tool_event = Some(json!({
+                "name": tool_name,
+                "status": "running",
+                "summary": format!("Outil {tool_name}"),
+            }));
+            return parsed;
+        }
+    }
+
+    if kind == "assistant"
+        && let Some(content_arr) = val.pointer("/message/content").and_then(Value::as_array)
+    {
+        let mut text_acc = String::new();
+        for block in content_arr {
+            match block.get("type").and_then(Value::as_str).unwrap_or("") {
+                "text" => {
+                    if let Some(t) = block.get("text").and_then(Value::as_str) {
+                        text_acc.push_str(t);
+                    }
+                }
+                "tool_use" => {
+                    let name = block.get("name").and_then(Value::as_str).unwrap_or("outil");
+                    parsed.tool_event = Some(json!({
+                        "name": name,
+                        "status": "running",
+                        "summary": format!("Exécution : {name}"),
+                    }));
+                }
+                _ => {}
+            }
+        }
+        if !text_acc.is_empty() {
+            parsed.replace_text = Some(text_acc);
+        }
+        return parsed;
+    }
+
+    if kind == "result"
+        && let Some(res_text) = val.get("result").and_then(Value::as_str)
+        && !res_text.trim().is_empty()
+    {
+        parsed.replace_text = Some(res_text.to_owned());
+        parsed.is_final_result = true;
+        return parsed;
+    }
+
+    if provider_id == PROVIDER_CODEX || kind.starts_with("item.") {
+        if let Some(delta) = val.get("delta").and_then(Value::as_str) {
+            parsed.delta_text = Some(delta.to_owned());
+            return parsed;
+        }
+        if let Some(item) = val.get("item") {
+            let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+            if matches!(item_type, "agent_message" | "message")
+                && let Some(txt) = item.get("text").and_then(Value::as_str)
+            {
+                parsed.replace_text = Some(txt.to_owned());
+                return parsed;
+            }
+            if matches!(item_type, "command_execution" | "tool_call" | "mcp_tool_call") {
+                let cmd = item
+                    .get("command")
+                    .or_else(|| item.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("commande");
+                let st = item.get("status").and_then(Value::as_str).unwrap_or("done");
+                parsed.tool_event = Some(json!({
+                    "name": item_type,
+                    "status": st,
+                    "summary": cmd.chars().take(120).collect::<String>(),
+                }));
+                return parsed;
+            }
+        }
+    }
+
+    if let Some(delta) = val
+        .get("delta")
+        .or_else(|| val.get("text"))
+        .or_else(|| val.pointer("/content/text"))
+        .and_then(Value::as_str)
+        && !delta.is_empty()
+    {
+        parsed.delta_text = Some(delta.to_owned());
+    } else if let Some(tool_name) = val
+        .get("tool")
+        .or_else(|| val.get("toolName"))
+        .and_then(Value::as_str)
+    {
+        parsed.tool_event = Some(json!({
+            "name": tool_name,
+            "status": val.get("status").and_then(Value::as_str).unwrap_or("running"),
+            "summary": format!("Outil {tool_name}"),
+        }));
+    }
+    parsed
+}
+
+/// Lit une ligne bornée à `max_bytes` sans risquer d'OOM sur une ligne JSON géante.
+fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    let mut overflowed = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            if !overflowed {
+                let take = pos.min(max_bytes.saturating_sub(buf.len()));
+                buf.extend_from_slice(&available[..take]);
+            }
+            reader.consume(pos + 1);
+            break;
+        }
+        let len = available.len();
+        if !overflowed {
+            let room = max_bytes.saturating_sub(buf.len());
+            if len <= room {
+                buf.extend_from_slice(available);
+            } else {
+                buf.extend_from_slice(&available[..room]);
+                overflowed = true;
+            }
+        }
+        reader.consume(len);
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
+}
+
+fn resolve_workspace_cwd() -> PathBuf {
+    crate::project_root::discover_canonical_project_root()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_worker_turn(
+    manager: Arc<ChatManager>,
+    active_run: Arc<ActiveRun>,
+    hub: Option<Arc<EventHub>>,
+    thread_id: String,
+    assistant_id: String,
+    provider_id: String,
+    model_id: String,
+    effort: String,
+    mode: String,
+    resume_session_id: Option<String>,
+    full_prompt: String,
+) {
+    let outcome = execute_provider_turn(
+        &active_run,
+        hub.as_ref(),
+        &thread_id,
+        &assistant_id,
+        &provider_id,
+        &model_id,
+        &effort,
+        &mode,
+        resume_session_id.as_deref(),
+        &full_prompt,
+    );
+
+    manager
+        .active_runs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&thread_id);
+
+    let was_cancelled = active_run.cancelled.load(Ordering::Acquire);
+    let mut store = match LocalChatStore::open() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+
+    match outcome {
+        Ok((final_text, tools, captured_session)) => {
+            let final_status = if was_cancelled { "cancelled" } else { "complete" };
+            let _ = store.finalize_message(&assistant_id, &final_text, &tools, final_status, None);
+            let _ = store.update_thread_status_and_session(
+                &thread_id,
+                if was_cancelled { "cancelled" } else { "idle" },
+                captured_session.as_deref(),
+                captured_session.as_ref().map(|_| provider_id.as_str()),
+            );
+            if let Some(hub) = hub.as_ref() {
+                hub.broadcast(&PushEvent::new(
+                    "chat.stream.done",
+                    json!({
+                        "threadId": thread_id,
+                        "messageId": assistant_id,
+                        "status": final_status,
+                        "content": final_text,
+                        "tools": tools,
+                        "sessionId": captured_session,
+                    }),
+                ));
+            }
+        }
+        Err((partial_text, tools, err_msg)) => {
+            let final_status = if was_cancelled { "cancelled" } else { "error" };
+            let err_opt = (!was_cancelled).then_some(err_msg.as_str());
+            let _ = store.finalize_message(&assistant_id, &partial_text, &tools, final_status, err_opt);
+            let _ = store.update_thread_status_and_session(
+                &thread_id,
+                if was_cancelled { "cancelled" } else { "error" },
+                None,
+                None,
+            );
+            if let Some(hub) = hub.as_ref() {
+                hub.broadcast(&PushEvent::new(
+                    "chat.stream.error",
+                    json!({
+                        "threadId": thread_id,
+                        "messageId": assistant_id,
+                        "status": final_status,
+                        "content": partial_text,
+                        "error": err_msg,
+                    }),
+                ));
+            }
+        }
+    }
+}
+
+/// Fusionne un événement `replace_text` (`assistant`, `item.completed`, `result`)
+/// sans effacer les blocs émis avant un appel d'outil.
+/// Retourne `Some(new_full)` lorsqu'il faut diffuser un événement `replace: true`.
+pub(crate) fn merge_stream_replace_text(
+    accumulated: &mut String,
+    pending_delta: &mut String,
+    block_start: &mut usize,
+    after_tool_boundary: &mut bool,
+    full: &str,
+    is_final_result: bool,
+) -> Option<String> {
+    if full.is_empty() {
+        return None;
+    }
+    if accumulated.is_empty() {
+        accumulated.push_str(full);
+        pending_delta.push_str(full);
+        *after_tool_boundary = false;
+        return None;
+    }
+    if let Some(suffix) = full.strip_prefix(accumulated.as_str()) {
+        if !suffix.is_empty() {
+            accumulated.push_str(suffix);
+            pending_delta.push_str(suffix);
+        }
+        *after_tool_boundary = false;
+        return None;
+    }
+    let start = (*block_start).min(accumulated.len());
+    let current_block = &accumulated[start..];
+    if accumulated.ends_with(full) || current_block == full {
+        return None;
+    }
+    if is_final_result {
+        if accumulated.contains(full) {
+            return None;
+        }
+        if *after_tool_boundary {
+            let sep = if !accumulated.ends_with('\n') {
+                "\n\n"
+            } else {
+                ""
+            };
+            *block_start = accumulated.len() + sep.len();
+            accumulated.push_str(sep);
+            accumulated.push_str(full);
+            pending_delta.push_str(sep);
+            pending_delta.push_str(full);
+            *after_tool_boundary = false;
+        }
+        return None;
+    }
+    if *after_tool_boundary {
+        let sep = if !accumulated.ends_with('\n') {
+            "\n\n"
+        } else {
+            ""
+        };
+        *block_start = accumulated.len() + sep.len();
+        accumulated.push_str(sep);
+        accumulated.push_str(full);
+        pending_delta.push_str(sep);
+        pending_delta.push_str(full);
+        *after_tool_boundary = false;
+        return None;
+    }
+    if let Some(suffix) = full.strip_prefix(current_block) {
+        if !suffix.is_empty() {
+            accumulated.push_str(suffix);
+            pending_delta.push_str(suffix);
+        }
+        return None;
+    }
+    accumulated.truncate(start);
+    accumulated.push_str(full);
+    pending_delta.clear();
+    Some(accumulated.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_provider_turn(
+    active_run: &Arc<ActiveRun>,
+    hub: Option<&Arc<EventHub>>,
+    thread_id: &str,
+    assistant_id: &str,
+    provider_id: &str,
+    model_id: &str,
+    effort: &str,
+    mode: &str,
+    resume_session_id: Option<&str>,
+    full_prompt: &str,
+) -> Result<(String, Vec<Value>, Option<String>), (String, Vec<Value>, String)> {
+    let cwd = resolve_workspace_cwd();
+
+    // Antigravity : si le prompt dépasse 8 Ko, éviter la limite Win32 32 Ko de ligne de commande
+    // via un fichier temporaire nettoyé par garde RAII (même sur erreur/annulation).
+    let (agy_arg_owned, _temp_guard): (Option<String>, TempFileGuard) =
+        if provider_id == PROVIDER_ANTIGRAVITY {
+            if full_prompt.len() > 8 * 1024 {
+                let cache_dir = crate::desktop_data::root()
+                    .map(|r| r.join("cache").join("local-chat"))
+                    .unwrap_or_else(|_| std::env::temp_dir().join("tc-local-chat"));
+                let _ = std::fs::create_dir_all(&cache_dir);
+                let fp = cache_dir.join(format!("prompt_{}.txt", uuid::Uuid::new_v4().simple()));
+                if std::fs::write(&fp, full_prompt).is_ok() {
+                    let instr = format!(
+                        "Lis intégralement le fichier {} et réponds exactement à la demande utilisateur qu'il contient.",
+                        fp.display()
+                    );
+                    (Some(instr), TempFileGuard(Some(fp)))
+                } else {
+                    (Some(full_prompt.to_owned()), TempFileGuard(None))
+                }
+            } else {
+                (Some(full_prompt.to_owned()), TempFileGuard(None))
+            }
+        } else {
+            (None, TempFileGuard(None))
+        };
+
+    let (mut cmd, use_stdin_prompt) = build_provider_command(
+        provider_id,
+        model_id,
+        effort,
+        mode,
+        resume_session_id,
+        &cwd,
+        agy_arg_owned.as_deref(),
+    )
+    .map_err(|e| (String::new(), Vec::new(), e))?;
+
+    cmd.env(
+        ENV_ACCESS_MODE,
+        if mode == "studio" { "studio" } else { "readonly" },
+    );
+    cmd.env(ENV_OWNER_ID, format!("local_chat:{thread_id}"));
+    cmd.env(ENV_AGENT_LABEL, format!("Chat · {model_id}"));
+    cmd.stdin(if use_stdin_prompt {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| (String::new(), Vec::new(), format!("Lancement CLI {provider_id} impossible : {e}")))?;
+
+    if let Err(err) = active_run.group.add(&child)
+        && !matches!(child.try_wait(), Ok(Some(_)))
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err((String::new(), Vec::new(), err));
+    }
+    if active_run.cancelled.load(Ordering::Acquire) {
+        active_run.group.terminate();
+        let _ = child.wait();
+        return Err((String::new(), Vec::new(), "Annulé par l'utilisateur.".to_owned()));
+    }
+
+    if use_stdin_prompt
+        && let Some(mut stdin_pipe) = child.stdin.take()
+    {
+        let _ = stdin_pipe.write_all(full_prompt.as_bytes());
+        let _ = stdin_pipe.flush();
+        drop(stdin_pipe);
+    }
+
+    let stderr_handle = {
+        let stderr_pipe = child.stderr.take();
+        thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 4096];
+            if let Some(mut pipe) = stderr_pipe {
+                while let Ok(n) = pipe.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    out.extend_from_slice(&buf[..n]);
+                    if out.len() > 32 * 1024 {
+                        let excess = out.len() - 32 * 1024;
+                        out.drain(..excess);
+                    }
+                }
+            }
+            String::from_utf8_lossy(&out).into_owned()
+        })
+    };
+
+    let mut accumulated = String::new();
+    let mut block_start = 0usize;
+    let mut after_tool_boundary = false;
+    let mut tools: Vec<Value> = Vec::new();
+    let mut captured_session: Option<String> = None;
+    let mut pending_delta = String::new();
+    let mut last_flush = Instant::now();
+    let mut stream_error: Option<String> = None;
+
+    if let Some(stdout_pipe) = child.stdout.take() {
+        let mut reader = BufReader::new(stdout_pipe);
+        while let Ok(Some(line)) = read_bounded_line(&mut reader, MAX_STDOUT_LINE_BYTES) {
+            if active_run.cancelled.load(Ordering::Acquire) {
+                break;
+            }
+            let parsed = parse_stream_json_line(provider_id, &line);
+            if let Some(sid) = parsed.session_id {
+                captured_session = Some(sid);
+            }
+            if let Some(err) = parsed.error_message {
+                stream_error = Some(err);
+            }
+            if let Some(delta) = parsed.delta_text {
+                if after_tool_boundary {
+                    if !accumulated.is_empty() && !accumulated.ends_with('\n') {
+                        accumulated.push_str("\n\n");
+                        pending_delta.push_str("\n\n");
+                    }
+                    block_start = accumulated.len();
+                    after_tool_boundary = false;
+                }
+                accumulated.push_str(&delta);
+                pending_delta.push_str(&delta);
+            } else if let Some(full) = parsed.replace_text {
+                if let Some(replacement) = merge_stream_replace_text(
+                    &mut accumulated,
+                    &mut pending_delta,
+                    &mut block_start,
+                    &mut after_tool_boundary,
+                    &full,
+                    parsed.is_final_result,
+                )
+                    && let Some(hub) = hub
+                {
+                    hub.broadcast(&PushEvent::new(
+                        "chat.stream.delta",
+                        json!({
+                            "threadId": thread_id,
+                            "messageId": assistant_id,
+                            "replace": true,
+                            "content": replacement,
+                        }),
+                    ));
+                }
+                if provider_id == PROVIDER_CODEX && !parsed.is_final_result {
+                    after_tool_boundary = true;
+                }
+            }
+            if let Some(tool) = parsed.tool_event {
+                after_tool_boundary = true;
+                tools.push(tool.clone());
+                if let Some(hub) = hub {
+                    hub.broadcast(&PushEvent::new(
+                        "chat.stream.tool",
+                        json!({
+                            "threadId": thread_id,
+                            "messageId": assistant_id,
+                            "tool": tool,
+                        }),
+                    ));
+                }
+            }
+
+            if !pending_delta.is_empty()
+                && last_flush.elapsed() >= Duration::from_millis(STREAM_COALESCE_MS)
+            {
+                if let Some(hub) = hub {
+                    hub.broadcast(&PushEvent::new(
+                        "chat.stream.delta",
+                        json!({
+                            "threadId": thread_id,
+                            "messageId": assistant_id,
+                            "delta": pending_delta,
+                        }),
+                    ));
+                }
+                pending_delta.clear();
+                last_flush = Instant::now();
+            }
+        }
+    }
+
+    if !pending_delta.is_empty()
+        && let Some(hub) = hub
+    {
+        hub.broadcast(&PushEvent::new(
+            "chat.stream.delta",
+            json!({
+                "threadId": thread_id,
+                "messageId": assistant_id,
+                "delta": pending_delta,
+            }),
+        ));
+    }
+
+    let status = child.wait();
+    let stderr_text = stderr_handle.join().unwrap_or_default();
+
+    if active_run.cancelled.load(Ordering::Acquire) {
+        return Err((accumulated, tools, "Réponse interrompue.".to_owned()));
+    }
+    if let Some(err) = stream_error {
+        return Err((accumulated, tools, err));
+    }
+    match status {
+        Ok(st) if st.success() => Ok((accumulated, tools, captured_session)),
+        Ok(st) => {
+            let tail = stderr_text
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let msg = if tail.is_empty() {
+                format!("Le CLI {provider_id} s'est arrêté avec le code {st}.")
+            } else {
+                format!("CLI {provider_id} ({st}) : {tail}")
+            };
+            Err((accumulated, tools, msg))
+        }
+        Err(e) => Err((accumulated, tools, format!("Suivi CLI impossible : {e}"))),
+    }
+}

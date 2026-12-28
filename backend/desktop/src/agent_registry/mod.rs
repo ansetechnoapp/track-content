@@ -5,6 +5,7 @@ pub mod catalog_cli_analytics;
 pub mod catalog_cli_autopilot;
 pub mod catalog_cli_capability_lab;
 pub mod catalog_cli_channel_plan;
+pub mod catalog_cli_chat;
 pub mod catalog_cli_creators;
 pub mod catalog_cli_frame_studio;
 pub mod catalog_cli_niche_forge;
@@ -181,6 +182,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_niche_forge::cli_niche_forge_commands());
             all.extend(catalog_cli_active_planner::cli_active_planner_commands());
             all.extend(catalog_cli_channel_plan::cli_channel_plan_commands());
+            all.extend(catalog_cli_chat::cli_chat_commands());
             all.extend(catalog_cli_studio::cli_studio_commands());
             all.extend(catalog_cli_studio_ext::cli_studio_ext_commands());
             all.extend(catalog_cli_storyboard::cli_storyboard_commands());

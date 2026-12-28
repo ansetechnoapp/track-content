@@ -5,9 +5,9 @@ export interface StageRect {
   h: number;
 }
 
-const EDGE = 6;
+const EDGE = 10;
 
-/** Au-dessus de la cible ; en dessous si la place manque ; jamais hors de l'aperçu. */
+/** Au-dessus de la cible ; en dessous si la place manque ; jamais collé au bord de l'aperçu. */
 export function placeContextBar(opts: {
   target: StageRect;
   stageW: number;
@@ -19,11 +19,13 @@ export function placeContextBar(opts: {
 }): { top: number; left: number } {
   const { target, stageW, stageH, barW, barH } = opts;
   const above = target.y - opts.gapAbove - barH;
-  const top = above >= 0 ? above : Math.min(target.y + target.h + 10, stageH - barH - EDGE);
+  const below = target.y + target.h + 10;
+  const fitsBelow = below + barH + EDGE <= stageH;
+  const top = above >= EDGE ? above : fitsBelow ? below : Math.min(below, stageH - barH - EDGE);
   const half = barW / 2;
   const center = target.x + target.w / 2;
   return {
-    top: Math.max(EDGE, top),
+    top: Math.max(EDGE, Math.min(stageH - barH - EDGE, top)),
     left: stageW <= barW + EDGE * 2 ? stageW / 2 : Math.max(half + EDGE, Math.min(stageW - half - EDGE, center)),
   };
 }

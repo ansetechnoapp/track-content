@@ -52,7 +52,11 @@
         {/if}
       </div>
       <div class="sh-counts mono">
-        {skillsHub.totalGlobalCount} logiciel · {forgeSkills.length} chaîne · {projectSkills.length} projet
+        {#if !skillsHub.initialized}
+          Chargement du catalogue…
+        {:else}
+          {skillsHub.totalGlobalCount} logiciel · {forgeSkills.length} chaîne · {projectSkills.length} projet
+        {/if}
       </div>
     </div>
 
@@ -167,8 +171,12 @@
 
       <div class="sh-split">
         <aside class="sh-master">
-          {#if skillsHub.loading && filteredGlobal.length === 0}
-            <div class="sh-muted">Chargement des skills…</div>
+          {#if !skillsHub.initialized || (skillsHub.loading && filteredGlobal.length === 0)}
+            <div class="sh-skeleton-list" aria-busy="true" aria-label="Chargement des skills">
+              {#each [0, 1, 2, 3, 4, 5] as i (i)}
+                <div class="sh-skeleton-row"></div>
+              {/each}
+            </div>
           {:else if filteredGlobal.length === 0}
             <div class="sh-muted">Aucun skill ne correspond au filtre.</div>
           {:else}
@@ -194,6 +202,11 @@
         <div class="sh-detail-pane">
           {#if selectedEntry}
             <SkillsHubDetailPanel entry={selectedEntry} />
+          {:else if !skillsHub.initialized}
+            <div class="sh-skeleton-list" aria-busy="true">
+              <div class="sh-skeleton-row"></div>
+              <div class="sh-skeleton-row"></div>
+            </div>
           {:else}
             <div class="sh-empty">
               <Icon name="book" size={20} />
@@ -302,3 +315,18 @@
 
   <StudioSkillModals section={skillsHub.pendingEditSection ?? 'video_montage'} />
 </section>
+
+<style>
+  .sh-skeleton-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
+  .sh-skeleton-row {
+    height: 44px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+  }
+</style>
