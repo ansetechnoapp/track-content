@@ -252,7 +252,6 @@ class LocalChatStore {
             this.error = data.error;
           }
           void this.loadThreads(app.activeProject.projectId);
-          // Envoie automatiquement le message mis en file si présent et si non annulé.
           if (event === 'chat.stream.done' && this.queuedTurn) {
             const next = this.queuedTurn;
             this.queuedTurn = null;
@@ -588,8 +587,8 @@ class LocalChatStore {
     }
   }
 
-  /** Raccourci `Ctrl+Maj+J` : envoie la sélection active du Studio directement au Chat. */
-  sendActiveStudioSelectionToChat(): void {
+  /** Raccourci `Ctrl+Maj+J` ou bouton `+` : insère la sélection active du Studio au curseur. */
+  sendActiveStudioSelectionToChat(insertAt?: number): void {
     const comp = studio.activeComp;
     if (studio.selectedClip) {
       const c = studio.selectedClip;
@@ -604,8 +603,8 @@ class LocalChatStore {
           projectId: app.activeProject.projectId,
           compositionId: comp?.composition_id,
         }),
+        insertAt,
       );
-
     } else if (textAudio.selectedPassage) {
       const p = textAudio.selectedPassage;
       this.attachEntity(
@@ -619,6 +618,7 @@ class LocalChatStore {
           projectId: app.activeProject.projectId,
           compositionId: comp?.composition_id,
         }),
+        insertAt,
       );
     } else {
       const tc = formatTimecodeShort(studio.playheadUs);
@@ -632,6 +632,7 @@ class LocalChatStore {
           projectId: app.activeProject.projectId,
           compositionId: comp?.composition_id,
         }),
+        insertAt,
       );
     }
     app.openWorkPanelTab('home');

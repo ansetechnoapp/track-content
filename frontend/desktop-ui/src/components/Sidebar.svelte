@@ -23,6 +23,8 @@
     return leases.map((l) => `${l.ownerLabel} (${l.scopeKind})`).join(', ');
   }
 
+  const autopilotRunning = $derived(autopilot.activeRun?.status === 'running');
+  const govHasPending = $derived(autopilot.pendingCount > 0);
   const query = $derived(app.sidebarSearchQuery.trim().toLowerCase());
   const filteredActive = $derived(
     matches(app.activeProjects).filter(
@@ -249,12 +251,24 @@
           class:active={!app.isBrowser && app.workPanelVisible && app.workPanelActiveTab === 'governance'}
           title={!app.isBrowser && app.workPanelVisible && app.workPanelActiveTab === 'governance'
             ? 'Fermer le panneau Gouvernance'
-            : 'Ouvrir le panneau Gouvernance'}
+            : govHasPending
+              ? `Gouvernance · ${autopilot.pendingCount} décision(s) en attente`
+              : autopilotRunning
+                ? 'Gouvernance · Autopilote actif'
+                : 'Ouvrir le panneau Gouvernance'}
           onclick={toggleGovernanceFromDrawer}
         >
           <span class="sb-row-icon"><Icon name="bell" size={14} /></span>
-          <span class="sb-row-label">Gouvernance</span>
-          {#if autopilot.pendingCount > 0}
+          <span class="sb-row-label sb-gov-label">
+            <span
+              class="sb-gov-mark"
+              class:running={autopilotRunning && !govHasPending}
+              class:pending={govHasPending}
+              aria-hidden="true"
+            >◆</span>
+            <span>Gouvernance</span>
+          </span>
+          {#if govHasPending}
             <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
           {/if}
         </button>
@@ -447,8 +461,18 @@
             onclick={() => app.openScreen(entry.id)}
           >
             <span class="sb-row-icon"><Icon name={entry.icon} size={14} /></span>
-            <span class="sb-row-label">{entry.label}</span>
-            {#if entry.id === 'governance' && autopilot.pendingCount > 0}
+            <span class="sb-row-label" class:sb-gov-label={entry.id === 'governance'}>
+              {#if entry.id === 'governance'}
+                <span
+                  class="sb-gov-mark"
+                  class:running={autopilotRunning && !govHasPending}
+                  class:pending={govHasPending}
+                  aria-hidden="true"
+                >◆</span>
+              {/if}
+              <span>{entry.label}</span>
+            </span>
+            {#if entry.id === 'governance' && govHasPending}
               <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
             {/if}
           </button>
@@ -624,6 +648,25 @@
     letter-spacing: 0.06em;
     color: var(--text-muted);
     padding: 6px 8px 2px;
+  }
+  .sb-gov-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sb-gov-mark {
+    font-size: 9px;
+    line-height: 1;
+    color: var(--text-muted);
+    flex-shrink: 0;
+    transition: color 120ms ease;
+  }
+  .sb-row.active .sb-gov-mark,
+  .sb-gov-mark.running {
+    color: var(--accent);
+  }
+  .sb-gov-mark.pending {
+    color: var(--warning);
   }
   .archived-head { margin-top: 8px; }
   .archived-label { font-size: 11.5px; font-weight: 600; }

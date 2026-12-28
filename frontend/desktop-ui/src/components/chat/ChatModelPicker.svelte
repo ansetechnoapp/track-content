@@ -3,14 +3,19 @@
 
   let open = $state(false);
   let search = $state('');
+  let filterTab = $state<'all' | 'favorites'>('all');
   let wrapEl = $state<HTMLElement | null>(null);
 
   const active = $derived(localChat.activeModel);
   const query = $derived(search.trim().toLowerCase());
 
   const filteredModels = $derived.by(() => {
-    if (!query) return localChat.models;
-    return localChat.models.filter(
+    let base = localChat.models;
+    if (filterTab === 'favorites') {
+      base = base.filter((m) => m.favorite);
+    }
+    if (!query) return base;
+    return base.filter(
       (m) =>
         m.displayName.toLowerCase().includes(query) ||
         m.modelId.toLowerCase().includes(query) ||
@@ -19,6 +24,7 @@
   });
 
   const favorites = $derived(filteredModels.filter((m) => m.favorite));
+  const totalFavoritesCount = $derived(localChat.favoriteModels.length);
 
   const groupedByProvider = $derived.by(() => {
     const groups: Array<{
@@ -30,7 +36,7 @@
     }> = [];
     for (const prov of localChat.providers) {
       const items = filteredModels.filter((m) => m.providerId === prov.providerId);
-      if (items.length > 0 || !query) {
+      if (items.length > 0 || (!query && filterTab === 'all')) {
         groups.push({
           providerId: prov.providerId,
           label: prov.label,
@@ -49,10 +55,20 @@
     { id: 'high', label: 'Élevé' },
   ];
 
-  function effortShort(eff: ChatEffort): string {
+  function compactModelLabel(model: UnifiedChatModel | null): string {
+    if (!model) return 'Modèle';
+    return model.displayName
+      .replace(/\s*\(Abonnement\)$/i, '')
+      .replace(/\s*\(Antigravity\)$/i, '')
+      .replace(/\s*\(Codex\)$/i, '')
+      .replace(/\s*\(Configuré\)$/i, '')
+      .trim();
+  }
+
+  function effortBadge(eff: ChatEffort): string {
     if (eff === 'low') return 'Rapide';
     if (eff === 'high' || eff === 'xhigh') return 'Élevé';
-    return 'Std';
+    return '';
   }
 
   function pick(m: UnifiedChatModel): void {
@@ -78,117 +94,171 @@
 <div class="lc-picker-wrap" bind:this={wrapEl}>
   <button
     type="button"
-    class="lc-picker-trigger"
+    class="lc-ghost-trigger"
+    class:is-open={open}
     aria-haspopup="listbox"
     aria-expanded={open}
-    title="Choisir un modèle parmi vos abonnements Claude Code, Codex et Antigravity"
+    title="{active?.displayName ?? 'Choisir un modèle'} · {localChat.readyProvidersCount}/3 abonnements CLI prêts (0 € API)"
     onclick={() => (open = !open)}
   >
     <span class="lc-dot" class:ok={active?.providerReady}></span>
-    <span class="lc-picker-name">{active?.displayName ?? 'Choisir un modèle'}</span>
-    <span class="mono" style="font-size:10px;color:var(--text-muted);">· {effortShort(localChat.selectedEffort)}</span>
-    <span style="font-size:10px;color:var(--text-muted);">▾</span>
+    <span class="lc-picker-name">{compactModelLabel(active)}</span>
+    {#if effortBadge(localChat.selectedEffort)}
+      <span class="lc-picker-eff">{effortBadge(localChat.selectedEffort)}</span>
+    {/if}
+    <span class="lc-caret" aria-hidden="true">▾</span>
   </button>
 
   {#if open}
     <div class="lc-picker-popover" role="dialog" aria-label="Sélecteur de modèles abonnements">
-      <div style="display:flex;align-items:center;gap:6px;">
-        <input
-          class="text-input"
-          style="flex:1;height:25px;font-size:11px;"
-          type="search"
-          placeholder="Filtrer Claude, Codex, Antigravity…"
-          bind:value={search}
-        />
+      <div class="lc-picker-tabs-row">
+        <div class="lc-picker-tabs" role="tablist" aria-label="Filtrer les modèles">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === 'all'}
+            class="lc-picker-tab"
+            class:active={filterTab === 'all'}
+            onclick={() => (filterTab = 'all')}
+          >Tous</button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filterTab === 'favorites'}
+            class="lc-picker-tab"
+            class:active={filterTab === 'favorites'}
+            onclick={() => (filterTab = 'favorites')}
+          >★ Favoris{totalFavoritesCount > 0 ? ` (${totalFavoritesCount})` : ''}</button>
+        </div>
+        <span class="lc-picker-ready-meta" title="Abonnements CLI locaux prêts (0 € API)">
+          {localChat.readyProvidersCount}/3 prêts
+        </span>
         <button
           type="button"
-          class="btn xs"
+          class="lc-icon-btn"
           disabled={localChat.refreshingModels}
-          title="Rafraîchir la liste réelle des modèles locaux (dont agy.exe models)"
+          title="Rafraîchir la liste réelle des modèles locaux"
           onclick={() => void localChat.refreshModels()}
         >
           {localChat.refreshingModels ? '…' : '↻'}
         </button>
       </div>
 
+      <input
+        class="lc-picker-search"
+        type="search"
+        placeholder="Filtrer Claude, Codex, Antigravity…"
+        bind:value={search}
+      />
+
       <div class="lc-picker-list" role="listbox">
-        {#if favorites.length > 0}
-          <div class="lc-picker-group-head">
-            <span>★ Favoris</span>
-            <span>{favorites.length}</span>
-          </div>
-          {#each favorites as m (`fav:${m.providerId}:${m.modelId}`)}
-            {@const isActive =
-              localChat.selectedProviderId === m.providerId &&
-              localChat.selectedModelId === m.modelId}
-            <div class="lc-model-row" class:active={isActive} role="option" aria-selected={isActive}>
-              <button
-                type="button"
-                class="lc-star-btn fav"
-                title="Retirer des favoris"
-                onclick={(e) => {
-                  e.stopPropagation();
-                  void localChat.toggleFavorite(m.providerId, m.modelId);
-                }}
-              >★</button>
-              <button
-                type="button"
-                class="lc-model-main"
-                style="border:none;background:transparent;padding:0;text-align:left;cursor:pointer;color:inherit;"
-                onclick={() => pick(m)}
-              >
-                <span class="lc-model-title">{m.displayName}</span>
-                <span class="lc-model-desc">{m.providerLabel} · {m.contextLabel}</span>
-              </button>
-              <span class="lc-dot" class:ok={m.providerReady} title={m.providerStatus}></span>
+        {#if filterTab === 'favorites'}
+          {#if favorites.length === 0}
+            <div class="lc-picker-empty">
+              Clique sur ☆ à côté d’un modèle pour l’épingler ici.
             </div>
+          {:else}
+            {#each favorites as m (`fav:${m.providerId}:${m.modelId}`)}
+              {@const isActive =
+                localChat.selectedProviderId === m.providerId &&
+                localChat.selectedModelId === m.modelId}
+              <div class="lc-model-row" class:active={isActive} role="option" aria-selected={isActive}>
+                <button
+                  type="button"
+                  class="lc-star-btn fav"
+                  title="Retirer des favoris"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void localChat.toggleFavorite(m.providerId, m.modelId);
+                  }}
+                >★</button>
+                <button
+                  type="button"
+                  class="lc-model-main"
+                  onclick={() => pick(m)}
+                >
+                  <span class="lc-model-title">{m.displayName}</span>
+                  <span class="lc-model-desc">{m.providerLabel}</span>
+                </button>
+                <span class="lc-model-ctx">{m.contextLabel}</span>
+              </div>
+            {/each}
+          {/if}
+        {:else}
+          {#if favorites.length > 0}
+            <div class="lc-picker-group-head">
+              <span>★ Favoris</span>
+              <span>{favorites.length}</span>
+            </div>
+            {#each favorites as m (`pin:${m.providerId}:${m.modelId}`)}
+              {@const isActive =
+                localChat.selectedProviderId === m.providerId &&
+                localChat.selectedModelId === m.modelId}
+              <div class="lc-model-row" class:active={isActive} role="option" aria-selected={isActive}>
+                <button
+                  type="button"
+                  class="lc-star-btn fav"
+                  title="Retirer des favoris"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void localChat.toggleFavorite(m.providerId, m.modelId);
+                  }}
+                >★</button>
+                <button
+                  type="button"
+                  class="lc-model-main"
+                  onclick={() => pick(m)}
+                >
+                  <span class="lc-model-title">{m.displayName}</span>
+                  <span class="lc-model-desc">{m.providerLabel}</span>
+                </button>
+                <span class="lc-model-ctx">{m.contextLabel}</span>
+              </div>
+            {/each}
+          {/if}
+
+          {#each groupedByProvider as group (group.providerId)}
+            <div class="lc-picker-group-head">
+              <span>{group.label}</span>
+              <span class:lc-status-ok={group.ready}>{group.status}</span>
+            </div>
+            {#each group.items as m (`${m.providerId}:${m.modelId}`)}
+              {@const isActive =
+                localChat.selectedProviderId === m.providerId &&
+                localChat.selectedModelId === m.modelId}
+              <div class="lc-model-row" class:active={isActive} role="option" aria-selected={isActive}>
+                <button
+                  type="button"
+                  class="lc-star-btn"
+                  class:fav={m.favorite}
+                  title={m.favorite ? 'Retirer des favoris' : 'Épingler en favori'}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void localChat.toggleFavorite(m.providerId, m.modelId);
+                  }}
+                >{m.favorite ? '★' : '☆'}</button>
+                <button
+                  type="button"
+                  class="lc-model-main"
+                  onclick={() => pick(m)}
+                >
+                  <span class="lc-model-title">{m.displayName}</span>
+                  <span class="lc-model-desc">{m.description}</span>
+                </button>
+                <span class="lc-model-ctx">{m.contextLabel}</span>
+              </div>
+            {/each}
           {/each}
         {/if}
-
-        {#each groupedByProvider as group (group.providerId)}
-          <div class="lc-picker-group-head">
-            <span>{group.label}</span>
-            <span style="color:{group.ready ? 'var(--success)' : 'var(--text-muted)'};">
-              {group.status}
-            </span>
-          </div>
-          {#each group.items as m (`${m.providerId}:${m.modelId}`)}
-            {@const isActive =
-              localChat.selectedProviderId === m.providerId &&
-              localChat.selectedModelId === m.modelId}
-            <div class="lc-model-row" class:active={isActive} role="option" aria-selected={isActive}>
-              <button
-                type="button"
-                class="lc-star-btn"
-                class:fav={m.favorite}
-                title={m.favorite ? 'Retirer des favoris' : 'Épingler en favori'}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  void localChat.toggleFavorite(m.providerId, m.modelId);
-                }}
-              >{m.favorite ? '★' : '☆'}</button>
-              <button
-                type="button"
-                class="lc-model-main"
-                style="border:none;background:transparent;padding:0;text-align:left;cursor:pointer;color:inherit;"
-                onclick={() => pick(m)}
-              >
-                <span class="lc-model-title">{m.displayName}</span>
-                <span class="lc-model-desc">{m.description}</span>
-              </button>
-              <span class="mono" style="font-size:10px;color:var(--text-muted);">{m.contextLabel}</span>
-            </div>
-          {/each}
-        {/each}
       </div>
 
       <div class="lc-effort-bar">
-        <span style="font-size:10.5px;color:var(--text-muted);font-weight:600;">Réflexion</span>
-        <div class="lc-mode-switch" role="group" aria-label="Niveau de réflexion">
+        <span class="lc-effort-label">Réflexion</span>
+        <div class="lc-effort-pills" role="group" aria-label="Niveau de réflexion">
           {#each EFFORTS as eff (eff.id)}
             <button
               type="button"
-              class="lc-mode-btn"
+              class="lc-effort-btn"
               class:active={localChat.selectedEffort === eff.id}
               onclick={() => (localChat.selectedEffort = eff.id)}
             >

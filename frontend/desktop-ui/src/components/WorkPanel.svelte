@@ -14,7 +14,6 @@
   const loadWorkPanelDossier = () => import('./WorkPanelDossier.svelte');
   const loadWorkPanelGovernance = () => import('./governance/WorkPanelGovernanceView.svelte');
   const loadWorkPanelMediaViewer = () => import('./WorkPanelMediaViewer.svelte');
-  const loadWorkPanelDecisionQueue = () => import('./WorkPanelDecisionQueue.svelte');
   const loadWorkPanelChatView = () => import('./chat/WorkPanelChatView.svelte');
 
   let terminalTabs = $state<Array<{ id: string; title: string; log: string[]; input: string; busy: boolean }>>([
@@ -35,6 +34,8 @@
   ] as const;
 
   const isOverlay = $derived(workspaceLayout.workPanelAsOverlay);
+  const autopilotRunning = $derived(autopilot.activeRun?.status === 'running');
+  const govHasPending = $derived(autopilot.pendingCount > 0);
   const activityCount = $derived(
     studioLiveSync.projectActivity.length +
       app.agentMessages.length +
@@ -145,10 +146,25 @@
               aria-selected={app.workPanelActiveTab === qt.id}
               class="wp-quick-tab"
               class:active={app.workPanelActiveTab === qt.id}
+              title={qt.id === 'governance'
+                ? govHasPending
+                  ? `Gouvernance · ${autopilot.pendingCount} décision(s) en attente`
+                  : autopilotRunning
+                    ? 'Gouvernance · Autopilote actif'
+                    : 'Gouvernance & Décisions'
+                : undefined}
               onclick={() => app.openWorkPanelTab(qt.id)}
             >
+              {#if qt.id === 'governance'}
+                <span
+                  class="wp-gov-mark"
+                  class:running={autopilotRunning && !govHasPending}
+                  class:pending={govHasPending}
+                  aria-hidden="true"
+                >◆</span>
+              {/if}
               <span>{qt.label}</span>
-              {#if qt.id === 'governance' && autopilot.pendingCount > 0}
+              {#if qt.id === 'governance' && govHasPending}
                 <span class="sb-badge-inline warn">{autopilot.pendingCount}</span>
               {/if}
             </button>
@@ -203,8 +219,6 @@
 
     <div class="wp-body" class:wp-body-chat={app.workPanelActiveTab === 'home'}>
       {#if app.workPanelActiveTab === 'home'}
-        <AsyncView loader={loadWorkPanelDecisionQueue} compact />
-
         {#if activityCount > 0}
           <details class="wp-activity-fold">
             <summary class="wp-activity-summary">
@@ -360,6 +374,20 @@
 {/if}
 
 <style>
+  .wp-gov-mark {
+    font-size: 9px;
+    line-height: 1;
+    color: var(--text-muted);
+    flex-shrink: 0;
+    transition: color 120ms ease;
+  }
+  .wp-quick-tab.active .wp-gov-mark,
+  .wp-gov-mark.running {
+    color: var(--accent);
+  }
+  .wp-gov-mark.pending {
+    color: var(--warning);
+  }
   .wp-body-chat {
     overflow: hidden;
     display: flex;
