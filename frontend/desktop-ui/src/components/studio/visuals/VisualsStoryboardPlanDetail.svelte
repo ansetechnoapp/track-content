@@ -8,6 +8,7 @@
   let { plan }: { plan: StoryboardPlanView } = $props();
 
   let activeKeyframeIdx = $state(0);
+  let previewFailed = $state(false);
   let reworkCommentId = $state<string | null>(null);
   let reworkText = $state('');
 
@@ -21,6 +22,11 @@
   const previewPath = $derived(
     activeKeyframe?.imagePath || plan.previewImagePath || plan.mediaPath || '',
   );
+
+  $effect(() => {
+    void previewPath;
+    previewFailed = false;
+  });
   const planComments = $derived(
     (storyboard.state?.comments ?? []).filter(
       (c) =>
@@ -101,7 +107,7 @@
   <div class="sb-detail-grid">
     <div class="sb-detail-visual">
       <div class="sb-stage-frame" data-ratio={storyboard.state?.aspectRatio ?? '16:9'}>
-        {#if previewPath}
+        {#if previewPath && !previewFailed}
           <FrameReviewAnchorOverlay
             src={bridge.mediaUrl(previewPath)}
             alt={plan.title}
@@ -109,6 +115,7 @@
             draftAnchor={storyboard.commentAnchor as DesignAnchor}
             comments={overlayComments}
             onAnchorChange={handleAnchorChange}
+            onError={() => (previewFailed = true)}
           />
         {:else}
           <div class="sb-intention-canvas">

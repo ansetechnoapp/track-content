@@ -417,6 +417,102 @@ pub fn truncate_chars(text: &str, max_chars: usize) -> String {
     out
 }
 
+fn clean_clip_display_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let no_ext = [
+        ".mp4", ".mov", ".webm", ".mkv", ".png", ".jpg", ".jpeg", ".webp",
+    ]
+    .iter()
+    .find_map(|ext| {
+        if trimmed.len() > ext.len()
+            && trimmed[trimmed.len() - ext.len()..].eq_ignore_ascii_case(ext)
+        {
+            Some(&trimmed[..trimmed.len() - ext.len()])
+        } else {
+            None
+        }
+    })
+    .unwrap_or(trimmed);
+
+    // Retire un suffixe hash technique (ex. `_a1b2c3d4`, `-9f8e3fab`, UUID court/long).
+    let mut stem = no_ext;
+    for _ in 0..2 {
+        if let Some((head, tail)) = stem.rsplit_once(['_', '-']) {
+            let is_hex_hash = tail.len() >= 8
+                && tail.chars().all(|c| c.is_ascii_hexdigit())
+                && tail.chars().any(|c| c.is_ascii_digit());
+            if is_hex_hash && !head.trim().is_empty() {
+                stem = head;
+                continue;
+            }
+        }
+        break;
+    }
+    let cleaned = stem
+        .replace(['_', '-'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        trimmed.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn overlapping_narration_text(comp: &Composition, start_us: i64, end_us: i64) -> Option<String> {
+    let track_names: HashMap<&str, String> = comp
+        .tracks
+        .iter()
+        .map(|t| (t.track_id.as_str(), t.name.to_lowercase()))
+        .collect();
+    let mut preferred: Vec<(i64, &str)> = Vec::new();
+    let mut fallback: Vec<(i64, &str)> = Vec::new();
+    for clip in &comp.text_clips {
+        let clip_end = clip.start_us + clip.duration_us.max(0);
+        if clip.start_us >= end_us || clip_end <= start_us {
+            continue;
+        }
+        let text = clip.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let tname = track_names
+            .get(clip.track_id.as_str())
+            .map(String::as_str)
+            .unwrap_or("");
+        let is_narration_track = tname.contains("légende")
+            || tname.contains("legende")
+            || tname.contains("caption")
+            || tname.contains("script")
+            || tname.contains("voix");
+        if is_narration_track {
+            preferred.push((clip.start_us, text));
+        } else {
+            fallback.push((clip.start_us, text));
+        }
+    }
+    let mut chosen = if !preferred.is_empty() {
+        preferred
+    } else {
+        fallback
+    };
+    if chosen.is_empty() {
+        return None;
+    }
+    chosen.sort_by_key(|(s, _)| *s);
+    Some(
+        chosen
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// Calcule l'empreinte déterministe SHA-256 d'un plan.
 /// Toute modification du texte, de l'intention, du foyer, de la matière, du média,
 /// des vignettes ou de l'habillage A-roll/B-roll change l'empreinte et n'invalide
@@ -532,6 +628,21 @@ pub fn derive_plans_from_document(
     };
 
     // Repli depuis la timeline si le document script-visuals n'a pas encore de passages.
+    let mut clip_bounds_by_plan_id: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Some(comp) = composition {
+        for img in &comp.image_clips {
+            clip_bounds_by_plan_id.insert(
+                format!("clip-{}", img.clip_id),
+                (img.start_us, img.start_us + img.duration_us.max(0)),
+            );
+        }
+        for vid in &comp.video_clips {
+            clip_bounds_by_plan_id.insert(
+                format!("clip-{}", vid.clip_id),
+                (vid.start_us, vid.start_us + vid.duration_us.max(0)),
+            );
+        }
+    }
     if raw_specs.is_empty()
         && let Some(comp) = composition
     {
@@ -545,7 +656,7 @@ pub fn derive_plans_from_document(
             if let Some((name, path)) = assets.get(img.asset_id.as_str()) {
                 clips.push((
                     img.start_us,
-                    img.start_us + img.duration_us,
+                    img.start_us + img.duration_us.max(0),
                     img.clip_id.clone(),
                     (*name).to_owned(),
                     (*path).to_owned(),
@@ -557,7 +668,7 @@ pub fn derive_plans_from_document(
             if let Some((name, path)) = assets.get(vid.asset_id.as_str()) {
                 clips.push((
                     vid.start_us,
-                    vid.start_us + vid.duration_us,
+                    vid.start_us + vid.duration_us.max(0),
                     vid.clip_id.clone(),
                     (*name).to_owned(),
                     (*path).to_owned(),
@@ -574,7 +685,7 @@ pub fn derive_plans_from_document(
                 act_id: "act-1".to_owned(),
                 act_label: "Montage actif".to_owned(),
                 passage_ids: Vec::new(),
-                title: name,
+                title: clean_clip_display_title(&name),
                 format_id: if is_video {
                     "video_broll".to_owned()
                 } else {
@@ -611,7 +722,8 @@ pub fn derive_plans_from_document(
                     Some(StoryboardVideoOverlaySpec {
                         source_role: "b_roll".to_owned(),
                         video_path: path,
-                        sample_time_sec: 0.5,
+                        sample_time_sec: (((end_us - start_us).max(0) as f64) / 4_000_000.0)
+                            .clamp(0.0, 2.0),
                         ..Default::default()
                     })
                 } else {
@@ -645,26 +757,38 @@ pub fn derive_plans_from_document(
             .filter_map(|pid| passages_by_id.get(pid.as_str()).copied())
             .collect();
 
+        let timeline_bounds = if linked_passages.is_empty() {
+            clip_bounds_by_plan_id.get(&spec.plan_id).copied()
+        } else {
+            None
+        };
         let start_us = linked_passages
             .iter()
             .filter_map(|p| p.start_us)
             .min()
+            .or_else(|| timeline_bounds.map(|b| b.0))
             .unwrap_or((idx as i64) * 3_000_000);
         let end_us = linked_passages
             .iter()
             .filter_map(|p| p.end_us)
             .max()
+            .or_else(|| timeline_bounds.map(|b| b.1))
             .unwrap_or(start_us + 3_000_000);
 
-        let narration_excerpt = if linked_passages.is_empty() {
-            spec.title.clone()
-        } else {
+        let clean_title = clean_clip_display_title(&spec.title);
+        let narration_excerpt = if !linked_passages.is_empty() {
             linked_passages
                 .iter()
                 .map(|p| p.text.trim())
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ")
+        } else if let Some(comp) = composition
+            && let Some(text) = overlapping_narration_text(comp, start_us, end_us)
+        {
+            text
+        } else {
+            clean_title.clone()
         };
 
         let placement = spec
@@ -782,8 +906,10 @@ pub fn derive_plans_from_document(
             duration_us: (end_us - start_us).max(0),
             title: if spec.title.trim().is_empty() {
                 truncate_chars(&narration_excerpt, 56)
+            } else if spec.plan_id.starts_with("clip-") && narration_excerpt != clean_title {
+                truncate_chars(&narration_excerpt, 56)
             } else {
-                spec.title
+                clean_title
             },
             narration_excerpt,
             format_id: spec.format_id,

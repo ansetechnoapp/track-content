@@ -11,6 +11,11 @@
   let { showPolicySwitch = true }: { showPolicySwitch?: boolean } = $props();
 
   let commentInputEl = $state<HTMLInputElement | null>(null);
+  let failedPreviews = $state<Record<string, boolean>>({});
+
+  function markPreviewFailed(key: string): void {
+    failedPreviews = { ...failedPreviews, [key]: true };
+  }
 
   $effect(() => {
     const pid = app.activeProject.projectId;
@@ -303,8 +308,13 @@
               }}
             >
               <div class="sb-card-media">
-                {#if plan.previewImagePath}
-                  <img src={bridge.mediaUrl(plan.previewImagePath)} alt={plan.title} loading="lazy" />
+                {#if plan.previewImagePath && !failedPreviews[`${plan.planId}:${plan.previewImagePath}`]}
+                  <img
+                    src={bridge.mediaUrl(plan.previewImagePath)}
+                    alt={plan.title}
+                    loading="lazy"
+                    onerror={() => markPreviewFailed(`${plan.planId}:${plan.previewImagePath}`)}
+                  />
                 {:else}
                   <div class="sb-card-intention">
                     <span class="sb-chip">{plan.formatId || plan.targetMedium}</span>
@@ -361,8 +371,13 @@
                     else storyboard.openPlan(plan.planId);
                   }}
                 >
-                  {#if plan.previewImagePath}
-                    <img src={bridge.mediaUrl(plan.previewImagePath)} alt={plan.title} loading="lazy" />
+                  {#if plan.previewImagePath && !failedPreviews[`${plan.planId}:${plan.previewImagePath}`]}
+                    <img
+                      src={bridge.mediaUrl(plan.previewImagePath)}
+                      alt={plan.title}
+                      loading="lazy"
+                      onerror={() => markPreviewFailed(`${plan.planId}:${plan.previewImagePath}`)}
+                    />
                   {:else}
                     <div class="sb-wall-txt">{plan.title}</div>
                   {/if}

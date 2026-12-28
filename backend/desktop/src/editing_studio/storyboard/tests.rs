@@ -422,3 +422,97 @@ fn propagates_candidate_working_card_and_caches_video_composite_preview() {
     assert!(preview.is_file());
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn timeline_fallback_preserves_real_durations_links_captions_and_cleans_titles() {
+    use crate::editing_studio::{CompositionTrack, TextAlignment, TextClip, VideoClip};
+
+    let doc = ScriptVisualDocument::new_for_composition("proj-ep01", Some("comp-1"));
+    let mut comp = Composition::blank("proj-ep01", "EP01 BenchLab");
+    comp.tracks.push(CompositionTrack {
+        track_id: "t-vid".to_owned(),
+        name: "Vidéo".to_owned(),
+        visible: true,
+        locked: false,
+        muted: false,
+    });
+    comp.tracks.push(CompositionTrack {
+        track_id: "t-cap".to_owned(),
+        name: "Légendes Auto".to_owned(),
+        visible: true,
+        locked: false,
+        muted: false,
+    });
+    comp.assets.push(CompositionAsset {
+        asset_id: "a-v1".to_owned(),
+        kind: CompositionAssetKind::Video,
+        name: "intro_server_rack_9f8e3fab.mp4".to_owned(),
+        path: "C:/medias/intro_server_rack_9f8e3fab.mp4".to_owned(),
+        sha256: String::new(),
+        duration_us: 7_500_000,
+        width: 1920,
+        height: 1080,
+        fps_num: 30,
+        fps_den: 1,
+        waveform_path: None,
+        source_path: None,
+    });
+    comp.assets.push(CompositionAsset {
+        asset_id: "a-i1".to_owned(),
+        kind: CompositionAssetKind::Image,
+        name: "benchmark_chart_a1b2c3d4.png".to_owned(),
+        path: "C:/medias/benchmark_chart_a1b2c3d4.png".to_owned(),
+        sha256: String::new(),
+        duration_us: 0,
+        width: 1920,
+        height: 1080,
+        fps_num: 30,
+        fps_den: 1,
+        waveform_path: None,
+        source_path: None,
+    });
+    comp.video_clips.push(VideoClip {
+        clip_id: "v1".to_owned(),
+        asset_id: "a-v1".to_owned(),
+        track_id: "t-vid".to_owned(),
+        start_us: 0,
+        source_in_us: 0,
+        duration_us: 7_500_000,
+    });
+    comp.image_clips.push(ImageClip {
+        clip_id: "i1".to_owned(),
+        asset_id: "a-i1".to_owned(),
+        track_id: "t-vid".to_owned(),
+        start_us: 7_500_000,
+        duration_us: 12_000_000,
+        design_frame_id: None,
+        scene_id: None,
+        auto_timing: false,
+    });
+    comp.text_clips.push(TextClip {
+        clip_id: "cap-1".to_owned(),
+        track_id: "t-cap".to_owned(),
+        start_us: 500_000,
+        duration_us: 4_000_000,
+        text: "Voici le test réel du serveur.".to_owned(),
+        font_size_px: 42.0,
+        color_hex: "#FFFFFF".to_owned(),
+        x_percent: 50.0,
+        y_percent: 85.0,
+        alignment: TextAlignment::Center,
+        bold: true,
+        box_style: None,
+    });
+
+    let plans = derive_plans_from_document(&doc, Some(&comp), &[], &[], &[], &HashSet::new());
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[0].start_us, 0);
+    assert_eq!(plans[0].end_us, 7_500_000);
+    assert_eq!(plans[0].duration_us, 7_500_000);
+    assert_eq!(plans[0].narration_excerpt, "Voici le test réel du serveur.");
+    assert_eq!(plans[1].start_us, 7_500_000);
+    assert_eq!(plans[1].end_us, 19_500_000);
+    assert_eq!(plans[1].duration_us, 12_000_000);
+    assert_eq!(plans[1].title, "benchmark chart");
+    assert_eq!(plans[1].narration_excerpt, "benchmark chart");
+}

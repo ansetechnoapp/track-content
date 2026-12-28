@@ -161,6 +161,25 @@
   gap: 8px;
 }
 
+.sb-act-band-head .btn,
+.sb-toolbar .btn {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+}
+
+.sb-act-band-head .btn:hover:not(:disabled),
+.sb-toolbar .btn:hover:not(:disabled) {
+  border-color: var(--accent-stroke);
+}
+
+.sb-act-band-head .btn.primary,
+.sb-toolbar .btn.primary {
+  border-color: var(--accent-stroke);
+  background: var(--accent);
+  color: var(--bg-panel);
+}
+
 .sb-act-title-btn {
   border: 0;
   background: transparent;

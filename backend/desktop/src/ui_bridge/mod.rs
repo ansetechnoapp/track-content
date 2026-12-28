@@ -1051,8 +1051,18 @@ pub(crate) fn is_allowed_ui_media_path(path: &Path, context: &BridgeContext) -> 
     {
         return true;
     }
-    crate::desktop_data::root()
-        .is_ok_and(|root| is_frame_studio_media_file(path, &root.join("projects")))
+    crate::desktop_data::root().is_ok_and(|root| {
+        is_frame_studio_media_file(path, &root.join("projects"))
+            || is_storyboard_cache_media_file(path, &root.join("cache").join("storyboard"))
+    })
+}
+
+/// Vignettes composites et planches-contacts du Storyboard : `<desktop_data>/cache/storyboard/<project>/<...>`.
+fn is_storyboard_cache_media_file(path: &Path, cache_root: &Path) -> bool {
+    let (Ok(canonical), Ok(root)) = (path.canonicalize(), cache_root.canonicalize()) else {
+        return false;
+    };
+    canonical.is_file() && canonical.starts_with(&root)
 }
 
 /// Images de l'atelier Frame & Design : `<project>/media/frame_studio/<...>`, et rien d'autre
@@ -1554,6 +1564,55 @@ mod tests {
             .find_map(|line| line.strip_prefix("ETag: ").map(|v| v.trim().to_owned()))
             .expect("ETag3 header");
         assert_ne!(etag, etag3);
+    }
+
+    #[test]
+    fn api_media_serves_storyboard_cache_png_with_200_ok() {
+        let project_id = format!("sb-http-test-{}", uuid::Uuid::new_v4());
+        let cache_dir = crate::editing_studio::storyboard::sheet::storyboard_cache_dir(&project_id);
+        let desktop_root = crate::desktop_data::root().expect("desktop_data root");
+        assert!(
+            cache_dir.starts_with(desktop_root.join("cache").join("storyboard")),
+            "storyboard_cache_dir must live under desktop_data/cache/storyboard, got {}",
+            cache_dir.display()
+        );
+        let png_path = cache_dir.join("plan_1_fixture.png");
+        let png_bytes = b"\x89PNG\r\n\x1a\nstoryboard-fixture";
+        std::fs::write(&png_path, png_bytes).expect("write fixture png");
+
+        let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
+        let port = server.port();
+        let token = server.token.clone();
+        let encoded_path: String = png_path
+            .to_string_lossy()
+            .bytes()
+            .flat_map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    vec![b as char]
+                }
+                _ => format!("%{b:02X}").chars().collect(),
+            })
+            .collect();
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect bridge");
+        let req = format!(
+            "GET /api/media?path={encoded_path}&token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).expect("write req");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).expect("read resp");
+        let header_end = buf
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("http header separator");
+        let headers = String::from_utf8_lossy(&buf[..header_end]);
+        assert!(
+            headers.starts_with("HTTP/1.1 200 OK\r\n"),
+            "expected 200 OK for storyboard cache PNG, got headers={headers}"
+        );
+        assert_eq!(&buf[header_end + 4..], png_bytes);
+
+        let _ = std::fs::remove_dir_all(&cache_dir);
     }
 
     #[test]

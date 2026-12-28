@@ -38,12 +38,28 @@ pub struct StoryboardSheetReport {
 }
 
 pub fn storyboard_cache_dir(project_id: &str) -> PathBuf {
-    let base = crate::project_root::discover_canonical_project_root()
-        .map(|root| root.join(project_id).join("cache").join("storyboard"))
+    let safe_project_id: String = project_id
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe_id = if safe_project_id.is_empty() {
+        "default".to_owned()
+    } else {
+        safe_project_id
+    };
+    let base = crate::desktop_data::root()
+        .map(|root| root.join("cache").join("storyboard").join(&safe_id))
         .unwrap_or_else(|_| {
             std::env::temp_dir()
                 .join("track-content-storyboard")
-                .join(project_id)
+                .join(&safe_id)
         });
     let _ = fs::create_dir_all(&base);
     base
@@ -260,32 +276,50 @@ fn render_plan_tile_image(plan: &StoryboardPlanView, w: u32, h: u32) -> RgbaImag
     let mut canvas = RgbaImage::from_pixel(w, h, Rgba([22, 27, 36, 255]));
     let mut has_base_image = false;
 
-    // 1. Si image fixe disponible sur disque -> charger en object-fit: contain.
-    if let Some(path) = plan
-        .preview_image_path
-        .as_deref()
-        .or(plan.media_path.as_deref())
+    // 1. Si image fixe ou vidéo disponible sur disque -> charger en object-fit: contain.
+    let mut candidates = Vec::new();
+    if let Some(p) = plan.preview_image_path.as_deref()
+        && !p.trim().is_empty()
     {
+        candidates.push(p);
+    }
+    if let Some(p) = plan.media_path.as_deref()
+        && !p.trim().is_empty()
+        && !candidates.contains(&p)
+    {
+        candidates.push(p);
+    }
+    if let Some(vo) = plan.video_overlay.as_ref()
+        && !vo.video_path.trim().is_empty()
+        && !candidates.contains(&vo.video_path.as_str())
+    {
+        candidates.push(vo.video_path.as_str());
+    }
+    for path in candidates {
         let p = Path::new(path);
+        if !p.is_file() {
+            continue;
+        }
         let is_video_ext = p
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "mov" | "webm" | "mkv"));
-        if p.is_file() {
-            if is_video_ext {
-                let sample = plan
-                    .video_overlay
-                    .as_ref()
-                    .map(|v| v.sample_time_sec)
-                    .unwrap_or(0.5);
-                if let Some(frame) = decode_video_still(p, sample, w, h) {
-                    compose_contain(&mut canvas, &frame);
-                    has_base_image = true;
-                }
-            } else if let Ok(decoded) = image::open(p) {
-                compose_contain(&mut canvas, &decoded.to_rgba8());
+        if is_video_ext {
+            let sample = plan
+                .video_overlay
+                .as_ref()
+                .map(|v| v.sample_time_sec)
+                .unwrap_or(0.5);
+            let dur_sec = (plan.duration_us.max(0) as f64) / 1_000_000.0;
+            if let Some(frame) = decode_video_still(p, sample, dur_sec, w, h) {
+                compose_contain(&mut canvas, &frame);
                 has_base_image = true;
+                break;
             }
+        } else if let Ok(decoded) = image::open(p) {
+            compose_contain(&mut canvas, &decoded.to_rgba8());
+            has_base_image = true;
+            break;
         }
     }
 
@@ -454,26 +488,53 @@ fn draw_video_overlay_preview(canvas: &mut RgbaImage, vo: &StoryboardVideoOverla
     }
 }
 
-fn decode_video_still(path: &Path, time_sec: f64, w: u32, h: u32) -> Option<RgbaImage> {
+fn decode_video_still(
+    path: &Path,
+    time_sec: f64,
+    duration_sec: f64,
+    w: u32,
+    h: u32,
+) -> Option<RgbaImage> {
     let ffmpeg = crate::editing_studio::motion_craft::local_ffmpeg_exe();
-    let output = crate::system_command::background_command(&ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
-        .arg(format!("{:.3}", time_sec.max(0.0)))
-        .arg("-i")
-        .arg(path)
-        .args(["-frames:v", "1", "-vf"])
-        .arg(format!(
-            "scale='min({w},iw)':'min({h},ih)':force_original_aspect_ratio=decrease"
-        ))
-        .args(["-f", "image2pipe", "-vcodec", "png", "-"])
-        .output()
-        .ok()?;
-    if !output.status.success() || output.stdout.is_empty() {
-        return None;
+    let mut attempts = Vec::new();
+    let primary = if time_sec.is_finite() {
+        time_sec.max(0.0)
+    } else {
+        0.0
+    };
+    attempts.push(primary);
+    if duration_sec.is_finite() && duration_sec > 0.0 {
+        let quarter = (duration_sec * 0.25).max(0.0);
+        if (quarter - primary).abs() > 0.05 {
+            attempts.push(quarter);
+        }
     }
-    image::load_from_memory(&output.stdout)
-        .ok()
-        .map(|img| img.to_rgba8())
+    if attempts.iter().all(|t| *t > 0.05) {
+        attempts.push(0.0);
+    }
+
+    for seek_sec in attempts {
+        let Ok(output) = crate::system_command::background_command(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
+            .arg(format!("{seek_sec:.3}"))
+            .arg("-i")
+            .arg(path)
+            .args(["-frames:v", "1", "-vf"])
+            .arg(format!(
+                "scale='min({w},iw)':'min({h},ih)':force_original_aspect_ratio=decrease"
+            ))
+            .args(["-f", "image2pipe", "-vcodec", "png", "-"])
+            .output()
+        else {
+            continue;
+        };
+        if output.status.success() && !output.stdout.is_empty()
+            && let Ok(img) = image::load_from_memory(&output.stdout)
+        {
+            return Some(img.to_rgba8());
+        }
+    }
+    None
 }
 
 fn compose_contain(canvas: &mut RgbaImage, src: &RgbaImage) {

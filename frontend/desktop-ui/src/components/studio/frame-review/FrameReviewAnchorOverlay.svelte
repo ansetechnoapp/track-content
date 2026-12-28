@@ -9,6 +9,7 @@
     comments = [],
     interactive = true,
     onAnchorChange,
+    onError,
   }: {
     src: string;
     alt: string;
@@ -17,6 +18,7 @@
     comments?: DesignComment[];
     interactive?: boolean;
     onAnchorChange: (next: DesignAnchor) => void;
+    onError?: () => void;
   } = $props();
 
   let imgEl = $state<HTMLImageElement | null>(null);
@@ -97,6 +99,7 @@
     {src}
     {alt}
     onload={onImageLoad}
+    onerror={() => onError?.()}
     draggable="false"
   />
 
