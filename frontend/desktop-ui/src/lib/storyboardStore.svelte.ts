@@ -9,6 +9,7 @@ import type {
   StoryboardDiffItem,
   StoryboardDistance,
   StoryboardDriftItem,
+  StoryboardPauseMode,
   StoryboardPlanView,
   StoryboardScopeKind,
   StoryboardWordRange,
@@ -33,16 +34,22 @@ export class StoryboardStore {
   commentAnchor = $state<StoryboardAnchor>({ type: 'general' });
   commentWordRange = $state<StoryboardWordRange | null>(null);
 
-  // Lot 4 : Avant/Après, Animatique et Écarts montage
+  // Lot 4 / SB4 : Avant/Après, Animatique (avec timecode d'entrée) et Écarts montage
   diffMode = $state(false);
   diffItems = $state<StoryboardDiffItem[]>([]);
   driftOpen = $state(false);
   driftItems = $state<StoryboardDriftItem[]>([]);
   animaticOpen = $state(false);
+  animaticInitialUs = $state(0);
   animaticPlan = $state<StoryboardAnimaticPlan | null>(null);
 
   private activeKey = '';
   private eventSubscribed = false;
+
+  get pauseMode(): StoryboardPauseMode {
+    if (this.state?.storyboardPauseMode) return this.state.storyboardPauseMode;
+    return this.state?.pauseAfterStoryboard ? 'full_board' : 'off';
+  }
 
   get activePlan(): StoryboardPlanView | null {
     if (!this.state || !this.activePlanId) return null;
@@ -208,7 +215,7 @@ export class StoryboardStore {
     }
   }
 
-  async setPauseAfterStoryboard(enabled: boolean): Promise<void> {
+  async setStoryboardPauseMode(mode: StoryboardPauseMode): Promise<void> {
     const projectId = app.activeProject.projectId;
     if (!projectId) return;
     this.busy = true;
@@ -216,17 +223,20 @@ export class StoryboardStore {
     try {
       await bridge.call('studio.storyboard.set_pause_policy', {
         projectId,
-        pauseAfterStoryboard: enabled,
+        storyboardPauseMode: mode,
+        pauseAfterStoryboard: mode !== 'off',
       });
       if (this.state) {
-        this.state.pauseAfterStoryboard = enabled;
+        this.state.storyboardPauseMode = mode;
+        this.state.pauseAfterStoryboard = mode !== 'off';
       }
-      app.notify(
-        'info',
-        enabled
-          ? 'Pause après storyboard activée : l’agent s’arrêtera pour ta relecture.'
-          : 'Mode Auto continu actif : l’agent poursuit jusqu’au rendu final sans pause.',
-      );
+      const notice =
+        mode === 'hook_only'
+          ? 'Pause Hook 0–30 s activée : l’agent s’arrêtera pour ta relecture du Hook.'
+          : mode === 'full_board'
+            ? 'Pause après storyboard complet activée : l’agent attendra ta validation avant le montage.'
+            : 'Mode Auto continu actif : l’agent poursuit après son Triple Auto-Audit sans pause.';
+      app.notify('info', notice);
       await this.refresh();
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -235,6 +245,10 @@ export class StoryboardStore {
     } finally {
       this.busy = false;
     }
+  }
+
+  async setPauseAfterStoryboard(enabled: boolean): Promise<void> {
+    await this.setStoryboardPauseMode(enabled ? 'full_board' : 'off');
   }
 
   async sendComment(): Promise<void> {
@@ -417,7 +431,7 @@ export class StoryboardStore {
     }
   }
 
-  async openAnimatic(): Promise<void> {
+  async openAnimatic(initialUs = 0): Promise<void> {
     if (!this.state) return;
     this.busy = true;
     try {
@@ -425,6 +439,7 @@ export class StoryboardStore {
         projectId: this.state.projectId,
         compositionId: this.state.compositionId,
       });
+      this.animaticInitialUs = Math.max(0, Math.round(initialUs));
       this.animaticOpen = true;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

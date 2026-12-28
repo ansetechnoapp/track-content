@@ -25,7 +25,7 @@ pub use store_skills::{
 
 pub const STYLE_STATUSES: [&str; 3] = ["draft", "ready", "needs_refresh"];
 pub const SFX_DENSITIES: [&str; 3] = ["low", "medium", "high"];
-pub const AUTO_CHECK_KINDS: [&str; 24] = [
+pub const AUTO_CHECK_KINDS: [&str; 26] = [
     "non_empty_artifact",
     "file_exists",
     "max_static_span_sec",
@@ -50,6 +50,8 @@ pub const AUTO_CHECK_KINDS: [&str; 24] = [
     "shot_list_format_diversity",
     "shot_list_zero_cost_discipline",
     "packaging_audit_ready",
+    "storyboard_intention_ready",
+    "storyboard_illustrated_audited",
 ];
 pub const AUTO_CHECK_OPERATORS: [&str; 5] = ["eq", "lte", "gte", "range", "exists"];
 pub const MAX_BATCH_ENTRIES: usize = 30;

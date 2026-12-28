@@ -48,6 +48,14 @@
     "pauseAfterStoryboard": {
       "type": "boolean"
     },
+    "storyboardPauseMode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "hook_only",
+        "full_board"
+      ]
+    },
     "policy": {
       "type": "object",
       "additionalProperties": false,
@@ -76,6 +84,14 @@
         },
         "pauseAfterStoryboard": {
           "type": "boolean"
+        },
+        "storyboardPauseMode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "hook_only",
+            "full_board"
+          ]
         }
       }
     }

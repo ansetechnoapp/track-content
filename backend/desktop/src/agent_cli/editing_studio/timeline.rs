@@ -560,7 +560,7 @@ pub fn edit(request_path: &str) -> Result<(), String> {
     let op_count = request.operations.len() + request.sequence_operations.len();
     let summary = format!("{op_count} opération(s) timeline");
     notify_agent_write(Some(&before), &saved, &summary, None);
-    print_json(&json!({
+    let mut output = json!({
         "schema_version": SCHEMA_VERSION,
         "project_id": request.project_id,
         "composition_id": request.composition_id,
@@ -569,7 +569,11 @@ pub fn edit(request_path: &str) -> Result<(), String> {
         "operation_results": operation_results,
         "sequence_operation_count": request.sequence_operations.len(),
         "composition": saved,
-    }))
+    });
+    if let Some(warning) = super::storyboard::storyboard_bypass_warning(&request.project_id) {
+        output["storyboardWarning"] = warning;
+    }
+    print_json(&output)
 }
 
 pub fn sequence(request_path: &str) -> Result<(), String> {

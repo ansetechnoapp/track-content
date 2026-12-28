@@ -11,7 +11,7 @@ Lire uniquement la fiche du skill utile.
 
 | Skill ID | Quand utiliser | Commande CLI | Fiche |
 |---|---|---|---|
-| `visual_production_director` | À l'étape 09 (visual_shot_list) et avant tout assemblage vid… | `editing-studio visual-formats list` | [fiche](references/visual_production_director.md) |
+| `visual_production_director` | Obligatoire aux étapes 09 (Porte A Storyboard d'intention) e… | `editing-studio storyboard check` | [fiche](references/visual_production_director.md) |
 | `webgl2_transitions_luts_grade` | Lorsqu'il faut unifier l'étalonnage de plusieurs plans, pose… | `editing-studio transitions set` | [fiche](references/webgl2_transitions_luts_grade.md) |
 | `frame_design_parallax_studio` | Plan héros (Hook 0-30 s, ouverture d'acte, démonstration doc… | `editing-studio frame-studio probe` | [fiche](references/frame_design_parallax_studio.md) |
 | `stage_director_25d_worlds` | Lorsque la scène nécessite de la profondeur 2.5D, un décor W… | `editing-studio stage compose-shot` | [fiche](references/stage_director_25d_worlds.md) |

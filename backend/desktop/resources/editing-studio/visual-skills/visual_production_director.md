@@ -1,30 +1,60 @@
-# Directeur Visuel Universel & LiveScene v1 (HyperFrames Agent × Canva/Figma Humain)
+# Directeur Visuel Universel, Storyboard & LiveScene v1
 
-Ce skill global est **obligatoire à l'étape `09 · visual_shot_list`** de tout projet vidéo dans Track Content Desktop, quel que soit le domaine de la chaîne.
+Ce skill global est **obligatoire aux étapes `09 · visual_shot_list` (Porte A)** et **`11 · visual_coverage_check` (Porte B)** de tout projet vidéo dans Track Content Desktop.
 
-Son objectif : offrir aux agents **la puissance créative totale du moteur LiveScene 30 fps (8 composants structurés + `custom_html` HTML/CSS/SVG + GSAP 3.14.2 façon HyperFrames)** tout en garantissant à l'utilisateur humain **une expérience Canva × Figma × DaVinci Resolve** (1 seule vérité vivante à 60 fps sans bouton manuel de synchro, double-clic pour ouvrir l'atelier `◈ Scène` avec arbre de calques et sous-timeline calée sur la voix off).
+**Principe non négociable :** aucune vidéo ne passe au montage 30 fps sans un **Storyboard vérifié** (`ScriptVisualDocument` + `storyboard_plans`), une **planche-contact PNG fraîche** (`render-sheet`) et un **Triple Auto-Audit Visuel** (`audit-mark`).
 
-## Procédure exécutable en 6 étapes
+---
 
-### 1. Lire l'identité, les DesignTokens et le catalogue LiveScene
-```text
-track-content-desktop --compact niche-forge style get
-track-content-desktop --compact editing-studio visual-formats list --domain <domainArchetype>
-track-content-desktop --compact editing-studio motion craft-catalog
-```
+## Phase 1 — Porte A : Storyboard d'Intention (Étape 09 · 0 € de quota)
 
-### 2. Découper la narration en scènes courtes (2 à 8 s ; 1,5 à 3 s en 9:16)
-Classer chaque scène dans l'une des **12 intentions fonctionnelles universelles (`sceneIntent`)** et respecter l'anti-monotonie via `editing-studio visual-formats recommend --recent <n-1,n-2>`.
+1. Lire le style, les `DesignTokens`, le Lookbook de la niche et le catalogue :
+   ```text
+   track-content-desktop --compact niche-forge style get
+   track-content-desktop --compact editing-studio visual-formats list --domain <domainArchetype>
+   track-content-desktop --compact editing-studio motion craft-catalog
+   ```
+2. Découper **100 % de la narration** en plans courts (2 à 8 s en 16:9 ; 1,5 à 3 s en 9:16), sans jamais répéter 3 fois de suite le même format (exception `contemplative_ambient_quote`), puis persister le Storyboard via :
+   ```text
+   track-content-desktop --compact editing-studio storyboard upsert-plans <plans.json>
+   track-content-desktop --compact editing-studio storyboard check <project-id> --gate-a
+   ```
+   Chaque plan renseigne `intent`, `focus`, `targetMedium`, `formatId`, `onScreenText`, `motionNote`, `transitionOut`, `soundCue` et (pour les A-roll/B-roll vidéo) `videoOverlay`.
 
-### 3. Produire des scènes LiveScene éditables façon Canva/Figma (Pyramide Économe 0 €)
-1. **Priorité 1 — Sources réelles & captures ciblées :** `intelli_search`, Pexels/Pixabay, archives libres, `browser capture-target --text "..." [--exact] [--index <n>]`.
-2. **Priorité 2 — LiveScene v1 (8 composants + `custom_html` libre) :**
-   - Utiliser les 8 composants structurés (`kinetic_stat_hero`, `proportional_bar_duel`, `workflow_pipeline_flow`, `ui_zoom_spotlight`, `clean_typo_punch`, `stacked_ui_cards`, `split_verdict_matrix`, `chapter_card_clean`) pour les patterns récurrents.
-   - Pour une mise en scène sur-mesure (schéma animé complexe, infographie éditoriale, data-viz custom), utiliser **`component: "custom_html"`** avec `params: { html, css, script, useGsap: true }` (**GSAP 3.14.2 local embarqué**, `window.__timelines`).
-   - **Contrat DOM obligatoire sur tout `custom_html` :** annoter chaque bloc visuel avec **`data-tc-id`**, **`data-tc-label`**, **`data-tc-kind`** (`text|card|badge|image|shape`), **`data-tc-start`** et **`data-tc-duration`** afin que l'utilisateur puisse immédiatement le manipuler avec les 8 poignées Figma, le renommer au double-clic et ajuster sa barre dans la sous-timeline voix (`◈ Scène`).
-   - **Jamais écraser les retouches humaines :** les modifications faites à la souris vivent dans `sceneOverrides` (SQLite + `.recipe.json`) et sont auto-cuites silencieusement lors de `fast-preview` et de l'export final.
-3. **Priorité 3 — Présence humaine obligatoire :** B-roll humain libre (`params.backdrop`), surlignage feutre main levée (`hand_drawn` + `handNote`), médaillon Duo/Présentateur (`params.speakerOverlay`).
-4. **Priorité 4 — IA générative (Google Flow)** réservée aux plans héros impossibles à filmer (`<= 25 %`).
+---
 
-### 4. Produire `docs/shot-list.v1.json` & contrôler via `fast-preview`
-Vérifier systématiquement `retention_audit`, `copyright_audit` et `editing-studio motion fast-preview --start-sec 0 --end-sec 30` (auto-bake transparent des LiveScenes + mesure LUFS/SFX/crêtes, 0 alerte audio).
+## Phase 2 — Porte B : Storyboard Illustré & Triple Auto-Audit (Étape 11 · Avant Montage)
+
+Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / captures ciblées → LiveScene v1 8 composants + `custom_html` GSAP 3.14.2 annoté `data-tc-id` → présence humaine → IA générative `<= 25 %`) :
+
+1. **Contrôle structurel strict (0 carte de travail, 0 licence manquante, Hook 0–30 s propre) :**
+   ```text
+   track-content-desktop --compact editing-studio storyboard check <project-id> --gate-b --for-transfer
+   ```
+2. **Génération des planches-contacts PNG paginées (multi-ratios `16:9` / `9:16` / `1:1`, bandeau 64 px) :**
+   ```text
+   track-content-desktop --compact editing-studio storyboard render-sheet <project-id> --per-page 12 --width 1920
+   ```
+3. **Triple Auto-Audit Visuel sur les PNG (exhaustif sur le Hook `0–30 s`, puis ≥ 1 plan / 4) :**
+   - **Test Muet :** sans écouter la voix, la séquence d'images et de textes à l'écran rend-elle l'argument et les chiffres clés immédiatement compréhensibles ? (0 carte de travail, 0 écran noir, 0 texte tronqué).
+   - **Courbe de Rythme & Variété :** alternance réelle entre plans preuves (archives/UI), mécanismes (schémas/LiveScene/2.5D) et respirations ; 0 série de ≥ 3 formats identiques.
+   - **Calibrage Lookbook Niche :** cohérence avec `DesignTokens` (`prefer_faceless_references`, `whitespace_min_pct`, `allow_neon_glow`, `canvas_bg_hex`) et les patterns des 3 vidéos de référence de la niche.
+4. **Enregistrement de l'audit agent (refusé par Rust sans planche PNG fraîche) :**
+   ```text
+   track-content-desktop --compact editing-studio storyboard audit-mark <project-id> --note "Muet:OK Rythme:OK Lookbook:OK"
+   track-content-desktop --compact editing-studio storyboard present <project-id>
+   track-content-desktop --compact editing-studio storyboard require-approved <project-id>
+   ```
+   *Sécurité :* un agent ne peut **jamais** s'auto-approuver (`approved`) ni désactiver la pause (`storyboard policy`) sans `--user-authorization` explicite.
+
+---
+
+## Phase 3 — LiveScene Éditable & Contrôle d'Écart Montage (`drift`)
+
+- Sur tout `custom_html`, annoter chaque bloc avec `data-tc-id`, `data-tc-label`, `data-tc-kind`, `data-tc-start` et `data-tc-duration` (zéro écrasement de `sceneOverrides` humains).
+- Aux étapes `12` et `15`, exécuter :
+  ```text
+  track-content-desktop --compact editing-studio storyboard drift <project-id>
+  track-content-desktop --compact editing-studio motion fast-preview --start-sec 0 --end-sec 30
+  ```
+  Corriger toute dérive involontaire (`missing_on_timeline`, `timing_shifted > 0,5 s`), mais ne **jamais** écraser une retouche humaine volontaire.

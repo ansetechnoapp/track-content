@@ -1,10 +1,11 @@
-//! Moteur de vérification déterministe des 10 `AutoCheckSpec`.
+//! Moteur de vérification déterministe des 26 `AutoCheckSpec`.
 //!
 //! Chaque contrôle mesure réellement la composition SQLite du Studio, le
 //! disque, l'autopilote ou le reçu d'étape. Aucun modèle, aucun réseau.
 
 pub(super) mod composition;
 mod quality;
+mod storyboard_checks;
 
 use super::store::ActivePlannerStore;
 use super::{ActivePlanRecord, ActivePlanStepRecord, PlanCheckResult, PlannerError, PlannerResult};
@@ -126,7 +127,9 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
             "composition_exists"
             | "preview_contact_sheet_clean"
             | "zero_copyright_blockers"
-            | "synthetic_disclosure_checked" => {
+            | "synthetic_disclosure_checked"
+            | "storyboard_intention_ready"
+            | "storyboard_illustrated_audited" => {
                 check.operator == "exists" || matches!(&check.value, Value::Bool(true))
             }
             "has_world_applied" => {
@@ -183,6 +186,8 @@ pub(crate) fn evaluate(
                 | "min_monetization_score"
                 | "zero_copyright_blockers"
                 | "synthetic_disclosure_checked"
+                | "storyboard_intention_ready"
+                | "storyboard_illustrated_audited"
         )
     }) {
         load_composition(store, plan, request)?
@@ -745,6 +750,11 @@ fn evaluate_check(
             )
         }
         other => {
+            if let Some(sb_result) =
+                storyboard_checks::evaluate_storyboard_check(store, plan, request, composition, check)
+            {
+                return sb_result;
+            }
             if let Some(res) =
                 quality::evaluate_quality_check(store, plan, request, composition, check)
             {

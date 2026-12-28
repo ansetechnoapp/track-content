@@ -6,11 +6,13 @@
 //! - 1..N vignettes clés par plan sans plafond artificiel à 12.
 //! - Aperçus statiques composites pour les A-roll / B-roll vidéo montrant les
 //!   modifications visuelles prévues sans monter de lecteurs vidéo en grille.
-//! - Validation humaine calculée par empreinte SHA-256 (jamais usurpable par un agent).
+//! - Validation humaine ET auto-audit agent calculés par empreinte SHA-256
+//!   (un agent ne peut jamais usurper une validation humaine).
 
 pub mod check;
 pub mod sheet;
 pub mod store;
+pub mod transfer_guard;
 #[cfg(test)]
 mod tests;
 
@@ -20,12 +22,63 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage,
+    AudioClipKind, Composition, ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPassage,
     ScriptVisualPlacement, VisualTargetMedium,
 };
 
 pub const STORYBOARD_SCHEMA_VERSION: u32 = 1;
 pub const SHORT_FORM_UNIFIED_MAX_US: i64 = 90_000_000;
+pub const HOOK_WINDOW_US: i64 = 30_000_000;
+pub const STORYBOARD_PAUSE_MODES: [&str; 3] = ["off", "hook_only", "full_board"];
+
+pub fn normalize_storyboard_pause_mode(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" | "auto" | "false" | "0" | "none" => Some("off"),
+        "hook_only" | "hook" | "hook30" | "hook_30s" => Some("hook_only"),
+        "full_board" | "full" | "true" | "1" | "all" => Some("full_board"),
+        _ => None,
+    }
+}
+
+pub fn storyboard_pause_mode_from_bool(pause: bool) -> &'static str {
+    if pause { "full_board" } else { "off" }
+}
+
+/// Calcule la durée réelle de la voix off de référence (depuis `voice_reference`
+/// ou, à défaut, depuis la fin maximale des clips `Voiceover` de la composition).
+pub fn compute_voice_duration_us(
+    comp: Option<&Composition>,
+    doc: &ScriptVisualDocument,
+) -> Option<i64> {
+    if let Some(vref) = &doc.voice_reference {
+        let dur = vref.end_us - vref.start_us;
+        if dur > 0 {
+            return Some(dur);
+        }
+    }
+    if let Some(c) = comp {
+        let voice_end = c
+            .audio_clips
+            .iter()
+            .filter(|a| a.kind == AudioClipKind::Voiceover)
+            .map(|a| a.start_us + a.duration_us.max(0))
+            .max();
+        if voice_end.is_some_and(|v| v > 0) {
+            return voice_end;
+        }
+    }
+    None
+}
+
+pub fn count_open_blocking_comments(comments: &[StoryboardCommentRecord]) -> usize {
+    comments
+        .iter()
+        .filter(|c| {
+            matches!(c.kind.as_str(), "correct" | "redo")
+                && matches!(c.status.as_str(), "pending" | "in_progress" | "to_verify")
+        })
+        .count()
+}
 
 pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
@@ -398,6 +451,9 @@ pub struct StoryboardBoardState {
     pub total_duration_us: i64,
     pub unified_short_mode: bool,
     pub pause_after_storyboard: bool,
+    /// `off | hook_only | full_board`
+    #[serde(default = "default_storyboard_pause_mode")]
+    pub storyboard_pause_mode: String,
     pub plans: Vec<StoryboardPlanView>,
     pub acts: Vec<StoryboardActSummary>,
     pub comments: Vec<StoryboardCommentRecord>,
@@ -405,6 +461,10 @@ pub struct StoryboardBoardState {
     pub diff_since_visit_count: usize,
     pub drift_count: usize,
     pub check: check::StoryboardCheckReport,
+}
+
+fn default_storyboard_pause_mode() -> String {
+    "off".to_owned()
 }
 
 pub fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -540,6 +600,35 @@ pub fn compute_plan_fingerprint(plan: &StoryboardPlanView) -> String {
         "videoOverlay": plan.video_overlay,
     });
     hasher.update(payload.to_string().as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// Calcule une empreinte SHA-256 agrégée et déterministe pour une portée (`all` ou un acte).
+/// Utilisée pour prouver qu'une planche-contact PNG correspond exactement à l'état courant.
+pub fn compute_plans_aggregate_hash(
+    plans: &[StoryboardPlanView],
+    act_filter: Option<&str>,
+) -> String {
+    let mut filtered: Vec<&StoryboardPlanView> = plans
+        .iter()
+        .filter(|p| act_filter.is_none_or(|act| act == "all" || p.act_id == act))
+        .collect();
+    filtered.sort_by(|a, b| a.sequence.cmp(&b.sequence).then_with(|| a.plan_id.cmp(&b.plan_id)));
+
+    let mut hasher = Sha256::new();
+    if filtered.is_empty() {
+        hasher.update(b"empty");
+        return format!("{:x}", hasher.finalize());
+    }
+    for plan in filtered {
+        hasher.update(plan.plan_id.as_bytes());
+        hasher.update(b"|");
+        hasher.update(plan.fingerprint.as_bytes());
+        hasher.update(b"|");
+        hasher.update(plan.start_us.to_le_bytes());
+        hasher.update(plan.end_us.to_le_bytes());
+        hasher.update(b"\n");
+    }
     format!("{:x}", hasher.finalize())
 }
 
@@ -947,7 +1036,7 @@ pub fn derive_plans_from_document(
 
         plan.fingerprint = compute_plan_fingerprint(&plan);
 
-        // Calcul de la validation humaine stricte par empreinte.
+        // Calcul strict par empreinte SHA-256 (humain ET agent).
         let human_v = latest_human.get(plan.plan_id.as_str()).copied();
         let agent_v = latest_agent.get(plan.plan_id.as_str()).copied();
         if open_comment_count > 0 {
@@ -963,10 +1052,14 @@ pub fn derive_plans_from_document(
         {
             plan.approval_status = "needs_revision".to_owned();
         } else if !plan.hesitation_note.trim().is_empty()
-            || agent_v.is_some_and(|av| av.verdict == "hesitant")
+            || agent_v.is_some_and(|av| {
+                av.verdict == "hesitant" && av.plan_fingerprint == plan.fingerprint
+            })
         {
             plan.approval_status = "hesitant".to_owned();
-        } else if agent_v.is_some_and(|av| av.verdict == "agent_audited") {
+        } else if agent_v.is_some_and(|av| {
+            av.verdict == "agent_audited" && av.plan_fingerprint == plan.fingerprint
+        }) {
             plan.approval_status = "agent_audited".to_owned();
         }
 

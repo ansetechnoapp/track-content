@@ -214,7 +214,11 @@ fn template_auto_compile_generates_19_ordered_steps_bound_to_niche_skills_and_st
     assert_eq!(step("timeline_rough_cut").skill_slug.as_deref(), Some("assembly-cuts"));
     assert!(step("idea_angle_selection").requires_human_gate);
     assert_eq!(step("final_export_and_archive").decision_kind.as_deref(), Some("unlock_gate"));
-    let span = step("visual_coverage_check").auto_checks.iter().find(|c| c.kind == "max_static_span_sec").expect("span");
+    let gate_a = step("visual_shot_list").auto_checks.iter().find(|c| c.kind == "storyboard_intention_ready").expect("gate_a");
+    assert_eq!(gate_a.value, json!(true));
+    let gate_b = step("visual_coverage_check").auto_checks.iter().find(|c| c.kind == "storyboard_illustrated_audited").expect("gate_b");
+    assert_eq!(gate_b.value, json!(true));
+    let span = step("timeline_rough_cut").auto_checks.iter().find(|c| c.kind == "max_static_span_sec").expect("span");
     assert_eq!(span.value, json!(3.0));
     let lufs = step("audio_lufs_mix").auto_checks.iter().find(|c| c.kind == "target_lufs_range").expect("lufs");
     assert_eq!(lufs.value, json!([-16.5, -13.5]));

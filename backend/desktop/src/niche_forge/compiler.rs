@@ -1,4 +1,10 @@
 //! Compilateur déterministe du Gabarit de Plan à 19 micro-étapes.
+//!
+//! Architecture Storyboard Option B-bis (19 étapes conservées) :
+//! - Étape 09 (`visual_shot_list`) = **Porte A** : Storyboard d'intention avant sourcing (0 € de quota).
+//! - Étape 10 (`broll_and_archive_sourcing`) = Sourcing & acquisition des médias réels.
+//! - Étape 11 (`visual_coverage_check`) = **Porte B** : Storyboard illustré, planches PNG, `audit-mark` frais
+//!   et pause humaine optionnelle (`off | hook_only | full_board`) avant montage 30 fps (étape 12).
 
 use super::store::{ForgeContext, NicheForgeStore};
 use super::store_skills::{validate_checks, validate_phase, validate_slug};
@@ -12,6 +18,7 @@ use crate::workspace_hub::ChannelRecord;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// `(stepKey, phase, titre, objectif, décision humaine requise)`.
@@ -83,29 +90,29 @@ const STEP_SEEDS: [StepSeed; 19] = [
     (
         "visual_shot_list",
         "visuals",
-        "Dresser la liste de plans",
-        "Associer chaque beat à une intention visuelle.",
+        "Storyboard d'intention (Porte A)",
+        "Découper toute la voix en plans storyboardés (actes, intentions, foyers, matières, diversité) avant tout sourcing coûteux.",
         None,
     ),
     (
         "broll_and_archive_sourcing",
         "visuals",
         "Sourcer B-roll et archives",
-        "Réunir des médias libres de droits couvrant chaque beat.",
+        "Réunir des médias libres de droits et composites couvrant chaque plan du storyboard.",
         None,
     ),
     (
         "visual_coverage_check",
         "visuals",
-        "Vérifier la couverture visuelle",
-        "Aucun plan statique au-delà du seuil du style.",
+        "Storyboard illustré & auto-audit (Porte B)",
+        "Remplacer toute carte de travail, générer les planches-contacts PNG (render-sheet), passer le Triple Auto-Audit (audit-mark) et respecter la pause humaine avant montage.",
         None,
     ),
     (
         "timeline_rough_cut",
         "assembly",
         "Monter le premier jet",
-        "Assembler la timeline sans chevauchement de clips.",
+        "Transférer et assembler la timeline fidèlement au storyboard sans chevauchement de clips (vérifier storyboard drift).",
         None,
     ),
     (
@@ -126,7 +133,7 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "pacing_and_style_self_audit",
         "benchmark_audit",
         "Auto-audit de rythme et style",
-        "Comparer la vidéo au style et au benchmark de la niche.",
+        "Comparer la vidéo au style, au benchmark de la niche et aux écarts storyboard drift.",
         None,
     ),
     (
@@ -164,6 +171,7 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
         return [
             "editing-studio ai-video pool-status",
             "editing-studio skills show visual_research ai_video_hero_and_broll_pool",
+            "editing-studio storyboard state <project-id>",
         ]
         .iter()
         .map(|command| (*command).to_owned())
@@ -174,9 +182,42 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
             "editing-studio skills show visual_research visual_production_director",
             "editing-studio visual-formats recommend --intent <intent> --domain <domain>",
             "editing-studio visual-formats list",
-            "editing-studio storyboard check <project-id>",
-            "editing-studio storyboard render-sheet <project-id>",
+            "editing-studio storyboard upsert-plans <request.json>",
+            "editing-studio storyboard check <project-id> --gate-a",
+            "editing-studio storyboard state <project-id>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
+    if step_key == "visual_coverage_check" {
+        return [
+            "editing-studio storyboard check <project-id> --gate-b --for-transfer",
+            "editing-studio storyboard render-sheet <project-id> --per-page 12 --width 1920",
+            "editing-studio storyboard audit-mark <project-id> --note \"Muet:OK Rythme:OK Lookbook:OK\"",
+            "editing-studio storyboard present <project-id>",
             "editing-studio storyboard require-approved <project-id>",
+            "editing-studio storyboard animatic <project-id>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
+    if step_key == "timeline_rough_cut" {
+        return [
+            "editing-studio timeline preview <request.json>",
+            "editing-studio storyboard drift <project-id>",
+            "autopilot run advance <project-id> <request.json>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
+    if step_key == "pacing_and_style_self_audit" {
+        return [
+            "benchmark summary",
+            "editing-studio storyboard drift <project-id>",
+            "autopilot decisions request <project-id> <request.json>",
         ]
         .iter()
         .map(|command| (*command).to_owned())
@@ -242,6 +283,30 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
         .collect()
 }
 
+fn merge_allowed_commands(step_key: &str, phase: &str, skill: Option<&NicheSkillRecord>) -> Vec<String> {
+    let defaults = default_commands(step_key, phase);
+    let preserve_storyboard = matches!(
+        step_key,
+        "visual_shot_list" | "visual_coverage_check" | "timeline_rough_cut" | "pacing_and_style_self_audit"
+    );
+    match skill {
+        Some(skill) if !skill.allowed_commands.is_empty() && !preserve_storyboard => {
+            skill.allowed_commands.clone()
+        }
+        Some(skill) if !skill.allowed_commands.is_empty() => {
+            let mut merged = Vec::new();
+            let mut seen = HashSet::new();
+            for cmd in defaults.into_iter().chain(skill.allowed_commands.iter().cloned()) {
+                if seen.insert(cmd.clone()) && merged.len() < 10 {
+                    merged.push(cmd);
+                }
+            }
+            merged
+        }
+        _ => defaults,
+    }
+}
+
 fn check(kind: &str, operator: &str, value: Value, label: &str) -> AutoCheckSpec {
     AutoCheckSpec {
         kind: kind.to_owned(),
@@ -275,7 +340,19 @@ fn thresholds(channel: &ChannelRecord, style: Option<&NicheStyleProfile>) -> Thr
 
 fn style_checks(step_key: &str, limits: &Thresholds) -> Vec<AutoCheckSpec> {
     match step_key {
-        "visual_coverage_check" | "timeline_rough_cut" => vec![check(
+        "visual_shot_list" => vec![check(
+            "storyboard_intention_ready",
+            "eq",
+            json!(true),
+            "Porte A : Storyboard d'intention prêt (plans, matières, voix ≥ 95 %)",
+        )],
+        "visual_coverage_check" => vec![check(
+            "storyboard_illustrated_audited",
+            "eq",
+            json!(true),
+            "Porte B : Storyboard illustré, 0 carte de travail, planche PNG & audit-mark frais",
+        )],
+        "timeline_rough_cut" => vec![check(
             "max_static_span_sec",
             "lte",
             json!(limits.max_static_span_sec),
@@ -402,8 +479,8 @@ fn compile_auto(
             let mut checks = skill
                 .map(|skill| skill.auto_checks.clone())
                 .unwrap_or_default();
-            let pause_after_storyboard = *key == "visual_shot_list"
-                && style.is_some_and(|s| s.review_policy.pause_after_storyboard);
+            let pause_after_storyboard = *key == "visual_coverage_check"
+                && style.is_some_and(|s| s.review_policy.has_storyboard_pause());
             let effective_gate = if pause_after_storyboard {
                 Some("review_segment")
             } else {
@@ -433,12 +510,7 @@ fn compile_auto(
                 requires_human_gate: effective_gate.is_some(),
                 decision_kind: effective_gate.map(str::to_owned),
                 skill_slug: skill.map(|skill| skill.slug.clone()),
-                allowed_commands: match skill {
-                    Some(skill) if !skill.allowed_commands.is_empty() => {
-                        skill.allowed_commands.clone()
-                    }
-                    _ => default_commands(key, phase),
-                },
+                allowed_commands: merge_allowed_commands(key, phase, skill),
                 auto_checks: checks,
             }
         })
@@ -585,7 +657,7 @@ impl NicheForgeStore {
             .connection
             .execute(
                 "UPDATE niche_plan_templates SET version=version+1,title=?1,steps_json=?2,
-                     compiled_from_profile_version=?3,updated_at_ms=?4
+                        compiled_from_profile_version=?3,updated_at_ms=?4
                  WHERE account_id=?5 AND channel_id=?6",
                 params![
                     title,

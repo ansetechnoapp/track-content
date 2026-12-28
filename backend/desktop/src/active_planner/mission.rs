@@ -1,4 +1,4 @@
-//! Colis de mission borné pour petit agent.
+//! Colis de mission borné pour petit agent (<= 6 000 octets, avec protection du skill global principal `[0]`).
 
 use super::store::{ActivePlannerStore, PlannerContext};
 
@@ -84,35 +84,21 @@ impl ActivePlannerStore {
 
         let mut packet = MissionPacket {
             plan_id: plan.plan_id.clone(),
-
             project_id: plan.project_id.clone(),
-
             channel_id: plan.channel_id.clone(),
-
             channel_name: context.channel_name,
-
             plan_status: plan.status.clone(),
-
             progress: MissionProgress {
                 completed_steps: plan.completed_steps,
-
                 total_steps: plan.total_steps,
-
                 progress_pct: progress_pct(plan.completed_steps, plan.total_steps),
-
                 current_phase: current.map_or_else(String::new, |step| step.phase.clone()),
             },
-
             step: current.map(mission_step),
-
             niche_skill,
-
             global_skill_hints,
-
             applied_project_skill_ids,
-
             style_hints,
-
             allowed_commands: effective
                 .as_ref()
                 .map(|eff| eff.allowed_commands.clone())
@@ -121,7 +107,6 @@ impl ActivePlannerStore {
                         .map(|step| step.allowed_commands.clone())
                         .unwrap_or_default()
                 }),
-
             auto_checks: effective
                 .as_ref()
                 .map(|eff| eff.auto_checks.clone())
@@ -130,22 +115,16 @@ impl ActivePlannerStore {
                         .map(|step| step.auto_checks.clone())
                         .unwrap_or_default()
                 }),
-
             previous_step_summary: previous,
-
             pending_human_decisions: pending,
-
             review_policy: plan.review_policy.clone(),
-
             complete_command_hint: match current {
                 Some(step) => format!(
                     "{COMPLETE_COMMAND_PREFIX} {} {} <receipt.json>",
                     plan.project_id, step.step_key
                 ),
-
                 None => String::new(),
             },
-
             budget_bytes: 0,
         };
 
@@ -167,9 +146,7 @@ impl ActivePlannerStore {
                 style_title: clip(&style.title, 80),
                 target_cut_interval_sec: style.pacing_rules.target_cut_interval_sec,
                 max_static_span_sec: style.pacing_rules.max_static_span_sec,
-
                 target_lufs: style.audio_signature.target_lufs,
-
                 default_world_id: style.visual_grammar.default_world_id,
                 hook_target_duration_sec: style.hook_formula.target_duration_sec,
                 thumbnail_max_words: style.thumbnail_formula.max_words,
@@ -196,9 +173,7 @@ impl ActivePlannerStore {
             target_cut_interval_sec: f64::from(dna.target_cut_interval_sec),
             max_static_span_sec: f64::from(dna.target_cut_interval_sec) * 1.3,
             target_lufs: f64::from(dna.target_lufs),
-
             default_world_id: dna.default_world_id,
-
             hook_target_duration_sec: 18,
             thumbnail_max_words: 4,
             avoid_rules: dna.avoid_rules.into_iter().take(5).collect(),
@@ -231,45 +206,30 @@ fn progress_pct(completed: u32, total: u32) -> u32 {
     if total == 0 {
         return 0;
     }
-
     u32::try_from(u64::from(completed) * 100 / u64::from(total)).unwrap_or(100)
 }
 
 fn mission_step(step: &ActivePlanStepRecord) -> MissionStep {
     MissionStep {
         step_id: step.step_id.clone(),
-
         step_key: step.step_key.clone(),
-
         order_index: step.order_index,
-
         phase: step.phase.clone(),
-
         title: step.title.clone(),
-
         objective: step.objective.clone(),
-
         status: step.status.clone(),
-
         attempt_count: step.attempt_count,
-
         max_attempts: step.max_attempts,
-
         requires_human_gate: step.requires_human_gate,
-
         decision_kind: step.decision_kind.clone(),
-
         linked_decision_id: step.linked_decision_id.clone(),
-
         last_error: clip(&step.last_error, 400),
-
         last_check_results: step.last_check_results.clone(),
     }
 }
 
 fn previous_step_context(
     steps: &[ActivePlanStepRecord],
-
     current: &ActivePlanStepRecord,
 ) -> Option<PreviousStepContext> {
     steps
@@ -281,11 +241,8 @@ fn previous_step_context(
         .max_by_key(|step| step.order_index)
         .map(|step| PreviousStepContext {
             step_key: step.step_key.clone(),
-
             title: step.title.clone(),
-
             artifact_summary: clip(&step.artifact_summary, 300),
-
             artifact_paths: step.artifact_paths.iter().take(5).cloned().collect(),
         })
 }
@@ -302,7 +259,10 @@ fn fit_budget(packet: &mut MissionPacket) -> PlannerResult<()> {
                 return Ok(());
             }
         }
-        if packet.global_skill_hints.pop().is_some() {
+        // Protège le skill global principal (`global_skill_hints[0]`, ex. Directeur Visuel / Storyboard)
+        // en ne dépilant d'abord que les hints secondaires (`len > 1`).
+        if packet.global_skill_hints.len() > 1 {
+            packet.global_skill_hints.pop();
             continue;
         }
         if let Some(skill) = packet.niche_skill.as_mut()
@@ -345,6 +305,10 @@ fn fit_budget(packet: &mut MissionPacket) -> PlannerResult<()> {
             continue;
         }
         if packet.pending_human_decisions.pop().is_some() {
+            continue;
+        }
+        // Dernier recours absolu : si même après tout le reste le budget déborde encore.
+        if packet.global_skill_hints.pop().is_some() {
             continue;
         }
         return Err(PlannerError::new(

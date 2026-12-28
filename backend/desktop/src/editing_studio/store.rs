@@ -160,6 +160,14 @@ impl StudioStore {
         })
     }
 
+    pub(crate) fn database_path(&self) -> Option<&std::path::Path> {
+        self.database
+            .connection
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(std::path::Path::new)
+    }
+
     pub fn active_project(&self, project_id: &str) -> Result<ProjectRegistryProjection, String> {
         let cached = self.database.list_project_registry(false)?;
         let projects = match &self.canonical_project_root {

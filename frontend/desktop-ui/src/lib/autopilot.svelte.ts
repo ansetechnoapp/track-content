@@ -328,9 +328,11 @@ class AutopilotStore {
   }
 
   openDecisionContext(card: HumanDecisionCard): void {
-    if (card.projectId && card.projectId !== app.activeProject.projectId) {
-      void app.activateProject(card.projectId);
-    }
+    const needsProjectSwitch = Boolean(
+      card.projectId && card.projectId !== app.activeProject.projectId,
+    );
+    const sameProjectCompId =
+      card.projectId === app.activeProject.projectId ? studio.activeCompId : '';
     const resolvedStudioView =
       card.targetStudioView || (!card.targetScreen ? defaultStudioViewForCard(card) : '');
     const hasTimecode =
@@ -345,6 +347,41 @@ class AutopilotStore {
     }
     if (resolvedStudioView === 'audio_workshop' || card.stage === 'audio') {
       void import('./audio.svelte').then(({ audio }) => audio.setLeftTab('voice'));
+    }
+
+    const expected = card.expectedAssetKind ?? '';
+    const isStoryboardReview =
+      expected.startsWith('storyboard:') ||
+      (resolvedStudioView === 'script_visuals' && card.kind === 'review_segment');
+    if (isStoryboardReview) {
+      const parts = expected.split(':');
+      const openAnimatic = parts[1] === 'animatic';
+      const actId = parts[2] && parts[2] !== 'all' ? parts[2] : null;
+      const startUs = hasTimecode ? Math.max(0, Math.round(card.targetTimecodeSec! * 1_000_000)) : 0;
+      const pid = card.projectId || app.activeProject.projectId;
+      void Promise.all([
+        import('./visualsStore.svelte'),
+        import('./storyboardStore.svelte'),
+      ]).then(async ([{ visuals }, { storyboard }]) => {
+        if (needsProjectSwitch && card.projectId) {
+          await app.activateProject(card.projectId);
+        }
+        visuals.section = 'storyboard';
+        if (pid) {
+          await storyboard.ensureLoaded(pid, sameProjectCompId, true);
+        }
+        if (actId) {
+          storyboard.openAct(actId);
+        }
+        if (openAnimatic && (storyboard.state?.plans.length ?? 0) > 0) {
+          await storyboard.openAnimatic(startUs);
+        }
+      });
+      return;
+    }
+
+    if (needsProjectSwitch && card.projectId) {
+      void app.activateProject(card.projectId);
     }
 
     if (hasTimecode && studio.activeComp) {

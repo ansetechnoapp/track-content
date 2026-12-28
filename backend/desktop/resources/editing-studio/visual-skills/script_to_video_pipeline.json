@@ -1,15 +1,15 @@
 {
   "id": "script_to_video_pipeline",
-  "name_fr": "Pipeline Script → Vidéo",
+  "name_fr": "Pipeline Script → Storyboard → Vidéo",
   "category_fr": "Orchestration",
-  "summary_fr": "Enchaîne les 6 portes obligatoires du passage d'un long script à une vidéo montée sans image fixe, sans papier peint répétitif et avec contrôle visuel réel des rendus.",
-  "intent_fr": "Structurer toute production longue en actes et beats visuels vérifiables (A-roll, B-roll, archives, motion SVG, Google Flow) puis contrôler la qualité avant et après montage.",
-  "use_when_fr": "Dès qu'un projet possède un script long ou narré et qu'il faut planifier, sourcer, animer, assembler et contrôler visuellement la timeline complète.",
+  "summary_fr": "Enchaîne les portes obligatoires du passage d'un script à une vidéo montée en passant par le Storyboard (Porte A intention + Porte B illustré/planche PNG/audit-mark), sans image fixe ni contournement.",
+  "intent_fr": "Structurer toute production en actes et plans storyboardés vérifiables (A-roll, B-roll, archives, LiveScene/SVG, Google Flow) avec auto-audit visuel sur planches-contacts avant transfert timeline.",
+  "use_when_fr": "Dès qu'un projet possède un script narré et qu'il faut construire le storyboard, sourcer, auditer sur planche PNG, animer et monter la timeline complète.",
   "files": {
     "json": "script_to_video_pipeline.json",
     "md": "script_to_video_pipeline.md"
   },
-  "prompt_template_fr": "Applique le skill 'Pipeline Script → Vidéo' : lis memory/agents/13-pipeline-script-vers-video.md et .agents/skills/tc-domain-pipeline-and-audit/references/script_to_video_pipeline.md. 1) Vérifie le voice_reference et découpe chaque acte en beats visuels de 2 à 6 s (set_passage_visual_spec / split_passage_into_beats). 2) Route chaque beat vers le bon médium avec tools/script-visuals-orchestrator.mjs plan-route. 3) Acquiers de vrais médias diversifiés (4 à 8 actifs distincts/min, max 2 réutilisations) ou pilote Google Flow CEF + flow-collect. 4) Règle Zéro image fixe : chaque ImageClip DOIT être animé (keyframes, Ken Burns <= 6s ou calque GraphicClip/TextClip motion superposé). 5) Passe editing-studio script-visuals check puis génère un preview 240p via editing-studio timeline preview et inspecte les images extraites.",
+  "prompt_template_fr": "Applique le skill 'Pipeline Script → Storyboard → Vidéo' : 1) Verrouille voice_reference et découpe chaque acte en beats (2–6 s). 2) PORTE A Storyboard (étape 09) : enregistre les intentions/matières via editing-studio storyboard upsert-plans et valide editing-studio storyboard check <id> --gate-a avant tout sourcing. 3) Acquiers de vrais médias diversifiés et licenciés (0 carte de travail). 4) PORTE B Storyboard (étape 11) : génère editing-studio storyboard render-sheet <id>, exécute le Triple Auto-Audit, pose editing-studio storyboard audit-mark <id>, puis present et require-approved. 5) Transfère et anime chaque visuel (0 image fixe > 6 s), vérifie editing-studio storyboard drift <id> et inspecte un preview 240p avant le rendu final 1080p.",
   "not_when_fr": "Ne pas utiliser pour une retouche ponctuelle d'un seul plan déjà monté (utiliser broll_insert ou punch_in_zoom).",
-  "entry_command": "editing-studio script-visuals check"
+  "entry_command": "editing-studio storyboard check"
 }

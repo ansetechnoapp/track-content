@@ -938,6 +938,12 @@ pub struct ReviewPolicy {
     pub silent_self_audit_hook_30s: bool,
     pub keep_final_export_gate: bool,
     pub pause_after_storyboard: bool,
+    #[serde(default = "default_storyboard_pause_mode")]
+    pub storyboard_pause_mode: String,
+}
+
+fn default_storyboard_pause_mode() -> String {
+    "off".to_owned()
 }
 
 impl Default for ReviewPolicy {
@@ -949,11 +955,16 @@ impl Default for ReviewPolicy {
             silent_self_audit_hook_30s: true,
             keep_final_export_gate: true,
             pause_after_storyboard: false,
+            storyboard_pause_mode: "off".to_owned(),
         }
     }
 }
 
 impl ReviewPolicy {
+    pub fn has_storyboard_pause(&self) -> bool {
+        self.storyboard_pause_mode != "off" || self.pause_after_storyboard
+    }
+
     pub fn normalize(mut self) -> ForgeResult<Self> {
         let mode = self.mode.trim().to_owned();
         if !REVIEW_MODES.contains(&mode.as_str()) {
@@ -975,6 +986,26 @@ impl ReviewPolicy {
                 self.interval_sec = DEFAULT_REVIEW_INTERVAL_SEC;
             }
             _ => {}
+        }
+        let sb_mode = self.storyboard_pause_mode.trim().to_owned();
+        match sb_mode.as_str() {
+            "" | "off" => {
+                if self.pause_after_storyboard {
+                    self.storyboard_pause_mode = "full_board".to_owned();
+                } else {
+                    self.storyboard_pause_mode = "off".to_owned();
+                    self.pause_after_storyboard = false;
+                }
+            }
+            "hook_only" | "full_board" => {
+                self.storyboard_pause_mode = sb_mode;
+                self.pause_after_storyboard = true;
+            }
+            other => {
+                return Err(ForgeError::invalid(format!(
+                    "Mode de pause storyboard inconnu : {other} (attendu off | hook_only | full_board)."
+                )));
+            }
         }
         self.silent_self_audit_hook_30s = true;
         Ok(self)

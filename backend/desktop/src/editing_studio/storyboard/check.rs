@@ -3,8 +3,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use super::{StoryboardDriftItem, StoryboardPlanView};
+use super::{HOOK_WINDOW_US, StoryboardDriftItem, StoryboardPlanView, normalize_storyboard_pause_mode};
 use crate::editing_studio::Composition;
+
+const MAX_TIMING_GAP_US: i64 = 500_000;
+const MAX_UNCOVERED_VOICE_RATIO: f64 = 0.05;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +33,42 @@ pub struct StoryboardCheckReport {
     pub warnings: Vec<StoryboardDiagnostic>,
 }
 
-/// Évalue la qualité structurelle et les garde-fous du storyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoryboardGateMode {
+    Standard,
+    /// Porte A (étape 09 · visual_shot_list) : intention, actes, rythme avant sourcing.
+    IntentionGateA,
+    /// Porte B (étape 11 · visual_coverage_check) : illustré, 0 working card, planche + audit-mark frais.
+    IllustratedGateB,
+}
+
+#[derive(Clone, Debug)]
+pub struct StoryboardCheckOptions<'a> {
+    pub act_filter: Option<&'a str>,
+    /// `off | hook_only | full_board`
+    pub pause_mode: &'a str,
+    pub for_transfer_or_export: bool,
+    pub gate_mode: StoryboardGateMode,
+    pub voice_duration_us: Option<i64>,
+    pub has_fresh_sheet: Option<bool>,
+    pub open_blocking_comment_count: usize,
+}
+
+impl Default for StoryboardCheckOptions<'_> {
+    fn default() -> Self {
+        Self {
+            act_filter: None,
+            pause_mode: "off",
+            for_transfer_or_export: false,
+            gate_mode: StoryboardGateMode::Standard,
+            voice_duration_us: None,
+            has_fresh_sheet: None,
+            open_blocking_comment_count: 0,
+        }
+    }
+}
+
+/// Évalue la qualité structurelle et les garde-fous du storyboard (API rétrocompatible).
 /// Note : un contrôle vert n'équivaut JAMAIS à une validation humaine.
 pub fn evaluate_storyboard(
     plans: &mut [StoryboardPlanView],
@@ -38,27 +76,57 @@ pub fn evaluate_storyboard(
     pause_after_storyboard: bool,
     for_transfer_or_export: bool,
 ) -> StoryboardCheckReport {
+    evaluate_storyboard_with_options(
+        plans,
+        &StoryboardCheckOptions {
+            act_filter,
+            pause_mode: if pause_after_storyboard {
+                "full_board"
+            } else {
+                "off"
+            },
+            for_transfer_or_export,
+            gate_mode: StoryboardGateMode::Standard,
+            voice_duration_us: None,
+            has_fresh_sheet: None,
+            open_blocking_comment_count: 0,
+        },
+    )
+}
+
+/// Évalue le Storyboard avec prise en charge complète Porte A / Porte B,
+/// mode de pause (`off | hook_only | full_board`), couverture voix, écarts temporels,
+/// planche fraîche et audit-mark frais.
+pub fn evaluate_storyboard_with_options(
+    plans: &mut [StoryboardPlanView],
+    opts: &StoryboardCheckOptions<'_>,
+) -> StoryboardCheckReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    let pause_mode = normalize_storyboard_pause_mode(opts.pause_mode).unwrap_or("off");
+    let pause_active = pause_mode != "off";
+    let strict_illustrated =
+        opts.for_transfer_or_export || opts.gate_mode == StoryboardGateMode::IllustratedGateB;
+    let strict_intention = opts.gate_mode == StoryboardGateMode::IntentionGateA;
 
     let indices: Vec<usize> = plans
         .iter()
         .enumerate()
-        .filter(|(_, p)| act_filter.is_none_or(|act| act == "all" || p.act_id == act))
+        .filter(|(_, p)| opts.act_filter.is_none_or(|act| act == "all" || p.act_id == act))
         .map(|(i, _)| i)
         .collect();
 
     if indices.is_empty() {
-        warnings.push(StoryboardDiagnostic {
+        errors.push(StoryboardDiagnostic {
             code: "STORYBOARD_EMPTY".to_owned(),
-            severity: "warning".to_owned(),
+            severity: "error".to_owned(),
             message: "Aucun plan dans le storyboard pour cette portée.".to_owned(),
             plan_ids: Vec::new(),
         });
         return StoryboardCheckReport {
-            passed: true,
-            ready_for_production: !pause_after_storyboard,
-            pause_required: pause_after_storyboard,
+            passed: false,
+            ready_for_production: false,
+            pause_required: pause_active,
             working_card_count: 0,
             missing_license_count: 0,
             unapproved_count: 0,
@@ -72,8 +140,14 @@ pub fn evaluate_storyboard(
     let mut missing_license_ids = Vec::new();
     let mut incomplete_intention_ids = Vec::new();
     let mut overlap_ids = Vec::new();
+    let mut gap_ids = Vec::new();
+    let mut hook_issue_ids = Vec::new();
     let mut unapproved_ids = Vec::new();
-    let mut hesitant_count = 0usize;
+    let mut unapproved_hook_ids = Vec::new();
+    let mut hesitant_ids = Vec::new();
+    let mut hesitant_hook_ids = Vec::new();
+    let mut unaudited_ids = Vec::new();
+    let mut covered_duration_us: i64 = 0;
 
     let mut prev_end_us: Option<i64> = None;
     let mut repeat_run: Vec<String> = Vec::new();
@@ -82,31 +156,60 @@ pub fn evaluate_storyboard(
     for &idx in &indices {
         let p = &mut plans[idx];
         p.warning_codes.clear();
+        let in_hook = p.start_us < HOOK_WINDOW_US;
+        covered_duration_us += (p.end_us - p.start_us).max(0);
 
         if p.approval_status == "hesitant" {
-            hesitant_count += 1;
+            hesitant_ids.push(p.plan_id.clone());
+            if in_hook {
+                hesitant_hook_ids.push(p.plan_id.clone());
+            }
         }
         if !p.human_approved {
             unapproved_ids.push(p.plan_id.clone());
+            if in_hook {
+                unapproved_hook_ids.push(p.plan_id.clone());
+            }
+        }
+        if !p.human_approved && p.approval_status != "agent_audited" {
+            unaudited_ids.push(p.plan_id.clone());
         }
         if p.is_working_card {
             working_card_ids.push(p.plan_id.clone());
             p.warning_codes.push("WORKING_CARD".to_owned());
+            if in_hook {
+                hook_issue_ids.push(p.plan_id.clone());
+            }
         }
         if p.media_path.is_some() && !p.rights_declared {
             missing_license_ids.push(p.plan_id.clone());
             p.warning_codes.push("MISSING_LICENSE".to_owned());
+            if in_hook {
+                hook_issue_ids.push(p.plan_id.clone());
+            }
         }
-        if p.intent.trim().is_empty() && p.focus.trim().is_empty() && p.target_medium == "unspecified"
-        {
+        let intention_incomplete = if strict_intention {
+            p.intent.trim().is_empty() || p.target_medium == "unspecified"
+        } else {
+            p.intent.trim().is_empty()
+                && p.focus.trim().is_empty()
+                && p.target_medium == "unspecified"
+        };
+        if intention_incomplete {
             incomplete_intention_ids.push(p.plan_id.clone());
             p.warning_codes.push("INTENTION_INCOMPLETE".to_owned());
         }
-        if let Some(prev_end) = prev_end_us
-            && p.start_us < prev_end - 50_000
-        {
-            overlap_ids.push(p.plan_id.clone());
-            p.warning_codes.push("TIMING_OVERLAP".to_owned());
+        if let Some(prev_end) = prev_end_us {
+            if p.start_us < prev_end - 50_000 {
+                overlap_ids.push(p.plan_id.clone());
+                p.warning_codes.push("TIMING_OVERLAP".to_owned());
+            } else if p.start_us - prev_end > MAX_TIMING_GAP_US {
+                gap_ids.push(p.plan_id.clone());
+                p.warning_codes.push("TIMING_GAP".to_owned());
+                if in_hook {
+                    hook_issue_ids.push(p.plan_id.clone());
+                }
+            }
         }
         prev_end_us = Some(p.end_us);
 
@@ -115,36 +218,48 @@ pub fn evaluate_storyboard(
         } else {
             p.target_medium.clone()
         };
-        if prev_format.as_deref() == Some(key.as_str()) && key != "unspecified" {
+        let is_contemplative = key.eq_ignore_ascii_case("contemplative_ambient_quote");
+        if prev_format.as_deref() == Some(key.as_str()) && key != "unspecified" && !is_contemplative
+        {
             repeat_run.push(p.plan_id.clone());
         } else {
             if repeat_run.len() >= 3 {
-                warnings.push(StoryboardDiagnostic {
+                let diag = StoryboardDiagnostic {
                     code: "FORMAT_REPETITION".to_owned(),
-                    severity: "warning".to_owned(),
+                    severity: if strict_intention { "error" } else { "warning" }.to_owned(),
                     message: format!(
                         "{} plans consécutifs utilisent le même format/médium ({}).",
                         repeat_run.len(),
                         prev_format.as_deref().unwrap_or("")
                     ),
                     plan_ids: repeat_run.clone(),
-                });
+                };
+                if strict_intention {
+                    errors.push(diag);
+                } else {
+                    warnings.push(diag);
+                }
             }
             repeat_run = vec![p.plan_id.clone()];
             prev_format = Some(key);
         }
     }
     if repeat_run.len() >= 3 {
-        warnings.push(StoryboardDiagnostic {
+        let diag = StoryboardDiagnostic {
             code: "FORMAT_REPETITION".to_owned(),
-            severity: "warning".to_owned(),
+            severity: if strict_intention { "error" } else { "warning" }.to_owned(),
             message: format!(
                 "{} plans consécutifs utilisent le même format/médium ({}).",
                 repeat_run.len(),
                 prev_format.as_deref().unwrap_or("")
             ),
             plan_ids: repeat_run,
-        });
+        };
+        if strict_intention {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
     }
 
     if !overlap_ids.is_empty() {
@@ -159,22 +274,52 @@ pub fn evaluate_storyboard(
         });
     }
 
+    if !gap_ids.is_empty() {
+        let diag = StoryboardDiagnostic {
+            code: "TIMING_GAP".to_owned(),
+            severity: if strict_illustrated { "error" } else { "warning" }.to_owned(),
+            message: format!(
+                "{} trou(s) temporel(s) > 0,5 s détecté(s) dans le storyboard.",
+                gap_ids.len()
+            ),
+            plan_ids: gap_ids,
+        };
+        if strict_illustrated {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
+    }
+
+    if let Some(voice_dur) = opts.voice_duration_us
+        && voice_dur > 0
+    {
+        let uncovered_ratio =
+            (1.0 - (covered_duration_us as f64 / voice_dur as f64)).clamp(0.0, 1.0);
+        if uncovered_ratio > MAX_UNCOVERED_VOICE_RATIO {
+            errors.push(StoryboardDiagnostic {
+                code: "VOICE_COVERAGE_LOW".to_owned(),
+                severity: "error".to_owned(),
+                message: format!(
+                    "Couverture voix insuffisante ({:.1} % couvert, seuil minimal 95 %).",
+                    (1.0 - uncovered_ratio) * 100.0
+                ),
+                plan_ids: Vec::new(),
+            });
+        }
+    }
+
     if !working_card_ids.is_empty() {
         let diag = StoryboardDiagnostic {
             code: "WORKING_CARD_BLOCKED".to_owned(),
-            severity: if for_transfer_or_export {
-                "error"
-            } else {
-                "warning"
-            }
-            .to_owned(),
+            severity: if strict_illustrated { "error" } else { "warning" }.to_owned(),
             message: format!(
                 "{} carte(s) de travail provisoire(s) : interdit au montage et à l'export final.",
                 working_card_ids.len()
             ),
             plan_ids: working_card_ids.clone(),
         };
-        if for_transfer_or_export {
+        if strict_illustrated {
             errors.push(diag);
         } else {
             warnings.push(diag);
@@ -184,47 +329,129 @@ pub fn evaluate_storyboard(
     if !missing_license_ids.is_empty() {
         let diag = StoryboardDiagnostic {
             code: "MISSING_LICENSE".to_owned(),
-            severity: if for_transfer_or_export {
-                "error"
-            } else {
-                "warning"
-            }
-            .to_owned(),
+            severity: if strict_illustrated { "error" } else { "warning" }.to_owned(),
             message: format!(
                 "{} plan(s) utilisent un média sans provenance/licence déclarée.",
                 missing_license_ids.len()
             ),
             plan_ids: missing_license_ids.clone(),
         };
-        if for_transfer_or_export {
+        if strict_illustrated {
             errors.push(diag);
         } else {
             warnings.push(diag);
         }
     }
 
-    if !incomplete_intention_ids.is_empty() {
-        warnings.push(StoryboardDiagnostic {
-            code: "INTENTION_INCOMPLETE".to_owned(),
-            severity: "warning".to_owned(),
+    if !hook_issue_ids.is_empty() && strict_illustrated {
+        hook_issue_ids.sort();
+        hook_issue_ids.dedup();
+        errors.push(StoryboardDiagnostic {
+            code: "HOOK_QUALITY_BLOCKED".to_owned(),
+            severity: "error".to_owned(),
             message: format!(
-                "{} plan(s) n'ont pas encore d'intention, de foyer ni de matière renseignés.",
-                incomplete_intention_ids.len()
+                "Hook 0–30 s non conforme : {} plan(s) avec carte de travail, licence manquante ou trou.",
+                hook_issue_ids.len()
             ),
-            plan_ids: incomplete_intention_ids,
+            plan_ids: hook_issue_ids,
         });
     }
 
-    let pause_required = pause_after_storyboard && !unapproved_ids.is_empty();
+    if !incomplete_intention_ids.is_empty() {
+        let diag = StoryboardDiagnostic {
+            code: "INTENTION_INCOMPLETE".to_owned(),
+            severity: if strict_intention { "error" } else { "warning" }.to_owned(),
+            message: format!(
+                "{} plan(s) n'ont pas encore d'intention ou de matière renseignées.",
+                incomplete_intention_ids.len()
+            ),
+            plan_ids: incomplete_intention_ids,
+        };
+        if strict_intention {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
+    }
+
+    if opts.open_blocking_comment_count > 0 {
+        let diag = StoryboardDiagnostic {
+            code: "OPEN_COMMENTS_BLOCKING".to_owned(),
+            severity: if strict_illustrated { "error" } else { "warning" }.to_owned(),
+            message: format!(
+                "{} remarque(s) humaine(s) de correction ou refonte restent ouvertes.",
+                opts.open_blocking_comment_count
+            ),
+            plan_ids: Vec::new(),
+        };
+        if strict_illustrated {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
+    }
+
+    if !hesitant_ids.is_empty() {
+        let blocking_hesitant =
+            strict_illustrated && (pause_active || !hesitant_hook_ids.is_empty());
+        let diag = StoryboardDiagnostic {
+            code: "HESITANT_UNRESOLVED".to_owned(),
+            severity: if blocking_hesitant { "error" } else { "warning" }.to_owned(),
+            message: format!(
+                "{} plan(s) marqués « j'hésite » restent à arbitrer.",
+                hesitant_ids.len()
+            ),
+            plan_ids: hesitant_ids.clone(),
+        };
+        if blocking_hesitant {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
+    }
+
+    if opts.gate_mode == StoryboardGateMode::IllustratedGateB {
+        if opts.has_fresh_sheet == Some(false) {
+            errors.push(StoryboardDiagnostic {
+                code: "SHEET_MISSING_OR_STALE".to_owned(),
+                severity: "error".to_owned(),
+                message: "Planche-contact PNG manquante ou périmée : lancer `editing-studio storyboard render-sheet`.".to_owned(),
+                plan_ids: Vec::new(),
+            });
+        }
+        if !unaudited_ids.is_empty() {
+            errors.push(StoryboardDiagnostic {
+                code: "AGENT_AUDIT_STALE".to_owned(),
+                severity: "error".to_owned(),
+                message: format!(
+                    "{} plan(s) n'ont pas d'auto-audit agent frais (`audit-mark`) ni de validation humaine.",
+                    unaudited_ids.len()
+                ),
+                plan_ids: unaudited_ids,
+            });
+        }
+    }
+
+    let pending_approval_ids = match pause_mode {
+        "hook_only" => &unapproved_hook_ids,
+        "full_board" => &unapproved_ids,
+        _ => &unapproved_ids,
+    };
+    let pause_required = pause_active && !pending_approval_ids.is_empty();
     if pause_required {
+        let scope_label = if pause_mode == "hook_only" {
+            "Hook 0–30 s"
+        } else {
+            "storyboard complet"
+        };
         warnings.push(StoryboardDiagnostic {
             code: "HUMAN_APPROVAL_REQUIRED".to_owned(),
             severity: "warning".to_owned(),
             message: format!(
-                "Pause après storyboard active : {} plan(s) attendent une validation humaine.",
-                unapproved_ids.len()
+                "Pause active ({scope_label}) : {} plan(s) attendent une validation humaine.",
+                pending_approval_ids.len()
             ),
-            plan_ids: unapproved_ids.clone(),
+            plan_ids: pending_approval_ids.clone(),
         });
     }
 
@@ -236,15 +463,16 @@ pub fn evaluate_storyboard(
         pause_required,
         working_card_count: working_card_ids.len(),
         missing_license_count: missing_license_ids.len(),
-        unapproved_count: unapproved_ids.len(),
-        hesitant_count,
+        unapproved_count: pending_approval_ids.len(),
+        hesitant_count: hesitant_ids.len(),
         errors,
         warnings,
     }
 }
 
-/// Détecte de manière purement informative les écarts entre le storyboard validé
-/// et la timeline actuelle (n'écrase jamais les retouches humaines du montage).
+/// Détecte de manière purement informative les écarts entre le storyboard
+/// (validé humainement OU audité par l'agent) et la timeline actuelle.
+/// N'écrase jamais les retouches humaines du montage.
 pub fn detect_montage_drift(
     plans: &[StoryboardPlanView],
     composition: Option<&Composition>,
@@ -280,9 +508,15 @@ pub fn detect_montage_drift(
 
     let mut items = Vec::new();
     for plan in plans {
-        if !plan.human_approved {
+        let is_tracked = plan.human_approved || plan.approval_status == "agent_audited";
+        if !is_tracked {
             continue;
         }
+        let origin_label = if plan.human_approved {
+            "validé au storyboard"
+        } else {
+            "audité au storyboard"
+        };
         let overlapping: Vec<&(i64, i64, String)> = timeline_spans
             .iter()
             .filter(|(s, e, _)| *s < plan.end_us && *e > plan.start_us)
@@ -293,7 +527,7 @@ pub fn detect_montage_drift(
                 sequence: plan.sequence,
                 kind: "missing_on_timeline".to_owned(),
                 message: format!(
-                    "Plan {} validé au storyboard mais absent de la timeline sur cette plage.",
+                    "Plan {} {origin_label} mais absent de la timeline sur cette plage.",
                     plan.sequence
                 ),
                 start_us: plan.start_us,
@@ -312,7 +546,7 @@ pub fn detect_montage_drift(
                     sequence: plan.sequence,
                     kind: "media_changed".to_owned(),
                     message: format!(
-                        "Plan {} : le média monté diffère de celui validé au storyboard (vos retouches restent préservées).",
+                        "Plan {} : le média monté diffère de celui {origin_label} (vos retouches restent préservées).",
                         plan.sequence
                     ),
                     start_us: plan.start_us,
@@ -327,7 +561,7 @@ pub fn detect_montage_drift(
                 sequence: plan.sequence,
                 kind: "timing_shifted".to_owned(),
                 message: format!(
-                    "Plan {} : décalage temporel > 0,5 s entre le montage et le storyboard.",
+                    "Plan {} : décalage temporel > 0,5 s entre le montage et le storyboard ({origin_label}).",
                     plan.sequence
                 ),
                 start_us: plan.start_us,

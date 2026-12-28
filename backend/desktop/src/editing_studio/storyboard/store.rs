@@ -1,12 +1,14 @@
 //! Persistance SQLite autonome du Storyboard (0 octet ajouté dans `storage/mod.rs`).
 
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 use uuid::Uuid;
 
+use super::sheet::{StoryboardSheetPage, StoryboardSheetReport};
 use super::{
     StoryboardAnchor, StoryboardCommentRecord, StoryboardDiffItem, StoryboardEventRecord,
     StoryboardPlanMetaInput, StoryboardPlanView, StoryboardVerdictRecord, StoryboardWordRange,
@@ -17,6 +19,19 @@ use crate::storage::Database;
 const CLAIM_LEASE_MS: i64 = 15 * 60 * 1000;
 const VALID_SCOPES: &[&str] = &["film", "act", "selection", "plan", "region", "words"];
 const VALID_COMMENT_KINDS: &[&str] = &["note", "correct", "redo"];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryboardSheetRenderRecord {
+    pub render_id: String,
+    pub project_id: String,
+    pub composition_id: String,
+    pub act_scope: String,
+    pub plan_fingerprints_hash: String,
+    pub page_count: usize,
+    pub pages: Vec<StoryboardSheetPage>,
+    pub rendered_at_ms: i64,
+}
 
 #[derive(Clone, Debug)]
 pub struct NewStoryboardComment {
@@ -142,9 +157,168 @@ impl StoryboardStore {
                     summary_text TEXT NOT NULL DEFAULT '',
                     visited_at_ms INTEGER NOT NULL,
                     PRIMARY KEY (project_id, composition_id, plan_id)
-                );",
+                );
+
+                CREATE TABLE IF NOT EXISTS storyboard_sheet_renders (
+                    render_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    composition_id TEXT NOT NULL,
+                    act_scope TEXT NOT NULL,
+                    plan_fingerprints_hash TEXT NOT NULL,
+                    page_count INTEGER NOT NULL,
+                    pages_json TEXT NOT NULL,
+                    rendered_at_ms INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_storyboard_sheet_renders_lookup
+                    ON storyboard_sheet_renders(project_id, composition_id, act_scope, rendered_at_ms DESC);",
             )
             .map_err(|e| format!("Initialisation des tables storyboard impossible : {e}"))
+    }
+
+    pub fn has_stored_storyboard_data(
+        &self,
+        project_id: &str,
+        composition_id: &str,
+    ) -> Result<bool, String> {
+        let count: i64 = self
+            .database
+            .connection
+            .query_row(
+                "SELECT (
+                    (SELECT COUNT(1) FROM storyboard_plans WHERE project_id=?1 AND composition_id=?2) +
+                    (SELECT COUNT(1) FROM storyboard_verdicts WHERE project_id=?1 AND composition_id=?2) +
+                    (SELECT COUNT(1) FROM storyboard_comments WHERE project_id=?1 AND composition_id=?2) +
+                    (SELECT COUNT(1) FROM storyboard_sheet_renders WHERE project_id=?1 AND composition_id=?2)
+                )",
+                params![project_id, composition_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(count > 0)
+    }
+
+    pub fn record_sheet_render(
+        &mut self,
+        project_id: &str,
+        composition_id: &str,
+        act_scope: &str,
+        plan_fingerprints_hash: &str,
+        report: &StoryboardSheetReport,
+    ) -> Result<StoryboardSheetRenderRecord, String> {
+        let scope = if act_scope.trim().is_empty() {
+            "all"
+        } else {
+            act_scope.trim()
+        };
+        let render_id = format!("sbr_{}", Uuid::new_v4().simple());
+        let now = now_ms();
+        let pages_json = serde_json::to_string(&report.pages).map_err(|e| e.to_string())?;
+        let page_count = report.pages.len();
+        let tx = self
+            .database
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO storyboard_sheet_renders(
+                render_id, project_id, composition_id, act_scope, plan_fingerprints_hash,
+                page_count, pages_json, rendered_at_ms
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                render_id,
+                project_id,
+                composition_id,
+                scope,
+                plan_fingerprints_hash,
+                page_count as i64,
+                pages_json,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        insert_event_tx(
+            &tx,
+            project_id,
+            composition_id,
+            "storyboard.sheet.rendered",
+            "agent",
+            &json!({
+                "renderId": render_id,
+                "actScope": scope,
+                "planFingerprintsHash": plan_fingerprints_hash,
+                "pageCount": page_count
+            }),
+            now,
+        )?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(StoryboardSheetRenderRecord {
+            render_id,
+            project_id: project_id.to_owned(),
+            composition_id: composition_id.to_owned(),
+            act_scope: scope.to_owned(),
+            plan_fingerprints_hash: plan_fingerprints_hash.to_owned(),
+            page_count,
+            pages: report.pages.clone(),
+            rendered_at_ms: now,
+        })
+    }
+
+    /// Vérifie qu'une planche-contact PNG fraîche existe pour l'empreinte courante
+    /// ET que tous les fichiers PNG générés sont bien présents sur disque.
+    pub fn latest_fresh_sheet_render(
+        &self,
+        project_id: &str,
+        composition_id: &str,
+        act_scope: &str,
+        expected_hash: &str,
+    ) -> Result<Option<StoryboardSheetRenderRecord>, String> {
+        let scope = if act_scope.trim().is_empty() {
+            "all"
+        } else {
+            act_scope.trim()
+        };
+        let mut stmt = self
+            .database
+            .connection
+            .prepare(
+                "SELECT render_id, project_id, composition_id, act_scope, plan_fingerprints_hash,
+                        page_count, pages_json, rendered_at_ms
+                 FROM storyboard_sheet_renders
+                 WHERE project_id=?1 AND composition_id=?2
+                   AND (act_scope=?3 OR act_scope='all')
+                   AND plan_fingerprints_hash=?4
+                 ORDER BY rendered_at_ms DESC LIMIT 5",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![project_id, composition_id, scope, expected_hash], |row| {
+                let pages_raw: String = row.get(6)?;
+                let pages: Vec<StoryboardSheetPage> =
+                    serde_json::from_str(&pages_raw).unwrap_or_default();
+                Ok(StoryboardSheetRenderRecord {
+                    render_id: row.get(0)?,
+                    project_id: row.get(1)?,
+                    composition_id: row.get(2)?,
+                    act_scope: row.get(3)?,
+                    plan_fingerprints_hash: row.get(4)?,
+                    page_count: row.get::<_, i64>(5)?.max(0) as usize,
+                    pages,
+                    rendered_at_ms: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let record = row.map_err(|e| e.to_string())?;
+            if !record.pages.is_empty()
+                && record
+                    .pages
+                    .iter()
+                    .all(|page| !page.output_path.trim().is_empty() && Path::new(&page.output_path).is_file())
+            {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
     }
 
     pub fn upsert_plans(
@@ -180,9 +354,9 @@ impl StoryboardStore {
                 "INSERT INTO storyboard_plans(project_id, composition_id, plan_id, sequence, meta_json, updated_at_ms)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(project_id, composition_id, plan_id) DO UPDATE SET
-                    sequence = excluded.sequence,
-                    meta_json = excluded.meta_json,
-                    updated_at_ms = excluded.updated_at_ms",
+                   sequence = excluded.sequence,
+                   meta_json = excluded.meta_json,
+                   updated_at_ms = excluded.updated_at_ms",
                 params![project_id, composition_id, plan_id, i64::from(seq), raw, now],
             )
             .map_err(|e| e.to_string())?;
@@ -766,10 +940,10 @@ impl StoryboardStore {
                 "INSERT INTO storyboard_snapshots(project_id, composition_id, plan_id, fingerprint, preview_path, summary_text, visited_at_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7)
                  ON CONFLICT(project_id, composition_id, plan_id) DO UPDATE SET
-                    fingerprint=excluded.fingerprint,
-                    preview_path=excluded.preview_path,
-                    summary_text=excluded.summary_text,
-                    visited_at_ms=excluded.visited_at_ms",
+                   fingerprint=excluded.fingerprint,
+                   preview_path=excluded.preview_path,
+                   summary_text=excluded.summary_text,
+                   visited_at_ms=excluded.visited_at_ms",
                 params![
                     project_id,
                     composition_id,

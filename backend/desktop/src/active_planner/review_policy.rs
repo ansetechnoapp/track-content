@@ -86,10 +86,17 @@ fn set_human_gate_check(step: &mut ActivePlanStepRecord, enabled: bool) {
 }
 
 pub fn apply_review_policy_to_steps(steps: &mut [ActivePlanStepRecord], policy: &ReviewPolicy) {
+    let storyboard_pause = policy.has_storyboard_pause();
     for step in steps.iter_mut() {
         if step.step_key == "visual_shot_list" {
-            set_human_gate_check(step, policy.pause_after_storyboard);
-            step.decision_kind = if policy.pause_after_storyboard {
+            // Porte A (intention) reste sans pause humaine bloquante ; la pause illustrée vit en Porte B (étape 11).
+            set_human_gate_check(step, false);
+            step.decision_kind = None;
+            continue;
+        }
+        if step.step_key == "visual_coverage_check" {
+            set_human_gate_check(step, storyboard_pause);
+            step.decision_kind = if storyboard_pause {
                 Some("review_segment".to_owned())
             } else {
                 None
@@ -260,6 +267,19 @@ impl ActivePlannerStore {
                         params![json_str, now, plan.plan_id],
                     )
                     .map_err(database_error)?;
+                let pause_enabled = normalized.has_storyboard_pause();
+                self.database
+                    .set_setting_value(
+                        &format!("storyboard.pause_mode.{pid}"),
+                        &json!(normalized.storyboard_pause_mode),
+                    )
+                    .map_err(|e| PlannerError::new("database_error", e))?;
+                self.database
+                    .set_setting_value(
+                        &format!("storyboard.pause_after.{pid}"),
+                        &json!(pause_enabled),
+                    )
+                    .map_err(|e| PlannerError::new("database_error", e))?;
                 for step in &editable {
                     let checks_json = serde_json::to_string(&step.auto_checks)
                         .map_err(|e| PlannerError::invalid(e.to_string()))?;
@@ -311,11 +331,14 @@ mod tests {
             silent_self_audit_hook_30s: false,
             keep_final_export_gate: true,
             pause_after_storyboard: false,
+            storyboard_pause_mode: "hook_only".to_owned(),
         }
         .normalize()
         .unwrap();
         assert!(p.silent_self_audit_hook_30s);
         assert_eq!(p.interval_sec, 420);
+        assert_eq!(p.storyboard_pause_mode, "hook_only");
+        assert!(p.pause_after_storyboard);
 
         assert!(
             ReviewPolicy {
@@ -404,7 +427,7 @@ mod tests {
         let angle2 = opt2.steps.iter().find(|s| s.step_key == "idea_angle_selection").unwrap();
         assert!(!angle2.requires_human_gate);
 
-        // Toggle pauseAfterStoryboard on and back off on step 09 (visual_shot_list).
+        // Toggle storyboardPauseMode on step 11 (visual_coverage_check, Porte B).
         store
             .set_review_policy(
                 "project",
@@ -412,14 +435,14 @@ mod tests {
                 None,
                 &json!({
                     "mode": "full_auto_end_review",
-                    "pauseAfterStoryboard": true
+                    "storyboardPauseMode": "hook_only"
                 }),
             )
             .unwrap();
         let paused = store.show_plan("proj_rp_opt").unwrap();
-        let shot_paused = paused.steps.iter().find(|s| s.step_key == "visual_shot_list").unwrap();
-        assert!(shot_paused.requires_human_gate);
-        assert_eq!(shot_paused.decision_kind.as_deref(), Some("review_segment"));
+        let gate_b = paused.steps.iter().find(|s| s.step_key == "visual_coverage_check").unwrap();
+        assert!(gate_b.requires_human_gate);
+        assert_eq!(gate_b.decision_kind.as_deref(), Some("review_segment"));
 
         store
             .set_review_policy(
@@ -428,14 +451,15 @@ mod tests {
                 None,
                 &json!({
                     "mode": "full_auto_end_review",
-                    "pauseAfterStoryboard": false
+                    "pauseAfterStoryboard": false,
+                    "storyboardPauseMode": "off"
                 }),
             )
             .unwrap();
         let resumed = store.show_plan("proj_rp_opt").unwrap();
-        let shot_resumed = resumed.steps.iter().find(|s| s.step_key == "visual_shot_list").unwrap();
-        assert!(!shot_resumed.requires_human_gate);
-        assert!(shot_resumed.decision_kind.is_none());
+        let gate_b_resumed = resumed.steps.iter().find(|s| s.step_key == "visual_coverage_check").unwrap();
+        assert!(!gate_b_resumed.requires_human_gate);
+        assert!(gate_b_resumed.decision_kind.is_none());
 
         let audit_step = opt2
             .steps
@@ -448,6 +472,107 @@ mod tests {
         let packet = store.next_mission(Some("proj_rp_opt")).unwrap();
         let bytes = serde_json::to_vec(&packet).unwrap().len();
         assert!(bytes <= 6000, "MissionPacket too large: {bytes}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_review_policy_hook_only_syncs_settings_and_blocks_transfer_guard() {
+        use crate::editing_studio::storyboard::transfer_guard::{
+            enforce_storyboard_transfer_guards_at, read_persisted_pause_mode,
+        };
+        use crate::editing_studio::{
+            ScriptVisualDocument, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
+            VisualTimingBasis,
+        };
+
+        let dir = std::env::temp_dir().join(format!(
+            "sb_rp_sync_guard_{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = ActivePlannerStore::from_path(&dir).unwrap();
+        let pid = "proj_rp_sync";
+        store
+            .database
+            .connection
+            .execute(
+                "INSERT OR IGNORE INTO project_registry
+                 (folder_id,project_id,title,draft_id,archived,link_status,
+                  observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+                 VALUES('folder-rp-sync',?1,'Sync Test',NULL,0,'missing',NULL,NULL,?2,1)",
+                rusqlite::params![pid, "0".repeat(64)],
+            )
+            .unwrap();
+        store.init_plan(pid, None).unwrap();
+
+        store
+            .set_review_policy(
+                "project",
+                Some(pid),
+                None,
+                &json!({
+                    "mode": "full_auto_end_review",
+                    "storyboardPauseMode": "hook_only"
+                }),
+            )
+            .unwrap();
+
+        assert_eq!(
+            store
+                .database
+                .setting_value(&format!("storyboard.pause_mode.{pid}"))
+                .unwrap()
+                .and_then(|v| v.as_str().map(str::to_owned)),
+            Some("hook_only".to_owned())
+        );
+        assert_eq!(
+            store
+                .database
+                .setting_value(&format!("storyboard.pause_after.{pid}"))
+                .unwrap()
+                .and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(read_persisted_pause_mode(&store.database, pid), "hook_only");
+
+        let db_path = store
+            .database
+            .connection
+            .path()
+            .map(std::path::Path::new)
+            .expect("temp db path");
+        let doc = ScriptVisualDocument::new_for_composition(pid, Some("comp-1"));
+        let placement = ScriptVisualPlacement {
+            placement_id: "pl-sync".to_owned(),
+            candidate_id: "cand-sync".to_owned(),
+            review_state: ScriptVisualPlacementReviewState::Approved,
+            passage_ids: vec!["p-1".to_owned()],
+            start_us: 0,
+            end_us: 4_000_000,
+            timing_basis: VisualTimingBasis::Imported,
+            source_in_us: 0,
+            timing_needs_review: false,
+        };
+        let err = enforce_storyboard_transfer_guards_at(
+            Some(db_path),
+            pid,
+            "comp-1",
+            &doc,
+            &placement,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.starts_with("PAUSE_AFTER_STORYBOARD_BLOCKED:"), "{err}");
+
+        // Vérifie que `read_persisted_pause_mode` priorise `active_plans.review_policy_json`
+        // même si `settings` contient une valeur divergente.
+        store
+            .database
+            .set_setting_value(&format!("storyboard.pause_mode.{pid}"), &json!("off"))
+            .unwrap();
+        assert_eq!(read_persisted_pause_mode(&store.database, pid), "hook_only");
+
+        drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -51,6 +51,20 @@ fn global_skill_digest(
     }
 }
 
+fn inject_priority_global_hints(global_hints: &mut Vec<GlobalSkillHintDigest>, ids: &[&str]) {
+    let mut front = Vec::new();
+    for id in ids {
+        if let Some(pos) = global_hints.iter().position(|h| h.id == *id) {
+            front.push(global_hints.remove(pos));
+        } else if let Some(hint) = find_global_skill_hint(id) {
+            front.push(global_skill_digest(id, hint));
+        }
+    }
+    front.append(global_hints);
+    front.truncate(4);
+    *global_hints = front;
+}
+
 impl ActivePlannerStore {
     pub fn resolve_effective_skill(
         &mut self,
@@ -95,17 +109,26 @@ impl ActivePlannerStore {
                 }
             }
         }
-        if step.step_key == "voice_generation_or_import" {
-            for voice_skill_id in ["human_voice_direction", "gemini_tts_voice"] {
-                if global_hints.len() >= 4 {
-                    break;
-                }
-                if !global_hints.iter().any(|hint| hint.id == voice_skill_id)
-                    && let Some(hint) = find_global_skill_hint(voice_skill_id)
-                {
-                    global_hints.push(global_skill_digest(voice_skill_id, hint));
-                }
+        match step.step_key.as_str() {
+            "voice_generation_or_import" => {
+                inject_priority_global_hints(
+                    &mut global_hints,
+                    &["human_voice_direction", "gemini_tts_voice"],
+                );
             }
+            "visual_shot_list" => {
+                inject_priority_global_hints(
+                    &mut global_hints,
+                    &["visual_production_director", "script_to_video_pipeline"],
+                );
+            }
+            "visual_coverage_check" => {
+                inject_priority_global_hints(
+                    &mut global_hints,
+                    &["visual_production_director", "ypp_retention_anti_slop_audit"],
+                );
+            }
+            _ => {}
         }
 
         // Couche 2 (Projet)

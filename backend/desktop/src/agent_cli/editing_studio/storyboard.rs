@@ -1,31 +1,50 @@
 //! Sous-commandes CLI `editing-studio storyboard *` pour les agents IA.
 //!
-//! Sécurité stricte : aucune commande CLI ne peut enregistrer une validation humaine.
-//! Les agents peuvent inspecter, enrichir les plans, rendre des planches-contacts PNG,
-//! marquer un plan `hesitant` / `agent_audited`, traiter les remarques humaines et
-//! vérifier si l'interrupteur `pauseAfterStoryboard` exige une attente.
+//! Sécurité stricte : aucune commande CLI ne peut enregistrer une validation humaine
+//! ni désactiver la pause après storyboard sans `--user-authorization`.
+//! Les agents doivent générer des planches-contacts PNG fraîches (`render-sheet`)
+//! avant de pouvoir poser un verdict `agent_audited` (`audit-mark`).
 
 use serde_json::{Value, json};
 use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::active_planner::store::ActivePlannerStore;
 use crate::agent_cli::print_json;
-use crate::editing_studio::storyboard::check::{detect_montage_drift, evaluate_storyboard};
+use crate::editing_studio::storyboard::check::{
+    StoryboardCheckOptions, StoryboardGateMode, detect_montage_drift,
+    evaluate_storyboard_with_options,
+};
 use crate::editing_studio::storyboard::sheet::{
     build_animatic_plan, render_storyboard_sheets, storyboard_cache_dir,
 };
 use crate::editing_studio::storyboard::store::StoryboardStore;
-use crate::editing_studio::storyboard::StoryboardPlanMetaInput;
+use crate::editing_studio::storyboard::{
+    StoryboardPlanMetaInput, StoryboardPlanView, compute_plans_aggregate_hash,
+    compute_voice_duration_us, count_open_blocking_comments, normalize_storyboard_pause_mode,
+    storyboard_pause_mode_from_bool,
+};
 use crate::editing_studio::{ScriptVisualDocument, StudioStore};
 use crate::ui_bridge::studio_storyboard::{
-    build_board_state, read_pause_after_storyboard, write_pause_after_storyboard,
+    build_board_state, create_storyboard_review_decision, load_context,
+    pick_effective_composition, read_storyboard_pause_mode, write_storyboard_pause_mode,
 };
+
+fn resolve_effective_composition_id(
+    project_id: &str,
+    composition_id: Option<&str>,
+) -> Result<String, String> {
+    let store = StudioStore::open()?;
+    let compositions = store.list_compositions(project_id)?;
+    let (_, effective_comp_id) = pick_effective_composition(compositions, composition_id);
+    Ok(effective_comp_id)
+}
 
 pub const COMMANDS: &[&str] = &[
     "editing-studio storyboard state <project-id> [--composition-id <id>] [--act <act-id>]",
     "editing-studio storyboard upsert-plans <request.json>",
-    "editing-studio storyboard check <project-id> [--composition-id <id>] [--act <act-id>] [--for-transfer]",
+    "editing-studio storyboard check <project-id> [--composition-id <id>] [--act <act-id>] [--for-transfer] [--gate-a|--gate-b]",
     "editing-studio storyboard present <project-id> [--composition-id <id>] [--act <act-id>]",
     "editing-studio storyboard events <project-id> [--composition-id <id>] [--after <seq>] [--wait-ms <ms>]",
     "editing-studio storyboard claim-next <project-id> [--composition-id <id>] [--agent-id <id>]",
@@ -35,7 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio storyboard render-sheet <project-id> [--composition-id <id>] [--act <act-id>] [--per-page <n>] [--width <px>]",
     "editing-studio storyboard animatic <project-id> [--composition-id <id>]",
     "editing-studio storyboard drift <project-id> [--composition-id <id>]",
-    "editing-studio storyboard policy <project-id> [--pause <true|false>]",
+    "editing-studio storyboard policy <project-id> [--pause <true|false>|--mode <off|hook_only|full_board>] [--user-authorization <raison>]",
 ];
 
 pub fn handle(args: &[String]) -> Result<(), String> {
@@ -62,6 +81,28 @@ pub fn handle(args: &[String]) -> Result<(), String> {
             COMMANDS.join("\n")
         )),
     }
+}
+
+/// Retourne un avertissement non bloquant `STORYBOARD_BYPASS_DETECTED` côté CLI
+/// si un agent modifie la timeline (`timeline edit` / `motion craft`) alors que le projet
+/// a un plan actif dont l'étape `11 · visual_coverage_check` n'est pas encore `done`.
+pub fn storyboard_bypass_warning(project_id: &str) -> Option<Value> {
+    let mut store = ActivePlannerStore::open().ok()?;
+    let detail = store.show_plan(project_id).ok()?;
+    let step11 = detail
+        .steps
+        .iter()
+        .find(|s| s.step_key == "visual_coverage_check")?;
+    if matches!(step11.status.as_str(), "done" | "skipped") {
+        return None;
+    }
+    Some(json!({
+        "code": "STORYBOARD_BYPASS_DETECTED",
+        "severity": "warning",
+        "stepKey": "visual_coverage_check",
+        "stepStatus": step11.status,
+        "message": "Modification timeline/motion effectuée avant validation de la Porte B Storyboard (étape 11 · visual_coverage_check). Exécute `editing-studio storyboard render-sheet`, `audit-mark` et `drift` avant clôture."
+    }))
 }
 
 fn flag_value(args: &[String], flag: &str) -> Option<String> {
@@ -95,15 +136,17 @@ fn cmd_upsert_plans(req_path: &str) -> Result<(), String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("projectId requis dans request.json.")?;
-    let comp_id = payload["compositionId"]
+    let explicit_comp_id = payload["compositionId"]
         .as_str()
         .or_else(|| payload["composition_id"].as_str())
-        .unwrap_or("main");
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let comp_id = resolve_effective_composition_id(project_id, explicit_comp_id)?;
     let plans: Vec<StoryboardPlanMetaInput> = serde_json::from_value(payload["plans"].clone())
         .map_err(|e| format!("Champ `plans` invalide : {e}"))?;
 
     let mut store = StoryboardStore::open()?;
-    let count = store.upsert_plans(project_id, comp_id, &plans)?;
+    let count = store.upsert_plans(project_id, &comp_id, &plans)?;
     print_json(&json!({
         "ok": true,
         "projectId": project_id,
@@ -116,13 +159,41 @@ fn cmd_check(project_id: &str, args: &[String]) -> Result<(), String> {
     let comp_id = flag_value(args, "--composition-id");
     let act_id = flag_value(args, "--act");
     let for_transfer = has_flag(args, "--for-transfer");
+    let gate_mode = if has_flag(args, "--gate-a") {
+        StoryboardGateMode::IntentionGateA
+    } else if has_flag(args, "--gate-b") {
+        StoryboardGateMode::IllustratedGateB
+    } else {
+        StoryboardGateMode::Standard
+    };
     let mut state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
         .map_err(|(_, msg)| msg)?;
-    let report = evaluate_storyboard(
+    let (doc, comp, _) =
+        load_context(project_id, Some(&state.composition_id)).map_err(|(_, msg)| msg)?;
+    let voice_duration_us = compute_voice_duration_us(comp.as_ref(), &doc);
+    let open_blocking_comment_count = count_open_blocking_comments(&state.comments);
+    let has_fresh_sheet = if gate_mode == StoryboardGateMode::IllustratedGateB {
+        let sb = StoryboardStore::open()?;
+        let expected_hash = compute_plans_aggregate_hash(&state.plans, act_id.as_deref());
+        let act_scope = act_id.as_deref().unwrap_or("all");
+        Some(
+            sb.latest_fresh_sheet_render(project_id, &state.composition_id, act_scope, &expected_hash)?
+                .is_some(),
+        )
+    } else {
+        None
+    };
+    let report = evaluate_storyboard_with_options(
         &mut state.plans,
-        act_id.as_deref(),
-        state.pause_after_storyboard,
-        for_transfer,
+        &StoryboardCheckOptions {
+            act_filter: act_id.as_deref(),
+            pause_mode: &state.storyboard_pause_mode,
+            for_transfer_or_export: for_transfer,
+            gate_mode,
+            voice_duration_us,
+            has_fresh_sheet,
+            open_blocking_comment_count,
+        },
     );
     print_json(&report)
 }
@@ -132,6 +203,11 @@ fn cmd_present(project_id: &str, args: &[String]) -> Result<(), String> {
     let act_id = flag_value(args, "--act");
     let state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
         .map_err(|(_, msg)| msg)?;
+    let decision_id = if state.check.pause_required {
+        create_storyboard_review_decision(project_id, &state, act_id.as_deref(), "cli_agent")
+    } else {
+        None
+    };
     let mut sb = StoryboardStore::open()?;
     let seq = sb.emit_event(
         project_id,
@@ -142,23 +218,37 @@ fn cmd_present(project_id: &str, args: &[String]) -> Result<(), String> {
             "actId": act_id,
             "planCount": state.plans.len(),
             "pauseAfterStoryboard": state.pause_after_storyboard,
+            "storyboardPauseMode": state.storyboard_pause_mode,
             "attentionCount": state.attention_plan_ids.len(),
+            "decisionId": decision_id,
         }),
     )?;
+    let first_sec = state
+        .plans
+        .iter()
+        .find(|p| state.attention_plan_ids.iter().any(|id| id == &p.plan_id))
+        .or_else(|| state.plans.first())
+        .map(|p| (p.start_us.max(0) as f64) / 1_000_000.0)
+        .unwrap_or(0.0);
     print_json(&json!({
         "ok": true,
         "eventSeq": seq,
         "projectId": project_id,
         "compositionId": state.composition_id,
         "pauseAfterStoryboard": state.pause_after_storyboard,
+        "storyboardPauseMode": state.storyboard_pause_mode,
         "readyForProduction": state.check.ready_for_production,
+        "decisionId": decision_id,
         "studioView": "script_visuals",
         "section": "storyboard",
+        "openAnimatic": true,
+        "targetTimecodeSec": first_sec,
     }))
 }
 
 fn cmd_events(project_id: &str, args: &[String]) -> Result<(), String> {
-    let comp_id = flag_value(args, "--composition-id").unwrap_or_else(|| "main".to_owned());
+    let explicit_comp = flag_value(args, "--composition-id");
+    let comp_id = resolve_effective_composition_id(project_id, explicit_comp.as_deref())?;
     let after: i64 = flag_value(args, "--after")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
@@ -175,6 +265,7 @@ fn cmd_events(project_id: &str, args: &[String]) -> Result<(), String> {
             let last_seq = events.last().map(|e| e.seq).unwrap_or(after);
             return print_json(&json!({
                 "ok": true,
+                "compositionId": comp_id,
                 "after": after,
                 "lastSeq": last_seq,
                 "events": events,
@@ -185,11 +276,12 @@ fn cmd_events(project_id: &str, args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_claim_next(project_id: &str, args: &[String]) -> Result<(), String> {
-    let comp_id = flag_value(args, "--composition-id").unwrap_or_else(|| "main".to_owned());
+    let explicit_comp = flag_value(args, "--composition-id");
+    let comp_id = resolve_effective_composition_id(project_id, explicit_comp.as_deref())?;
     let agent_id = flag_value(args, "--agent-id").unwrap_or_else(|| "cli_agent".to_owned());
     let mut sb = StoryboardStore::open()?;
     let claimed = sb.claim_next_comment(project_id, &comp_id, &agent_id)?;
-    print_json(&json!({ "ok": true, "comment": claimed }))
+    print_json(&json!({ "ok": true, "compositionId": comp_id, "comment": claimed }))
 }
 
 fn cmd_submit(project_id: &str, comment_id: &str, args: &[String]) -> Result<(), String> {
@@ -208,22 +300,29 @@ fn cmd_require_approved(project_id: &str, args: &[String]) -> Result<(), String>
     let act_id = flag_value(args, "--act");
     let mut state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
         .map_err(|(_, msg)| msg)?;
-    let report = evaluate_storyboard(
+    let report = evaluate_storyboard_with_options(
         &mut state.plans,
-        act_id.as_deref(),
-        state.pause_after_storyboard,
-        false,
+        &StoryboardCheckOptions {
+            act_filter: act_id.as_deref(),
+            pause_mode: &state.storyboard_pause_mode,
+            for_transfer_or_export: false,
+            gate_mode: StoryboardGateMode::Standard,
+            voice_duration_us: None,
+            has_fresh_sheet: None,
+            open_blocking_comment_count: 0,
+        },
     );
     if report.pause_required {
         return Err(format!(
-            "PAUSE_AFTER_STORYBOARD: {} plan(s) attendent la validation humaine avant de continuer.",
-            report.unapproved_count
+            "PAUSE_AFTER_STORYBOARD: {} plan(s) attendent la validation humaine avant de continuer (mode: {}).",
+            report.unapproved_count, state.storyboard_pause_mode
         ));
     }
     print_json(&json!({
         "ok": true,
         "approvedOrAutoContinue": true,
         "pauseAfterStoryboard": state.pause_after_storyboard,
+        "storyboardPauseMode": state.storyboard_pause_mode,
         "unapprovedCount": report.unapproved_count,
     }))
 }
@@ -232,7 +331,7 @@ fn audit_mark_plans(
     store: &mut StoryboardStore,
     project_id: &str,
     composition_id: &str,
-    plans: &[crate::editing_studio::storyboard::StoryboardPlanView],
+    plans: &[StoryboardPlanView],
     act_filter: Option<&str>,
     note: &str,
 ) -> Result<usize, String> {
@@ -255,19 +354,78 @@ fn audit_mark_plans(
     Ok(marked)
 }
 
+/// Valide les préconditions strictes d'`audit-mark` (non vide, 0 erreur structurelle,
+/// planche-contact PNG fraîche enregistrée pour l'empreinte courante) avant de poser
+/// `agent_audited` sur les plans ciblés.
+pub(crate) fn validate_and_audit_mark_plans(
+    store: &mut StoryboardStore,
+    project_id: &str,
+    composition_id: &str,
+    plans: &mut [StoryboardPlanView],
+    act_filter: Option<&str>,
+    pause_mode: &str,
+    note: &str,
+) -> Result<(usize, String, String), String> {
+    let scoped_count = plans
+        .iter()
+        .filter(|p| act_filter.is_none_or(|a| a == "all" || p.act_id == a))
+        .count();
+    if scoped_count == 0 {
+        return Err("STORYBOARD_EMPTY: aucun plan à auditer pour cette portée.".to_owned());
+    }
+    let open_comments = store.list_comments(project_id, composition_id)?;
+    let open_blocking_comment_count = count_open_blocking_comments(&open_comments);
+    if open_blocking_comment_count > 0 {
+        return Err(format!(
+            "OPEN_COMMENTS_BLOCKING: {open_blocking_comment_count} remarque(s) humaine(s) de correction ou refonte restent ouvertes. Traite-les avant `audit-mark`."
+        ));
+    }
+    let check = evaluate_storyboard_with_options(
+        plans,
+        &StoryboardCheckOptions {
+            act_filter,
+            pause_mode,
+            for_transfer_or_export: false,
+            gate_mode: StoryboardGateMode::Standard,
+            voice_duration_us: None,
+            has_fresh_sheet: None,
+            open_blocking_comment_count,
+        },
+    );
+    if !check.errors.is_empty() {
+        let codes: Vec<&str> = check.errors.iter().map(|e| e.code.as_str()).collect();
+        return Err(format!(
+            "STORYBOARD_AUDIT_BLOCKED: corrige d'abord les erreurs structurelles ({}) avant `audit-mark`.",
+            codes.join(", ")
+        ));
+    }
+    let expected_hash = compute_plans_aggregate_hash(plans, act_filter);
+    let act_scope = act_filter.unwrap_or("all");
+    let Some(sheet_render) =
+        store.latest_fresh_sheet_render(project_id, composition_id, act_scope, &expected_hash)?
+    else {
+        return Err(format!(
+            "SHEET_MISSING_OR_STALE: génère d'abord une planche-contact PNG fraîche via `editing-studio storyboard render-sheet {project_id}` avant `audit-mark`."
+        ));
+    };
+    let marked = audit_mark_plans(store, project_id, composition_id, plans, act_filter, note)?;
+    Ok((marked, expected_hash, sheet_render.render_id))
+}
+
 fn cmd_audit_mark(project_id: &str, args: &[String]) -> Result<(), String> {
     let comp_id = flag_value(args, "--composition-id");
     let act_id = flag_value(args, "--act");
     let note = flag_value(args, "--note").unwrap_or_default();
-    let state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
+    let mut state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
         .map_err(|(_, msg)| msg)?;
     let mut sb = StoryboardStore::open()?;
-    let marked = audit_mark_plans(
+    let (marked, expected_hash, sheet_render_id) = validate_and_audit_mark_plans(
         &mut sb,
         project_id,
         &state.composition_id,
-        &state.plans,
+        &mut state.plans,
         act_id.as_deref(),
+        &state.storyboard_pause_mode,
         &note,
     )?;
     print_json(&json!({
@@ -277,6 +435,8 @@ fn cmd_audit_mark(project_id: &str, args: &[String]) -> Result<(), String> {
         "actorKind": "agent",
         "verdict": "agent_audited",
         "markedCount": marked,
+        "planFingerprintsHash": expected_hash,
+        "sheetRenderId": sheet_render_id,
     }))
 }
 
@@ -301,11 +461,26 @@ fn cmd_render_sheet(project_id: &str, args: &[String]) -> Result<(), String> {
         &cache_dir,
         project_id,
         &state.composition_id,
+        &state.aspect_ratio,
         &filtered,
         per_page,
         width,
     )?;
-    print_json(&report)
+    let mut sb = StoryboardStore::open()?;
+    let act_scope = act_id.as_deref().unwrap_or("all");
+    let rec = sb.record_sheet_render(
+        project_id,
+        &state.composition_id,
+        act_scope,
+        &report.plan_fingerprints_hash,
+        &report,
+    )?;
+    let mut out = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("renderId".to_owned(), json!(rec.render_id));
+        obj.insert("actScope".to_owned(), json!(rec.act_scope));
+    }
+    print_json(&out)
 }
 
 fn cmd_animatic(project_id: &str, args: &[String]) -> Result<(), String> {
@@ -345,25 +520,75 @@ fn cmd_drift(project_id: &str, args: &[String]) -> Result<(), String> {
     print_json(&json!({ "ok": true, "count": items.len(), "items": items }))
 }
 
+pub(crate) fn parse_policy_change_authorization(
+    current_mode: &str,
+    requested_mode: &str,
+    user_auth: Option<&str>,
+) -> Result<(), String> {
+    let auth_present = user_auth.is_some_and(|v| !v.trim().is_empty());
+    if (requested_mode != current_mode || requested_mode == "off") && !auth_present {
+        return Err(
+            "USER_AUTHORIZATION_REQUIRED: seul l'utilisateur humain peut modifier ou désactiver la pause après storyboard. Passe `--user-authorization \"<raison explicite>\"` ou bascule l'interrupteur dans l'interface."
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 fn cmd_policy(project_id: &str, args: &[String]) -> Result<(), String> {
-    if let Some(raw) = flag_value(args, "--pause") {
-        let enabled = match raw.as_str() {
+    let requested_mode = if let Some(raw_mode) = flag_value(args, "--mode") {
+        Some(
+            normalize_storyboard_pause_mode(&raw_mode)
+                .ok_or_else(|| {
+                    format!(
+                        "Valeur --mode invalide : {raw_mode} (attendu off|hook_only|full_board)."
+                    )
+                })?
+                .to_owned(),
+        )
+    } else if let Some(raw_pause) = flag_value(args, "--pause") {
+        let enabled = match raw_pause.as_str() {
             "true" | "1" | "yes" | "oui" => true,
             "false" | "0" | "no" | "non" => false,
-            other => return Err(format!("Valeur --pause invalide : {other} (attendu true|false).")),
+            other => {
+                return Err(format!(
+                    "Valeur --pause invalide : {other} (attendu true|false)."
+                ));
+            }
         };
-        let saved = write_pause_after_storyboard(project_id, enabled)?;
-        return print_json(&json!({ "ok": true, "projectId": project_id, "pauseAfterStoryboard": saved }));
+        Some(storyboard_pause_mode_from_bool(enabled).to_owned())
+    } else {
+        None
+    };
+
+    let current = read_storyboard_pause_mode(project_id);
+    if let Some(target_mode) = requested_mode {
+        let user_auth = flag_value(args, "--user-authorization");
+        parse_policy_change_authorization(&current, &target_mode, user_auth.as_deref())?;
+        let saved = write_storyboard_pause_mode(project_id, &target_mode)?;
+        return print_json(&json!({
+            "ok": true,
+            "projectId": project_id,
+            "pauseAfterStoryboard": saved != "off",
+            "storyboardPauseMode": saved,
+        }));
     }
-    let current = read_pause_after_storyboard(project_id);
-    print_json(&json!({ "ok": true, "projectId": project_id, "pauseAfterStoryboard": current }))
+    print_json(&json!({
+        "ok": true,
+        "projectId": project_id,
+        "pauseAfterStoryboard": current != "off",
+        "storyboardPauseMode": current,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::audit_mark_plans;
+    use super::{
+        audit_mark_plans, parse_policy_change_authorization, validate_and_audit_mark_plans,
+    };
+    use crate::editing_studio::storyboard::sheet::render_storyboard_sheets;
     use crate::editing_studio::storyboard::store::StoryboardStore;
-    use crate::editing_studio::storyboard::{derive_plans_from_document};
+    use crate::editing_studio::storyboard::derive_plans_from_document;
     use crate::editing_studio::{
         ScriptVisualDocument, ScriptVisualPassage, VisualBeatRole, VisualDecision,
         VisualTargetMedium, VisualTimingBasis,
@@ -371,10 +596,7 @@ mod tests {
     use std::collections::HashSet;
     use uuid::Uuid;
 
-    #[test]
-    fn audit_mark_records_agent_audited_only_and_never_human_approved() {
-        let root = std::env::temp_dir().join(format!("tc-sb-audit-mark-{}", Uuid::new_v4()));
-        let mut store = StoryboardStore::open_at(&root).unwrap();
+    fn doc_two_acts() -> ScriptVisualDocument {
         let mut doc = ScriptVisualDocument::new_for_composition("proj-am", Some("comp-1"));
         for (i, act_id) in ["act-1", "act-2"].into_iter().enumerate() {
             doc.passages.push(ScriptVisualPassage {
@@ -382,8 +604,8 @@ mod tests {
                 start_char: i * 10,
                 end_char: (i + 1) * 10,
                 text: format!("Beat {}", i + 1),
-                meaning: String::new(),
-                intent: String::new(),
+                meaning: format!("Foyer {}", i + 1),
+                intent: format!("Intention {}", i + 1),
                 act_id: act_id.to_owned(),
                 act_label: act_id.to_owned(),
                 visual_role: VisualBeatRole::SchemaMotion,
@@ -401,6 +623,14 @@ mod tests {
                 linked_text_passage_id: None,
             });
         }
+        doc
+    }
+
+    #[test]
+    fn audit_mark_records_agent_audited_only_and_never_human_approved() {
+        let root = std::env::temp_dir().join(format!("tc-sb-audit-mark-{}", Uuid::new_v4()));
+        let mut store = StoryboardStore::open_at(&root).unwrap();
+        let doc = doc_two_acts();
         let plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
         let marked = audit_mark_plans(&mut store, "proj-am", "comp-1", &plans, Some("act-1"), "OK")
             .unwrap();
@@ -417,5 +647,146 @@ mod tests {
         assert_eq!(refreshed[1].approval_status, "unreviewed");
         drop(store);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn validate_and_audit_mark_requires_fresh_sheet_and_invalidates_after_plan_edit() {
+        let root = std::env::temp_dir().join(format!("tc-sb-audit-sheet-{}", Uuid::new_v4()));
+        let mut store = StoryboardStore::open_at(&root).unwrap();
+        let doc = doc_two_acts();
+        let mut plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
+
+        // Sans planche PNG -> refusé SHEET_MISSING_OR_STALE
+        let err = validate_and_audit_mark_plans(
+            &mut store,
+            "proj-am",
+            "comp-1",
+            &mut plans,
+            None,
+            "off",
+            "Muet:OK",
+        )
+        .unwrap_err();
+        assert!(err.starts_with("SHEET_MISSING_OR_STALE:"));
+
+        // Après render-sheet -> réussi
+        let sheet = render_storyboard_sheets(
+            &root.join("sheets"),
+            "proj-am",
+            "comp-1",
+            "16:9",
+            &plans,
+            12,
+            960,
+        )
+        .unwrap();
+        store
+            .record_sheet_render(
+                "proj-am",
+                "comp-1",
+                "all",
+                &sheet.plan_fingerprints_hash,
+                &sheet,
+            )
+            .unwrap();
+        let (marked, _, render_id) = validate_and_audit_mark_plans(
+            &mut store,
+            "proj-am",
+            "comp-1",
+            &mut plans,
+            None,
+            "off",
+            "Muet:OK",
+        )
+        .unwrap();
+        assert_eq!(marked, 2);
+        assert!(!render_id.is_empty());
+
+        // Si un plan change d'empreinte -> audit-mark échoue de nouveau
+        plans[0].fingerprint = "modified-fp".to_owned();
+        let err2 = validate_and_audit_mark_plans(
+            &mut store,
+            "proj-am",
+            "comp-1",
+            &mut plans,
+            None,
+            "off",
+            "Muet:OK",
+        )
+        .unwrap_err();
+        assert!(err2.starts_with("SHEET_MISSING_OR_STALE:"));
+
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn validate_and_audit_mark_blocks_on_open_blocking_comments() {
+        use crate::editing_studio::storyboard::store::NewStoryboardComment;
+
+        let root = std::env::temp_dir().join(format!("tc-sb-audit-comments-{}", Uuid::new_v4()));
+        let mut store = StoryboardStore::open_at(&root).unwrap();
+        let doc = doc_two_acts();
+        let mut plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
+        let sheet = render_storyboard_sheets(
+            &root.join("sheets"),
+            "proj-am",
+            "comp-1",
+            "16:9",
+            &plans,
+            12,
+            960,
+        )
+        .unwrap();
+        store
+            .record_sheet_render(
+                "proj-am",
+                "comp-1",
+                "all",
+                &sheet.plan_fingerprints_hash,
+                &sheet,
+            )
+            .unwrap();
+        store
+            .add_comment(&NewStoryboardComment {
+                project_id: "proj-am".to_owned(),
+                composition_id: "comp-1".to_owned(),
+                scope_kind: "plan".to_owned(),
+                target_ids: vec![plans[0].plan_id.clone()],
+                act_id: Some("act-1".to_owned()),
+                plan_id: Some(plans[0].plan_id.clone()),
+                kind: "correct".to_owned(),
+                body: "Corriger l'accroche".to_owned(),
+                anchor: None,
+                word_range: None,
+                before_fingerprint: None,
+            })
+            .unwrap();
+
+        let err = validate_and_audit_mark_plans(
+            &mut store,
+            "proj-am",
+            "comp-1",
+            &mut plans,
+            None,
+            "off",
+            "Muet:OK",
+        )
+        .unwrap_err();
+        assert!(err.starts_with("OPEN_COMMENTS_BLOCKING:"), "{err}");
+        drop(store);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn policy_change_requires_explicit_user_authorization() {
+        let err = parse_policy_change_authorization("full_board", "off", None).unwrap_err();
+        assert!(err.starts_with("USER_AUTHORIZATION_REQUIRED:"));
+        let err_empty = parse_policy_change_authorization("full_board", "off", Some("   ")).unwrap_err();
+        assert!(err_empty.starts_with("USER_AUTHORIZATION_REQUIRED:"));
+        assert!(
+            parse_policy_change_authorization("full_board", "off", Some("Validé par l'utilisateur"))
+                .is_ok()
+        );
     }
 }

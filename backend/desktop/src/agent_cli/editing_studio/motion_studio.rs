@@ -593,7 +593,15 @@ pub fn handle_motion_cli(args: &[String]) -> Result<(), String> {
                 })?;
             let req: crate::editing_studio::motion_craft::MotionCraftRenderRequest =
                 read_json(req_path, MAX_REQUEST_BYTES)?;
-            let res = crate::editing_studio::motion_craft::render_motion_craft_clip(&req, dry_run)?;
+            let mut res =
+                crate::editing_studio::motion_craft::render_motion_craft_clip(&req, dry_run)?;
+            if !dry_run
+                && let Some(project_id) = req.project_id.as_deref()
+                && let Some(warning) = super::storyboard::storyboard_bypass_warning(project_id)
+                && let Some(obj) = res.as_object_mut()
+            {
+                obj.insert("storyboardWarning".to_owned(), warning);
+            }
             print_json(&res)
         }
         [sub, rest @ ..] if sub == "craft-recipe" => {

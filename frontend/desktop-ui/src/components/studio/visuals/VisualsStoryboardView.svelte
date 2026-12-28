@@ -133,28 +133,38 @@
         <button
           type="button"
           class="sb-seg-btn"
-          class:active={!boardState?.pauseAfterStoryboard}
+          class:active={storyboard.pauseMode === 'off'}
           disabled={storyboard.busy}
-          title="Par défaut : l’agent continue jusqu’au rendu final sans s’arrêter"
-          onclick={() => void storyboard.setPauseAfterStoryboard(false)}
+          title="Par défaut : l’agent continue jusqu’au rendu final après son Triple Auto-Audit"
+          onclick={() => void storyboard.setStoryboardPauseMode('off')}
         >
-          ⚡ Auto continu
+          ⚡ Auto
         </button>
         <button
           type="button"
           class="sb-seg-btn"
-          class:active={Boolean(boardState?.pauseAfterStoryboard)}
+          class:active={storyboard.pauseMode === 'hook_only'}
           disabled={storyboard.busy}
-          title="L’agent s’arrête une fois le storyboard prêt pour ta vérification"
-          onclick={() => void storyboard.setPauseAfterStoryboard(true)}
+          title="L’agent s’arrête uniquement pour ta validation du Hook 0–30 s"
+          onclick={() => void storyboard.setStoryboardPauseMode('hook_only')}
         >
-          ✋ Pause après storyboard
+          ◎ Hook 30s
+        </button>
+        <button
+          type="button"
+          class="sb-seg-btn"
+          class:active={storyboard.pauseMode === 'full_board'}
+          disabled={storyboard.busy}
+          title="L’agent s’arrête une fois tout le storyboard illustré prêt pour ta vérification"
+          onclick={() => void storyboard.setStoryboardPauseMode('full_board')}
+        >
+          ✋ Pause
         </button>
       </div>
     {/if}
 
     <div class="sb-actions">
-      <button type="button" class="btn xs" disabled={storyboard.busy || plans.length === 0} onclick={() => void storyboard.openAnimatic()}>
+      <button type="button" class="btn xs" disabled={storyboard.busy || plans.length === 0} onclick={() => void storyboard.openAnimatic(storyboard.activePlan?.startUs ?? currentAct?.startUs ?? 0)}>
         ▶ Animatique
       </button>
       <button type="button" class="btn xs" disabled={storyboard.busy || plans.length === 0} onclick={() => void storyboard.exportContactSheets()}>
@@ -438,5 +448,5 @@
 </div>
 
 {#if storyboard.animaticOpen}
-  <VisualsStoryboardAnimatic />
+  <VisualsStoryboardAnimatic initialUs={storyboard.animaticInitialUs} />
 {/if}

@@ -196,6 +196,14 @@ pub fn validate_script_visual_transfer_request(
                 .into(),
         );
     }
+    super::storyboard::transfer_guard::enforce_storyboard_transfer_guards_at(
+        store.database_path(),
+        &request.project_id,
+        &request.composition_id,
+        &document,
+        placement,
+        None,
+    )?;
     if !candidate.kind.can_transfer() {
         return Err(
             "Seuls les fichiers image ou vidéo locaux compatibles peuvent être transférés.".into(),
@@ -415,6 +423,14 @@ pub fn transfer_script_visual_placement_with_store(
                 .into(),
         );
     }
+    super::storyboard::transfer_guard::enforce_storyboard_transfer_guards_at(
+        store.database_path(),
+        &request.project_id,
+        &request.composition_id,
+        &document,
+        placement,
+        None,
+    )?;
     if !candidate.kind.can_transfer() {
         return Err(
             "Seuls les fichiers image ou vidéo locaux compatibles peuvent être transférés.".into(),

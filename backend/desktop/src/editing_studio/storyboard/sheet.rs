@@ -2,7 +2,8 @@
 //! - Cartes d'intention dessinées nativement par le logiciel quand aucun média n'existe.
 //! - Extraction 1..N frames fixes sur A-roll / B-roll vidéo (via `background_command`, zéro Edge)
 //!   avec incrustation visuelle des modifications prévues (zoom/cadre, texte, GFX, ambiance).
-//! - Planches-contacts PNG paginées 4×3 pour l'auto-audit multimodal des agents.
+//! - Planches-contacts PNG paginées 4×3 multi-ratios (`16:9`, `9:16`, `1:1`) avec bandeau 64 px
+//!   et empreinte versionnée `hash8` pour l'auto-audit multimodal des agents.
 //! - Construction du manifeste d'animatique sans modifier la `Composition`.
 
 use image::{Rgba, RgbaImage, imageops::FilterType};
@@ -12,10 +13,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
-    StoryboardAnimaticPlan, StoryboardAnimaticSlide, StoryboardPlanView,
-    StoryboardVideoOverlaySpec, truncate_chars,
+    HOOK_WINDOW_US, StoryboardAnimaticPlan, StoryboardAnimaticSlide, StoryboardPlanView,
+    StoryboardVideoOverlaySpec, compute_plans_aggregate_hash, truncate_chars,
 };
 use crate::editing_studio::{AudioClipKind, Composition, ScriptVisualDocument};
+
+pub const SHEET_LABEL_HEIGHT_PX: u32 = 64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,12 +36,14 @@ pub struct StoryboardSheetPage {
 pub struct StoryboardSheetReport {
     pub project_id: String,
     pub composition_id: String,
+    pub aspect_ratio: String,
+    pub plan_fingerprints_hash: String,
     pub total_plans: usize,
     pub pages: Vec<StoryboardSheetPage>,
 }
 
-pub fn storyboard_cache_dir(project_id: &str) -> PathBuf {
-    let safe_project_id: String = project_id
+fn sanitize_filename_segment(raw: &str) -> String {
+    let cleaned: String = raw
         .trim()
         .chars()
         .map(|ch| {
@@ -49,11 +54,15 @@ pub fn storyboard_cache_dir(project_id: &str) -> PathBuf {
             }
         })
         .collect();
-    let safe_id = if safe_project_id.is_empty() {
+    if cleaned.is_empty() {
         "default".to_owned()
     } else {
-        safe_project_id
-    };
+        cleaned
+    }
+}
+
+pub fn storyboard_cache_dir(project_id: &str) -> PathBuf {
+    let safe_id = sanitize_filename_segment(project_id);
     let base = crate::desktop_data::root()
         .map(|root| root.join("cache").join("storyboard").join(&safe_id))
         .unwrap_or_else(|_| {
@@ -90,24 +99,42 @@ pub fn ensure_plan_composite_preview(
     Ok(dest)
 }
 
+fn tile_height_for_aspect(tile_w: u32, aspect_ratio: &str) -> u32 {
+    match aspect_ratio.trim() {
+        "9:16" => ((f64::from(tile_w) * 16.0 / 9.0).round() as u32).clamp(160, 720),
+        "1:1" => tile_w.clamp(140, 560),
+        _ => ((f64::from(tile_w) * 9.0 / 16.0).round() as u32).max(90),
+    }
+}
+
 /// Génère des planches-contacts PNG paginées (par défaut 12 plans par page en grille 4×3)
-/// pour permettre l'auto-audit visuel multimodal des agents.
+/// adaptées au ratio réel (`16:9`, `9:16`, `1:1`) avec bandeau enrichi 64 px et nom `hash8`.
 pub fn render_storyboard_sheets(
     cache_dir: &Path,
     project_id: &str,
     composition_id: &str,
+    aspect_ratio: &str,
     plans: &[StoryboardPlanView],
     per_page: usize,
     sheet_width: u32,
 ) -> Result<StoryboardSheetReport, String> {
     let _ = fs::create_dir_all(cache_dir);
+    let normalized_ratio = match aspect_ratio.trim() {
+        "9:16" => "9:16",
+        "1:1" => "1:1",
+        _ => "16:9",
+    };
     let per_page = per_page.clamp(4, 16);
     let total_w = sheet_width.clamp(640, 2560);
     let cols: u32 = if per_page <= 6 { 3 } else { 4 };
     let gutter: u32 = 12;
-    let label_h: u32 = 44;
+    let label_h: u32 = SHEET_LABEL_HEIGHT_PX;
     let tile_w = ((total_w.saturating_sub(gutter * (cols + 1))) / cols).max(160);
-    let tile_h = ((tile_w as f64 * 9.0 / 16.0).round() as u32).max(90);
+    let tile_h = tile_height_for_aspect(tile_w, normalized_ratio);
+
+    let plan_fingerprints_hash = compute_plans_aggregate_hash(plans, None);
+    let hash8 = &plan_fingerprints_hash[..8.min(plan_fingerprints_hash.len())];
+    let safe_comp = sanitize_filename_segment(composition_id);
 
     let mut pages = Vec::new();
     for (page_idx, chunk) in plans.chunks(per_page).enumerate() {
@@ -127,7 +154,7 @@ pub fn render_storyboard_sheets(
             let tile = render_plan_tile_image(plan, tile_w, tile_h);
             image::imageops::overlay(&mut canvas, &tile, i64::from(x), i64::from(y));
 
-            // Bandeau de métadonnées sous la tuile
+            // Bandeau de métadonnées enrichi (64 px, 3 lignes lisibles) sous la tuile
             fill_rect(
                 &mut canvas,
                 x,
@@ -143,32 +170,63 @@ pub fn render_storyboard_sheets(
                 "agent_audited" => "AUDIT",
                 _ => "NON RELU",
             };
+            let dur_sec = (plan.duration_us.max(0) as f64) / 1_000_000.0;
+            let mut badges = String::new();
+            if plan.start_us < HOOK_WINDOW_US {
+                badges.push_str(" [HOOK]");
+            }
+            if !plan.hesitation_note.trim().is_empty() || plan.approval_status == "hesitant" {
+                badges.push_str(" [?]");
+            }
+            if plan.open_comment_count > 0 {
+                badges.push_str(&format!(" [✎{}]", plan.open_comment_count));
+            }
+            let fmt = if !plan.format_id.is_empty() {
+                plan.format_id.as_str()
+            } else {
+                plan.target_medium.as_str()
+            };
             let header = format!(
-                "#{:02} · {} · [{}] · {}",
+                "#{:02} · {} ({dur_sec:.1}s) · {} · [{fmt}]{badges} · {status_tag}",
                 plan.sequence,
                 format_mmss(plan.start_us),
-                if !plan.format_id.is_empty() {
-                    plan.format_id.as_str()
-                } else {
-                    plan.target_medium.as_str()
-                },
-                status_tag
+                truncate_chars(&plan.act_id, 10),
             );
             draw_text_line(
                 &mut canvas,
                 x + 6,
                 y + tile_h + 4,
                 tile_w.saturating_sub(12),
-                &header,
+                &truncate_chars(&header, 62),
                 12,
                 true,
                 Rgba([230, 236, 244, 255]),
             );
-            let sub = truncate_chars(&plan.narration_excerpt, 48);
+
+            let intent_source = if !plan.intent.trim().is_empty() {
+                plan.intent.as_str()
+            } else if !plan.focus.trim().is_empty() {
+                plan.focus.as_str()
+            } else {
+                "Intention à préciser"
+            };
+            let intent_line = format!("Intention: {}", truncate_chars(intent_source, 46));
             draw_text_line(
                 &mut canvas,
                 x + 6,
-                y + tile_h + 22,
+                y + tile_h + 24,
+                tile_w.saturating_sub(12),
+                &intent_line,
+                11,
+                false,
+                Rgba([144, 198, 232, 255]),
+            );
+
+            let sub = truncate_chars(&plan.narration_excerpt, 52);
+            draw_text_line(
+                &mut canvas,
+                x + 6,
+                y + tile_h + 42,
                 tile_w.saturating_sub(12),
                 &sub,
                 11,
@@ -178,8 +236,7 @@ pub fn render_storyboard_sheets(
         }
 
         let out_path = cache_dir.join(format!(
-            "storyboard_sheet_{}_p{:02}.png",
-            composition_id,
+            "storyboard_sheet_{safe_comp}_{hash8}_p{:02}.png",
             page_idx + 1
         ));
         canvas
@@ -202,6 +259,8 @@ pub fn render_storyboard_sheets(
     Ok(StoryboardSheetReport {
         project_id: project_id.to_owned(),
         composition_id: composition_id.to_owned(),
+        aspect_ratio: normalized_ratio.to_owned(),
+        plan_fingerprints_hash,
         total_plans: plans.len(),
         pages,
     })
@@ -373,7 +432,6 @@ fn render_plan_tile_image(plan: &StoryboardPlanView, w: u32, h: u32) -> RgbaImag
 
 fn draw_intention_card(canvas: &mut RgbaImage, plan: &StoryboardPlanView) {
     let (w, h) = (canvas.width(), canvas.height());
-    // Fond sobre par type de matière
     let accent = match plan.target_medium.as_str() {
         "video_clip" | "ai_video_clip" => Rgba([36, 132, 168, 255]),
         "motion_graphic" | "text_graphic" => Rgba([116, 86, 178, 255]),
@@ -438,7 +496,6 @@ fn draw_intention_card(canvas: &mut RgbaImage, plan: &StoryboardPlanView) {
 
 fn draw_video_overlay_preview(canvas: &mut RgbaImage, vo: &StoryboardVideoOverlaySpec) {
     let (w, h) = (canvas.width(), canvas.height());
-    // Cadre de zoom/recadrage visuel si un crop/punch-in est prévu.
     if !vo.crop_or_zoom.trim().is_empty() {
         let inset_x = (w / 10).max(8);
         let inset_y = (h / 10).max(6);
@@ -451,7 +508,6 @@ fn draw_video_overlay_preview(canvas: &mut RgbaImage, vo: &StoryboardVideoOverla
             Rgba([56, 189, 248, 230]),
         );
     }
-    // Pilule supérieure listant le rôle (A-ROLL / B-ROLL) et les modifications visuelles.
     let summary = vo.modification_badges().join(" · ");
     fill_rect(canvas, 8, 8, w.saturating_sub(16), 24, Rgba([12, 18, 28, 215]));
     draw_text_line(
@@ -464,7 +520,6 @@ fn draw_video_overlay_preview(canvas: &mut RgbaImage, vo: &StoryboardVideoOverla
         true,
         Rgba([122, 200, 197, 255]),
     );
-    // Aperçu du texte superposé si prévu sur la vidéo.
     if !vo.overlay_text.trim().is_empty() {
         let bar_h = 28.min(h / 3);
         fill_rect(
@@ -607,6 +662,8 @@ fn draw_text_line(
     }
 }
 
+/// Limite connue hors Windows : `preview_text::rasterize_text` s'appuie sur DirectWrite/GDI.
+/// Sous Linux/macOS (CI), les bandeaux sont rendus par des barres proportionnelles non bloquantes.
 #[cfg(not(windows))]
 fn draw_text_line(
     canvas: &mut RgbaImage,

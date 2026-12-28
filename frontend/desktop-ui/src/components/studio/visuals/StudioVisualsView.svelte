@@ -201,22 +201,32 @@
       <button
         type="button"
         class="visuals-seg-btn"
-        class:active={!storyboard.state?.pauseAfterStoryboard}
+        class:active={storyboard.pauseMode === 'off'}
         disabled={storyboard.busy || !app.activeProject.projectId}
-        title="Par défaut : l’agent continue jusqu’au rendu final sans s’arrêter"
-        onclick={() => void storyboard.setPauseAfterStoryboard(false)}
+        title="Par défaut : l’agent continue jusqu’au rendu final après son Triple Auto-Audit"
+        onclick={() => void storyboard.setStoryboardPauseMode('off')}
       >
-        ⚡ Auto continu
+        ⚡ Auto
       </button>
       <button
         type="button"
         class="visuals-seg-btn"
-        class:active={Boolean(storyboard.state?.pauseAfterStoryboard)}
+        class:active={storyboard.pauseMode === 'hook_only'}
         disabled={storyboard.busy || !app.activeProject.projectId}
-        title="L’agent s’arrête une fois le storyboard prêt pour ta vérification"
-        onclick={() => void storyboard.setPauseAfterStoryboard(true)}
+        title="L’agent s’arrête uniquement pour ta validation du Hook 0–30 s"
+        onclick={() => void storyboard.setStoryboardPauseMode('hook_only')}
       >
-        ✋ Pause après storyboard
+        ◎ Hook 30s
+      </button>
+      <button
+        type="button"
+        class="visuals-seg-btn"
+        class:active={storyboard.pauseMode === 'full_board'}
+        disabled={storyboard.busy || !app.activeProject.projectId}
+        title="L’agent s’arrête une fois tout le storyboard illustré prêt pour ta vérification"
+        onclick={() => void storyboard.setStoryboardPauseMode('full_board')}
+      >
+        ✋ Pause
       </button>
     </div>
     <div class="visuals-counts mono">

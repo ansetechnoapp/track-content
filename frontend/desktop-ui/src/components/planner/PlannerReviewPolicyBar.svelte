@@ -1,5 +1,6 @@
 <script lang="ts">
   import { rpc } from '../../lib/ipc';
+  import type { StoryboardPauseMode } from '../../lib/storyboardTypes';
 
   type Scope = 'global' | 'channel' | 'project';
   type ReviewMode = 'every_5min' | 'custom_interval' | 'full_auto_end_review';
@@ -10,6 +11,8 @@
     fullAutoKeepInitialAngleGate: boolean;
     silentSelfAuditHook30s: boolean;
     keepFinalExportGate: boolean;
+    pauseAfterStoryboard?: boolean;
+    storyboardPauseMode?: StoryboardPauseMode;
   }
 
   let {
@@ -30,10 +33,16 @@
     fullAutoKeepInitialAngleGate: true,
     silentSelfAuditHook30s: true,
     keepFinalExportGate: true,
+    pauseAfterStoryboard: false,
+    storyboardPauseMode: 'off',
   });
   let customMinutes = $state(5);
   let busy = $state(false);
   let savedHint = $state('');
+
+  const sbMode = $derived<StoryboardPauseMode>(
+    policy.storyboardPauseMode ?? (policy.pauseAfterStoryboard ? 'full_board' : 'off'),
+  );
 
   async function loadPolicy() {
     try {
@@ -76,6 +85,14 @@
     const intervalSec =
       mode === 'custom_interval' ? Math.max(1, Math.min(30, customMinutes)) * 60 : 300;
     void savePolicy({ ...policy, mode, intervalSec });
+  }
+
+  function selectStoryboardMode(storyboardPauseMode: StoryboardPauseMode) {
+    void savePolicy({
+      ...policy,
+      storyboardPauseMode,
+      pauseAfterStoryboard: storyboardPauseMode !== 'off',
+    });
   }
 
   function onMinutesChange(e: Event) {
@@ -147,6 +164,40 @@
       </label>
     {/if}
 
+    <div class="rpb-modes" role="group" aria-label="Porte Storyboard (étape 11)">
+      <span class="rpb-group-lbl">Storyboard :</span>
+      <button
+        type="button"
+        class="rpb-btn"
+        class:active={sbMode === 'off'}
+        disabled={busy}
+        title="Auto continu après Triple Auto-Audit sur planches PNG"
+        onclick={() => selectStoryboardMode('off')}
+      >
+        ⚡ Auto
+      </button>
+      <button
+        type="button"
+        class="rpb-btn"
+        class:active={sbMode === 'hook_only'}
+        disabled={busy}
+        title="Pause humaine uniquement sur le Hook 0–30 s"
+        onclick={() => selectStoryboardMode('hook_only')}
+      >
+        ◎ Hook 30s
+      </button>
+      <button
+        type="button"
+        class="rpb-btn"
+        class:active={sbMode === 'full_board'}
+        disabled={busy}
+        title="Pause humaine sur tout le storyboard avant le montage 30 fps"
+        onclick={() => selectStoryboardMode('full_board')}
+      >
+        ✋ Pause totale
+      </button>
+    </div>
+
     <span class="rpb-pill">Auto-audit silencieux Hook 0–30 s actif</span>
     {#if savedHint}
       <span class="rpb-saved">{savedHint}</span>
@@ -192,11 +243,17 @@
   }
   .rpb-modes {
     display: inline-flex;
+    align-items: center;
     gap: 4px;
     background: var(--bg-app);
     padding: 2px;
     border-radius: 6px;
     border: 1px solid var(--separator);
+  }
+  .rpb-group-lbl {
+    font-size: 11px;
+    color: var(--text-muted);
+    padding: 0 4px 0 6px;
   }
   .rpb-btn {
     border: none;

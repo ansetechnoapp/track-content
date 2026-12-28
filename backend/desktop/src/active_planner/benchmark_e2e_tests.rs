@@ -123,7 +123,7 @@ fn image_composition(
         .expect("save composition")
 }
 
-fn qg1_ready_composition(store: &mut ActivePlannerStore, project_id: &str, root: &Path) {
+fn qg1_ready_composition(store: &mut ActivePlannerStore, project_id: &str, root: &Path) -> String {
     let mut comp = crate::editing_studio::Composition::blank(project_id, "QG1 E2E");
     comp.stage_world = Some(StageWorldConfig {
         world_id: "noir_investigation".to_owned(),
@@ -177,7 +177,136 @@ fn qg1_ready_composition(store: &mut ActivePlannerStore, project_id: &str, root:
         { "clip_id": "ac1", "track_id": "t_aud1", "asset_id": "a_aud", "kind": "voiceover", "start_us": 0, "duration_us": 15_000_000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0 },
         { "clip_id": "ac2", "track_id": "t_aud2", "asset_id": "a_aud", "kind": "music", "start_us": 0, "duration_us": 15_000_000, "source_in_us": 0, "gain": 1.0, "fade_in_us": 0, "fade_out_us": 0 }
     ])).expect("audio_clips");
-    store.studio.save_composition(&comp).expect("save composition");
+    let saved = store.studio.save_composition(&comp).expect("save composition");
+    saved.composition_id
+}
+
+fn seed_storyboard_for_e2e(
+    store: &mut ActivePlannerStore,
+    project_id: &str,
+    composition_id: &str,
+    root: &Path,
+    working_cards: bool,
+    render_and_audit: bool,
+) {
+    use crate::editing_studio::storyboard::sheet::render_storyboard_sheets;
+    use crate::editing_studio::storyboard::store::StoryboardStore;
+    use crate::editing_studio::storyboard::{StoryboardPlanMetaInput, derive_plans_from_document};
+    use crate::editing_studio::{
+        ScriptVisualDocument, ScriptVisualPassage, VisualBeatRole, VisualDecision,
+        VisualTargetMedium, VisualTimingBasis,
+    };
+    use std::collections::HashSet;
+
+    let formats = [
+        ("kinetic_stat_hero", "motion_graphic", VisualTargetMedium::MotionGraphic),
+        ("broll_proof_clip", "video_clip", VisualTargetMedium::VideoClip),
+        ("ui_zoom_spotlight", "local_image", VisualTargetMedium::LocalImage),
+    ];
+    let mut doc = if render_and_audit {
+        store
+            .studio
+            .load_script_visual_document_for_composition(project_id, Some(composition_id))
+            .expect("load doc")
+            .expect("existing doc from Gate A")
+    } else {
+        ScriptVisualDocument::new_for_composition(project_id, Some(composition_id))
+    };
+    let mut meta_inputs = Vec::new();
+    let script_beats: Vec<String> = (0..6usize).map(|i| format!("Beat {} ", i + 1)).collect();
+    let full_script = script_beats.concat();
+    let sha = crate::editing_studio::script_sha256(&full_script);
+    if !render_and_audit {
+        doc.draft_text = Some(full_script);
+    }
+    let mut cursor = 0usize;
+    for (i, beat_text) in script_beats.iter().enumerate() {
+        let (fmt, medium_str, medium) = formats[i % formats.len()];
+        let pid = format!("00000000-0000-0000-0000-{:012}", i + 1);
+        let beat_len = beat_text.chars().count();
+        let start_us = (i as i64) * 2_500_000;
+        let end_us = start_us + 2_500_000;
+        if !render_and_audit {
+            doc.passages.push(ScriptVisualPassage {
+                passage_id: pid.clone(),
+                start_char: cursor,
+                end_char: cursor + beat_len,
+                text: beat_text.clone(),
+                meaning: format!("Foyer {}", i + 1),
+                intent: format!("Intention visuelle {}", i + 1),
+                act_id: "act-1".to_owned(),
+                act_label: "Hook".to_owned(),
+                visual_role: VisualBeatRole::SchemaMotion,
+                target_medium: medium,
+                recommended_skill: fmt.to_owned(),
+                visual_brief: "Zoom progressif".to_owned(),
+                script_sha256: sha.clone(),
+                word_cues: Vec::new(),
+                start_us: Some(start_us),
+                end_us: Some(end_us),
+                timing_basis: Some(VisualTimingBasis::Imported),
+                decision: VisualDecision::Unresolved,
+                needs_review: false,
+                timing_needs_review: false,
+                linked_text_passage_id: None,
+            });
+        }
+        cursor += beat_len;
+        meta_inputs.push(StoryboardPlanMetaInput {
+            plan_id: format!("plan-{:03}", i + 1),
+            sequence: (i as u32) + 1,
+            act_id: "act-1".to_owned(),
+            act_label: "Hook".to_owned(),
+            passage_ids: vec![pid],
+            title: format!("Plan {}", i + 1),
+            format_id: fmt.to_owned(),
+            target_medium: medium_str.to_owned(),
+            intent: format!("Intention visuelle {}", i + 1),
+            focus: format!("Foyer {}", i + 1),
+            is_working_card: working_cards,
+            ..Default::default()
+        });
+    }
+    if !render_and_audit {
+        let _ = store.studio.save_script_visual_document(&doc).expect("save doc");
+    }
+    let mut sb = StoryboardStore::open_at(root).expect("sb store");
+    sb.upsert_plans(project_id, composition_id, &meta_inputs)
+        .expect("upsert plans");
+    if render_and_audit {
+        let meta = sb.list_plan_meta(project_id, composition_id).expect("meta");
+        let plans = derive_plans_from_document(&doc, None, &meta, &[], &[], &HashSet::new());
+        let sheet = render_storyboard_sheets(
+            &root.join("sheets"),
+            project_id,
+            composition_id,
+            "16:9",
+            &plans,
+            12,
+            960,
+        )
+        .expect("render sheets");
+        sb.record_sheet_render(
+            project_id,
+            composition_id,
+            "all",
+            &sheet.plan_fingerprints_hash,
+            &sheet,
+        )
+        .expect("record sheet");
+        for plan in &plans {
+            sb.record_verdict(
+                project_id,
+                composition_id,
+                &plan.plan_id,
+                "agent",
+                "agent_audited",
+                &plan.fingerprint,
+                "Muet:OK Rythme:OK Lookbook:OK",
+            )
+            .expect("audit mark");
+        }
+    }
 }
 
 fn receipt(step_key: &str, metrics: Value) -> Value {
@@ -344,6 +473,7 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
     store.init_plan(project_id, None).expect("init plan");
     let mut rounds = 0;
     let mut human_resolutions = 0;
+    let mut e2e_comp_id: Option<String> = None;
     loop {
         rounds += 1;
         assert!(rounds < 80, "boucle du petit agent non terminée");
@@ -392,8 +522,22 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
 
         let mut metrics = json!({});
         match step_view.step_key.as_str() {
-            "visual_coverage_check" | "timeline_rough_cut" | "stage_25d_and_motion_pass" => {
-                qg1_ready_composition(&mut store, project_id, &root);
+            "visual_shot_list" => {
+                let cid = qg1_ready_composition(&mut store, project_id, &root);
+                seed_storyboard_for_e2e(&mut store, project_id, &cid, &root, true, false);
+                e2e_comp_id = Some(cid);
+            }
+            "visual_coverage_check" => {
+                let cid = e2e_comp_id
+                    .clone()
+                    .unwrap_or_else(|| qg1_ready_composition(&mut store, project_id, &root));
+                seed_storyboard_for_e2e(&mut store, project_id, &cid, &root, false, true);
+                e2e_comp_id = Some(cid);
+            }
+            "timeline_rough_cut" | "stage_25d_and_motion_pass" => {
+                if e2e_comp_id.is_none() {
+                    e2e_comp_id = Some(qg1_ready_composition(&mut store, project_id, &root));
+                }
             }
             "audio_lufs_mix" => {
                 metrics = json!({ "measuredLufs": -15.0 });

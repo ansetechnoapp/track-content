@@ -1,6 +1,7 @@
 export type StoryboardDistance = 'film' | 'act' | 'plan';
 export type StoryboardScopeKind = 'film' | 'act' | 'selection' | 'plan' | 'region' | 'words';
 export type StoryboardCommentKind = 'note' | 'correct' | 'redo';
+export type StoryboardPauseMode = 'off' | 'hook_only' | 'full_board';
 
 export interface StoryboardTimingCue {
   offsetMs: number;
@@ -145,6 +146,7 @@ export interface StoryboardBoardState {
   totalDurationUs: number;
   unifiedShortMode: boolean;
   pauseAfterStoryboard: boolean;
+  storyboardPauseMode?: StoryboardPauseMode;
   plans: StoryboardPlanView[];
   acts: StoryboardActSummary[];
   comments: StoryboardCommentRecord[];

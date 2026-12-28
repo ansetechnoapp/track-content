@@ -57,7 +57,7 @@ fn register_project(store: &ChannelPlanStore, project_id: &str) {
         .expect("project_registry fixture");
 }
 
-fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
+fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) -> String {
     let frame_path = std::env::temp_dir().join("e2e-frame-1.png");
     if !frame_path.exists() {
         let png_1x1: &[u8] = &[
@@ -221,6 +221,119 @@ fn save_clean_composition(store: &ChannelPlanStore, project_id: &str) {
         )
         .expect("save composition");
     let _ = store.database.connection.execute("PRAGMA foreign_keys = ON", []);
+    comp.composition_id
+}
+
+fn seed_storyboard_for_ep1(
+    store: &mut ChannelPlanStore,
+    project_id: &str,
+    composition_id: &str,
+    root: &std::path::Path,
+) {
+    use crate::editing_studio::storyboard::sheet::render_storyboard_sheets;
+    use crate::editing_studio::storyboard::store::StoryboardStore;
+    use crate::editing_studio::storyboard::{StoryboardPlanMetaInput, derive_plans_from_document};
+    use crate::editing_studio::{
+        ScriptVisualDocument, ScriptVisualPassage, VisualBeatRole, VisualDecision,
+        VisualTargetMedium, VisualTimingBasis, script_sha256,
+    };
+    use std::collections::HashSet;
+
+    let mut doc = ScriptVisualDocument::new_for_composition(project_id, Some(composition_id));
+    let beats = ["Plan un ", "Plan deux "];
+    let full_script = beats.concat();
+    let sha = script_sha256(&full_script);
+    doc.draft_text = Some(full_script);
+    let specs = [
+        ("kinetic_stat_hero", "motion_graphic", VisualTargetMedium::MotionGraphic, 0_i64, 1_250_000_i64),
+        ("broll_proof_clip", "video_clip", VisualTargetMedium::VideoClip, 1_250_000_i64, 2_500_000_i64),
+    ];
+    let mut cursor = 0usize;
+    let mut meta_inputs = Vec::new();
+    for (i, ((fmt, medium_str, medium, start_us, end_us), beat_text)) in
+        specs.into_iter().zip(beats.iter()).enumerate()
+    {
+        let pid = format!("00000000-0000-0000-0000-{:012}", i + 101);
+        let len = beat_text.chars().count();
+        doc.passages.push(ScriptVisualPassage {
+            passage_id: pid.clone(),
+            start_char: cursor,
+            end_char: cursor + len,
+            text: (*beat_text).to_owned(),
+            meaning: format!("Foyer {}", i + 1),
+            intent: format!("Intention {}", i + 1),
+            act_id: "act-1".to_owned(),
+            act_label: "Hook".to_owned(),
+            visual_role: VisualBeatRole::SchemaMotion,
+            target_medium: medium,
+            recommended_skill: fmt.to_owned(),
+            visual_brief: "Zoom".to_owned(),
+            script_sha256: sha.clone(),
+            word_cues: Vec::new(),
+            start_us: Some(start_us),
+            end_us: Some(end_us),
+            timing_basis: Some(VisualTimingBasis::Imported),
+            decision: VisualDecision::Unresolved,
+            needs_review: false,
+            timing_needs_review: false,
+            linked_text_passage_id: None,
+        });
+        cursor += len;
+        meta_inputs.push(StoryboardPlanMetaInput {
+            plan_id: format!("plan-ep1-{:03}", i + 1),
+            sequence: (i as u32) + 1,
+            act_id: "act-1".to_owned(),
+            act_label: "Hook".to_owned(),
+            passage_ids: vec![pid],
+            title: format!("Plan EP1 {}", i + 1),
+            format_id: fmt.to_owned(),
+            target_medium: medium_str.to_owned(),
+            intent: format!("Intention {}", i + 1),
+            focus: format!("Foyer {}", i + 1),
+            is_working_card: false,
+            ..Default::default()
+        });
+    }
+    let _ = store
+        .planner
+        .studio
+        .save_script_visual_document(&doc)
+        .expect("save doc ep1");
+    let mut sb = StoryboardStore::open_at(root).expect("sb store ep1");
+    sb.upsert_plans(project_id, composition_id, &meta_inputs)
+        .expect("upsert ep1 plans");
+    let meta = sb.list_plan_meta(project_id, composition_id).expect("meta ep1");
+    let plans = derive_plans_from_document(&doc, None, &meta, &[], &[], &HashSet::new());
+    let sheet = render_storyboard_sheets(
+        &root.join("sheets_ep1"),
+        project_id,
+        composition_id,
+        "16:9",
+        &plans,
+        12,
+        960,
+    )
+    .expect("render ep1 sheet");
+    sb.record_sheet_render(
+        project_id,
+        composition_id,
+        "all",
+        &sheet.plan_fingerprints_hash,
+        &sheet,
+    )
+    .expect("record ep1 sheet");
+    for plan in &plans {
+        sb.record_verdict(
+            project_id,
+            composition_id,
+            &plan.plan_id,
+            "agent",
+            "agent_audited",
+            &plan.fingerprint,
+            "Muet:OK Rythme:OK Lookbook:OK",
+        )
+        .expect("audit mark ep1");
+    }
 }
 
 fn write_artifact(root: &std::path::Path, name: &str) -> String {
@@ -570,7 +683,8 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
 
     // Boucle Petit Agent complète jusqu'à completed
     let artifact = write_artifact(&fx.root, "e2e-artifact.txt");
-    save_clean_composition(&fx.store, "proj_ep1");
+    let ep1_comp_id = save_clean_composition(&fx.store, "proj_ep1");
+    seed_storyboard_for_ep1(&mut fx.store, "proj_ep1", &ep1_comp_id, &fx.root);
 
     for _ in 0..80 {
         let (packet, _) = fx

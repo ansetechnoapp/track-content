@@ -1,15 +1,15 @@
 {
   "id": "ypp_retention_anti_slop_audit",
-  "name_fr": "Audit Rétention & Anti-Slop YPP",
+  "name_fr": "Audit Rétention, Storyboard & Anti-Slop YPP",
   "category_fr": "Gouvernance & Qualité",
-  "summary_fr": "Audite le Hook 0–30 s, le rythme anti-image fixe, les droits d'auteur et la conformité YPP avant livraison.",
-  "intent_fr": "Garantir zéro rejet YPP/copyright et une rétention soutenue dès les 30 premières secondes sans contournement externe.",
-  "use_when_fr": "Avant tout export final ou publication YouTube pour valider la rétention, les licences médias et la divulgation synthétique.",
+  "summary_fr": "Audite le Storyboard (Porte B & drift), le Hook 0–30 s, le rythme anti-image fixe, les droits d'auteur et la conformité YPP avant livraison.",
+  "intent_fr": "Garantir zéro rejet YPP/copyright, zéro carte de travail, zéro dérive involontaire face au Storyboard et une rétention soutenue dès 0–30 s.",
+  "use_when_fr": "À l'étape 11 (Porte B Storyboard), à l'étape 15 (auto-audit rythme/drift) et avant tout export final YouTube.",
   "not_when_fr": "Ne pas utiliser pour éditer des coupes ou transitions (utiliser jump_cut_silence ou webgl2_transitions_luts_grade).",
   "entry_command": "editing-studio retention audit",
   "files": [
     "ypp_retention_anti_slop_audit.json",
     "ypp_retention_anti_slop_audit.md"
   ],
-  "prompt_template_fr": "Exécuter la capture ciblée du Hook 0–30 s (editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30), l'audit rétention en vérifiant l'absence des 3 hotspots anti-diaporama (SLIDESHOW_HOOK_NO_MOTION, CAPTIONS_OCCLUDED_BY_VISUAL, VISUAL_GAP_DETECTED) et de dépassement max_static_span_sec, puis l'audit copyright (blocker_count == 0) avant livraison."
+  "prompt_template_fr": "Exécuter editing-studio storyboard check <id> --for-transfer et editing-studio storyboard drift <id>, puis la capture ciblée du Hook 0–30 s (editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30), l'audit rétention (0 SLIDESHOW_HOOK_NO_MOTION, 0 CAPTIONS_OCCLUDED_BY_VISUAL, 0 VISUAL_GAP_DETECTED) et l'audit copyright (blocker_count == 0) avant livraison."
 }

@@ -1,13 +1,21 @@
-use super::check::{detect_montage_drift, evaluate_storyboard};
-use super::sheet::{build_animatic_plan, render_storyboard_sheets};
+use super::check::{
+    StoryboardCheckOptions, StoryboardGateMode, detect_montage_drift, evaluate_storyboard,
+    evaluate_storyboard_with_options,
+};
+use super::sheet::{
+    SHEET_LABEL_HEIGHT_PX, build_animatic_plan, ensure_plan_composite_preview,
+    render_storyboard_sheets,
+};
 use super::store::{NewStoryboardComment, StoryboardStore};
+use super::transfer_guard::enforce_storyboard_transfer_guards_with_store;
 use super::{
     StoryboardAnchor, StoryboardKeyframeSpec, StoryboardPlanMetaInput, StoryboardVideoOverlaySpec,
-    StoryboardWordRange, derive_plans_from_document, summarize_acts,
+    StoryboardWordRange, compute_plans_aggregate_hash, derive_plans_from_document, summarize_acts,
 };
 use crate::editing_studio::{
     Composition, CompositionAsset, CompositionAssetKind, ImageClip, ScriptVisualDocument,
-    ScriptVisualPassage, VisualBeatRole, VisualDecision, VisualTargetMedium, VisualTimingBasis,
+    ScriptVisualPassage, ScriptVisualPlacement, ScriptVisualPlacementReviewState,
+    VisualBeatRole, VisualDecision, VisualTargetMedium, VisualTimingBasis,
 };
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -32,7 +40,12 @@ fn sample_document() -> ScriptVisualDocument {
             act_label: if i < 2 { "Acte 1" } else { "Acte 2" }.to_owned(),
             visual_role: VisualBeatRole::SchemaMotion,
             target_medium: VisualTargetMedium::MotionGraphic,
-            recommended_skill: "data_chart_reveal".to_owned(),
+            recommended_skill: if i % 2 == 0 {
+                "data_chart_reveal"
+            } else {
+                "workflow_pipeline_flow"
+            }
+            .to_owned(),
             visual_brief: "Zoom progressif".to_owned(),
             script_sha256: String::new(),
             word_cues: Vec::new(),
@@ -55,7 +68,6 @@ fn agent_cannot_self_approve_and_fingerprint_invalidates_only_modified_plan() {
     let plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
     assert_eq!(plans.len(), 4);
 
-    // Un agent ne peut jamais poser un verdict approved.
     let err = store
         .record_verdict(
             "proj-sb",
@@ -69,7 +81,6 @@ fn agent_cannot_self_approve_and_fingerprint_invalidates_only_modified_plan() {
         .unwrap_err();
     assert!(err.contains("ne peut pas approuver"));
 
-    // L'humain valide les 2 plans de l'acte 1.
     store
         .record_verdict(
             "proj-sb",
@@ -93,8 +104,7 @@ fn agent_cannot_self_approve_and_fingerprint_invalidates_only_modified_plan() {
         )
         .unwrap();
 
-    // Modification du plan 1 seul -> son empreinte change, plan 2 reste validé !
-    let mut updated_meta = vec![
+    let updated_meta = vec![
         StoryboardPlanMetaInput {
             plan_id: plans[0].plan_id.clone(),
             sequence: 1,
@@ -132,7 +142,47 @@ fn agent_cannot_self_approve_and_fingerprint_invalidates_only_modified_plan() {
     assert!(!refreshed[0].human_approved, "modified plan must lose approval");
     assert!(refreshed[1].human_approved, "untouched plan must keep approval");
 
-    updated_meta.clear();
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn agent_audited_verdict_is_invalidated_when_plan_fingerprint_changes() {
+    let (mut store, root) = temp_store();
+    let doc = sample_document();
+    let plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
+    store
+        .record_verdict(
+            "proj-sb",
+            "comp-1",
+            &plans[0].plan_id,
+            "agent",
+            "agent_audited",
+            &plans[0].fingerprint,
+            "Muet:OK",
+        )
+        .unwrap();
+    let verdicts = store.list_verdicts("proj-sb", "comp-1").unwrap();
+    let audited = derive_plans_from_document(&doc, None, &[], &verdicts, &[], &HashSet::new());
+    assert_eq!(audited[0].approval_status, "agent_audited");
+
+    let modified = vec![StoryboardPlanMetaInput {
+        plan_id: plans[0].plan_id.clone(),
+        sequence: 1,
+        act_id: "act-1".to_owned(),
+        act_label: "Acte 1".to_owned(),
+        passage_ids: vec!["p-1".to_owned()],
+        intent: "Intention remaniée après audit".to_owned(),
+        target_medium: "motion_graphic".to_owned(),
+        ..Default::default()
+    }];
+    let stale = derive_plans_from_document(&doc, None, &modified, &verdicts, &[], &HashSet::new());
+    assert_eq!(
+        stale[0].approval_status, "unreviewed",
+        "modifying a plan must invalidate stale agent_audited verdict"
+    );
+
+    drop(store);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -211,6 +261,7 @@ fn scoped_comment_lifecycle_supports_claim_submit_rework_accept_reopen_dismiss()
 
     let events = store.list_events_after("proj-sb", "comp-1", 0, 50).unwrap();
     assert!(events.len() >= 6);
+    drop(store);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -219,7 +270,6 @@ fn more_than_12_keyframes_aroll_overlay_working_card_blocker_and_sheets() {
     let (mut store, root) = temp_store();
     let doc = sample_document();
 
-    // 16 vignettes (> 12 !) sur le plan 1 + aperçu A-roll avec modifications visuelles.
     let keyframes: Vec<StoryboardKeyframeSpec> = (1..=16)
         .map(|i| StoryboardKeyframeSpec {
             index: i,
@@ -277,12 +327,10 @@ fn more_than_12_keyframes_aroll_overlay_working_card_blocker_and_sheets() {
     assert_eq!(plans[0].keyframes.len(), 16);
     assert!(plans[0].video_overlay.is_some());
 
-    // En mode Auto continu (pause_after_storyboard = false), pas de blocage humain avant transfert.
     let check_auto = evaluate_storyboard(&mut plans, None, false, false);
     assert!(check_auto.ready_for_production);
     assert_eq!(check_auto.working_card_count, 1);
 
-    // En mode transfert/export, la carte de travail bloque immédiatement.
     let check_transfer = evaluate_storyboard(&mut plans, None, false, true);
     assert!(!check_transfer.passed);
     assert!(check_transfer
@@ -290,16 +338,56 @@ fn more_than_12_keyframes_aroll_overlay_working_card_blocker_and_sheets() {
         .iter()
         .any(|e| e.code == "WORKING_CARD_BLOCKED"));
 
-    // En mode Pause après storyboard, pause_required est vrai tant que non validé humainement.
     let check_pause = evaluate_storyboard(&mut plans, None, true, false);
     assert!(check_pause.pause_required);
     assert!(!check_pause.ready_for_production);
 
-    // Rendu des planches PNG et du plan d'animatique hors-ligne.
     let sheet_dir = root.join("sheets");
-    let sheet_report = render_storyboard_sheets(&sheet_dir, "proj-sb", "comp-1", &plans, 4, 960).unwrap();
-    assert_eq!(sheet_report.pages.len(), 1);
-    assert!(std::path::Path::new(&sheet_report.pages[0].output_path).is_file());
+    let sheet_169 =
+        render_storyboard_sheets(&sheet_dir, "proj-sb", "comp-1", "16:9", &plans, 4, 960).unwrap();
+    let sheet_916 =
+        render_storyboard_sheets(&sheet_dir, "proj-sb", "comp-1", "9:16", &plans, 4, 960).unwrap();
+    let sheet_11 =
+        render_storyboard_sheets(&sheet_dir, "proj-sb", "comp-1", "1:1", &plans, 4, 960).unwrap();
+    assert_eq!(sheet_169.pages.len(), 1);
+    assert!(std::path::Path::new(&sheet_169.pages[0].output_path).is_file());
+    let expected_hash8 = &compute_plans_aggregate_hash(&plans, None)[..8];
+    assert!(sheet_169.pages[0].output_path.contains(expected_hash8));
+    assert!(sheet_916.pages[0].height > sheet_11.pages[0].height);
+    assert!(sheet_11.pages[0].height > sheet_169.pages[0].height);
+    assert_eq!(SHEET_LABEL_HEIGHT_PX, 64);
+
+    // Traçabilité SQLite des planches + invalidation si hash différent ou PNG supprimé.
+    let rec = store
+        .record_sheet_render(
+            "proj-sb",
+            "comp-1",
+            "all",
+            &sheet_169.plan_fingerprints_hash,
+            &sheet_169,
+        )
+        .unwrap();
+    assert!(!rec.render_id.is_empty());
+    assert!(
+        store
+            .latest_fresh_sheet_render("proj-sb", "comp-1", "all", &sheet_169.plan_fingerprints_hash)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .latest_fresh_sheet_render("proj-sb", "comp-1", "all", "stale-hash")
+            .unwrap()
+            .is_none()
+    );
+    std::fs::remove_file(&sheet_169.pages[0].output_path).unwrap();
+    assert!(
+        store
+            .latest_fresh_sheet_render("proj-sb", "comp-1", "all", &sheet_169.plan_fingerprints_hash)
+            .unwrap()
+            .is_none(),
+        "deleted PNG sheet must invalidate freshness"
+    );
 
     let animatic = build_animatic_plan(&sheet_dir, "proj-sb", "comp-1", &doc, None, &plans).unwrap();
     assert_eq!(animatic.slides.len(), 2);
@@ -308,7 +396,6 @@ fn more_than_12_keyframes_aroll_overlay_working_card_blocker_and_sheets() {
     let acts = summarize_acts(&plans, false);
     assert_eq!(acts.len(), 2);
 
-    // Snapshot & diff avant/après.
     store.record_visit_snapshot("proj-sb", "comp-1", &plans).unwrap();
     assert!(store
         .diff_since_last_visit("proj-sb", "comp-1", &plans, &[])
@@ -320,8 +407,9 @@ fn more_than_12_keyframes_aroll_overlay_working_card_blocker_and_sheets() {
         .unwrap();
     assert_eq!(diffs.len(), 1);
 
-    // Détection d'écart montage <-> storyboard (informative).
-    plans[0].human_approved = true;
+    // Drift doit fonctionner en Auto continu (agent_audited, même sans human_approved).
+    plans[0].human_approved = false;
+    plans[0].approval_status = "agent_audited".to_owned();
     let mut comp = Composition::blank("proj-sb", "Test");
     comp.assets.push(CompositionAsset {
         asset_id: "a1".to_owned(),
@@ -348,14 +436,209 @@ fn more_than_12_keyframes_aroll_overlay_working_card_blocker_and_sheets() {
         auto_timing: false,
     });
     let drift = detect_montage_drift(&plans, Some(&comp));
-    assert!(!drift.is_empty());
+    assert!(!drift.is_empty(), "drift must detect changes on agent_audited plans");
+    assert!(drift[0].message.contains("audité au storyboard"));
 
+    drop(store);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn gate_a_gate_b_and_hook_only_pause_enforce_strict_checks() {
+    let mut empty: Vec<_> = Vec::new();
+    let empty_report = evaluate_storyboard(&mut empty, None, false, false);
+    assert!(!empty_report.passed);
+    assert!(empty_report.errors.iter().any(|e| e.code == "STORYBOARD_EMPTY"));
+
+    let doc = sample_document();
+    let mut plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
+    // Porte A doit passer quand intention + medium + couverture voix OK.
+    let gate_a_ok = evaluate_storyboard_with_options(
+        &mut plans,
+        &StoryboardCheckOptions {
+            gate_mode: StoryboardGateMode::IntentionGateA,
+            voice_duration_us: Some(16_000_000),
+            ..Default::default()
+        },
+    );
+    assert!(gate_a_ok.passed, "expected Gate A pass: {:?}", gate_a_ok.errors);
+
+    // Porte B doit échouer sans planche fraîche ni audit-mark.
+    let gate_b_fail = evaluate_storyboard_with_options(
+        &mut plans,
+        &StoryboardCheckOptions {
+            gate_mode: StoryboardGateMode::IllustratedGateB,
+            has_fresh_sheet: Some(false),
+            open_blocking_comment_count: 1,
+            ..Default::default()
+        },
+    );
+    assert!(!gate_b_fail.passed);
+    assert!(gate_b_fail.errors.iter().any(|e| e.code == "SHEET_MISSING_OR_STALE"));
+    assert!(gate_b_fail.errors.iter().any(|e| e.code == "AGENT_AUDIT_STALE"));
+    assert!(gate_b_fail.errors.iter().any(|e| e.code == "OPEN_COMMENTS_BLOCKING"));
+
+    // Mode hook_only : valide uniquement les plans < 30s.
+    plans[0].start_us = 0;
+    plans[0].end_us = 10_000_000;
+    plans[0].human_approved = true;
+    plans[1].start_us = 10_000_000;
+    plans[1].end_us = 35_000_000;
+    plans[1].human_approved = true;
+    plans[2].start_us = 35_000_000;
+    plans[2].end_us = 45_000_000;
+    plans[2].human_approved = false;
+    plans[3].start_us = 45_000_000;
+    plans[3].end_us = 55_000_000;
+    plans[3].human_approved = false;
+
+    let hook_only = evaluate_storyboard_with_options(
+        &mut plans,
+        &StoryboardCheckOptions {
+            pause_mode: "hook_only",
+            ..Default::default()
+        },
+    );
+    assert!(!hook_only.pause_required, "hook plans approved -> hook_only proceeds");
+    let full_board = evaluate_storyboard_with_options(
+        &mut plans,
+        &StoryboardCheckOptions {
+            pause_mode: "full_board",
+            ..Default::default()
+        },
+    );
+    assert!(full_board.pause_required, "unapproved post-hook plans block full_board");
+}
+
+#[test]
+fn transfer_guard_blocks_pause_open_comment_and_unaudited_board_but_allows_legacy() {
+    let (mut store, root) = temp_store();
+    let doc = sample_document();
+    let placement = ScriptVisualPlacement {
+        placement_id: "pl-1".to_owned(),
+        candidate_id: "cand-1".to_owned(),
+        review_state: ScriptVisualPlacementReviewState::Approved,
+        passage_ids: vec!["p-1".to_owned()],
+        start_us: 0,
+        end_us: 4_000_000,
+        timing_basis: VisualTimingBasis::Imported,
+        source_in_us: 0,
+        timing_needs_review: false,
+    };
+
+    // Legacy : aucun storyboard stocké + pause off -> passe librement.
+    enforce_storyboard_transfer_guards_with_store(
+        &store,
+        "off",
+        "proj-sb",
+        "comp-1",
+        &doc,
+        &placement,
+        None,
+    )
+    .expect("legacy project without storyboard passes");
+
+    // Dès que le storyboard existe, Auto continu exige agent_audited frais.
+    let plans = derive_plans_from_document(&doc, None, &[], &[], &[], &HashSet::new());
+    store
+        .upsert_plans(
+            "proj-sb",
+            "comp-1",
+            &[StoryboardPlanMetaInput {
+                plan_id: plans[0].plan_id.clone(),
+                sequence: 1,
+                act_id: "act-1".to_owned(),
+                act_label: "Acte 1".to_owned(),
+                passage_ids: vec!["p-1".to_owned()],
+                intent: "Hook".to_owned(),
+                target_medium: "motion_graphic".to_owned(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    let err_audit = enforce_storyboard_transfer_guards_with_store(
+        &store,
+        "off",
+        "proj-sb",
+        "comp-1",
+        &doc,
+        &placement,
+        None,
+    )
+    .unwrap_err();
+    assert!(err_audit.starts_with("STORYBOARD_AUDIT_REQUIRED:"));
+
+    // Après audit-mark frais, Auto continu passe mais hook_only bloque sans approbation humaine.
+    let meta = store.list_plan_meta("proj-sb", "comp-1").unwrap();
+    let current = derive_plans_from_document(&doc, None, &meta, &[], &[], &HashSet::new());
+    store
+        .record_verdict(
+            "proj-sb",
+            "comp-1",
+            &current[0].plan_id,
+            "agent",
+            "agent_audited",
+            &current[0].fingerprint,
+            "OK",
+        )
+        .unwrap();
+    enforce_storyboard_transfer_guards_with_store(
+        &store,
+        "off",
+        "proj-sb",
+        "comp-1",
+        &doc,
+        &placement,
+        None,
+    )
+    .expect("fresh agent_audited passes in Auto continu");
+
+    let err_pause = enforce_storyboard_transfer_guards_with_store(
+        &store,
+        "hook_only",
+        "proj-sb",
+        "comp-1",
+        &doc,
+        &placement,
+        None,
+    )
+    .unwrap_err();
+    assert!(err_pause.starts_with("PAUSE_AFTER_STORYBOARD_BLOCKED:"));
+
+    // Remarque humaine ouverte bloque même en Auto continu.
+    store
+        .add_comment(&NewStoryboardComment {
+            project_id: "proj-sb".to_owned(),
+            composition_id: "comp-1".to_owned(),
+            scope_kind: "plan".to_owned(),
+            target_ids: vec![current[0].plan_id.clone()],
+            act_id: Some("act-1".to_owned()),
+            plan_id: Some(current[0].plan_id.clone()),
+            kind: "correct".to_owned(),
+            body: "Changer le visuel du Hook".to_owned(),
+            anchor: None,
+            word_range: None,
+            before_fingerprint: None,
+        })
+        .unwrap();
+    let err_comment = enforce_storyboard_transfer_guards_with_store(
+        &store,
+        "off",
+        "proj-sb",
+        "comp-1",
+        &doc,
+        &placement,
+        None,
+    )
+    .unwrap_err();
+    assert!(err_comment.starts_with("STORYBOARD_COMMENT_OPEN:"));
+
+    drop(store);
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
 fn propagates_candidate_working_card_and_caches_video_composite_preview() {
-    use crate::editing_studio::storyboard::sheet::ensure_plan_composite_preview;
     use crate::editing_studio::{
         ScriptVisualCandidate, ScriptVisualOrigin, ScriptVisualRecommendationRole,
         VisualCandidateKind,

@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { bridge } from '../../../lib/ipc';
   import { storyboard } from '../../../lib/storyboardStore.svelte';
+
+  let { initialUs = 0 }: { initialUs?: number } = $props();
 
   const plan = $derived(storyboard.animaticPlan);
   const slides = $derived(plan?.slides ?? []);
@@ -13,6 +15,16 @@
   let lastTick = 0;
   let quickComment = $state('');
   let quickCommentEl = $state<HTMLInputElement | null>(null);
+
+  let lastAppliedInitialUs = -1;
+  $effect(() => {
+    const requestedUs = initialUs;
+    if (requestedUs !== lastAppliedInitialUs) {
+      lastAppliedInitialUs = requestedUs;
+      const maxUs = untrack(() => plan?.totalDurationUs ?? requestedUs);
+      currentUs = Math.max(0, Math.min(maxUs, requestedUs));
+    }
+  });
 
   const activeSlide = $derived.by(() => {
     if (slides.length === 0) return null;
