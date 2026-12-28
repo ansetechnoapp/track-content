@@ -11,7 +11,6 @@
 | Scripts | [`02_SCRIPTS/`](02_SCRIPTS/) | Narrations et scripts en préparation |
 | Recherche | [`03_RECHERCHE/`](03_RECHERCHE/) | Sources, observations et angles à vérifier |
 | Production, montage et publication | [`project/Index.md`](../../project/Index.md) | Dossier individuel lié à un projet Studio et à son brouillon CapCut |
-| Pièces jointes Obsidian | `project/espace-editorial/99_ASSETS/` | Destination configurée dans [`.obsidian/app.json`](../../.obsidian/app.json); elle peut être créée au premier ajout de pièce jointe |
 
 ## Passage à une production
 

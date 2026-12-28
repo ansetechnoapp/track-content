@@ -92,12 +92,6 @@ ModuleAnalysisCache
 # Scripts temporaires produits par les agents pendant les vérifications
 tools/.codex-temp-*
 
-# Obsidian : conserver les réglages du vault, ignorer l'état de session local
-/.obsidian/workspace.json
-/.obsidian/workspace-mobile.json
-/.obsidian/workspaces.json
-/.obsidian/cache
-
 # Debug & exports de conversations IA
 _window_probe.png
 *_probe.png
@@ -250,8 +244,12 @@ project/**/.track-content-preview.lock
 /templates-hub/*.db-*
 /templates-hub/cdn-quota-ledger.json
 
+# IDE local
+/.vscode/
+
 # auto-bridge
 .bridge-backups/
+/.bridge-state/
 .bridge-state.json
 .bridge-snapshot.sha256
 .bridge-file-hashes.json
