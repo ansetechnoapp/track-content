@@ -25,7 +25,7 @@ disponible qui n'est pas déjà attribué à une autre chaîne. Pour le format,
 renseigne `channel.targetFormat` (`16:9` ou `9:16`) en cohérence avec la
 destination éditoriale.
 
-### 2. Construire un style distinctif et ses variations
+### 2. Construire un style distinctif et ses variations (Inspiration sans clonage)
 
 Dans `style`, fournis le titre, le statut, l'identité éditoriale, les règles de
 rythme, de narration, d'image, de son et de miniature. Choisis trois à cinq
@@ -33,7 +33,9 @@ rythme, de narration, d'image, de son et de miniature. Choisis trois à cinq
 si un monde secondaire est utile, un accent, une ambiance et des formats
 préférés/à éviter. Les variations doivent représenter des traitements
 visuellement distincts d'une même promesse éditoriale, et non des sujets.
-Un style `ready` nécessite deux créateurs sources ou plus; ajoute
+Un style `ready` nécessite deux créateurs sources ou plus (3 créateurs distincts
+recommandés via le cache Vision `vision cache-status <channel-id>`, avec au plus
+1 mécanisme distinctif repris par créateur dans la Matrice de Surpassement) ; ajoute
 `allowSingleCreator: true` seulement si cette exception est intentionnelle.
 Avec `autoPopulateSourceCreators` activé, la Forge peut remplir jusqu'à huit
 références depuis le dossier d'étude de la chaîne; une synthèse insuffisante
@@ -48,6 +50,10 @@ références globales au maximum). Ses commandes autorisées doivent exposer la
 consultation du directeur visuel et la recommandation adaptée au domaine :
 `editing-studio skills show visual_research visual_production_director` et
 `editing-studio visual-formats recommend --intent <intent> --domain <domain>`.
+Pour le rafraîchissement périodique de la niche (tous les 45 jours, tous les 10
+épisodes ou sur nouvel outlier), appuie-toi sur `cloud_vision_inspiration_audit`
+et le cache `vision cache-status <channel-id>` — ne relance jamais de dissection
+complète sur un épisode courant tant que le cache est à jour.
 Déclare ensuite les `pillars` et les `items` utiles; un sujet peut référencer
 un pilier par son identifiant ou son slug et une variation par
 `styleVariationId`. Les limites sont six lots de références, seize skills,

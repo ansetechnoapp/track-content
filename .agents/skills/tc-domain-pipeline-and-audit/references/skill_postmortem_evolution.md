@@ -33,7 +33,7 @@ Lire les reçus active-planner, appliquer le batch de revue et router chaque ens
 
 ## Objectif & périmètre
 
-Ce skill structure la boucle d'amélioration continue après chaque épisode produit. Il transforme les reçus d'exécution (`active-planner receipts`) et les retours de revue en actions ciblées selon une matrice de routage stricte, tout en maintenant le `MissionPacket` sous le plafond de `6 000` octets.
+Ce skill structure la boucle d'amélioration continue après chaque épisode produit. Il transforme les reçus d'exécution (`active-planner receipts`), les rapports Vision acceptés (`vision show`) et les retours de revue en actions ciblées selon une matrice de routage stricte, tout en maintenant le `MissionPacket` sous le plafond de `6 000` octets.
 
 ## Commandes CLI exactes
 
@@ -44,21 +44,22 @@ track-content-desktop --compact project-skills upsert --project <id> --skill <sk
 track-content-desktop --compact project-skills promote --project <id> --slug <slug>
 track-content-desktop --compact editing-studio skills edit --section <section> --action update --id <skill_id>
 track-content-desktop --compact benchmark gaps upsert --gap <gap_json>
+track-content-desktop --compact vision apply <mission-id>
 ```
 
 ## Procédure étape par étape
 
 1. **Collecter les reçus** : exécuter `active-planner receipts` pour lister les frictions, erreurs récurrentes ou écarts constatés pendant l'épisode.
-2. **Appliquer le batch de revue** : regrouper les corrections validées et les appliquer via `active-planner apply-review-batch`.
+2. **Appliquer le batch de revue** : regrouper les corrections validées (et les P0/P1 Vision en une seule étape) et les appliquer via `active-planner apply-review-batch` ou `vision apply`.
 3. **Router chaque enseignement selon la matrice** :
    - Erreur ponctuelle sur un plan → `timeline_fix` (correction directe sur la composition).
-   - Règle spécifique au projet → `project-skills upsert`.
-   - Règle réutilisable sur la chaîne → `project-skills promote`.
+   - Règle spécifique au projet → `project-skills upsert` (origine `agent_discovered`).
+   - Règle réutilisable sur la chaîne → proposition humaine (jamais promue automatiquement sans accord humain ou preuve sur 2 épisodes).
    - Amélioration d'un skill global → `editing-studio skills edit`.
-   - Manque outil/capacité détecté → `benchmark gaps upsert`.
+   - Manque outil/capacité détecté → vérifier d'abord l'absence de doublon puis `benchmark gaps upsert`.
 4. **Contrôler le budget** : vérifier que le `MissionPacket` généré reste strictement `<= 6 000` octets.
 
 ## Pièges à éviter & critères de vérification
 
-- **Ne pas promouvoir un détail ponctuel** en skill global : garder les règles locales dans `project-skills`.
+- **Ne pas promouvoir un détail ponctuel** en skill global ni muter `niche_style` / `niche_skill` automatiquement.
 - **Critère de validation** : chaque reçu est routé vers une cible unique et le budget mission reste `<= 6 000` octets.

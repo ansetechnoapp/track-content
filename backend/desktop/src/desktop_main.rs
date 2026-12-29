@@ -8,6 +8,7 @@ pub use tc_studio::{
     creators_radar,
     dossiers, editing_studio, google_drive, local_chat, motion, motion_templates, niche_forge,
     planner, project_coordinator, project_registry_sync, quiz_video, services, speech,
+    vision_missions,
 };
 pub use tc_agent_cli::{
     agent_cli, agent_contract, agent_registry, agent_runtime, dynamic_text_cli_support,

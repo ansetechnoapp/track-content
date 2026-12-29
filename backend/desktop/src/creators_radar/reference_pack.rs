@@ -41,6 +41,52 @@ pub struct NicheReferencePack {
     pub videos: Vec<NicheReferenceVideo>,
 }
 
+/// Source de vérité unique pour résoudre `prefer_faceless_references` d'une niche
+/// depuis `NicheForgeStore` (UI bridge, CLI, Comparaison).
+pub fn resolve_prefer_faceless_for_channel(channel_id: Option<&str>) -> bool {
+    let normalized = channel_id.map(str::trim).filter(|id| !id.is_empty());
+    crate::niche_forge::store::NicheForgeStore::open()
+        .ok()
+        .and_then(|nf| nf.style_get(normalized).ok().flatten())
+        .map(|style| style.visual_grammar.design_tokens.prefer_faceless_references)
+        .unwrap_or(false)
+}
+
+/// Variante sur connexion SQLite déjà ouverte (préserve l'isolation des bases de test
+/// dans `active_planner/verifier.rs`).
+pub fn resolve_prefer_faceless_in_connection(
+    conn: &rusqlite::Connection,
+    channel_id: &str,
+) -> bool {
+    let trimmed = channel_id.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT visual_grammar_json FROM niche_style_profiles WHERE channel_id = ?1 LIMIT 1",
+            rusqlite::params![trimmed],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(raw) = raw else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    let tokens = value
+        .get("designTokens")
+        .or_else(|| value.get("design_tokens"));
+    match tokens.and_then(|t| {
+        t.get("preferFacelessReferences")
+            .or_else(|| t.get("prefer_faceless_references"))
+    }) {
+        Some(flag) => flag.as_bool().unwrap_or(true),
+        None => true,
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -563,5 +609,29 @@ mod tests {
         assert_eq!(pack.videos.len(), 3);
         assert!(pack.videos.iter().all(|v| v.is_faceless));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_prefer_faceless_in_connection_reads_style_profile_or_defaults_false() {
+        let conn = rusqlite::Connection::open_in_memory().expect("mem db");
+        assert!(!resolve_prefer_faceless_in_connection(&conn, "ch_1"));
+        conn.execute(
+            "CREATE TABLE niche_style_profiles (channel_id TEXT PRIMARY KEY, visual_grammar_json TEXT NOT NULL)",
+            [],
+        )
+        .expect("create table");
+        conn.execute(
+            "INSERT INTO niche_style_profiles(channel_id, visual_grammar_json) VALUES (?1, ?2)",
+            rusqlite::params!["ch_fl", r#"{"designTokens":{"preferFacelessReferences":true}}"#],
+        )
+        .expect("insert faceless");
+        conn.execute(
+            "INSERT INTO niche_style_profiles(channel_id, visual_grammar_json) VALUES (?1, ?2)",
+            rusqlite::params!["ch_face", r#"{"designTokens":{"preferFacelessReferences":false}}"#],
+        )
+        .expect("insert facecam");
+        assert!(resolve_prefer_faceless_in_connection(&conn, "ch_fl"));
+        assert!(!resolve_prefer_faceless_in_connection(&conn, "ch_face"));
+        assert!(!resolve_prefer_faceless_in_connection(&conn, "ch_missing"));
     }
 }

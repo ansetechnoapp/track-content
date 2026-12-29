@@ -1,6 +1,6 @@
 //! Phase 1 backend: controlled mirror over a mounted Google Drive for Desktop folder.
 
-use super::backend::{DriveSyncBackend, RemoteListing};
+use super::backend::{DriveSyncBackend, InboxEntry, RemoteListing};
 use super::scope::{
     GEMINI_INDEX_FILE, file_modified_ms, sha256_file, validate_mirror_relative_path,
     write_bytes_atomic,
@@ -62,11 +62,11 @@ impl DesktopFolderBackend {
             current.push(segment);
             if let Ok(meta) = fs::symlink_metadata(&current)
                 && meta.file_type().is_symlink() {
-                    return Err(format!(
-                        "Lien symbolique interdit dans le dossier Drive : {}",
-                        current.display()
-                    ));
-                }
+                return Err(format!(
+                    "Lien symbolique interdit dans le dossier Drive : {}",
+                    current.display()
+                ));
+            }
         }
         Ok(current)
     }
@@ -86,12 +86,12 @@ impl DriveSyncBackend for DesktopFolderBackend {
         }
         if let Some(parent) = self.root_dir.parent()
             && parent.is_dir() {
-                return Ok(format!(
-                    "Parent Drive monté accessible ({}) ; le dossier {} sera créé à la première synchronisation.",
-                    parent.display(),
-                    self.root_dir.display()
-                ));
-            }
+            return Ok(format!(
+                "Parent Drive monté accessible ({}) ; le dossier {} sera créé à la première synchronisation.",
+                parent.display(),
+                self.root_dir.display()
+            ));
+        }
         Err(format!(
             "Dossier Google Drive inaccessible : {}. Vérifie que Google Drive pour ordinateur est démarré et que le lecteur est monté.",
             self.root_dir.display()
@@ -182,6 +182,70 @@ impl DriveSyncBackend for DesktopFolderBackend {
     ) -> Result<(), String> {
         let path = self.resolve_remote_file_path(folder_name, relative_path)?;
         write_bytes_atomic(&path, bytes)
+    }
+
+    fn list_inbox(&self, folder_name: &str) -> Result<Vec<InboxEntry>, String> {
+        let inbox_dir = self.project_folder_path(folder_name)?;
+        if !inbox_dir.exists() {
+            self.probe()?;
+            return Ok(Vec::new());
+        }
+        if !inbox_dir.is_dir() {
+            return Err(format!(
+                "La boîte Drive `{folder_name}` n'est pas un dossier : {}",
+                inbox_dir.display()
+            ));
+        }
+        let mut items = Vec::new();
+        let entries = fs::read_dir(&inbox_dir).map_err(|error| {
+            format!("Lecture boîte Drive {} impossible : {error}", inbox_dir.display())
+        })?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.')
+                || name.ends_with(".tmp")
+                || name.ends_with(".lock")
+                || name.eq_ignore_ascii_case("desktop.ini")
+                || name.eq_ignore_ascii_case("thumbs.db")
+            {
+                continue;
+            }
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            if is_google_workspace_shortcut(&name) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".json") && !lower.ends_with(".zip") {
+                continue;
+            }
+            items.push(InboxEntry {
+                id: name.clone(),
+                name,
+                size_bytes: meta.len(),
+                sha256: None,
+                modified_ms: file_modified_ms(&meta),
+            });
+        }
+        items.sort_by(|a, b| a.modified_ms.cmp(&b.modified_ms).then_with(|| a.name.cmp(&b.name)));
+        Ok(items)
+    }
+
+    fn read_inbox(&self, folder_name: &str, entry_id: &str) -> Result<Vec<u8>, String> {
+        validate_folder_name(entry_id)?;
+        let inbox_dir = self.project_folder_path(folder_name)?;
+        let path = inbox_dir.join(entry_id);
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Entrée boîte Drive introuvable ({entry_id}) : {error}"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!("Entrée boîte Drive invalide : {entry_id}"));
+        }
+        fs::read(&path)
+            .map_err(|error| format!("Lecture entrée boîte Drive ({entry_id}) impossible : {error}"))
     }
 }
 

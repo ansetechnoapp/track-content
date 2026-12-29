@@ -48,4 +48,6 @@ pub mod quiz_video;
 pub mod services;
 #[path = "../../../src/speech.rs"]
 pub mod speech;
+#[path = "../../../src/vision_missions/mod.rs"]
+pub mod vision_missions;
 pub mod workspace_leases;

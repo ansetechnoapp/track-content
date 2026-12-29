@@ -5,6 +5,7 @@
 //! - Étape 10 (`broll_and_archive_sourcing`) = Sourcing & acquisition des médias réels.
 //! - Étape 11 (`visual_coverage_check`) = **Porte B** : Storyboard illustré, planches PNG, `audit-mark` frais
 //!   et pause humaine optionnelle (`off | hook_only | full_board`) avant montage 30 fps (étape 12).
+//! - Étapes 01, 12 et 15 exposent les commandes `vision` (cache niche, Hook 0–30 s, audit final A/B).
 
 use super::store::{ForgeContext, NicheForgeStore};
 use super::store_skills::{validate_checks, validate_phase, validate_slug};
@@ -112,7 +113,7 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "timeline_rough_cut",
         "assembly",
         "Monter le premier jet",
-        "Transférer et assembler la timeline fidèlement au storyboard sans chevauchement de clips (vérifier storyboard drift).",
+        "Transférer et assembler la timeline fidèlement au storyboard sans chevauchement de clips (vérifier storyboard drift et pilote Hook 0–30 s).",
         None,
     ),
     (
@@ -133,7 +134,7 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "pacing_and_style_self_audit",
         "benchmark_audit",
         "Auto-audit de rythme et style",
-        "Comparer la vidéo au style, au benchmark de la niche et aux écarts storyboard drift.",
+        "Comparer la vidéo au style, au benchmark de la niche, aux écarts storyboard drift et à l'audit vidéo Vision.",
         None,
     ),
     (
@@ -167,6 +168,17 @@ const STEP_SEEDS: [StepSeed; 19] = [
 ];
 
 fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
+    if step_key == "idea_angle_selection" {
+        return [
+            "autopilot next-action",
+            "creators summary",
+            "niche-forge study-pack",
+            "vision cache-status <channel-id>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
     if step_key == "broll_and_archive_sourcing" {
         return [
             "editing-studio ai-video pool-status",
@@ -207,6 +219,8 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
         return [
             "editing-studio timeline preview <request.json>",
             "editing-studio storyboard drift <project-id>",
+            "vision ensure <request.json>",
+            "vision show <mission-id> --section hook",
             "autopilot run advance <project-id> <request.json>",
         ]
         .iter()
@@ -217,6 +231,8 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
         return [
             "benchmark summary",
             "editing-studio storyboard drift <project-id>",
+            "vision ensure <request.json>",
+            "vision show <mission-id> --section corrections",
             "autopilot decisions request <project-id> <request.json>",
         ]
         .iter()
@@ -287,7 +303,11 @@ fn merge_allowed_commands(step_key: &str, phase: &str, skill: Option<&NicheSkill
     let defaults = default_commands(step_key, phase);
     let preserve_storyboard = matches!(
         step_key,
-        "visual_shot_list" | "visual_coverage_check" | "timeline_rough_cut" | "pacing_and_style_self_audit"
+        "idea_angle_selection"
+            | "visual_shot_list"
+            | "visual_coverage_check"
+            | "timeline_rough_cut"
+            | "pacing_and_style_self_audit"
     );
     match skill {
         Some(skill) if !skill.allowed_commands.is_empty() && !preserve_storyboard => {

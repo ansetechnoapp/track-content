@@ -152,6 +152,8 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("storyboard-plan-upsert.v1.schema.json"),
     schema!("storyboard-sheet-request.v1.schema.json"),
     schema!("storyboard-verdict.v1.schema.json"),
+    schema!("vision-mission-ensure-request.v1.schema.json"),
+    schema!("vision-report-part.v1.schema.json"),
 ];
 
 /// `agent-artifact-text.v1.schema.json` becomes `agent-artifact-text.v1`.

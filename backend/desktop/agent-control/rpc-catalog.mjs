@@ -14,6 +14,10 @@ const USER_DECISIONS = new Set([
   'production.decide_review', 'scripts.approve_and_run', 'studio.audio.project_result_review',
   'studio.audio.voice.sessions.review', 'studio.design.approve_board', 'studio.timeline_diff.resolve',
   'studio.video_review.correction_review', 'workspace.lease.force_unlock',
+  'studio.design.accept_correction', 'studio.design.dismiss_comment', 'studio.design.request_rework',
+  'studio.storyboard.accept_correction', 'studio.storyboard.approve_act', 'studio.storyboard.approve_all',
+  'studio.storyboard.dismiss_comment', 'studio.storyboard.reopen_comment', 'studio.storyboard.request_rework',
+  'studio.storyboard.set_pause_policy', 'studio.storyboard.set_verdict', 'vision.apply', 'vision.policy.set',
 ]);
 // Le montage a un historique d’annulation : ses suppressions de clips restent libres.
 const UNDOABLE = /^studio\.(composition\.(?!delete$)|adjustment_layer\.|stage\.|sequence\.remove_clip|text_audio\.|transcript\.)/;

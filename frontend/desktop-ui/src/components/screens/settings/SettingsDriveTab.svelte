@@ -170,7 +170,7 @@
         bind:checked={settingsStore.driveDraft.auto_sync_enabled}
         disabled={settingsStore.driveBusy}
       />
-      <span>Synchronisation automatique en arrière-plan</span>
+      <span>Préférence de synchro auto (synchronisation projet manuelle · Actualiser maintenant)</span>
     </label>
     <button
       type="button"

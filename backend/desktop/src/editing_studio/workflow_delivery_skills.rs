@@ -27,6 +27,11 @@ const SKILL_NICHE_BOOTSTRAP_FACTORY_JSON: &str =
 const SKILL_NICHE_BOOTSTRAP_FACTORY_MD: &str =
     include_str!("../../resources/editing-studio/workflow-skills/niche_bootstrap_factory.md");
 
+const SKILL_CLOUD_VISION_AUDIT_JSON: &str =
+    include_str!("../../resources/editing-studio/workflow-skills/cloud_vision_inspiration_audit.json");
+const SKILL_CLOUD_VISION_AUDIT_MD: &str =
+    include_str!("../../resources/editing-studio/workflow-skills/cloud_vision_inspiration_audit.md");
+
 #[derive(Deserialize)]
 struct RawSkillJson {
     id: String,
@@ -74,6 +79,12 @@ pub(crate) fn workflow_delivery_skills_catalog() -> Vec<MotionSkillItem> {
             "niche_bootstrap_factory.json",
             "niche_bootstrap_factory.md",
         ),
+        (
+            SKILL_CLOUD_VISION_AUDIT_JSON,
+            SKILL_CLOUD_VISION_AUDIT_MD,
+            "cloud_vision_inspiration_audit.json",
+            "cloud_vision_inspiration_audit.md",
+        ),
     ];
     let mut skills = Vec::new();
     for (json_str, md_str, json_name, md_name) in embedded {
@@ -107,24 +118,24 @@ pub(crate) fn workflow_delivery_skills_catalog() -> Vec<MotionSkillItem> {
                 }
                 if let Ok(content) = std::fs::read_to_string(&path)
                     && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
-                        let md_path = path.with_extension("md");
-                        let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
-                        skills.push(MotionSkillItem {
-                            id: raw.id,
-                            name_fr: raw.name_fr,
-                            category_fr: raw.category_fr,
-                            summary_fr: raw.summary_fr,
-                            intent_fr: raw.intent_fr,
-                            use_when_fr: raw.use_when_fr,
-                            not_when_fr: raw.not_when_fr,
-                            entry_command: raw.entry_command,
-                            prompt_template_fr: raw.prompt_template_fr,
-                            markdown_guide: md_content,
-                            json_filename: format!("{stem}.json"),
-                            md_filename: format!("{stem}.md"),
-                            is_user_managed: false,
-                        });
-                    }
+                    let md_path = path.with_extension("md");
+                    let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
+                    skills.push(MotionSkillItem {
+                        id: raw.id,
+                        name_fr: raw.name_fr,
+                        category_fr: raw.category_fr,
+                        summary_fr: raw.summary_fr,
+                        intent_fr: raw.intent_fr,
+                        use_when_fr: raw.use_when_fr,
+                        not_when_fr: raw.not_when_fr,
+                        entry_command: raw.entry_command,
+                        prompt_template_fr: raw.prompt_template_fr,
+                        markdown_guide: md_content,
+                        json_filename: format!("{stem}.json"),
+                        md_filename: format!("{stem}.md"),
+                        is_user_managed: false,
+                    });
+                }
             }
         }
     }
@@ -138,7 +149,7 @@ mod tests {
     #[test]
     fn niche_bootstrap_factory_is_the_fifth_workflow_delivery_skill() {
         let workflow_skills = workflow_delivery_skills_catalog();
-        assert_eq!(workflow_skills.len(), 5);
+        assert_eq!(workflow_skills.len(), 6);
         let factory = workflow_skills
             .iter()
             .find(|skill| skill.id == "niche_bootstrap_factory")
@@ -149,11 +160,17 @@ mod tests {
         );
         assert!(factory.markdown_guide.len() >= 1_800);
 
+        let vision = workflow_skills
+            .iter()
+            .find(|skill| skill.id == "cloud_vision_inspiration_audit")
+            .expect("cloud vision inspiration audit skill");
+        assert_eq!(vision.entry_command, "vision ensure <request.json>");
+
         let total = crate::editing_studio::motion_skills_catalog().len()
             + crate::editing_studio::video_montage_skills_catalog().len()
             + crate::editing_studio::audio_skills_catalog().len()
             + crate::editing_studio::visual_research_skills_catalog().len()
             + workflow_skills.len();
-        assert_eq!(total, 40);
+        assert_eq!(total, 41);
     }
 }

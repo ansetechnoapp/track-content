@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vision-mission-ensure-request.v1",
+  "title": "Vision Mission Ensure Request v1",
+  "description": "Crée ou retourne de manière idempotente une mission de visionnage vidéo Cloud (Inspiration Niche, Porte Hook 30s ou Audit Final A/B).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "channelId",
+    "targetKind",
+    "missionKind",
+    "title",
+    "videos"
+  ],
+  "properties": {
+    "accountId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "channelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "projectId": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "projectFolderId": {
+      "type": "string",
+      "maxLength": 32
+    },
+    "targetKind": {
+      "type": "string",
+      "enum": [
+        "project",
+        "niche"
+      ]
+    },
+    "missionKind": {
+      "type": "string",
+      "enum": [
+        "niche_inspiration",
+        "hook_30s_gate",
+        "final_ab_audit"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "sourceFingerprint": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "videos": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": [
+          "videoRef",
+          "sourceKind",
+          "label"
+        ],
+        "properties": {
+          "videoRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "youtube_public",
+              "local_mp4",
+              "tiktok_url",
+              "composition_preview"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "creatorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "creatorTitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "localPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "isOurVideo": {
+            "type": "boolean"
+          },
+          "isVerticalShort": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

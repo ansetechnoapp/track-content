@@ -1,9 +1,11 @@
 <script lang="ts">
   import { rpc } from '../../lib/ipc';
   import type { StoryboardPauseMode } from '../../lib/storyboardTypes';
+  import { visionMissions } from '../../lib/visionMissions.svelte';
 
   type Scope = 'global' | 'channel' | 'project';
   type ReviewMode = 'every_5min' | 'custom_interval' | 'full_auto_end_review';
+  type HookAuditMode = 'off' | 'auto' | 'require';
 
   interface ReviewPolicy {
     mode: ReviewMode;
@@ -43,6 +45,7 @@
   const sbMode = $derived<StoryboardPauseMode>(
     policy.storyboardPauseMode ?? (policy.pauseAfterStoryboard ? 'full_board' : 'off'),
   );
+  const hookMode = $derived<HookAuditMode>(visionMissions.policy.hookAuditMode);
 
   async function loadPolicy() {
     try {
@@ -55,6 +58,7 @@
         policy = res.effectivePolicy;
         customMinutes = Math.max(1, Math.min(30, Math.round((policy.intervalSec || 300) / 60)));
       }
+      await visionMissions.refresh({ projectId: projectId || undefined });
     } catch {
       // Fallback to default state
     }
@@ -93,6 +97,19 @@
       storyboardPauseMode,
       pauseAfterStoryboard: storyboardPauseMode !== 'off',
     });
+  }
+
+  function selectHookAuditMode(nextMode: HookAuditMode) {
+    const targetScope = scope === 'project' && projectId ? 'project' : 'global';
+    void visionMissions
+      .updatePolicy(
+        targetScope,
+        { hookAuditMode: nextMode },
+        targetScope === 'project' ? projectId : undefined,
+      )
+      .then(() => {
+        savedHint = 'Enregistré';
+      });
   }
 
   function onMinutesChange(e: Event) {
@@ -198,7 +215,40 @@
       </button>
     </div>
 
-    <span class="rpb-pill">Auto-audit silencieux Hook 0–30 s actif</span>
+    <div class="rpb-modes" role="group" aria-label="Audit vidéo Hook 0–30 s (Vision)">
+      <span class="rpb-group-lbl">Audit Hook 30s :</span>
+      <button
+        type="button"
+        class="rpb-btn"
+        class:active={hookMode === 'off'}
+        disabled={busy}
+        title="Désactive l'audit vidéo automatique du Hook 0–30 s"
+        onclick={() => selectHookAuditMode('off')}
+      >
+        Désactivé
+      </button>
+      <button
+        type="button"
+        class="rpb-btn"
+        class:active={hookMode === 'auto'}
+        disabled={busy}
+        title="Lance l'audit vidéo Hook 0–30 s en silencieux (non bloquant sans moteur)"
+        onclick={() => selectHookAuditMode('auto')}
+      >
+        Auto
+      </button>
+      <button
+        type="button"
+        class="rpb-btn"
+        class:active={hookMode === 'require'}
+        disabled={busy}
+        title="Exige un rapport Hook 0–30 s accepté lorsqu'un moteur Vision a répondu"
+        onclick={() => selectHookAuditMode('require')}
+      >
+        Exigé
+      </button>
+    </div>
+
     {#if savedHint}
       <span class="rpb-saved">{savedHint}</span>
     {/if}
@@ -284,13 +334,6 @@
     border: 1px solid var(--separator);
     border-radius: 4px;
     font-size: 12px;
-  }
-  .rpb-pill {
-    font-size: 11px;
-    color: var(--text-secondary);
-    background: var(--bg-elevated);
-    padding: 2px 8px;
-    border-radius: 4px;
   }
   .rpb-saved {
     font-size: 11px;

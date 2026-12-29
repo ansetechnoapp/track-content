@@ -29,6 +29,7 @@ pub(crate) mod schemas;
 mod shortcuts;
 mod speech_review;
 mod storage;
+mod vision;
 mod workspace;
 pub(crate) mod workspace_leases;
 
@@ -155,6 +156,7 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
             connections::handle_connections_cli(rest)
         }
         [command, rest @ ..] if command == "chat" => chat::handle_chat_cli(rest),
+        [command, rest @ ..] if command == "vision" => vision::dispatch(rest),
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
         [command, rest @ ..] if command == "analytics" => print_json(&analytics::dispatch(rest)?),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
@@ -1398,176 +1400,177 @@ fn print_help() {
     );
     eprintln!(
         "Track Content native agent commands:\n\
-  --compact <command> (emit compact JSON for the command)\n\
-  agent context [project-id]\n\
-  agent capabilities [module-id]\n\
-  agent index\n\
-  agent search [query] [--domain <d>] [--category <c>] [--surface <s>] [--risk <r>] [--executable-now] [--limit <n>]\n\
-  agent suggest [--project-id <id>] [--agent-id <id>] [--limit <n>]\n\
-  agent resolve --task \"<intention>\" [--project-id <id>]\n\
-  agent history [--agent-id <id>] [--limit <n>]\n\
-  agent schema list\n\
-  agent schema show <schema-id-or-filename> [--action <name> | --pointer </$defs/...>]\n\
-  agent shortcuts\n\
-  benchmark summary|blueprint|list|create|evaluate|delete|gaps\n\
-  autopilot status|runs|run|decisions|next-action\n\
-  niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
-  active-planner status|list|init|show|next|complete|block|insert-step|skip|receipts\n\
-  channel-plan summary|board|pillars|items|launch\n\
-  chat status|models [--refresh]|threads [--project-id <id>]|send --prompt <texte> ...|cancel --thread-id <id>\n\
-  Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
-  desktop inspect [--depth summary|full] [--domains <list>]\n\
-  settings show\n\
-  editing-studio timeline cut-candidates|preview <request.json>\n\
-  editing-studio template search|index [query]\n\
-  editing-studio text-audio capabilities|show|check|edit|preview|review|propose|proposal show|apply-proposal|retain-proposal|discard-proposal\n\
-  editing-studio motion capabilities|validate|preview-frames\n\
-  editing-studio stage show|clip-meta|action-upsert|action-delete|camera-set|apply-patch|world-list|world-apply|light-upsert|light-delete\n\
-  editing-studio stage rig-set|rig-auto-fit|compose-shot <request.json> [--dry-run]\n\
-  editing-studio frame-review thumbnail-export <request.json> [--dry-run]\n\
-  editing-studio code-artefacts scan|classify|purge\n\
-  editing-studio pipeline capabilities|radio-cut|auto-beats|status|animate-stills|sound-design|pilot-review|delivery-gate\n\
-  editing-studio script-visuals check <project-id>\n\
-  speech validate|export|separation-plan <request.json>\n\
-  projects sync\n\
-  projects sync-apply <request.json>\n\
-  projects list\n\
-  creators summary|list|add|remove|sync|videos|patterns|discover|api-key ...\n\
-  workspace status | workspace account list|create|login|update|lock|unlock | workspace channel list|create|activate|update|assign-project\n\
-  projects list <offset> <limit>\n\
-  projects show <project-id>\n\
-  projects preview-create <title>\n\
-  projects create <title> --confirm\n\
-  tools\n\
-  tool <module-id>\n\
-  sites catalog\n\
-  sites runtime\n\
-  browser extensions status | sync | apply | install <path> | enable|disable|remove <id> | update [<id> [--accept-permissions]]\n\
-  browser session list | select <id> | create <name> | rename <id> <name> | detach <id> | delete <id> --user-authorization \"<user words>\"\n\
-  desktop rpc list [filter] | desktop rpc <method> [--params <json> | --params-file <file.json>] [--timeout-ms <ms>] [--user-authorization \"<user words>\"] (every action of the interface)\n\
-  browser cdp | ensure [--url <url>] [--session <profile>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] | screenshot <out.png> [--url <url>] [--target-id <id>] | eval <js> [--url <url>] [--target-id <id>]\n\
-  editing-studio renders <project-id> <offset> <limit>\n\
-  editing-studio versions <project-id> <render-id> <offset> <limit>\n\
-  editing-studio frames <project-id> <version-id> <offset> <limit>\n\
-  editing-studio present <request.json>\n\
-  editing-studio timeline list <project-id>\n\
-  editing-studio timeline show <project-id> <composition-id> [--summary] [--window-sec <start:end>] [--track <id>] [--clip <id>] [--include-recipes]\n\
-  editing-studio timeline create <request.json>\n\
-  editing-studio timeline edit <request.json>\n\
-  editing-studio timeline sequence <request.json>\n\
-  editing-studio timeline insert-media <request.json>\n\
-  editing-studio timeline import-asset <request.json>\n\
-  editing-studio timeline replace-missing-asset <request.json>\n\
-  editing-studio timeline remove-asset <request.json>\n\
-  editing-studio timeline transfer-track <request.json>\n\
-  editing-studio timeline rename <request.json>\n\
-  editing-studio timeline duplicate <request.json>\n\
-  editing-studio timeline delete <request.json>\n\
-  editing-studio timeline reorder <request.json>\n\
-  editing-studio quiz apply <request.json>\n\
-  editing-studio recap plan <request.json>\n\
-  editing-studio recap generate <request.json>\n\
-  editing-studio template list\n\
-  editing-studio template show <template-id>\n\
-  editing-studio template apply <request.json>\n\
-  editing-studio template save-custom <request.json>\n\
-  editing-studio comments <project-id> <version-id> <offset> <limit>\n\
-  editing-studio corrections list <project-id> <offset> <limit>\n\
-  editing-studio corrections show <project-id> <batch-id>\n\
-  editing-studio corrections next <project-id> --claim <agent-id>\n\
-  editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
-  editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
-  editing-studio corrections submit <result.json>\n\
-  editing-studio corrections submit-targeted <request.json>\n\
-  editing-studio design board <project-id>\n\
-  editing-studio design require-approved <project-id>\n\
-  editing-studio design plan|present <request.json>\n\
-  editing-studio design sync-composition <request.json>\n\
-  editing-studio script-visuals capabilities\n\
-  editing-studio script-visuals show <project-id>\n\
-  editing-studio script-visuals import|edit <request.json>\n\
-  editing-studio script-visuals transfer <request.json> [--confirm]\n\
-  editing-studio script-visuals undo-transfer <request.json>\n\
-  editing-studio script-visuals resume-transfer|cancel-transfer <project-id> <operation-id>\n\
-  editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]\n\
-  editing-studio skills list [text_motion|video_montage|audio|visual_research|workflow_delivery]\n\
-  editing-studio skills show <section> <skill-id>\n\
-  editing-studio skills render-prompt <request.json>\n\
-  editing-studio skills edit <request.json>\n\
-  editing-studio skills delete <section> <skill-id> [--confirm]\n\
-  editing-studio skills sync-agent-standard [--dry-run] [--section <section>] [--out-dir <dir>]\n\
-  editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
-  editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
-  editing-studio design corrections next <project-id> --claim <agent-id>\n\
-  editing-studio design corrections acknowledge|renew|release <project-id> <claim-id> <agent-id>\n\
-  sites open <provider-id>\n\
-  sites preflight <request.json>\n\
-  sites submit <request.json> [--execute-now]\n\
-  sites task <request-id>\n\
-  sites pause|resume|cancel <request-id>\n\
-  dynamic-text validate|export <request.json>\n\
-  hyperframes resources\n\
-  hyperframes export-reference <mp4|webm|captions> <absolute-directory>\n\
-  motion catalog\n\
-  motion show <project-id>\n\
-  motion validate|export <request.json>\n\
-  motion templates catalog\n\
-  motion templates show <project-id>\n\
-  motion templates validate|export <request.json>\n\
-  motion templates recipe <request.json>\n\
-  media list <project-id>\n\
-  media search <project-id> <query>\n\
-  media validate|save <media-request.json>\n\
-  vectorize sources <project-id>\n\
-  captures sources <project-id>\n\
-  captures resolve-source <project-id> <media-id>\n\
-  captures preflight <request.json>\n\
-  captures list <project-id> <media-id>\n\
-  captures extract <request.json>\n\
-  captures purge <project-id> <media-id> [--confirm]\n\
-  capcut audit <project-id>\n\
-  capcut cut-preview <request.json>\n\
-  capcut transitions-plan <request.json>\n\
-  operations <project-id>\n\
-  operations page <project-id> <offset> <limit>\n\
-  operations show <project-id> <operation-id>\n\
-  artifacts <project-id>\n\
-  artifacts page <project-id> <offset> <limit>\n\
-  artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]\n\
-  artifacts export <project-id> <artifact-id> <absolute-destination>\n\
-  dossiers list\n\
-  dossiers show <folder-id>\n\
-  dossiers import-preview <project-path>\n\
-  dossiers import-apply <project-path> <source-fingerprint> --confirm\n\
-  dossiers preview-create <project-id>\n\
-  google-drive status\n\
-  google-drive configure <config.json>\n\
-  google-drive import-oauth-client <client_secret.json>\n\
-  google-drive auth-connect\n\
-  google-drive auth-disconnect\n\
-  google-drive plan <folder-id> [bidirectional|push|pull]\n\
-  google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm\n\
-  scripts list [--active-only | --exclude-legacy]\n\
-  scripts search <query> [--active-only | --exclude-legacy]\n\
-  scripts scheduler-status\n\
-  scripts history <project-id>\n\
-  scripts plan <request.json>\n\
-  scripts run <request.json>\n\
-  scripts show <project-id> <run-id>\n\
-  scripts cancel <project-id> <run-id>\n\
-  task-claim release <run-id> <task-id> <agent-id>\n\
-  import-d1-preview <readonly-sqlite-file>\n\
-  import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm\n\
-  d1-preview <source.sqlite> (legacy alias for read-only D1 preview)\n\
-  browser-export-preview <export.json> (read-only; confirm imports in the desktop GUI)\n\
-  recipes\n\
-  validate <request.json>\n\
-  create <request.json>\n\
-  show <run-id>\n\
-  run-checks <run-id>\n\
-  next-task <run-id> [--claim <agent-id>]\n\
-  submit-task <run-id> <task-id> <result.json>\n\n\
-  show <run-id> [--summary]\n\
+         --compact <command> (emit compact JSON for the command)\n\
+         agent context [project-id]\n\
+         agent capabilities [module-id]\n\
+         agent index\n\
+         agent search [query] [--domain <d>] [--category <c>] [--surface <s>] [--risk <r>] [--executable-now] [--limit <n>]\n\
+         agent suggest [--project-id <id>] [--agent-id <id>] [--limit <n>]\n\
+         agent resolve --task \"<intention>\" [--project-id <id>]\n\
+         agent history [--agent-id <id>] [--limit <n>]\n\
+         agent schema list\n\
+         agent schema show <schema-id-or-filename> [--action <name> | --pointer </$defs/...>]\n\
+         agent shortcuts\n\
+         vision ensure|list|show|run|copy-batch|release|attach-mp4|import|apply|poll-inbox|policy|cache-status\n\
+         benchmark summary|blueprint|list|create|evaluate|delete|gaps\n\
+         autopilot status|runs|run|decisions|next-action\n\
+         niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
+         active-planner status|list|init|show|next|complete|block|insert-step|skip|receipts\n\
+         channel-plan summary|board|pillars|items|launch\n\
+         chat status|models [--refresh]|threads [--project-id <id>]|send --prompt <texte> ...|cancel --thread-id <id>\n\
+         Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
+         desktop inspect [--depth summary|full] [--domains <list>]\n\
+         settings show\n\
+         editing-studio timeline cut-candidates|preview <request.json>\n\
+         editing-studio template search|index [query]\n\
+         editing-studio text-audio capabilities|show|check|edit|preview|review|propose|proposal show|apply-proposal|retain-proposal|discard-proposal\n\
+         editing-studio motion capabilities|validate|preview-frames\n\
+         editing-studio stage show|clip-meta|action-upsert|action-delete|camera-set|apply-patch|world-list|world-apply|light-upsert|light-delete\n\
+         editing-studio stage rig-set|rig-auto-fit|compose-shot <request.json> [--dry-run]\n\
+         editing-studio frame-review thumbnail-export <request.json> [--dry-run]\n\
+         editing-studio code-artefacts scan|classify|purge\n\
+         editing-studio pipeline capabilities|radio-cut|auto-beats|status|animate-stills|sound-design|pilot-review|delivery-gate\n\
+         editing-studio script-visuals check <project-id>\n\
+         speech validate|export|separation-plan <request.json>\n\
+         projects sync\n\
+         projects sync-apply <request.json>\n\
+         projects list\n\
+         creators summary|list|add|remove|sync|videos|patterns|discover|api-key ...\n\
+         workspace status | workspace account list|create|login|update|lock|unlock | workspace channel list|create|activate|update|assign-project\n\
+         projects list <offset> <limit>\n\
+         projects show <project-id>\n\
+         projects preview-create <title>\n\
+         projects create <title> --confirm\n\
+         tools\n\
+         tool <module-id>\n\
+         sites catalog\n\
+         sites runtime\n\
+         browser extensions status | sync | apply | install <path> | enable|disable|remove <id> | update [<id> [--accept-permissions]]\n\
+         browser session list | select <id> | create <name> | rename <id> <name> | detach <id> | delete <id> --user-authorization \"<user words>\"\n\
+         desktop rpc list [filter] | desktop rpc <method> [--params <json> | --params-file <file.json>] [--timeout-ms <ms>] [--user-authorization \"<user words>\"] (every action of the interface)\n\
+         browser cdp | ensure [--url <url>] [--session <profile>] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] | screenshot <out.png> [--url <url>] [--target-id <id>] | eval <js> [--url <url>] [--target-id <id>]\n\
+         editing-studio renders <project-id> <offset> <limit>\n\
+         editing-studio versions <project-id> <render-id> <offset> <limit>\n\
+         editing-studio frames <project-id> <version-id> <offset> <limit>\n\
+         editing-studio present <request.json>\n\
+         editing-studio timeline list <project-id>\n\
+         editing-studio timeline show <project-id> <composition-id> [--summary] [--window-sec <start:end>] [--track <id>] [--clip <id>] [--include-recipes]\n\
+         editing-studio timeline create <request.json>\n\
+         editing-studio timeline edit <request.json>\n\
+         editing-studio timeline sequence <request.json>\n\
+         editing-studio timeline insert-media <request.json>\n\
+         editing-studio timeline import-asset <request.json>\n\
+         editing-studio timeline replace-missing-asset <request.json>\n\
+         editing-studio timeline remove-asset <request.json>\n\
+         editing-studio timeline transfer-track <request.json>\n\
+         editing-studio timeline rename <request.json>\n\
+         editing-studio timeline duplicate <request.json>\n\
+         editing-studio timeline delete <request.json>\n\
+         editing-studio timeline reorder <request.json>\n\
+         editing-studio quiz apply <request.json>\n\
+         editing-studio recap plan <request.json>\n\
+         editing-studio recap generate <request.json>\n\
+         editing-studio template list\n\
+         editing-studio template show <template-id>\n\
+         editing-studio template apply <request.json>\n\
+         editing-studio template save-custom <request.json>\n\
+         editing-studio comments <project-id> <version-id> <offset> <limit>\n\
+         editing-studio corrections list <project-id> <offset> <limit>\n\
+         editing-studio corrections show <project-id> <batch-id>\n\
+         editing-studio corrections next <project-id> --claim <agent-id>\n\
+         editing-studio corrections renew <project-id> <batch-id> <agent-id>\n\
+         editing-studio corrections release <project-id> <batch-id> <agent-id>\n\
+         editing-studio corrections submit <result.json>\n\
+         editing-studio corrections submit-targeted <request.json>\n\
+         editing-studio design board <project-id>\n\
+         editing-studio design require-approved <project-id>\n\
+         editing-studio design plan|present <request.json>\n\
+         editing-studio design sync-composition <request.json>\n\
+         editing-studio script-visuals capabilities\n\
+         editing-studio script-visuals show <project-id>\n\
+         editing-studio script-visuals import|edit <request.json>\n\
+         editing-studio script-visuals transfer <request.json> [--confirm]\n\
+         editing-studio script-visuals undo-transfer <request.json>\n\
+         editing-studio script-visuals resume-transfer|cancel-transfer <project-id> <operation-id>\n\
+         editing-studio script-visuals transfer-all <project-id> --track-id <id> [--composition-id <id>] [--confirm]\n\
+         editing-studio skills list [text_motion|video_montage|audio|visual_research|workflow_delivery]\n\
+         editing-studio skills show <section> <skill-id>\n\
+         editing-studio skills render-prompt <request.json>\n\
+         editing-studio skills edit <request.json>\n\
+         editing-studio skills delete <section> <skill-id> [--confirm]\n\
+         editing-studio skills sync-agent-standard [--dry-run] [--section <section>] [--out-dir <dir>]\n\
+         editing-studio design comments <project-id> <revision-id> <offset> <limit>\n\
+         editing-studio design events <project-id> <after-event-id> [wait-ms]\n\
+         editing-studio design corrections next <project-id> --claim <agent-id>\n\
+         editing-studio design corrections acknowledge|renew|release <project-id> <claim-id> <agent-id>\n\
+         sites open <provider-id>\n\
+         sites preflight <request.json>\n\
+         sites submit <request.json> [--execute-now]\n\
+         sites task <request-id>\n\
+         sites pause|resume|cancel <request-id>\n\
+         dynamic-text validate|export <request.json>\n\
+         hyperframes resources\n\
+         hyperframes export-reference <mp4|webm|captions> <absolute-directory>\n\
+         motion catalog\n\
+         motion show <project-id>\n\
+         motion validate|export <request.json>\n\
+         motion templates catalog\n\
+         motion templates show <project-id>\n\
+         motion templates validate|export <request.json>\n\
+         motion templates recipe <request.json>\n\
+         media list <project-id>\n\
+         media search <project-id> <query>\n\
+         media validate|save <media-request.json>\n\
+         vectorize sources <project-id>\n\
+         captures sources <project-id>\n\
+         captures resolve-source <project-id> <media-id>\n\
+         captures preflight <request.json>\n\
+         captures list <project-id> <media-id>\n\
+         captures extract <request.json>\n\
+         captures purge <project-id> <media-id> [--confirm]\n\
+         capcut audit <project-id>\n\
+         capcut cut-preview <request.json>\n\
+         capcut transitions-plan <request.json>\n\
+         operations <project-id>\n\
+         operations page <project-id> <offset> <limit>\n\
+         operations show <project-id> <operation-id>\n\
+         artifacts <project-id>\n\
+         artifacts page <project-id> <offset> <limit>\n\
+         artifacts text <project-id> <artifact-id> [<offset-bytes> <limit-bytes>]\n\
+         artifacts export <project-id> <artifact-id> <absolute-destination>\n\
+         dossiers list\n\
+         dossiers show <folder-id>\n\
+         dossiers import-preview <project-path>\n\
+         dossiers import-apply <project-path> <source-fingerprint> --confirm\n\
+         dossiers preview-create <project-id>\n\
+         google-drive status\n\
+         google-drive configure <config.json>\n\
+         google-drive import-oauth-client <client_secret.json>\n\
+         google-drive auth-connect\n\
+         google-drive auth-disconnect\n\
+         google-drive plan <folder-id> [bidirectional|push|pull]\n\
+         google-drive apply <folder-id> <plan-digest> [bidirectional|push|pull] [--conflict-policy skip|copy-conflict|keep-local|keep-remote] --confirm\n\
+         scripts list [--active-only | --exclude-legacy]\n\
+         scripts search <query> [--active-only | --exclude-legacy]\n\
+         scripts scheduler-status\n\
+         scripts history <project-id>\n\
+         scripts plan <request.json>\n\
+         scripts run <request.json>\n\
+         scripts show <project-id> <run-id>\n\
+         scripts cancel <project-id> <run-id>\n\
+         task-claim release <run-id> <task-id> <agent-id>\n\
+         import-d1-preview <readonly-sqlite-file>\n\
+         import-d1-apply <readonly-sqlite-file> <source-fingerprint> --confirm\n\
+         d1-preview <source.sqlite> (legacy alias for read-only D1 preview)\n\
+         browser-export-preview <export.json> (read-only; confirm imports in the desktop GUI)\n\
+         recipes\n\
+         validate <request.json>\n\
+         create <request.json>\n\
+         show <run-id>\n\
+         run-checks <run-id>\n\
+         next-task <run-id> [--claim <agent-id>]\n\
+         submit-task <run-id> <task-id> <result.json>\n\n\
+         show <run-id> [--summary]\n\
 Requests require schema_version, recipe_id, project_id, its exact project_title, and brief; inputs are optional. A legacy JSON without project_id can be decoded but validate/create reject it until the exact ID is added. Historical stored runs without an ID remain readable and cannot be resumed.\n\
 Task results require schema_version: 1, run_id, task_id, the exact project_id returned by next-task, and result. A project mismatch or historical unlinked plan is rejected.\n\
 Use a stable agent_id with `next-task <run-id> --claim <agent-id>` to reserve one ready task for 15 minutes; repeating the call as that owner renews the lease. Include agent_id in submit-task. Release early with `task-claim release`; expired leases are reclaimed automatically.\n\

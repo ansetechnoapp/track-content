@@ -1,0 +1,11 @@
+{
+  "id": "cloud_vision_inspiration_audit",
+  "name_fr": "Visionnage Vidéo Cloud, Inspiration & Audit A/B",
+  "category_fr": "Audit & Qualité",
+  "summary_fr": "Orchestre le visionnage vidéo réel (API Gemini gratuite en priorité, relais File Cloud + _vision_inbox), valide les rapports contre les hallucinations et route les améliorations sans clonage.",
+  "intent_fr": "S'inspirer des mécanismes de rétention multi-créateurs (>= 3 créateurs distincts) pour produire mieux que la niche, et auditer objectivement notre Hook 0-30 s puis notre montage complet avant export.",
+  "use_when_fr": "Au bootstrap/rafraîchissement d'une niche (45 j / 10 épisodes / outlier), à l'étape 12 (pilote Hook 0-30 s fini) et à l'étape 15 (auto-audit final A/B avant revue humaine).",
+  "not_when_fr": "Ne jamais lancer de dissection de niche sur un épisode standard dont le cache a moins de 45 jours ; ne jamais copier un seul créateur ; ne jamais rédiger de prompt libre à la main.",
+  "entry_command": "vision ensure <request.json>",
+  "prompt_template_fr": "1. Ne rédige jamais de prompt Cloud à la main : appelle `vision ensure <request.json>` (API gratuite par défaut, relais automatique File Cloud sur 429). 2. Ne lis jamais tout un rapport : appelle `vision show <mission-id> --section corrections|hook|plans|surpass --from <ms> --to <ms>` pour rester sous 6 000 octets. 3. Applique les P0/P1 groupés puis fais revoir uniquement les plages modifiées (2 cycles max). 4. Ne mute jamais `niche_style` ni `niche_skill` sans accord humain."
+}

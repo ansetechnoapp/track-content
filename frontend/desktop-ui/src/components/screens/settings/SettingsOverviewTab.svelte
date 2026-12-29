@@ -66,7 +66,7 @@
     </div>
 
     <label class="toggle-row">
-      <span>Synchro en arrière-plan (toutes les {intervalMin} min)</span>
+      <span>Préférence synchro Drive ({intervalMin} min · déclenchement manuel)</span>
       <input
         type="checkbox"
         checked={settingsStore.savedDriveConfig.auto_sync_enabled}

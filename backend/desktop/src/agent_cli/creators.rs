@@ -59,11 +59,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 } else {
                     Some(channel_id)
                 };
-                crate::niche_forge::store::NicheForgeStore::open()
-                    .ok()
-                    .and_then(|nf| nf.style_get(ch).ok().flatten())
-                    .map(|style| style.visual_grammar.design_tokens.prefer_faceless_references)
-                    .unwrap_or(false)
+                crate::creators_radar::resolve_prefer_faceless_for_channel(ch)
             };
             let pack = crate::creators_radar::select_niche_reference_pack_with_options(
                 &store,

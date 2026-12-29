@@ -4,13 +4,15 @@
   import { autopilot, type AutopilotStage } from '../../lib/autopilot.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
   import { app } from '../../lib/state.svelte';
+  import { visionMissions } from '../../lib/visionMissions.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
   import GovernanceDecisionInbox from './GovernanceDecisionInbox.svelte';
   import GovernanceRulesPanel from './GovernanceRulesPanel.svelte';
   import GovernanceHistoryPanel from './GovernanceHistoryPanel.svelte';
+  import VisionMissionQueuePanel from '../vision/VisionMissionQueuePanel.svelte';
 
-  type GovTab = 'inbox' | 'rules' | 'history';
+  type GovTab = 'inbox' | 'vision' | 'rules' | 'history';
 
   const STAGES: { id: AutopilotStage; num: number; label: string }[] = [
     { id: 'ideation', num: 1, label: 'Idéation' },
@@ -60,6 +62,7 @@
       void autopilot.loadForProject(pid || undefined).catch(() => undefined);
       void activePlanner.loadForContext(pid || undefined).catch(() => undefined);
       void workspaceLeases.refresh().catch(() => undefined);
+      void visionMissions.refresh().catch(() => undefined);
     });
   });
 
@@ -81,6 +84,7 @@
     void autopilot.loadForProject(pid || undefined).catch(() => undefined);
     void activePlanner.loadForContext(pid || undefined).catch(() => undefined);
     void workspaceLeases.refresh().catch(() => undefined);
+    void visionMissions.refresh().catch(() => undefined);
   }
 </script>
 
@@ -180,6 +184,20 @@
     <button
       type="button"
       role="tab"
+      aria-selected={activeTab === 'vision'}
+      class="gov-tab"
+      class:active={activeTab === 'vision'}
+      onclick={() => (activeTab = 'vision')}
+    >
+      <span>File Cloud</span>
+      {#if visionMissions.readyChatMissions.length > 0}
+        <span class="gov-badge accent">{visionMissions.readyChatMissions.length}</span>
+      {/if}
+    </button>
+
+    <button
+      type="button"
+      role="tab"
       aria-selected={activeTab === 'rules'}
       class="gov-tab"
       class:active={activeTab === 'rules'}
@@ -215,6 +233,8 @@
 
   {#if activeTab === 'inbox'}
     <GovernanceDecisionInbox onOpenRules={() => (activeTab = 'rules')} />
+  {:else if activeTab === 'vision'}
+    <VisionMissionQueuePanel scope="all" />
   {:else if activeTab === 'rules'}
     <GovernanceRulesPanel />
   {:else}

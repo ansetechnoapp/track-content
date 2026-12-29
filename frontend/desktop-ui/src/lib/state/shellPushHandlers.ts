@@ -95,6 +95,12 @@ registerPushListener('analytics.oauth.updated', async (payload) => {
 registerPushListener('workspace.changed', async (payload) => {
   (await import('../workspaceHub.svelte')).workspaceHub.applyPush(payload);
 });
+registerPushListener('vision.queue.changed', async (payload) => {
+  (await import('../visionMissions.svelte')).visionMissions.applyPush(payload);
+});
+registerPushListener('vision.report_ready', async (payload) => {
+  (await import('../visionMissions.svelte')).visionMissions.applyPush(payload);
+});
 
 function dispatchPush(event: string, payload: unknown): boolean {
   const listeners = pushListeners.get(event);

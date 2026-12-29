@@ -37,11 +37,9 @@ pub fn dispatch(
                 let explicit_faceless =
                     optional_bool(params, &["preferFaceless", "prefer_faceless"])?;
                 let prefer_faceless = explicit_faceless.unwrap_or_else(|| {
-                    crate::niche_forge::store::NicheForgeStore::open()
-                        .ok()
-                        .and_then(|nf| nf.style_get(channel_id.as_deref()).ok().flatten())
-                        .map(|style| style.visual_grammar.design_tokens.prefer_faceless_references)
-                        .unwrap_or(false)
+                    crate::creators_radar::resolve_prefer_faceless_for_channel(
+                        channel_id.as_deref(),
+                    )
                 });
                 crate::creators_radar::select_niche_reference_pack_with_options(
                     &store,

@@ -47,6 +47,7 @@ pub mod studio_x4_ops;
 pub mod studio_x5_ops;
 pub mod studio_x6_ops;
 pub mod studio_x7_ops;
+pub mod vision;
 pub mod workspace_data;
 pub mod workspace_hub;
 pub mod workspace_leases;
@@ -150,6 +151,10 @@ impl UiBridgeServer {
         ));
         let shutdown = Arc::new(AtomicBool::new(false));
         let dist_root = discover_ui_dist_root();
+
+        if write_session_file {
+            spawn_vision_inbox_watcher(Arc::clone(&hub), Arc::clone(&shutdown));
+        }
 
         let accept_token = token.clone();
         let accept_context = Arc::clone(&context);
@@ -318,6 +323,41 @@ impl UiBridgeServer {
             .viewport
             .clone()
     }
+}
+
+/// Fil de veille ciblé `_vision_inbox` (Lot V3b) : scrute toutes les 25 s uniquement
+/// lorsqu'au moins une mission attend encore une tranche de rapport.
+fn spawn_vision_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
+    let _ = thread::Builder::new()
+        .name("vision-inbox-watcher".to_owned())
+        .spawn(move || {
+            let mut tracker = crate::vision_missions::inbox_watcher::InboxStabilityTracker::default();
+            while !shutdown.load(Ordering::Acquire) {
+                for _ in 0..100 {
+                    if shutdown.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+                if shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Ok(mut store) = crate::vision_missions::store::VisionMissionStore::open() {
+                    let _ = store.expire_stale_reservations(crate::vision_missions::now_ms());
+                    let reports_dir = crate::vision_missions::default_reports_dir();
+                    if let Ok(report) = crate::vision_missions::inbox_watcher::poll_vision_inbox_once(
+                        &mut store,
+                        &mut tracker,
+                        reports_dir.as_deref(),
+                        false,
+                    ) {
+                        for event in vision::inbox_events(&report) {
+                            hub.broadcast(&event);
+                        }
+                    }
+                }
+            }
+        });
 }
 
 impl Drop for UiBridgeServer {

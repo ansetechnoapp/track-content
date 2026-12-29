@@ -37,6 +37,10 @@
   });
 
   const renderPct = $derived(Math.round(Math.min(1, Math.max(0, app.renderStatus.progress)) * 100));
+  const driveAutoSyncEnabled = $derived(
+    (app.data?.drive as { config?: { auto_sync_enabled?: boolean } } | undefined)?.config
+      ?.auto_sync_enabled ?? false,
+  );
 </script>
 
 {#if pop}
@@ -380,13 +384,15 @@
         <button
           type="button"
           class="menu-item"
+          title="Enregistre la préférence de synchronisation Drive (la synchro projet reste déclenchée via Actualiser maintenant)."
           onclick={() => {
-            const current = (app.data?.drive.projectState as { auto_sync?: boolean } | null)?.auto_sync ?? true;
-            void bridge.call('drive.update_config', { auto_sync: !current }).then(() => app.bootstrap());
+            void bridge
+              .call('drive.update_config', { autoSyncEnabled: !driveAutoSyncEnabled })
+              .then(() => app.bootstrap());
           }}
         >
-          <span>Synchro auto</span>
-          <span class="badge">{((app.data?.drive.projectState as { auto_sync?: boolean } | null)?.auto_sync ?? true) ? 'Activée' : 'Manuel'}</span>
+          <span>Préférence synchro</span>
+          <span class="badge">{driveAutoSyncEnabled ? 'Auto (manuel actif)' : 'Manuel'}</span>
         </button>
         <button type="button" class="menu-item" onclick={() => void app.driveProbe()}>
           <span>Tester la connexion Drive</span>

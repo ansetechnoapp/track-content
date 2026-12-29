@@ -741,19 +741,19 @@ impl ActivePlannerStore {
             .execute(
                 "INSERT INTO active_plan_steps
 
-                 (step_id,plan_id,account_id,channel_id,project_id,step_key,order_index,phase,
+                (step_id,plan_id,account_id,channel_id,project_id,step_key,order_index,phase,
 
-                  title,objective,status,requires_human_gate,decision_kind,skill_slug,
+                 title,objective,status,requires_human_gate,decision_kind,skill_slug,
 
-                  allowed_commands_json,auto_checks_json,attempt_count,max_attempts,
+                 allowed_commands_json,auto_checks_json,attempt_count,max_attempts,
 
-                  last_check_results_json,last_error,artifact_summary,artifact_paths_json,
+                 last_check_results_json,last_error,artifact_summary,artifact_paths_json,
 
-                  preview_meta_json,started_at_ms,updated_at_ms)
+                 preview_meta_json,started_at_ms,updated_at_ms)
 
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending',?11,?12,?13,?14,?15,0,?16,
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending',?11,?12,?13,?14,?15,0,?16,
 
-                        '[]','','','[]','{}',NULL,?17)",
+                '[]','','','[]','{}',NULL,?17)",
                 params![
                     steps[position + 1].step_id,
                     steps[position + 1].plan_id,
@@ -978,18 +978,9 @@ impl ActivePlannerStore {
         plan: &ActivePlanRecord,
         step: &ActivePlanStepRecord,
     ) -> PlannerResult<bool> {
-        let decisions = self
-            .autopilot
-            .list_decisions(Some(&plan.project_id), Some("all"))
-            .map_err(from_autopilot)?;
-        Ok(match step.linked_decision_id.as_deref() {
-            Some(id) => decisions
-                .iter()
-                .any(|decision| decision.decision_id == id && decision.status == "resolved"),
-            None => decisions
-                .iter()
-                .any(|decision| decision.stage == step.phase && decision.status == "resolved"),
-        })
+        let (resolved, blocking_pending, _) = verifier::evaluate_human_gate(self, plan, step)
+            .map_err(|message| PlannerError::new("autopilot_error", message))?;
+        Ok(resolved && !blocking_pending)
     }
 }
 
@@ -1074,6 +1065,13 @@ fn default_studio_view_for_step(phase: &str, kind: &str) -> Option<&'static str>
         }
         _ => None,
     }
+}
+
+/// Vérifie qu'une demande d'insertion bâtie par un autre module garde la forme attendue ici.
+#[cfg(test)]
+pub(crate) fn check_insert_step_payload(payload: &Value) -> PlannerResult<()> {
+    let request: InsertStepRequest = parse_payload(Some(payload), "d'insertion")?;
+    verifier::validate_checks(&request.auto_checks)
 }
 
 #[cfg(test)]

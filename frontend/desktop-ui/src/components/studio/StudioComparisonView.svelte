@@ -5,15 +5,18 @@
   import StudioPreviewStage from './StudioPreviewStage.svelte';
   import ReferenceSlotCard from './ReferenceSlotCard.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
+  import VisionMissionQueuePanel from '../vision/VisionMissionQueuePanel.svelte';
   import '../../styles/studio-comparison.css';
   import { comparison } from '../../lib/comparison.svelte';
   import { capabilityLab } from '../../lib/capabilityLab.svelte';
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { tooltip } from '../../lib/tooltip';
+  import { visionMissions } from '../../lib/visionMissions.svelte';
 
   let rootEl = $state<HTMLElement | null>(null);
   let rootHeight = $state(900);
+  let verdictOpen = $state(false);
   let verticalDrag = $state<{ startX: number; startRatio: number } | null>(null);
   let horizontalDrag = $state<{ startY: number; startHeight: number } | null>(null);
 
@@ -23,6 +26,10 @@
     const maxForViewport = Math.max(175, Math.min(440, rootHeight - 260));
     return Math.max(175, Math.min(maxForViewport, Math.round(comparison.timelineHeight)));
   });
+
+  const projectVisionMissions = $derived(
+    visionMissions.missions.filter((m) => m.projectId === app.activeProject.projectId),
+  );
 
   $effect(() => {
     if (!rootEl) return;
@@ -35,9 +42,10 @@
   });
 
   $effect(() => {
-    void app.activeProject.projectId;
+    const pid = app.activeProject.projectId;
     void studio.activeCompId;
     void comparison.refreshCatalog();
+    if (pid) void visionMissions.refresh({ projectId: pid });
   });
 
   onDestroy(() => {
@@ -104,6 +112,11 @@
 
   function setVisibleCount(count: number): void {
     comparison.setVisibleCount(count);
+  }
+
+  function launchFullVideoAudit(): void {
+    verdictOpen = true;
+    void visionMissions.auditCurrentProject('final_ab_audit');
   }
 </script>
 
@@ -244,20 +257,43 @@
     <button
       type="button"
       class="cmp-action"
+      disabled={!app.activeProject.projectId || visionMissions.busyAction !== null}
+      use:tooltip={'Rend l’aperçu 360p complet (NativeUnified + bande 24 px) et lance l’audit Vision (API gratuite → relais File Cloud)'}
+      onclick={launchFullVideoAudit}
+    >
+      <Icon name="sparkles" size={12} />
+      <span>{visionMissions.busyAction === 'final_ab_audit' ? 'Audit…' : '✦ Audit vidéo complet'}</span>
+    </button>
+
+    <button
+      type="button"
+      class="cmp-action"
+      class:active={verdictOpen}
+      aria-expanded={verdictOpen}
+      use:tooltip={'Ouvrir le panneau Verdict & File Cloud du projet'}
+      onclick={() => (verdictOpen = !verdictOpen)}
+    >
+      Verdict{projectVisionMissions.length > 0 ? ` (${projectVisionMissions.length})` : ''}
+    </button>
+
+    <button
+      type="button"
+      class="cmp-action"
       class:active={capabilityLab.drawerOpen}
       aria-expanded={capabilityLab.drawerOpen}
+      use:tooltip={'Ouvrir le Banc d’essai des capacités (Capability Lab)'}
       onclick={() => (capabilityLab.drawerOpen = !capabilityLab.drawerOpen)}
     >
-      Verdict
+      Banc d’essai
     </button>
 
     <button
       type="button"
       class="cmp-action cmp-share-btn"
-      disabled={!comparison.anyLoaded || comparison.sharingBusy}
-      use:tooltip={comparison.anyLoaded
-        ? 'Capturer l’image du Montage et des exemples chargés pour l’agent'
-        : 'Charge au moins une vidéo exemple pour copier une comparaison'}
+      disabled={!comparison.anyLocalLoaded || comparison.sharingBusy}
+      use:tooltip={comparison.anyLocalLoaded
+        ? 'Capturer l’image fixe du Montage et des vidéos locales chargées pour l’agent'
+        : 'Charge au moins une vidéo locale pour Capturer A/B (les références YouTube utilisent l’Audit vidéo complet)'}
       onclick={() => void comparison.shareComparison()}
     >
       <Icon name="camera" size={13} />
@@ -382,6 +418,16 @@
       </div>
     </div>
 
+    {#if verdictOpen}
+      <aside class="cmp-capability-drawer cmp-vision-drawer">
+        <VisionMissionQueuePanel
+          scope="project"
+          projectId={app.activeProject.projectId}
+          compact={true}
+        />
+      </aside>
+    {/if}
+
     {#if capabilityLab.drawerOpen}
       <aside class="cmp-capability-drawer">
         <AsyncView loader={loadCapabilityGapDrawer} />
@@ -395,6 +441,7 @@
   .cmp-main { display:flex; flex:1; min-width:0; min-height:0; flex-direction:column; gap:6px; }
   .cmp-montage-fill { display:flex; flex-direction:column; min-height:0; height:100%; }
   .cmp-capability-drawer { flex:0 0 min(360px, 32vw); min-width:280px; min-height:0; overflow:hidden; }
+  .cmp-vision-drawer { overflow-y:auto; }
   @media (max-width:1120px) { .cmp-hide-narrow { display:none; } }
   @media (max-width:1050px) { .cmp-capability-drawer { flex-basis:300px; min-width:260px; } }
   @media (max-width:760px) { .cmp-workspace { flex-direction:column; overflow:auto; } .cmp-main { min-height:500px; } .cmp-capability-drawer { flex:0 0 auto; min-width:0; min-height:320px; } }

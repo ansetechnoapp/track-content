@@ -1,0 +1,560 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vision-report-part.v1",
+  "title": "Vision Report Part v1",
+  "description": "Tranche de rapport détaillé produite par Gemini (API gratuite ou Chat Cloud) et vérifiée par le validateur anti-rapport creux Rust. Tous les temps sont en millisecondes depuis le début de la vidéo entière.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "missionId",
+    "videoRef",
+    "partKey",
+    "partKind",
+    "rangeStartMs",
+    "rangeEndMs",
+    "viewing"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "missionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "videoRef": {
+      "type": "string",
+      "minLength": 1
+    },
+    "partKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "00-global | 01-hook | tranche-XXXX-YYYY (secondes) | 99-synthese"
+    },
+    "partKind": {
+      "type": "string",
+      "enum": [
+        "global",
+        "hook",
+        "slice",
+        "synthesis"
+      ]
+    },
+    "rangeStartMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rangeEndMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "projectFolderId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sourceFingerprint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "viewing": {
+      "$ref": "#/$defs/viewing"
+    },
+    "narrative": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/narrative"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hookSeconds": {
+      "type": "array",
+      "description": "Une entrée par seconde de 0 à 30 s.",
+      "items": {
+        "$ref": "#/$defs/hookSecond"
+      }
+    },
+    "shots": {
+      "type": "array",
+      "description": "Tous les plans de la plage, sans trou.",
+      "items": {
+        "$ref": "#/$defs/shot"
+      }
+    },
+    "audio": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/audio"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "style": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/style"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "retention": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/retention"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "surpassEntries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/surpassEntry"
+      }
+    },
+    "corrections": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/correction"
+      }
+    },
+    "unknowns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unknown"
+      }
+    },
+    "verticalNotes": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/verticalNotes"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "viewing": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rangesMs": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "fpsSampled": {
+          "type": "number",
+          "minimum": 0
+        },
+        "audioHeard": {
+          "type": "boolean"
+        },
+        "controlCodesSeen": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "model",
+        "audioHeard",
+        "controlCodesSeen"
+      ]
+    },
+    "narrative": {
+      "type": "object",
+      "properties": {
+        "promise": {
+          "type": "string"
+        },
+        "acts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "continuousSummary": {
+          "type": "string"
+        }
+      }
+    },
+    "hookSecond": {
+      "type": "object",
+      "properties": {
+        "second": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visual": {
+          "type": "string"
+        },
+        "onScreenText": {
+          "type": "string"
+        },
+        "voice": {
+          "type": "string"
+        },
+        "sound": {
+          "type": "string"
+        },
+        "openQuestion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "second",
+        "visual"
+      ]
+    },
+    "fabrication": {
+      "type": "string",
+      "enum": [
+        "filmed",
+        "ai_generated",
+        "code",
+        "three_d",
+        "screen_capture",
+        "archive",
+        "mixed"
+      ],
+      "description": "`code` couvre l'animation et le motion design."
+    },
+    "evidence": {
+      "type": "string",
+      "enum": [
+        "seen",
+        "inferred",
+        "unknown"
+      ]
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "P0",
+        "P1",
+        "P2"
+      ]
+    },
+    "finding": {
+      "type": "object",
+      "properties": {
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "why": {
+          "type": "string"
+        },
+        "change": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptance": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "severity",
+        "why",
+        "change",
+        "tool",
+        "acceptance"
+      ]
+    },
+    "shot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fabrication": {
+          "$ref": "#/$defs/fabrication"
+        },
+        "framing": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "camera": {
+          "type": "string"
+        },
+        "motion": {
+          "type": "string"
+        },
+        "onScreenText": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "transition": {
+          "type": "string"
+        },
+        "sounds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "role": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "finding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/finding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "startMs",
+        "endMs",
+        "fabrication",
+        "evidence"
+      ]
+    },
+    "audio": {
+      "type": "object",
+      "properties": {
+        "voicePacingNotes": {
+          "type": "string"
+        },
+        "musicCues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sfxCues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "fontsImpression": {
+          "type": "string"
+        },
+        "palette": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "density": {
+          "type": "string"
+        },
+        "focalPointDiscipline": {
+          "type": "string"
+        }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "properties": {
+        "openLoops": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "closedLoops": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rehooks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "weakMoments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "surpassEntry": {
+      "type": "object",
+      "properties": {
+        "mechanism": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceCreator": {
+          "type": "string"
+        },
+        "sourceVideoRef": {
+          "type": "string"
+        },
+        "timecodeSec": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "whyItRetains": {
+          "type": "string"
+        },
+        "weaknessToBeat": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ourUpgrade": {
+          "type": "string",
+          "minLength": 1
+        },
+        "localTool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptance": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mechanism",
+        "sourceCreator",
+        "sourceVideoRef",
+        "timecodeSec",
+        "whyItRetains",
+        "weaknessToBeat",
+        "ourUpgrade",
+        "localTool",
+        "acceptance"
+      ]
+    },
+    "correction": {
+      "type": "object",
+      "properties": {
+        "startMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "endMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "severity": {
+          "$ref": "#/$defs/severity"
+        },
+        "observation": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "exactChange": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tool": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acceptance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetKind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "startMs",
+        "endMs",
+        "severity",
+        "observation",
+        "reason",
+        "exactChange",
+        "tool",
+        "acceptance"
+      ]
+    },
+    "unknown": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "topic",
+        "reason"
+      ]
+    },
+    "verticalNotes": {
+      "type": "object",
+      "properties": {
+        "framingVertical": {
+          "type": "string"
+        },
+        "maskedSafeZones": {
+          "type": "string"
+        },
+        "firstSecondHook": {
+          "type": "string"
+        },
+        "endingLoop": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

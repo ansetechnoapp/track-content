@@ -81,6 +81,15 @@ class ComparisonState {
     return this.activeSlots.some((slot) => slot.source !== null);
   }
 
+  get anyLocalLoaded(): boolean {
+    return this.activeSlots.some(
+      (slot) =>
+        slot.source !== null &&
+        slot.source.sourceType !== 'youtube' &&
+        Boolean(slot.source.sha256?.trim()),
+    );
+  }
+
   get anyArmed(): boolean {
     return (
       (this.montageArmed && studio.activeComp !== null) ||
@@ -435,14 +444,18 @@ class ComparisonState {
         slot: this.slots[index],
         index,
       }));
-      const anyActiveArmed = candidateSlots.some(
-        ({ slot }) => slot.armedForGroup && slot.source !== null,
+      const isCapturableLocal = (slot: ReferenceSlotState): boolean =>
+        slot.source !== null &&
+        slot.source.sourceType !== 'youtube' &&
+        Boolean(slot.source.sha256?.trim());
+      const anyActiveArmedLocal = candidateSlots.some(
+        ({ slot }) => slot.armedForGroup && isCapturableLocal(slot),
       );
       const targets = candidateSlots
         .filter(({ slot, index }) => {
-          if (!slot.source) return false;
+          if (!isCapturableLocal(slot)) return false;
           if (onlySlot !== undefined) return onlySlot === index;
-          return !anyActiveArmed || slot.armedForGroup;
+          return !anyActiveArmedLocal || slot.armedForGroup;
         })
         .map(({ slot, index }) => ({
           slotNumber: index + 1,
@@ -458,7 +471,11 @@ class ComparisonState {
           loopInUs: slot.loopEnabled && this.isLoopValid(index) ? slot.loopInUs : null,
           loopOutUs: slot.loopEnabled && this.isLoopValid(index) ? slot.loopOutUs : null,
         }));
-      if (targets.length === 0) throw new Error('Charge au moins une vidéo exemple.');
+      if (targets.length === 0) {
+        throw new Error(
+          'Capturer A/B exige au moins une vidéo locale (les liens YouTube ne fournissent pas de frame locale).',
+        );
+      }
       const result = await bridge.call<ComparisonShareReceipt>('studio.comparison.share', {
         projectId: app.activeProject.projectId,
         projectTitle: app.activeProject.title,

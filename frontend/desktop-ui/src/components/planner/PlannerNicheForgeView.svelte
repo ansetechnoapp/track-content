@@ -2,6 +2,7 @@
   import Icon from '../Icon.svelte';
   import PlannerReferenceTriTierBoard from './PlannerReferenceTriTierBoard.svelte';
   import PlannerReviewPolicyBar from './PlannerReviewPolicyBar.svelte';
+  import VisionMissionQueuePanel from '../vision/VisionMissionQueuePanel.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
   import { skillsHub } from '../../lib/skillsHub.svelte';
   import {
@@ -10,6 +11,7 @@
     type ReferenceTier,
   } from '../../lib/referenceTiers';
   import { app } from '../../lib/state.svelte';
+  import { visionMissions } from '../../lib/visionMissions.svelte';
   import { voiceStudio } from '../../lib/voiceStudio.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import '../../styles/planner-niche-forge.css';
@@ -27,6 +29,7 @@
     if (!activeChannelId) return;
     voiceStudio.initListeners();
     void voiceStudio.loadChannelVoiceRoster(activeChannelId);
+    void visionMissions.refreshFreshness(activeChannelId);
   });
 
   let rawText = $state('');
@@ -52,6 +55,7 @@
   const gateCount = $derived(
     template ? template.steps.filter((step) => step.requiresHumanGate).length : 0,
   );
+  const freshness = $derived(visionMissions.freshness);
 
   function importGroup(): void {
     if (!canImport) return;
@@ -106,6 +110,27 @@
       <span class="pnf-badge {nicheFallback ? '' : 'idle'}">
         {nicheFallback ? `Secours Edge · ${nicheFallback.label}` : 'Sans secours Edge'}
       </span>
+      {#if freshness}
+        <span
+          class="pnf-badge {freshness.needsRefresh ? 'warn' : 'ok'}"
+          title={freshness.reasons.join(' · ') || 'Cache d’inspiration multi-créateurs à jour'}
+        >
+          {freshness.needsRefresh
+            ? `Inspiration Vision : rafraîchissement conseillé (${freshness.distinctCreatorCount}/3 créateurs)`
+            : `Inspiration Vision à jour · ${freshness.ageDays ?? 0} j`}
+        </span>
+      {/if}
+      <button
+        type="button"
+        class="pnf-btn"
+        disabled={locked || visionMissions.busyAction !== null}
+        onclick={() => void visionMissions.auditActiveNiche(activeChannelId)}
+      >
+        <Icon name="sparkles" size={12} />
+        {visionMissions.busyAction === 'niche_inspiration'
+          ? 'Analyse…'
+          : '✦ Inspiration Cloud (Top 3)'}
+      </button>
     </div>
   {/if}
 
@@ -209,6 +234,12 @@
       {/if}
     {/if}
   </section>
+
+  {#if activeChannelId}
+    <section class="pnf-island pnf-island-wide">
+      <VisionMissionQueuePanel scope="niche" channelId={activeChannelId} compact={true} />
+    </section>
+  {/if}
 
   <section class="pnf-island pnf-island-wide">
     <PlannerReferenceTriTierBoard {locked} />
@@ -362,7 +393,7 @@
         <span class="pnf-template-title">
           {template
             ? `v${template.version} · ${template.steps.length} étapes`
-            : 'À compiler · 18 étapes prévues'}
+            : 'À compiler · 19 étapes prévues'}
         </span>
         <span class="pnf-counts">
           {#if template}

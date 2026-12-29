@@ -13,7 +13,8 @@ pub mod tiktok_oembed;
 pub mod youtube;
 
 pub use reference_pack::{
-    NicheReferencePack, NicheReferenceVideo, select_niche_reference_pack,
+    NicheReferencePack, NicheReferenceVideo, resolve_prefer_faceless_for_channel,
+    resolve_prefer_faceless_in_connection, select_niche_reference_pack,
     select_niche_reference_pack_with_options,
 };
 

@@ -36,7 +36,7 @@ Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / c
    track-content-desktop --compact editing-studio storyboard render-sheet <project-id> --per-page 12 --width 1920
    ```
 3. **Triple Auto-Audit Visuel sur les PNG (exhaustif sur le Hook `0–30 s`, puis ≥ 1 plan / 4) :**
-   - **Test Muet :** sans écouter la voix, la séquence d'images et de textes à l'écran rend-elle l'argument et les chiffres clés immédiatement compréhensibles ? (0 carte de travail, 0 écran noir, 0 texte tronqué).
+   - **Test Muet :** sans écouter la voix, la séquence d'images et de textes à l'écran rend-elle l'argument et les chiffres clés immédiatement compréhensibles ? (0 carte de travail, 0 écran noir, 0 texte tronqué, 1 seul point focal principal à l'écran).
    - **Courbe de Rythme & Variété :** alternance réelle entre plans preuves (archives/UI), mécanismes (schémas/LiveScene/2.5D) et respirations ; 0 série de ≥ 3 formats identiques.
    - **Calibrage Lookbook Niche :** cohérence avec `DesignTokens` (`prefer_faceless_references`, `whitespace_min_pct`, `allow_neon_glow`, `canvas_bg_hex`) et les patterns des 3 vidéos de référence de la niche.
 4. **Enregistrement de l'audit agent (refusé par Rust sans planche PNG fraîche) :**
@@ -57,9 +57,10 @@ Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / c
 - **Contrat `custom_html` & Three.js opt-in :**
   - Annoter chaque élément visible (HTML **et** `<svg>` / `<g>`) avec `data-tc-id`, `data-tc-label`, `data-tc-kind`, `data-tc-start` et `data-tc-duration` (zéro écrasement des `sceneOverrides` humains).
   - Pour une scène 3D WebGL : activer `params.useThree: true`, raccorder l'horloge déterministe via `window.__tcOnSeek = (t) => { ... }`, et **toujours** poser tous les textes, légendes et repères en surcouche HTML/SVG `[data-tc-id]` par-dessus le `<canvas>` WebGL pour qu'ils restent cliquables à la souris.
-- Aux étapes `12` et `15`, exécuter :
+- Aux étapes `12` et `15`, utiliser exclusivement le rendu réel `NativeUnified` (`editing-studio timeline preview`) et le moteur `vision` (ne jamais utiliser `fast-preview`, qui ne rend ni textes ni graphismes) :
   ```text
   track-content-desktop --compact editing-studio storyboard drift <project-id>
-  track-content-desktop --compact editing-studio motion fast-preview --start-sec 0 --end-sec 30
+  track-content-desktop --compact editing-studio timeline preview <request.json>
+  track-content-desktop --compact vision ensure <request.json>
   ```
   Corriger toute dérive involontaire (`missing_on_timeline`, `timing_shifted > 0,5 s`), mais ne **jamais** écraser une retouche humaine volontaire.

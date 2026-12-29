@@ -15,6 +15,7 @@ pub mod catalog_cli_studio;
 pub mod catalog_cli_studio_ext;
 pub mod tool_governance;
 pub mod catalog_cli_tools;
+pub mod catalog_cli_vision;
 pub mod catalog_cli_visual_formats;
 pub mod catalog_cli_voice;
 pub mod catalog_cli_workspace;
@@ -183,6 +184,7 @@ pub fn registry() -> &'static [CommandDescriptor] {
             all.extend(catalog_cli_active_planner::cli_active_planner_commands());
             all.extend(catalog_cli_channel_plan::cli_channel_plan_commands());
             all.extend(catalog_cli_chat::cli_chat_commands());
+            all.extend(catalog_cli_vision::cli_vision_commands());
             all.extend(catalog_cli_studio::cli_studio_commands());
             all.extend(catalog_cli_studio_ext::cli_studio_ext_commands());
             all.extend(catalog_cli_storyboard::cli_storyboard_commands());

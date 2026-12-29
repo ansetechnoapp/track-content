@@ -17,6 +17,7 @@ use composition::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Contrat `active-planner-complete-request.v1`.
@@ -714,12 +715,17 @@ fn evaluate_check(
                     );
                 }
             };
-            let pack = match crate::creators_radar::select_niche_reference_pack(
+            let prefer_faceless = crate::creators_radar::resolve_prefer_faceless_in_connection(
+                &store.database.connection,
+                &plan.channel_id,
+            );
+            let pack = match crate::creators_radar::select_niche_reference_pack_with_options(
                 &radar,
                 &plan.channel_id,
                 expected.max(1.0) as usize,
                 90,
                 240,
+                prefer_faceless,
             ) {
                 Ok(p) => p,
                 Err(err) => {
@@ -741,6 +747,7 @@ fn evaluate_check(
                     "threshold": expected,
                     "ready": pack.ready,
                     "appliedWindowDays": pack.applied_window_days,
+                    "preferFaceless": pack.prefer_faceless,
                 }),
                 format!(
                     "Références récentes de niche sélectionnées : {} (seuil {} {expected}).",
@@ -770,59 +777,107 @@ fn evaluate_check(
     }
 }
 
+/// Règle d'isolation stricte d'une carte non liée vis-à-vis d'une étape du plan.
+///
+/// Une carte déjà liée à une autre étape du plan est toujours exclue. Sinon elle
+/// ne correspond que si son titre mentionne explicitement `step.step_key`, OU si
+/// sa phase ET son type (`kind`) correspondent à `step.decision_kind`.
+pub(crate) fn decision_matches_unlinked_step(
+    decision: &crate::autopilot::HumanDecisionCard,
+    step: &ActivePlanStepRecord,
+    other_linked_ids: &HashSet<&str>,
+) -> bool {
+    if other_linked_ids.contains(decision.decision_id.as_str()) {
+        return false;
+    }
+    if decision.title.contains(&step.step_key) {
+        return true;
+    }
+    if decision.stage != step.phase {
+        return false;
+    }
+    match step.decision_kind.as_deref() {
+        Some(expected_kind) if !expected_kind.trim().is_empty() => decision.kind == expected_kind,
+        _ => false,
+    }
+}
+
+/// Évaluation partagée entre `verifier.rs` (clôture d'étape) et `store_ops.rs` (`gate_resolved` / `skip_step`).
+pub(crate) fn evaluate_human_gate(
+    store: &ActivePlannerStore,
+    plan: &ActivePlanRecord,
+    step: &ActivePlanStepRecord,
+) -> Result<(bool, bool, Option<String>), String> {
+    let decisions = store
+        .autopilot
+        .list_decisions(Some(&plan.project_id), Some("all"))
+        .map_err(|error| error.to_string())?;
+    if let Some(id) = step.linked_decision_id.as_deref() {
+        let decision = decisions.iter().find(|decision| decision.decision_id == id);
+        let resolved = decision.is_some_and(|decision| decision.status == "resolved");
+        let blocking_pending =
+            decision.is_some_and(|decision| decision.blocking && decision.status == "pending");
+        return Ok((
+            resolved,
+            blocking_pending,
+            decision.map(|decision| decision.status.clone()),
+        ));
+    }
+    let steps = store
+        .steps_for(&plan.plan_id)
+        .map_err(|error| error.to_string())?;
+    let other_linked_ids: HashSet<&str> = steps
+        .iter()
+        .filter(|other| other.step_id != step.step_id)
+        .filter_map(|other| other.linked_decision_id.as_deref())
+        .collect();
+    let resolved = decisions.iter().any(|decision| {
+        decision.status == "resolved"
+            && decision_matches_unlinked_step(decision, step, &other_linked_ids)
+    });
+    let blocking_pending = decisions.iter().any(|decision| {
+        decision.blocking
+            && decision.status == "pending"
+            && decision_matches_unlinked_step(decision, step, &other_linked_ids)
+    });
+    Ok((resolved, blocking_pending, None))
+}
+
 fn human_decision_check(
     store: &ActivePlannerStore,
     plan: &ActivePlanRecord,
     step: &ActivePlanStepRecord,
     check: &AutoCheckSpec,
 ) -> PlanCheckResult {
-    let decisions = match store
-        .autopilot
-        .list_decisions(Some(&plan.project_id), Some("all"))
-    {
-        Ok(decisions) => decisions,
-        Err(error) => {
-            return result(check, false, Value::Null, error.to_string());
-        }
-    };
     let hint = "Demandez une décision avec `active-planner block` (ou `autopilot decisions request`) puis attendez la validation humaine.";
-    match step.linked_decision_id.as_deref() {
-        Some(id) => {
-            let decision = decisions.iter().find(|decision| decision.decision_id == id);
-            let passed = decision.is_some_and(|decision| decision.status == "resolved");
-            let status = decision.map(|decision| decision.status.clone());
-            result(
-                check,
-                passed,
-                json!({ "decisionId": id, "status": status }),
-                if passed {
-                    "Décision humaine résolue.".to_owned()
-                } else {
-                    hint.to_owned()
-                },
-            )
-        }
-        None => {
-            let resolved = decisions.iter().any(|decision| {
-                decision.status == "resolved"
-                    && (decision.stage == step.phase || decision.title.contains(&step.step_key))
-            });
-            let blocking_pending = decisions.iter().any(|decision| {
-                decision.blocking && decision.status == "pending" && decision.stage == step.phase
-            });
-            let passed = resolved && !blocking_pending;
-            result(
-                check,
-                passed,
-                json!({ "resolved": resolved, "blockingPending": blocking_pending }),
-                if passed {
-                    "Décision humaine correspondante résolue.".to_owned()
-                } else {
-                    hint.to_owned()
-                },
-            )
-        }
+    let (resolved, blocking_pending, linked_status) = match evaluate_human_gate(store, plan, step) {
+        Ok(outcome) => outcome,
+        Err(error) => return result(check, false, Value::Null, error),
+    };
+    if let Some(id) = step.linked_decision_id.as_deref() {
+        let passed = resolved;
+        return result(
+            check,
+            passed,
+            json!({ "decisionId": id, "status": linked_status }),
+            if passed {
+                "Décision humaine résolue.".to_owned()
+            } else {
+                hint.to_owned()
+            },
+        );
     }
+    let passed = resolved && !blocking_pending;
+    result(
+        check,
+        passed,
+        json!({ "resolved": resolved, "blockingPending": blocking_pending }),
+        if passed {
+            "Décision humaine correspondante résolue.".to_owned()
+        } else {
+            hint.to_owned()
+        },
+    )
 }
 
 fn compare(measured: f64, operator: &str, expected: f64) -> Option<bool> {
@@ -864,4 +919,101 @@ fn artifact_word_count(artifacts: &[String]) -> Option<f64> {
     }
     let text = std::fs::read_to_string(path).ok()?;
     Some(text.split_whitespace().count() as f64)
+}
+
+#[cfg(test)]
+mod human_gate_isolation_tests {
+    use super::decision_matches_unlinked_step;
+    use crate::active_planner::ActivePlanStepRecord;
+    use crate::autopilot::HumanDecisionCard;
+    use std::collections::HashSet;
+
+    fn sample_step(step_key: &str, phase: &str, decision_kind: Option<&str>) -> ActivePlanStepRecord {
+        ActivePlanStepRecord {
+            step_id: format!("step_{step_key}"),
+            plan_id: "plan_1".to_owned(),
+            account_id: "acc_1".to_owned(),
+            channel_id: "ch_1".to_owned(),
+            project_id: "proj_1".to_owned(),
+            step_key: step_key.to_owned(),
+            order_index: 16,
+            phase: phase.to_owned(),
+            title: "Revue humaine des segments".to_owned(),
+            objective: String::new(),
+            status: "active".to_owned(),
+            requires_human_gate: true,
+            decision_kind: decision_kind.map(str::to_owned),
+            linked_decision_id: None,
+            skill_slug: None,
+            allowed_commands: Vec::new(),
+            auto_checks: Vec::new(),
+            attempt_count: 0,
+            max_attempts: 3,
+            last_check_results: Vec::new(),
+            last_error: String::new(),
+            artifact_summary: String::new(),
+            artifact_paths: Vec::new(),
+            preview_meta: serde_json::json!({}),
+            started_at_ms: None,
+            completed_at_ms: None,
+            updated_at_ms: 0,
+        }
+    }
+
+    fn sample_decision(id: &str, stage: &str, kind: &str, title: &str) -> HumanDecisionCard {
+        HumanDecisionCard {
+            decision_id: id.to_owned(),
+            run_id: String::new(),
+            account_id: "acc_1".to_owned(),
+            channel_id: "ch_1".to_owned(),
+            project_id: "proj_1".to_owned(),
+            stage: stage.to_owned(),
+            kind: kind.to_owned(),
+            title: title.to_owned(),
+            prompt: "Validation".to_owned(),
+            options: Vec::new(),
+            target_screen: String::new(),
+            target_studio_view: String::new(),
+            target_timecode_sec: None,
+            expected_asset_kind: String::new(),
+            blocking: true,
+            status: "resolved".to_owned(),
+            requested_by_agent: "agent".to_owned(),
+            selected_option_id: String::new(),
+            response_text: "OK".to_owned(),
+            provided_path: String::new(),
+            remembered_directive: String::new(),
+            audio_session_ids: Vec::new(),
+            created_at_ms: 1,
+            resolved_at_ms: Some(2),
+            updated_at_ms: 2,
+        }
+    }
+
+    #[test]
+    fn provide_asset_card_in_same_phase_never_opens_review_segment_gate() {
+        let step16 = sample_step("human_segment_review", "benchmark_audit", Some("review_segment"));
+        let asset_card = sample_decision("dec_asset", "benchmark_audit", "provide_asset", "Déposer le rapport Vision");
+        let empty = HashSet::new();
+        assert!(!decision_matches_unlinked_step(&asset_card, &step16, &empty));
+    }
+
+    #[test]
+    fn decision_linked_to_step_15_never_opens_step_16() {
+        let step16 = sample_step("human_segment_review", "benchmark_audit", Some("review_segment"));
+        let step15_card = sample_decision("dec_step15", "benchmark_audit", "review_segment", "Déblocage étape : Auto-audit");
+        let mut other_linked = HashSet::new();
+        other_linked.insert("dec_step15");
+        assert!(!decision_matches_unlinked_step(&step15_card, &step16, &other_linked));
+    }
+
+    #[test]
+    fn matching_unlinked_kind_or_explicit_step_key_satisfies_gate() {
+        let step16 = sample_step("human_segment_review", "benchmark_audit", Some("review_segment"));
+        let matching_kind = sample_decision("dec_rev", "benchmark_audit", "review_segment", "Revue finale");
+        let matching_title = sample_decision("dec_key", "delivery", "unlock_gate", "Accord human_segment_review");
+        let empty = HashSet::new();
+        assert!(decision_matches_unlinked_step(&matching_kind, &step16, &empty));
+        assert!(decision_matches_unlinked_step(&matching_title, &step16, &empty));
+    }
 }

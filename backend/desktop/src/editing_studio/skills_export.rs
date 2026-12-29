@@ -28,11 +28,12 @@ const ROUTERS: [SkillRouter; 6] = [
     SkillRouter {
         dir_name: "tc-domain-pipeline-and-audit",
         title: "Pipeline & audit",
-        description: "Du script à la vidéo, dialogue à deux voix, audit rétention et bilan de skill.",
+        description: "Du script à la vidéo, dialogue à deux voix, visionnage Cloud, audit rétention et bilan de skill.",
         default_for: None,
         skill_ids: &[
             "script_to_video_pipeline",
             "duo_dialogue_script",
+            "cloud_vision_inspiration_audit",
             "ypp_retention_anti_slop_audit",
             "skill_postmortem_evolution",
         ],
@@ -449,10 +450,10 @@ mod tests {
         .unwrap();
 
         assert!(report.dry_run);
-        assert_eq!(report.total_exported, 40);
+        assert_eq!(report.total_exported, 41);
         assert_eq!(report.router_count, 6);
         assert_eq!(report.reference_files, report.total_exported);
-        assert_eq!(report.written, 46);
+        assert_eq!(report.written, 47);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
@@ -466,7 +467,7 @@ mod tests {
                 .unwrap()
         };
         let first = sync();
-        assert_eq!((first.written, first.unchanged), (46, 0));
+        assert_eq!((first.written, first.unchanged), (47, 0));
 
         let mut linked = 0;
         for router in &ROUTERS {
@@ -483,7 +484,7 @@ mod tests {
                 linked += 1;
             }
         }
-        assert_eq!(linked, 40, "chaque skill du catalogue est rangé explicitement");
+        assert_eq!(linked, 41, "chaque skill du catalogue est rangé explicitement");
 
         let card = std::fs::read_to_string(
             out_dir.join("tc-domain-pipeline-and-audit/references/ypp_retention_anti_slop_audit.md"),
@@ -500,7 +501,7 @@ mod tests {
         }
 
         let second = sync();
-        assert_eq!((second.written, second.unchanged), (0, 46));
+        assert_eq!((second.written, second.unchanged), (0, 47));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }
@@ -581,8 +582,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(report.total_exported, 5);
-        assert_eq!(report.reference_files, 5);
+        assert_eq!(report.total_exported, 6);
+        assert_eq!(report.reference_files, 6);
         let packaging = out_dir.join("tc-domain-packaging-and-niche");
         assert!(packaging.join("references/thumbnail_studio_subject_cutout.md").exists());
         // Le sommaire reste complet, même pour un export partiel.
@@ -591,6 +592,7 @@ mod tests {
         )
         .unwrap();
         assert!(audit.contains("`duo_dialogue_script`"));
+        assert!(audit.contains("`cloud_vision_inspiration_audit`"));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }
