@@ -147,8 +147,15 @@
   }
 
   function openEntityInStudio(ent: TcDragEntity): void {
-    if (ent.kind === 'clip') localChat.revealClipById(ent.id);
-    else if (typeof ent.startUs === 'number') localChat.jumpToTimecodeSec(ent.startUs / 1_000_000);
+    const metaClipId =
+      typeof ent.meta?.clipId === 'string' && ent.meta.clipId.trim()
+        ? ent.meta.clipId.trim()
+        : null;
+    if (ent.kind === 'clip' || (ent.kind === 'frame_capture' && metaClipId)) {
+      localChat.revealClipById(metaClipId ?? ent.id, ent.startUs);
+    } else if (typeof ent.startUs === 'number') {
+      localChat.jumpToTimecodeSec(ent.startUs / 1_000_000);
+    }
   }
 
   function handleComposerDragOver(e: DragEvent): void {

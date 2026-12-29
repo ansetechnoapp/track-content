@@ -848,12 +848,21 @@ class LocalChatStore {
     studio.seek(us);
   }
 
-  revealClipById(clipId: string): void {
+  revealClipById(clipId: string, seekUs?: number): void {
     const found = studio.allClips.find((c) => c.clipId === clipId);
-    if (!found) return;
+    if (!found) {
+      if (typeof seekUs === 'number' && Number.isFinite(seekUs)) {
+        this.jumpToTimecodeSec(seekUs / 1_000_000);
+      }
+      return;
+    }
     if (!app.isStudio) app.openScreen('editing_studio');
     studio.selectClip(found.clipId);
-    studio.seek(found.startUs);
+    const targetUs =
+      typeof seekUs === 'number' && Number.isFinite(seekUs)
+        ? Math.max(0, Math.round(seekUs))
+        : found.startUs;
+    studio.seek(targetUs);
   }
 }
 

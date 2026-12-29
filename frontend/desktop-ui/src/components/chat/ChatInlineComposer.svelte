@@ -37,6 +37,7 @@
   let lastRenderedText = '';
   let lastRenderedEntitySig = '';
   let savedCaretOffset = 0;
+  let pendingFocusRaf: number | null = null;
 
   const isEmpty = $derived(draftText.length === 0);
 
@@ -61,6 +62,26 @@
     editorEl.focus();
     placeCaretAtDraftOffset(clamped);
     savedCaretOffset = clamped;
+  }
+
+  function cancelPendingFocus(): void {
+    if (pendingFocusRaf !== null) {
+      cancelAnimationFrame(pendingFocusRaf);
+      pendingFocusRaf = null;
+    }
+  }
+
+  function scheduleFocusEnd(): void {
+    cancelPendingFocus();
+    void tick().then(() => {
+      focusEnd();
+      pendingFocusRaf = requestAnimationFrame(() => {
+        pendingFocusRaf = null;
+        if (editorEl && document.activeElement !== editorEl) {
+          focusEnd();
+        }
+      });
+    });
   }
 
   function normalizePlainText(raw: string): string {
@@ -660,8 +681,9 @@
   $effect(() => {
     const seq = focusSeq;
     if (seq > 0) {
-      void tick().then(() => focusEnd());
+      scheduleFocusEnd();
     }
+    return () => cancelPendingFocus();
   });
 </script>
 

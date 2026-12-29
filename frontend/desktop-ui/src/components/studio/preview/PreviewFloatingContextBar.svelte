@@ -5,10 +5,10 @@
   import { studio, type ExtendedComposition } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import { motionCraftLive, type LiveElementOverride } from '../../../lib/studio/motionCraftLive.svelte';
-  import type { TargetedEditTarget } from '../../../lib/studio/targetedEdits.svelte';
+  import { createDragEntity, sendEntityToChat } from '../../../lib/dragEntity';
+  import { formatTimecodeShort } from '../../../lib/localChat.svelte';
   import { placeContextBar, sceneSwatches } from './previewContextBarLayout';
   import { framingModeForClip } from './previewHelpers';
-  import PreviewRetouchAsk from './PreviewRetouchAsk.svelte';
   import type { LiveScenePickContext } from './previewLayerPicking';
   import type { ClipCanvasBox } from './previewTransformHelpers';
 
@@ -34,7 +34,7 @@
   const MAX_SWATCHES = 4;
 
   let barW = $state(320);
-  let askOpen = $state(false);
+  let sendingToChat = $state(false);
 
   const inSceneWorkspace = $derived(motionWorkspace.workspaceMode === 'live_scene' && app.studioView === 'timeline');
   const inPlaceFocused = $derived(Boolean(live && motionCraftLive.focusedLiveSceneClipId === live.clipId && app.studioView === 'montage_video'));
@@ -47,12 +47,6 @@
   const mode = $derived<'element' | 'scene' | 'native' | null>(
     layer ? 'element' : liveOwned ? 'scene' : nativeBox ? 'native' : null,
   );
-  const targetKey = $derived(`${mode}:${layer?.id ?? nativeBox?.clipId ?? live?.clipId ?? ''}`);
-
-  $effect(() => {
-    void targetKey;
-    askOpen = false;
-  });
 
   const rect = $derived.by(() => {
     if (layer && live) {
@@ -120,27 +114,112 @@
     }
   }
 
-  function askTarget(): TargetedEditTarget | null {
+  function compactTokenPart(raw: string, maxLen: number): string {
+    const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (clean.length <= maxLen) return clean || 'clip';
+    const head = Math.max(4, maxLen - 5);
+    return `${clean.slice(0, head)}_${clean.slice(-4)}`;
+  }
+
+  async function sendInstantToChat(): Promise<void> {
+    if (sendingToChat) return;
+
+    const playheadUs = Math.max(0, Math.round(studio.playheadUs));
+    let clipId: string | null = null;
+    let clipKind = 'clip';
+    let component: string | undefined;
+    let localTimeSec: number | undefined;
+    let subElementId: string | null = null;
+    let subElementRect: { x: number; y: number; w: number; h: number } | undefined;
+    let activeHumanOverrides: Record<string, unknown> | undefined;
+
     if (live && liveOwned) {
       const overrides = motionCraftLive.sceneOverrides;
-      return {
-        clipId: live.clipId,
-        clipKind: 'live_scene',
-        component: motionCraftLive.component,
-        localTimeSec: Number(live.localTimeSec.toFixed(3)),
-        ...(layer
-          ? {
-              subElementId: layer.id,
-              subElementRect: { ...layer.rect },
-              activeHumanOverrides: $state.snapshot(
-                overrides.elements[layer.id] ?? overrides.added.find((a) => a.id === layer.id) ?? {},
-              ) as Record<string, unknown>,
-            }
-          : { activeHumanOverrides: { modifiedElementIds: Object.keys(overrides.elements) } }),
-      };
+      clipId = live.clipId;
+      clipKind = 'live_scene';
+      component = motionCraftLive.component;
+      localTimeSec = Number(live.localTimeSec.toFixed(3));
+      if (layer) {
+        subElementId = layer.id.trim() || null;
+        subElementRect = { ...layer.rect };
+        const snap = $state.snapshot(
+          overrides.elements[layer.id] ?? overrides.added.find((a) => a.id === layer.id) ?? {},
+        ) as Record<string, unknown>;
+        if (Object.keys(snap).length > 0) activeHumanOverrides = snap;
+      } else {
+        const modifiedElementIds = Object.keys(overrides.elements);
+        if (modifiedElementIds.length > 0) activeHumanOverrides = { modifiedElementIds };
+      }
+    } else if (nativeBox) {
+      clipId = nativeBox.clipId;
+      clipKind = nativeBox.kind;
     }
-    if (nativeBox) return { clipId: nativeBox.clipId, clipKind: nativeBox.kind };
-    return null;
+
+    if (!clipId) return;
+
+    const projectId = app.activeProject.projectId;
+    const compositionId = studio.activeCompId;
+    const clipLabelRaw = studio.allClips.find((c) => c.clipId === clipId)?.label?.trim() || clipId;
+    const tc = formatTimecodeShort(playheadUs);
+    const ms = Math.round(playheadUs / 1000);
+    const clipPart = compactTokenPart(clipId, 11);
+    const subPart = subElementId ? compactTokenPart(subElementId, 8) : '';
+    const entityId = subPart ? `${clipPart}_${subPart}_${ms}` : `${clipPart}_${ms}`;
+    const shortClip = clipLabelRaw.length > 22 ? `${clipLabelRaw.slice(0, 21)}…` : clipLabelRaw;
+    const label = subElementId ? `${tc} · #${subElementId}` : `${tc} · ${shortClip}`;
+
+    sendingToChat = true;
+    let snapshotPath: string | undefined;
+    try {
+      const shot = await bridge
+        .call<{ path?: string; zoneFallback?: boolean }>('desktop.screenshot', { zone: 'preview' })
+        .catch(() => null);
+      if (shot?.path && !shot.zoneFallback) {
+        snapshotPath = shot.path;
+      }
+    } finally {
+      sendingToChat = false;
+    }
+
+    const timeHint = localTimeSec !== undefined ? ` @ ${localTimeSec.toFixed(2)}s` : '';
+    const detailParts = [
+      `Instant ${tc}`,
+      clipKind,
+      clipLabelRaw !== clipId ? `${clipLabelRaw} (${clipId})` : clipId,
+      ...(subElementId ? [`#${subElementId}${timeHint}`] : timeHint ? [timeHint.trim()] : []),
+      ...(snapshotPath ? ['capture aperçu jointe'] : []),
+    ];
+
+    const meta: Record<string, unknown> = {
+      clipId,
+      clipKind,
+      playheadUs,
+      timecode: tc,
+      ...(subElementId ? { subElementId } : {}),
+      ...(component ? { component } : {}),
+      ...(localTimeSec !== undefined ? { localTimeSec } : {}),
+      ...(subElementRect ? { subElementRect } : {}),
+      ...(activeHumanOverrides ? { activeHumanOverrides } : {}),
+      ...(snapshotPath ? { snapshotPath } : {}),
+    };
+
+    const entity = createDragEntity({
+      kind: 'frame_capture',
+      id: entityId,
+      label,
+      detail: detailParts.join(' · '),
+      ...(snapshotPath ? { path: snapshotPath } : {}),
+      startUs: playheadUs,
+      endUs: playheadUs,
+      projectId,
+      compositionId,
+      meta,
+    });
+
+    sendEntityToChat(entity, {
+      openPanel: true,
+      mode: 'studio',
+    });
   }
 
   const stop = (e: Event): void => e.stopPropagation();
@@ -158,48 +237,50 @@
     ondblclick={stop}
     oncontextmenu={stop}
   >
-    {#if askOpen}
-      <PreviewRetouchAsk target={askTarget} onClose={() => (askOpen = false)} />
-    {:else}
-      {#if mode === 'element' && layer}
-        {#if layerFontPx > 0}
-          <button type="button" class="ctx-btn" title="Réduire le texte" disabled={layer.locked} onclick={() => patchLayer({ fontSizePx: Math.max(8, Math.round(layerFontPx * 0.9)) })}>A−</button>
-          <button type="button" class="ctx-btn" title="Agrandir le texte" disabled={layer.locked} onclick={() => patchLayer({ fontSizePx: Math.min(400, Math.round(layerFontPx * 1.1) + 1) })}>A+</button>
-        {/if}
-        {#each swatches as color (color)}
-          <button type="button" class="ctx-swatch" style:background={color} title={`Couleur ${color}`} disabled={layer.locked} onclick={() => patchLayer({ color })}></button>
-        {/each}
-        <label class="ctx-num">Début<input type="number" min="0" step="0.05" value={Number(layer.startSec.toFixed(2))} disabled={layer.locked} onchange={(e) => patchLayer({ startSec: Math.max(0, Number(e.currentTarget.value) || 0) })} /></label>
-        <label class="ctx-num">Durée<input type="number" min="0.15" step="0.05" value={Number(layer.durationSec.toFixed(2))} disabled={layer.locked} onchange={(e) => patchLayer({ durationSec: Math.max(0.15, Number(e.currentTarget.value) || 0.15) })} /></label>
-        <button type="button" class="ctx-btn icon" title="Réinitialiser cet élément" aria-label="Réinitialiser cet élément" disabled={layer.isAdded} onclick={() => motionCraftLive.resetElementOverride(layer.id)}><Icon name="restore" size={13} /></button>
-        <button type="button" class="ctx-btn icon" title={layer.isAdded ? 'Supprimer' : 'Masquer'} aria-label={layer.isAdded ? 'Supprimer' : 'Masquer'} onclick={() => motionCraftLive.removeOrHideElement(layer.id)}><Icon name={layer.isAdded ? 'trash' : 'eyeOff'} size={13} /></button>
-      {:else if mode === 'scene' && live}
-        {#if inPlaceFocused}
-          <button type="button" class="ctx-btn" title="Revenir au montage principal (Échap)" onclick={() => motionCraftLive.closeInPlaceLiveScene()}>← Montage principal</button>
-        {:else if !inSceneWorkspace}
-          <button type="button" class="ctx-btn" title="Ouvrir la sous-timeline sur place dans Montage vidéo" onclick={() => openSceneSubtimeline(live.clipId)}>◈ Sous-timeline</button>
-          <button type="button" class="ctx-btn" title="Manipuler le cadre global du clip (position, échelle, cadrage)" onclick={() => motionCraftLive.dismissLiveClip(live.clipId)}>Cadre global</button>
-        {/if}
-      {:else if nativeBox}
-        {#if nativeText}
-          <button type="button" class="ctx-btn" disabled={nativeLocked} onclick={() => onEditText(nativeText.clip_id)}>Éditer</button>
-          <button type="button" class="ctx-btn" title="Réduire le texte" disabled={nativeLocked} onclick={() => updateNativeText({ fontSizePx: Math.max(8, Math.round(nativeText.font_size_px * 0.9)) })}>A−</button>
-          <button type="button" class="ctx-btn" title="Agrandir le texte" disabled={nativeLocked} onclick={() => updateNativeText({ fontSizePx: Math.min(512, Math.round(nativeText.font_size_px * 1.1) + 1) })}>A+</button>
-          <button type="button" class="ctx-btn" class:active={nativeText.bold} title="Gras" disabled={nativeLocked} onclick={() => updateNativeText({ bold: !nativeText.bold })}><b>B</b></button>
-        {:else if nativeAssetId && (nativeBox.kind === 'video' || nativeBox.kind === 'image')}
-          <button type="button" class="ctx-btn" disabled={nativeLocked} onclick={() => void replaceMedia()}>Remplacer</button>
-          <select class="ctx-select" aria-label="Cadrage" disabled={nativeLocked} value={framingModeForClip(comp, nativeBox.clipId)} onchange={(e) => void studio.setFraming(e.currentTarget.value as 'fit' | 'fill' | 'blur')}>
-            <option value="fit">Entier</option>
-            <option value="fill">Remplir</option>
-            <option value="blur">Flou</option>
-            <option value="solid_color" hidden>Fond uni</option>
-          </select>
-        {/if}
-        <button type="button" class="ctx-btn icon" aria-label="Réinitialiser la transformation" disabled={nativeLocked} onclick={() => void studio.updateClipExtended(nativeBox.clipId, { resetTransformations: true })}><Icon name="restore" size={13} /></button>
-        <button type="button" class="ctx-btn icon" aria-label="Couper au curseur" disabled={nativeLocked} onclick={() => void studio.splitAtPlayhead()}><Icon name="scissors" size={13} /></button>
+    {#if mode === 'element' && layer}
+      {#if layerFontPx > 0}
+        <button type="button" class="ctx-btn" title="Réduire le texte" disabled={layer.locked} onclick={() => patchLayer({ fontSizePx: Math.max(8, Math.round(layerFontPx * 0.9)) })}>A−</button>
+        <button type="button" class="ctx-btn" title="Agrandir le texte" disabled={layer.locked} onclick={() => patchLayer({ fontSizePx: Math.min(400, Math.round(layerFontPx * 1.1) + 1) })}>A+</button>
       {/if}
-      <button type="button" class="ctx-btn accent" onclick={() => (askOpen = true)}>✦ Retoucher</button>
+      {#each swatches as color (color)}
+        <button type="button" class="ctx-swatch" style:background={color} title={`Couleur ${color}`} disabled={layer.locked} onclick={() => patchLayer({ color })}></button>
+      {/each}
+      <label class="ctx-num">Début<input type="number" min="0" step="0.05" value={Number(layer.startSec.toFixed(2))} disabled={layer.locked} onchange={(e) => patchLayer({ startSec: Math.max(0, Number(e.currentTarget.value) || 0) })} /></label>
+      <label class="ctx-num">Durée<input type="number" min="0.15" step="0.05" value={Number(layer.durationSec.toFixed(2))} disabled={layer.locked} onchange={(e) => patchLayer({ durationSec: Math.max(0.15, Number(e.currentTarget.value) || 0.15) })} /></label>
+      <button type="button" class="ctx-btn icon" title="Réinitialiser cet élément" aria-label="Réinitialiser cet élément" disabled={layer.isAdded} onclick={() => motionCraftLive.resetElementOverride(layer.id)}><Icon name="restore" size={13} /></button>
+      <button type="button" class="ctx-btn icon" title={layer.isAdded ? 'Supprimer' : 'Masquer'} aria-label={layer.isAdded ? 'Supprimer' : 'Masquer'} onclick={() => motionCraftLive.removeOrHideElement(layer.id)}><Icon name={layer.isAdded ? 'trash' : 'eyeOff'} size={13} /></button>
+    {:else if mode === 'scene' && live}
+      {#if inPlaceFocused}
+        <button type="button" class="ctx-btn" title="Revenir au montage principal (Échap)" onclick={() => motionCraftLive.closeInPlaceLiveScene()}>← Montage principal</button>
+      {:else if !inSceneWorkspace}
+        <button type="button" class="ctx-btn" title="Ouvrir la sous-timeline sur place dans Montage vidéo" onclick={() => openSceneSubtimeline(live.clipId)}>◈ Sous-timeline</button>
+        <button type="button" class="ctx-btn" title="Manipuler le cadre global du clip (position, échelle, cadrage)" onclick={() => motionCraftLive.dismissLiveClip(live.clipId)}>Cadre global</button>
+      {/if}
+    {:else if nativeBox}
+      {#if nativeText}
+        <button type="button" class="ctx-btn" disabled={nativeLocked} onclick={() => onEditText(nativeText.clip_id)}>Éditer</button>
+        <button type="button" class="ctx-btn" title="Réduire le texte" disabled={nativeLocked} onclick={() => updateNativeText({ fontSizePx: Math.max(8, Math.round(nativeText.font_size_px * 0.9)) })}>A−</button>
+        <button type="button" class="ctx-btn" title="Agrandir le texte" disabled={nativeLocked} onclick={() => updateNativeText({ fontSizePx: Math.min(512, Math.round(nativeText.font_size_px * 1.1) + 1) })}>A+</button>
+        <button type="button" class="ctx-btn" class:active={nativeText.bold} title="Gras" disabled={nativeLocked} onclick={() => updateNativeText({ bold: !nativeText.bold })}><b>B</b></button>
+      {:else if nativeAssetId && (nativeBox.kind === 'video' || nativeBox.kind === 'image')}
+        <button type="button" class="ctx-btn" disabled={nativeLocked} onclick={() => void replaceMedia()}>Remplacer</button>
+        <select class="ctx-select" aria-label="Cadrage" disabled={nativeLocked} value={framingModeForClip(comp, nativeBox.clipId)} onchange={(e) => void studio.setFraming(e.currentTarget.value as 'fit' | 'fill' | 'blur')}>
+          <option value="fit">Entier</option>
+          <option value="fill">Remplir</option>
+          <option value="blur">Flou</option>
+          <option value="solid_color" hidden>Fond uni</option>
+        </select>
+      {/if}
+      <button type="button" class="ctx-btn icon" aria-label="Réinitialiser la transformation" disabled={nativeLocked} onclick={() => void studio.updateClipExtended(nativeBox.clipId, { resetTransformations: true })}><Icon name="restore" size={13} /></button>
+      <button type="button" class="ctx-btn icon" aria-label="Couper au curseur" disabled={nativeLocked} onclick={() => void studio.splitAtPlayhead()}><Icon name="scissors" size={13} /></button>
     {/if}
+    <button
+      type="button"
+      class="ctx-btn accent"
+      title="Envoyer cet instant et sa capture dans le Chat Copilote"
+      disabled={sendingToChat}
+      onclick={() => void sendInstantToChat()}
+    >{sendingToChat ? '✦ Envoi…' : '✦ Retoucher'}</button>
   </div>
 {/if}
 

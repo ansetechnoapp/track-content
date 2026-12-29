@@ -378,7 +378,7 @@ pub fn compose_turn_prompt(
         let mut lines = vec!["[Éléments glissés/référencés par l'utilisateur]".to_owned()];
         for ent in entities.iter().take(12) {
             if let Ok(s) = serde_json::to_string(ent) {
-                lines.push(format!("- {}", s.chars().take(320).collect::<String>()));
+                lines.push(format!("- {}", s.chars().take(900).collect::<String>()));
             }
         }
         parts.push(lines.join("\n"));
