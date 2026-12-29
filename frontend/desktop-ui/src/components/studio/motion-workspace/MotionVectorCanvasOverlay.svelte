@@ -1,6 +1,7 @@
 <script lang="ts">
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { isEditableKeyboardTarget, isImeComposing } from '../../../lib/keyboardTarget';
   import type { Composition, VectorRigSpec } from '../../../lib/types';
   import {
     buildDragShapeSpec,
@@ -253,8 +254,7 @@
   }
 
   function handleKeyDown(e: KeyboardEvent): void {
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    if (isEditableKeyboardTarget(e.target) || isImeComposing(e)) return;
     if (activeTool === 'pen' && penNodes.length > 0) {
       if (e.key === 'Enter') {
         e.preventDefault();

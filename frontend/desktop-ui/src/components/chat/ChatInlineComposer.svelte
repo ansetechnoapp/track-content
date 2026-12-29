@@ -7,6 +7,7 @@
     type TcDragEntity,
     type TcEntityKind,
   } from '../../lib/dragEntity';
+  import { isAltGrModified, isImeComposing } from '../../lib/keyboardTarget';
 
   let {
     draftText,
@@ -51,9 +52,22 @@
   }
 
   export function focusEnd(): void {
+    focusAt(draftText.length);
+  }
+
+  export function focusAt(offset: number): void {
     if (!editorEl) return;
+    const clamped = Math.max(0, Math.min(offset, draftText.length));
     editorEl.focus();
-    placeCaretAtDraftOffset(draftText.length);
+    placeCaretAtDraftOffset(clamped);
+    savedCaretOffset = clamped;
+  }
+
+  function normalizePlainText(raw: string): string {
+    return raw
+      .replace(/\r\n?/g, '\n')
+      .replace(/\u00A0/g, ' ')
+      .replace(/\u200B/g, '');
   }
 
   function glyphForKind(kind: TcEntityKind): string {
@@ -115,9 +129,38 @@
     return pill;
   }
 
-  function serializeNode(node: Node): string {
+  function isBlockWrapper(el: HTMLElement): boolean {
+    return el.tagName === 'DIV' || el.tagName === 'P';
+  }
+
+  function isEmptyBlockPlaceholder(el: HTMLElement): boolean {
+    return (
+      isBlockWrapper(el) &&
+      el.childNodes.length === 1 &&
+      el.firstChild?.nodeType === Node.ELEMENT_NODE &&
+      (el.firstChild as HTMLElement).tagName === 'BR'
+    );
+  }
+
+  function isTrailingSentinelBr(children: ChildNode[], index: number, currentRaw: string): boolean {
+    if (index !== children.length - 1) return false;
+    const node = children[index];
+    if (node.nodeType !== Node.ELEMENT_NODE || (node as HTMLElement).tagName !== 'BR') {
+      return false;
+    }
+    if (children.length === 1) return true;
+    if (currentRaw.endsWith('\n')) return true;
+    const prev = children[index - 1];
+    if (prev && prev.nodeType === Node.ELEMENT_NODE) {
+      const prevEl = prev as HTMLElement;
+      if (prevEl.tagName === 'BR' || isBlockWrapper(prevEl)) return true;
+    }
+    return false;
+  }
+
+  function serializeNode(node: Node, isFirstTopBlock = false): string {
     if (node.nodeType === Node.TEXT_NODE) {
-      return (node.nodeValue ?? '').replace(/\u200B/g, '');
+      return normalizePlainText(node.nodeValue ?? '');
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const el = node as HTMLElement;
@@ -127,11 +170,17 @@
     if (el.tagName === 'BR') {
       return '\n';
     }
-    let out = '';
-    for (const child of Array.from(el.childNodes)) {
-      out += serializeNode(child);
+    if (isEmptyBlockPlaceholder(el)) {
+      return isFirstTopBlock ? '' : '\n';
     }
-    if (el.tagName === 'DIV' || el.tagName === 'P') {
+    let out = '';
+    const kids = Array.from(el.childNodes);
+    for (let i = 0; i < kids.length; i += 1) {
+      if (isTrailingSentinelBr(kids, i, out)) continue;
+      out += serializeNode(kids[i], false);
+    }
+    if (isBlockWrapper(el)) {
+      if (isFirstTopBlock) return out;
       return out.startsWith('\n') ? out : `\n${out}`;
     }
     return out;
@@ -142,23 +191,11 @@
     let raw = '';
     const children = Array.from(editorEl.childNodes);
     for (let i = 0; i < children.length; i += 1) {
+      if (isTrailingSentinelBr(children, i, raw)) continue;
       const node = children[i];
-      if (
-        i === children.length - 1 &&
-        node.nodeType === Node.ELEMENT_NODE &&
-        (node as HTMLElement).tagName === 'BR' &&
-        raw.length === 0
-      ) {
-        continue;
-      }
-      const part = serializeNode(node);
-      if (i === 0 && (node as HTMLElement).tagName === 'DIV' && part.startsWith('\n')) {
-        raw += part.slice(1);
-      } else {
-        raw += part;
-      }
+      raw += serializeNode(node, i === 0);
     }
-    return raw.replace(/\r\n/g, '\n');
+    return normalizePlainText(raw);
   }
 
   function offsetBeforePoint(targetNode: Node, targetOffset: number): number {
@@ -166,49 +203,71 @@
     let total = 0;
     let found = false;
 
-    const walk = (node: Node): void => {
-      if (found) return;
-      if (node === targetNode) {
-        if (node.nodeType === Node.TEXT_NODE) {
-          const val = (node.nodeValue ?? '').slice(0, targetOffset).replace(/\u200B/g, '');
-          total += val.length;
-          found = true;
-          return;
-        }
-        const kids = Array.from(node.childNodes);
+    const walkChildren = (parent: Node, isRoot: boolean): void => {
+      const kids = Array.from(parent.childNodes);
+      if (parent === targetNode) {
         for (let i = 0; i < Math.min(targetOffset, kids.length); i += 1) {
-          total += serializeNode(kids[i]).length;
+          total += serializeNode(kids[i], isRoot && i === 0).length;
         }
         found = true;
         return;
       }
-      if (node.nodeType === Node.TEXT_NODE) {
-        total += (node.nodeValue ?? '').replace(/\u200B/g, '').length;
-        return;
-      }
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        const el = node as HTMLElement;
-        if (el.dataset.tcToken) {
-          if (el.contains(targetNode)) {
-            total += el.dataset.tcToken.length;
+      for (let i = 0; i < kids.length; i += 1) {
+        if (found) return;
+        const child = kids[i];
+        const isFirstTop = isRoot && i === 0;
+        if (child === targetNode) {
+          if (child.nodeType === Node.TEXT_NODE) {
+            total += normalizePlainText((child.nodeValue ?? '').slice(0, targetOffset)).length;
             found = true;
             return;
           }
-          total += el.dataset.tcToken.length;
-          return;
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            const el = child as HTMLElement;
+            if (isBlockWrapper(el) && !isFirstTop) {
+              total += 1;
+            }
+            if (el.dataset.tcToken) {
+              total += targetOffset > 0 ? el.dataset.tcToken.length : 0;
+              found = true;
+              return;
+            }
+            walkChildren(el, false);
+            return;
+          }
         }
-        if (el.tagName === 'BR') {
-          total += 1;
-          return;
+        if (child.nodeType === Node.TEXT_NODE) {
+          total += normalizePlainText(child.nodeValue ?? '').length;
+          continue;
         }
-        for (const child of Array.from(el.childNodes)) {
-          walk(child);
-          if (found) return;
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          const el = child as HTMLElement;
+          if (el.dataset.tcToken) {
+            if (el.contains(targetNode)) {
+              total += el.dataset.tcToken.length;
+              found = true;
+              return;
+            }
+            total += el.dataset.tcToken.length;
+            continue;
+          }
+          if (el.tagName === 'BR') {
+            total += 1;
+            continue;
+          }
+          if (el.contains(targetNode)) {
+            if (isBlockWrapper(el) && !isFirstTop) {
+              total += 1;
+            }
+            walkChildren(el, false);
+            return;
+          }
+          total += serializeNode(el, isFirstTop).length;
         }
       }
     };
 
-    walk(editorEl);
+    walkChildren(editorEl, true);
     return total;
   }
 
@@ -247,38 +306,92 @@
     if (!sel) return;
     const range = document.createRange();
     let remaining = Math.max(0, targetOffset);
-    const children = Array.from(editorEl.childNodes);
 
-    for (let i = 0; i < children.length; i += 1) {
-      const node = children[i];
-      if (node.nodeType === Node.TEXT_NODE) {
-        const len = (node.nodeValue ?? '').length;
-        if (remaining <= len) {
-          range.setStart(node, remaining);
-          range.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(range);
-          return;
+    const walk = (parent: Node, isRoot: boolean): boolean => {
+      const children = Array.from(parent.childNodes);
+      for (let i = 0; i < children.length; i += 1) {
+        const node = children[i];
+        if (node.nodeType === Node.TEXT_NODE) {
+          const raw = node.nodeValue ?? '';
+          const cleanLen = normalizePlainText(raw).length;
+          if (remaining <= cleanLen) {
+            let domOff = 0;
+            let seen = 0;
+            while (domOff < raw.length && seen < remaining) {
+              if (raw[domOff] !== '\u200B') seen += 1;
+              domOff += 1;
+            }
+            range.setStart(node, Math.min(domOff, raw.length));
+            range.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(range);
+            return true;
+          }
+          remaining -= cleanLen;
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          const el = node as HTMLElement;
+          if (el.dataset.tcToken) {
+            const tokenLen = el.dataset.tcToken.length;
+            if (remaining <= tokenLen) {
+              range.setStart(parent, remaining === 0 ? i : i + 1);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+              return true;
+            }
+            remaining -= tokenLen;
+          } else if (el.tagName === 'BR') {
+            if (remaining === 0) {
+              range.setStart(parent, i);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+              return true;
+            }
+            remaining -= 1;
+            if (remaining === 0) {
+              range.setStart(parent, i + 1);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+              return true;
+            }
+          } else if (isBlockWrapper(el)) {
+            if (!(isRoot && i === 0)) {
+              if (remaining === 0) {
+                range.setStart(parent, i);
+                range.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(range);
+                return true;
+              }
+              remaining -= 1;
+            }
+            if (isEmptyBlockPlaceholder(el)) {
+              if (remaining === 0) {
+                range.setStart(el, 0);
+                range.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(range);
+                return true;
+              }
+              continue;
+            }
+            if (walk(el, false)) return true;
+          } else if (walk(el, false)) {
+            return true;
+          }
         }
-        remaining -= len;
-      } else if (node.nodeType === Node.ELEMENT_NODE) {
-        const el = node as HTMLElement;
-        const tokenLen = el.dataset.tcToken ? el.dataset.tcToken.length : el.tagName === 'BR' ? 1 : 0;
-        if (remaining <= tokenLen) {
-          range.setStart(editorEl, remaining === 0 ? i : i + 1);
-          range.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(range);
-          return;
-        }
-        remaining -= tokenLen;
       }
-    }
+      return false;
+    };
 
-    range.selectNodeContents(editorEl);
-    range.collapse(false);
-    sel.removeAllRanges();
-    sel.addRange(range);
+    if (!walk(editorEl, true)) {
+      range.selectNodeContents(editorEl);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
   }
 
   function renderDraftIntoEditor(targetCaretOffset?: number): void {
@@ -317,19 +430,27 @@
       appendPlain(draftText.slice(lastIndex));
     }
 
+    // Sentinelle <br> Chromium pour rendre la ligne vide finale visible et cliquable.
+    if (draftText.endsWith('\n')) {
+      frag.appendChild(document.createElement('br'));
+    }
+
     editorEl.replaceChildren(frag);
     lastRenderedText = draftText;
     lastRenderedEntitySig = entitySignature(draftEntities);
 
     if (typeof targetCaretOffset === 'number') {
-      placeCaretAtDraftOffset(targetCaretOffset);
-      savedCaretOffset = Math.min(targetCaretOffset, draftText.length);
+      const clamped = Math.max(0, Math.min(targetCaretOffset, draftText.length));
+      placeCaretAtDraftOffset(clamped);
+      savedCaretOffset = clamped;
     }
   }
 
   function syncFromDom(): void {
     const next = serializeEditor();
     lastRenderedText = next;
+    const kept = draftEntities.filter((e) => next.includes(e.token));
+    lastRenderedEntitySig = entitySignature(kept);
     const caret = computeCaretOffsetFromSelection();
     if (caret !== null) savedCaretOffset = caret;
     if (next !== draftText) {
@@ -350,9 +471,15 @@
       const pill = removeBtn.closest('.lc-inline-pill') as HTMLElement | null;
       const kind = pill?.dataset.tcKind;
       const id = pill?.dataset.tcId;
-      if (kind && id) {
-        onRemoveEntity(kind, id);
-        void tick().then(() => editorEl?.focus());
+      if (pill && kind && id) {
+        const beforeOffset = offsetBeforePoint(pill, 0);
+        savedCaretOffset = beforeOffset;
+        pill.remove();
+        syncFromDom();
+        void tick().then(() => {
+          editorEl?.focus();
+          placeCaretAtDraftOffset(Math.min(beforeOffset, draftText.length));
+        });
       }
       return;
     }
@@ -360,63 +487,76 @@
     if (caret !== null) savedCaretOffset = caret;
   }
 
+  function findAdjacentPill(range: Range, direction: 'prev' | 'next'): HTMLElement | null {
+    if (!editorEl) return null;
+    const container = range.startContainer;
+    const offset = range.startOffset;
+
+    if (container.nodeType === Node.ELEMENT_NODE) {
+      const el = container as HTMLElement;
+      const idx = direction === 'prev' ? offset - 1 : offset;
+      const sibling = idx >= 0 && idx < el.childNodes.length ? el.childNodes[idx] : null;
+      if (sibling instanceof HTMLElement && sibling.dataset.tcToken) return sibling;
+      return null;
+    }
+
+    if (container.nodeType === Node.TEXT_NODE) {
+      const len = container.nodeValue?.length ?? 0;
+      if (direction === 'prev' && offset === 0) {
+        const prev = container.previousSibling;
+        if (prev instanceof HTMLElement && prev.dataset.tcToken) return prev;
+      }
+      if (direction === 'next' && offset === len) {
+        const next = container.nextSibling;
+        if (next instanceof HTMLElement && next.dataset.tcToken) return next;
+      }
+    }
+    return null;
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (isImeComposing(event)) return;
+
+    const altGr = isAltGrModified(event);
+    const ctrl = (event.ctrlKey || event.metaKey) && !altGr;
+    const low = event.key.toLowerCase();
+
+    // Laisser passer les raccourcis globaux intentionnels du Shell (Ctrl+J, Ctrl+Maj+J, Ctrl+K, Échap).
+    if (event.key === 'Escape') return;
+    if (ctrl && !event.altKey && (low === 'j' || (!event.shiftKey && low === 'k'))) {
+      return;
+    }
+
+    // Bloquer le formatage riche accidentel (Ctrl+B / Ctrl+I / Ctrl+U).
+    if (ctrl && !event.altKey && !event.shiftKey && (low === 'b' || low === 'i' || low === 'u')) {
       event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey && !ctrl && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
       onSubmit();
       return;
     }
 
-    if (event.key === 'Backspace' && editorEl) {
+    if ((event.key === 'Backspace' || event.key === 'Delete') && !ctrl && !event.altKey && editorEl) {
       const sel = window.getSelection();
       if (sel && sel.isCollapsed && sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        let prevPill: HTMLElement | null = null;
-        if (range.startContainer === editorEl && range.startOffset > 0) {
-          const prev = editorEl.childNodes[range.startOffset - 1];
-          if (prev instanceof HTMLElement && prev.dataset.tcToken) prevPill = prev;
-        } else if (range.startContainer.nodeType === Node.TEXT_NODE && range.startOffset === 0) {
-          const prev = range.startContainer.previousSibling;
-          if (prev instanceof HTMLElement && prev.dataset.tcToken) prevPill = prev;
-        }
-        if (prevPill) {
+        const pill = findAdjacentPill(sel.getRangeAt(0), event.key === 'Backspace' ? 'prev' : 'next');
+        if (pill) {
           event.preventDefault();
-          const kind = prevPill.dataset.tcKind;
-          const id = prevPill.dataset.tcId;
-          prevPill.remove();
+          event.stopPropagation();
+          pill.remove();
           syncFromDom();
-          if (kind && id) onRemoveEntity(kind, id);
           return;
         }
       }
     }
 
-    if (event.key === 'Delete' && editorEl) {
-      const sel = window.getSelection();
-      if (sel && sel.isCollapsed && sel.rangeCount > 0) {
-        const range = sel.getRangeAt(0);
-        let nextPill: HTMLElement | null = null;
-        if (range.startContainer === editorEl) {
-          const next = editorEl.childNodes[range.startOffset];
-          if (next instanceof HTMLElement && next.dataset.tcToken) nextPill = next;
-        } else if (
-          range.startContainer.nodeType === Node.TEXT_NODE &&
-          range.startOffset === (range.startContainer.nodeValue?.length ?? 0)
-        ) {
-          const next = range.startContainer.nextSibling;
-          if (next instanceof HTMLElement && next.dataset.tcToken) nextPill = next;
-        }
-        if (nextPill) {
-          event.preventDefault();
-          const kind = nextPill.dataset.tcKind;
-          const id = nextPill.dataset.tcId;
-          nextPill.remove();
-          syncFromDom();
-          if (kind && id) onRemoveEntity(kind, id);
-          return;
-        }
-      }
-    }
+    // Seconde ligne de défense : isoler toute frappe ordinaire des raccourcis globaux Studio.
+    event.stopPropagation();
   }
 
   function handleKeyup(): void {
@@ -426,36 +566,47 @@
 
   function handlePaste(event: ClipboardEvent): void {
     event.preventDefault();
-    const plain = event.clipboardData?.getData('text/plain') ?? '';
+    const raw = event.clipboardData?.getData('text/plain') ?? '';
+    const plain = normalizePlainText(raw);
     if (!plain || !editorEl) return;
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) {
-      onDraftChange(`${draftText}${plain}`);
-      return;
+
+    let insertedViaExec = false;
+    try {
+      insertedViaExec = document.execCommand('insertText', false, plain);
+    } catch {
+      insertedViaExec = false;
     }
-    const range = sel.getRangeAt(0);
-    if (!editorEl.contains(range.startContainer)) return;
-    range.deleteContents();
-    const lines = plain.replace(/\r\n/g, '\n').split('\n');
-    const frag = document.createDocumentFragment();
-    let lastNode: Node | null = null;
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i]) {
-        lastNode = document.createTextNode(lines[i]);
-        frag.appendChild(lastNode);
+
+    if (!insertedViaExec) {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) {
+        onDraftChange(`${draftText}${plain}`);
+        return;
       }
-      if (i < lines.length - 1) {
-        lastNode = document.createElement('br');
-        frag.appendChild(lastNode);
+      const range = sel.getRangeAt(0);
+      if (!editorEl.contains(range.startContainer)) return;
+      range.deleteContents();
+      const lines = plain.split('\n');
+      const frag = document.createDocumentFragment();
+      let lastNode: Node | null = null;
+      for (let i = 0; i < lines.length; i += 1) {
+        if (lines[i]) {
+          lastNode = document.createTextNode(lines[i]);
+          frag.appendChild(lastNode);
+        }
+        if (i < lines.length - 1) {
+          lastNode = document.createElement('br');
+          frag.appendChild(lastNode);
+        }
       }
-    }
-    range.insertNode(frag);
-    if (lastNode) {
-      const after = document.createRange();
-      after.setStartAfter(lastNode);
-      after.collapse(true);
-      sel.removeAllRanges();
-      sel.addRange(after);
+      range.insertNode(frag);
+      if (lastNode) {
+        const after = document.createRange();
+        after.setStartAfter(lastNode);
+        after.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(after);
+      }
     }
     syncFromDom();
   }
@@ -479,12 +630,19 @@
     void tick().then(() => {
       const afterToken = draftText.indexOf(entity.token);
       const target = afterToken >= 0 ? afterToken + entity.token.length + 1 : draftText.length;
-      editorEl?.focus();
-      placeCaretAtDraftOffset(Math.min(target, draftText.length));
+      focusAt(target);
     });
   }
 
   onMount(() => {
+    if (editorEl) {
+      try {
+        editorEl.contentEditable = 'plaintext-only';
+        if (!editorEl.isContentEditable) editorEl.contentEditable = 'true';
+      } catch {
+        editorEl.contentEditable = 'true';
+      }
+    }
     renderDraftIntoEditor();
   });
 
@@ -494,7 +652,7 @@
     if (!editorEl) return;
     if (text !== lastRenderedText || sig !== lastRenderedEntitySig) {
       const wasFocused = document.activeElement === editorEl;
-      const desiredCaret = wasFocused ? Math.min(text.length, Math.max(savedCaretOffset, text.length)) : undefined;
+      const desiredCaret = wasFocused ? Math.min(savedCaretOffset, text.length) : undefined;
       renderDraftIntoEditor(desiredCaret);
     }
   });
@@ -518,14 +676,16 @@
   aria-label="Message au Copilote"
   tabindex="0"
   spellcheck="true"
-  data-placeholder={dropActive
-    ? 'Dépose cet élément directement dans ta phrase…'
-    : placeholder}
+  data-placeholder={placeholder}
+  data-drop-active={dropActive ? 'true' : 'false'}
   oninput={handleInput}
   onclick={handleClick}
   onkeydown={handleKeydown}
   onkeyup={handleKeyup}
   onpaste={handlePaste}
   ondragover={handleDragOver}
+  ondragleave={(e) => {
+    if (e.currentTarget === e.target) onDropStateChange?.(false);
+  }}
   ondrop={handleDrop}
 ></div>

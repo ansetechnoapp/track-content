@@ -5,6 +5,7 @@
     normalizeKeyframeInterpolation,
   } from '../../../lib/studio/studioHelpers';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { isEditableKeyboardTarget, isImeComposing } from '../../../lib/keyboardTarget';
   import {
     MOTION_ANIM_PROPERTIES,
     computeShiftedFrames,
@@ -267,8 +268,7 @@
   }
 
   function handleKeyDown(e: KeyboardEvent): void {
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    if (isEditableKeyboardTarget(e.target) || isImeComposing(e)) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && targetId && motionWorkspace.selectedKeyframeKeys.length > 0) {
       e.preventDefault();
       void motionWorkspace.deleteSelectedKeyframes(targetId);

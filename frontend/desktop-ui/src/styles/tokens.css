@@ -197,8 +197,13 @@ button, input, select, textarea {
   color: inherit;
 }
 
-input, textarea {
+input,
+textarea,
+[contenteditable="true"],
+[contenteditable=""],
+[contenteditable="plaintext-only"] {
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .mono,

@@ -30,6 +30,7 @@
       use:portalToBody
       use:clampToViewport={{ x: menu.x, y: menu.y, margin: 10 }}
       style="left:{menu.x}px; top:{menu.y}px;"
+      onpointerdown={(e) => e.preventDefault()}
       onclick={(e) => e.stopPropagation()}
     >
       {#if menu.title}
@@ -45,6 +46,7 @@
           class:danger={item.danger}
           disabled={item.disabled}
           role="menuitem"
+          onpointerdown={(e) => e.preventDefault()}
           onclick={() => {
             close();
             item.action();

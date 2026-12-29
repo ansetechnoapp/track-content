@@ -1,4 +1,9 @@
 import { app } from '../../../lib/state.svelte';
+import {
+  isAltGrModified,
+  isEditableKeyboardTarget,
+  isImeComposing,
+} from '../../../lib/keyboardTarget';
 import type { ExtendedComposition, UnifiedClipRef } from '../../../lib/studio.svelte';
 
 export interface TimelineShortcutHost {
@@ -98,8 +103,7 @@ export function handleTimelineKeyDown(
   studio: TimelineShortcutHost,
   cb: TimelineShortcutCallbacks,
 ): void {
-  const tag = (event.target as HTMLElement | null)?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (isEditableKeyboardTarget(event.target) || isImeComposing(event)) return;
   if (studio.expandedPreviewOpen) return;
   const comp = studio.activeComp;
   if (event.key === 'Escape') {
@@ -107,34 +111,36 @@ export function handleTimelineKeyDown(
     return;
   }
   if (studio.shareSelectionEnabled) return;
-  const ctrl = event.ctrlKey || event.metaKey;
+  const altGr = isAltGrModified(event);
+  const ctrl = (event.ctrlKey || event.metaKey) && !altGr;
+  const alt = event.altKey && !altGr;
   const key = event.key.toLowerCase();
 
-  if (event.code === 'Space' && comp) {
+  if (event.code === 'Space' && !ctrl && !alt && comp) {
     event.preventDefault();
     studio.togglePlay();
-  } else if (ctrl && key === 'a' && event.shiftKey && comp) {
+  } else if (ctrl && !alt && key === 'a' && event.shiftKey && comp) {
     event.preventDefault();
     studio.selectClip(null);
-  } else if (ctrl && key === 'a' && !event.shiftKey && comp) {
+  } else if (ctrl && !alt && key === 'a' && !event.shiftKey && comp) {
     event.preventDefault();
     const locked = new Set(comp.tracks.filter((t) => t.locked || !t.visible).map((t) => t.track_id));
     const ids = studio.allClips.filter((c) => !locked.has(c.trackId)).map((c) => c.clipId);
     studio.setSelection(ids);
-  } else if (event.altKey && !ctrl && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && comp && studio.selectedClipIds.length > 0) {
+  } else if (alt && !ctrl && (event.key === 'ArrowLeft' || event.key === 'ArrowRight') && comp && studio.selectedClipIds.length > 0) {
     event.preventDefault();
     const fps = comp.fps_den > 0 ? comp.fps_num / comp.fps_den : 30;
     const stepFrames = event.shiftKey ? 10 : 1;
     const frameUs = Math.round(1_000_000 / Math.max(1, fps));
     const deltaUs = (event.key === 'ArrowLeft' ? -1 : 1) * frameUs * stepFrames;
     void studio.moveSelectedClips(deltaUs);
-  } else if (!ctrl && !event.altKey && (event.key === '+' || event.key === '=') && comp && cb.zoomAtPlayhead) {
+  } else if (!ctrl && !alt && !altGr && (event.key === '+' || event.key === '=') && comp && cb.zoomAtPlayhead) {
     event.preventDefault();
     cb.zoomAtPlayhead(1.25);
-  } else if (!ctrl && !event.altKey && event.key === '-' && comp && cb.zoomAtPlayhead) {
+  } else if (!ctrl && !alt && !altGr && event.key === '-' && comp && cb.zoomAtPlayhead) {
     event.preventDefault();
     cb.zoomAtPlayhead(1 / 1.25);
-  } else if (!ctrl && !event.altKey && (event.key === '[' || event.key === ']') && comp && studio.selectedClipId) {
+  } else if (!ctrl && !alt && (event.key === '[' || event.key === ']') && comp && studio.selectedClipId) {
     const clip = studio.allClips.find((c) => c.clipId === studio.selectedClipId);
     const track = clip ? comp.tracks.find((t) => t.track_id === clip.trackId) : null;
     if (clip && !track?.locked) {
@@ -156,37 +162,37 @@ export function handleTimelineKeyDown(
         void studio.moveOrTrimClip(clip.clipId, { durationUs: Math.max(100_000, ph - clip.startUs) });
       }
     }
-  } else if (event.key === 'ArrowLeft' && comp && !ctrl && event.shiftKey) {
+  } else if (event.key === 'ArrowLeft' && comp && !ctrl && !alt && event.shiftKey) {
     event.preventDefault();
     studio.seek(Math.max(0, studio.playheadUs - 1_000_000));
-  } else if (event.key === 'ArrowRight' && comp && !ctrl && event.shiftKey) {
+  } else if (event.key === 'ArrowRight' && comp && !ctrl && !alt && event.shiftKey) {
     event.preventDefault();
     studio.seek(studio.playheadUs + 1_000_000);
-  } else if (event.key === 'ArrowLeft' && comp && !ctrl) {
+  } else if (event.key === 'ArrowLeft' && comp && !ctrl && !alt) {
     event.preventDefault();
     studio.stepFrame(-1);
-  } else if (event.key === 'ArrowRight' && comp && !ctrl) {
+  } else if (event.key === 'ArrowRight' && comp && !ctrl && !alt) {
     event.preventDefault();
     studio.stepFrame(1);
-  } else if (event.key === 'Home' && comp && !ctrl && !event.altKey) {
+  } else if (event.key === 'Home' && comp && !ctrl && !alt) {
     event.preventDefault();
     studio.seek(0);
-  } else if (event.key === 'End' && comp && !ctrl && !event.altKey) {
+  } else if (event.key === 'End' && comp && !ctrl && !alt) {
     event.preventDefault();
     studio.seek(studio.durationUs);
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'j' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'j' && comp) {
     event.preventDefault();
     studio.shuttleReverse();
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'k' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'k' && comp) {
     event.preventDefault();
     studio.shuttleStop();
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'l' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'l' && comp) {
     event.preventDefault();
     studio.shuttleForward();
-  } else if (!ctrl && !event.altKey && event.shiftKey && key === 'm' && comp) {
+  } else if (!ctrl && !alt && !altGr && event.shiftKey && key === 'm' && comp) {
     event.preventDefault();
     studio.toggleMasterMuted();
-  } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && comp && !ctrl && !event.altKey) {
+  } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && comp && !ctrl && !alt) {
     event.preventDefault();
     const target = findAdjacentCutUs(
       studio.playheadUs,
@@ -195,109 +201,109 @@ export function handleTimelineKeyDown(
       comp.timeline_markers ?? [],
     );
     if (target !== null) studio.seek(target);
-  } else if (ctrl && key === 'z' && !event.shiftKey) {
+  } else if (ctrl && !alt && key === 'z' && !event.shiftKey) {
     event.preventDefault();
     void studio.undo();
-  } else if (ctrl && (key === 'y' || (event.shiftKey && key === 'z'))) {
+  } else if (ctrl && !alt && (key === 'y' || (event.shiftKey && key === 'z'))) {
     event.preventDefault();
     void studio.redo();
-  } else if (!ctrl && !event.altKey && event.shiftKey && key === 'z' && comp) {
+  } else if (!ctrl && !alt && !altGr && event.shiftKey && key === 'z' && comp) {
     event.preventDefault();
     cb.fitZoom();
-  } else if (ctrl && key === 'c' && !event.shiftKey && studio.selectedClipId) {
+  } else if (ctrl && !alt && key === 'c' && !event.shiftKey && studio.selectedClipId) {
     event.preventDefault();
     studio.copySelectedClips();
-  } else if (ctrl && key === 'c' && event.shiftKey && studio.selectedClipId) {
+  } else if (ctrl && !alt && key === 'c' && event.shiftKey && studio.selectedClipId) {
     event.preventDefault();
     studio.copyClipAttributes();
-  } else if (ctrl && key === 'x' && !event.shiftKey && studio.selectedClipId) {
+  } else if (ctrl && !alt && key === 'x' && !event.shiftKey && studio.selectedClipId) {
     event.preventDefault();
     void studio.cutSelectedClips();
-  } else if (ctrl && key === 'v' && !event.shiftKey && studio.clipboardClipIds.length > 0) {
+  } else if (ctrl && !alt && key === 'v' && !event.shiftKey && studio.clipboardClipIds.length > 0) {
     event.preventDefault();
     void studio.pasteClipsAtPlayhead();
-  } else if (ctrl && key === 'v' && event.shiftKey && studio.clipboardAttributesClipId) {
+  } else if (ctrl && !alt && key === 'v' && event.shiftKey && studio.clipboardAttributesClipId) {
     event.preventDefault();
     void studio.pasteClipAttributes();
-  } else if (ctrl && key === 'b' && event.shiftKey && comp) {
+  } else if (ctrl && !alt && key === 'b' && event.shiftKey && comp) {
     event.preventDefault();
     void studio.splitAtPlayhead(true);
-  } else if (ctrl && key === 'b' && comp) {
+  } else if (ctrl && !alt && key === 'b' && comp) {
     event.preventDefault();
     void studio.splitAtPlayhead(false);
-  } else if (ctrl && event.shiftKey && key === 's' && studio.selectedClipId) {
+  } else if (ctrl && !alt && event.shiftKey && key === 's' && studio.selectedClipId) {
     event.preventDefault();
     void studio.extractVideoAudio(studio.selectedClipId);
-  } else if (ctrl && key === 'd' && studio.selectedClipId) {
+  } else if (ctrl && !alt && key === 'd' && studio.selectedClipId) {
     event.preventDefault();
     void studio.duplicateClip();
-  } else if (ctrl && key === 'g' && event.shiftKey && studio.selectedClipId) {
+  } else if (ctrl && !alt && key === 'g' && event.shiftKey && studio.selectedClipId) {
     event.preventDefault();
     void studio.toggleLinkSelection();
-  } else if (ctrl && key === 'g' && studio.selectedClipIds.length >= 2) {
+  } else if (ctrl && !alt && key === 'g' && studio.selectedClipIds.length >= 2) {
     event.preventDefault();
     void studio.toggleLinkSelection();
-  } else if ((event.key === 'Delete' || event.key === 'Backspace') && studio.selectedClipId) {
+  } else if (!ctrl && !alt && (event.key === 'Delete' || event.key === 'Backspace') && studio.selectedClipId) {
     event.preventDefault();
     void studio.deleteSelectedClip(event.shiftKey);
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'f' && comp && studio.selectedClipId) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'f' && comp && studio.selectedClipId) {
     const clip = studio.allClips.find((c) => c.clipId === studio.selectedClipId);
     if (clip) {
       event.preventDefault();
       studio.seek(clip.startUs);
     }
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'a' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'a' && comp) {
     event.preventDefault();
     studio.toolMode = 'pointer';
     studio.linkPendingClipId = null;
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'b' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'b' && comp) {
     event.preventDefault();
     studio.toolMode = studio.toolMode === 'split' ? 'pointer' : 'split';
     studio.linkPendingClipId = null;
     app.notify('info', studio.toolMode === 'split' ? 'Outil Lame actif (B) : clique sur un clip pour couper.' : 'Outil Sélection actif (A).');
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'q' && studio.canDeleteSide) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'q' && studio.canDeleteSide) {
     event.preventDefault();
     void studio.deleteSide('left');
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'w' && studio.canDeleteSide) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'w' && studio.canDeleteSide) {
     event.preventDefault();
     void studio.deleteSide('right');
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'p' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'p' && comp) {
     event.preventDefault();
     studio.mainTrackMagnet = !studio.mainTrackMagnet;
     app.notify('info', studio.mainTrackMagnet ? 'Aimant piste principale activé (P).' : 'Aimant piste principale désactivé (P).');
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 'n' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 'n' && comp) {
     event.preventDefault();
     studio.autoSnap = !studio.autoSnap;
     app.notify('info', studio.autoSnap ? 'Aimantation automatique activée (N).' : 'Aimantation automatique désactivée (N).');
-  } else if (!ctrl && !event.altKey && !event.shiftKey && key === 's' && comp) {
+  } else if (!ctrl && !alt && !altGr && !event.shiftKey && key === 's' && comp) {
     event.preventDefault();
     studio.previewAxisEnabled = !studio.previewAxisEnabled;
     app.notify('info', studio.previewAxisEnabled ? 'Axe de prévisualisation activé (S).' : 'Axe de prévisualisation désactivé (S).');
-  } else if (key === 'v' && !ctrl && !event.altKey && studio.selectedClipId) {
+  } else if (key === 'v' && !ctrl && !alt && !altGr && studio.selectedClipId) {
     event.preventDefault();
     void studio.toggleClipDisabled();
-  } else if (key === 'x' && !ctrl && !event.altKey && comp) {
+  } else if (key === 'x' && !ctrl && !alt && !altGr && comp) {
     event.preventDefault();
     cb.markWorkAreaOnSelectedClip();
-  } else if (key === 'x' && event.altKey && (studio.workArea.inUs !== null || studio.workArea.outUs !== null)) {
+  } else if (key === 'x' && alt && !ctrl && (studio.workArea.inUs !== null || studio.workArea.outUs !== null)) {
     event.preventDefault();
     cb.clearWorkArea();
-  } else if (key === 'm' && !ctrl && comp) {
+  } else if (key === 'm' && !ctrl && !alt && !altGr && comp) {
     event.preventDefault();
     void studio.addMarkerAtPlayhead();
-  } else if (key === 'i' && event.shiftKey && !ctrl && comp && studio.workArea.inUs !== null) {
+  } else if (key === 'i' && event.shiftKey && !ctrl && !alt && !altGr && comp && studio.workArea.inUs !== null) {
     event.preventDefault();
     studio.seekWorkAreaIn();
-  } else if (key === 'o' && event.shiftKey && !ctrl && comp && studio.workArea.outUs !== null) {
+  } else if (key === 'o' && event.shiftKey && !ctrl && !alt && !altGr && comp && studio.workArea.outUs !== null) {
     event.preventDefault();
     studio.seekWorkAreaOut();
-  } else if (key === 'i' && !ctrl && comp) {
+  } else if (key === 'i' && !ctrl && !alt && !altGr && comp) {
     event.preventDefault();
     cb.setWorkAreaIn();
-  } else if (key === 'o' && !ctrl && comp) {
+  } else if (key === 'o' && !ctrl && !alt && !altGr && comp) {
     event.preventDefault();
     cb.setWorkAreaOut();
-  } else if (key === 'd' && !ctrl && !event.altKey && (studio.workArea.inUs !== null || studio.workArea.outUs !== null)) {
+  } else if (key === 'd' && !ctrl && !alt && !altGr && (studio.workArea.inUs !== null || studio.workArea.outUs !== null)) {
     event.preventDefault();
     cb.clearWorkArea();
   }

@@ -553,7 +553,13 @@ class LocalChatStore {
         this.messages = [];
         this.threadContext = null;
       }
-      if (!this.activeThreadId && this.threads.length > 0) {
+      // Ne jamais écraser un brouillon commencé par l'utilisateur avant la fin du chargement initial.
+      if (
+        !this.activeThreadId &&
+        this.threads.length > 0 &&
+        this.draftText.length === 0 &&
+        this.draftEntities.length === 0
+      ) {
         await this.selectThread(this.threads[0].threadId);
       }
     } catch {
@@ -651,7 +657,7 @@ class LocalChatStore {
         const before = this.draftText.slice(0, insertAt);
         const after = this.draftText.slice(insertAt);
         const padL = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
-        const padR = after.length > 0 && !/^\s/.test(after) ? ' ' : ' ';
+        const padR = after.length === 0 || !/^\s/.test(after) ? ' ' : '';
         this.draftText = `${before}${padL}${entity.token}${padR}${after}`;
       } else {
         const sep = this.draftText.length > 0 && !/\s$/.test(this.draftText) ? ' ' : '';
@@ -664,11 +670,11 @@ class LocalChatStore {
   removeEntity(kind: string, id: string): void {
     const target = this.draftEntities.find((e) => e.kind === kind && e.id === id);
     this.draftEntities = this.draftEntities.filter((e) => !(e.kind === kind && e.id === id));
-    if (target) {
+    if (target && this.draftText.includes(target.token)) {
       this.draftText = this.draftText
         .replace(target.token, '')
-        .replace(/\s{2,}/g, ' ')
-        .trimStart();
+        .replace(/[^\S\n]{2,}/g, ' ')
+        .replace(/^[ \t]+/, '');
     }
     this.scheduleDraftSave();
   }

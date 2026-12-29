@@ -21,7 +21,11 @@
   let dropActive = $state(false);
   let messagesEl = $state<HTMLElement | null>(null);
   let modeWrapEl = $state<HTMLElement | null>(null);
-  let composerRef = $state<{ getCaretOffset: () => number; focusEnd: () => void } | null>(null);
+  let composerRef = $state<{
+    getCaretOffset: () => number;
+    focusEnd: () => void;
+    focusAt?: (offset: number) => void;
+  } | null>(null);
 
   const STARTERS = [
     'Analyse le rythme du Hook 0–30 s et indique les plans trop statiques.',
@@ -162,7 +166,14 @@
     e.stopPropagation();
     const caret = composerRef?.getCaretOffset() ?? localChat.draftText.length;
     localChat.attachEntity(entity, caret);
-    void tick().then(() => composerRef?.focusEnd());
+    void tick().then(() => {
+      const idx = localChat.draftText.indexOf(entity.token);
+      if (idx >= 0 && composerRef?.focusAt) {
+        composerRef.focusAt(idx + entity.token.length + 1);
+      } else {
+        composerRef?.focusEnd();
+      }
+    });
   }
 
   function handleAttachSelection(): void {

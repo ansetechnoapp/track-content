@@ -12,6 +12,12 @@
   import { app } from '../../lib/state.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { workspaceLeases } from '../../lib/workspaceLeases.svelte';
+  import {
+    isAltGrModified,
+    isEditableKeyboardTarget,
+    isImeComposing,
+    resolveEventElement,
+  } from '../../lib/keyboardTarget';
 
   let { onOpenRules, compact = false }: { onOpenRules?: () => void; compact?: boolean } = $props();
 
@@ -34,6 +40,7 @@
     delivery: 'Livraison',
   };
 
+  let inboxEl = $state<HTMLElement | null>(null);
   let filterKind = $state<FilterKind>('all');
   let selectedDecisionId = $state('');
   let selectedOptionId = $state('');
@@ -187,13 +194,20 @@
 
   function handleKeydown(event: KeyboardEvent, allowCompact = false): void {
     if (compact && !allowCompact) return;
+    if (isImeComposing(event)) return;
     const card = selectedCard;
     if (!card) return;
-    const target = event.target as HTMLElement | null;
-    const tag = target?.tagName?.toLowerCase() ?? '';
-    const inField = tag === 'input' || tag === 'textarea' || tag === 'select';
+    const targetEl = resolveEventElement(event.target);
+    const inField = isEditableKeyboardTarget(event.target);
+    const insideInbox = Boolean(targetEl && inboxEl?.contains(targetEl));
 
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !isAltGrModified(event) &&
+      event.key === 'Enter'
+    ) {
+      if (inField && !insideInbox) return;
       if (canSubmit(card)) {
         event.preventDefault();
         void submitDecision(card);
@@ -203,7 +217,12 @@
 
     if (inField) return;
 
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.key === 'ArrowDown' || event.key === 'ArrowUp')
+    ) {
       if (filteredDecisions.length === 0) return;
       event.preventDefault();
       const idx = filteredDecisions.findIndex((d) => d.decisionId === card.decisionId);
@@ -213,7 +232,14 @@
       return;
     }
 
-    if (card.kind === 'choice' && /^[1-9]$/.test(event.key)) {
+    if (
+      card.kind === 'choice' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !isAltGrModified(event) &&
+      /^[1-9]$/.test(event.key)
+    ) {
       const opt = card.options[Number(event.key) - 1];
       if (opt) {
         event.preventDefault();
@@ -289,6 +315,7 @@
   </div>
 {:else}
   <div
+    bind:this={inboxEl}
     class={compact ? 'gov-compact-inbox' : 'gov-split'}
     role="region"
     aria-label="Boîte de décisions"
@@ -341,52 +368,52 @@
       </div>
     {:else}
       <div class="gov-list-col">
-      <div class="gov-filter-bar" role="group" aria-label="Filtrer les décisions">
-        {#each [
-          { id: 'all', label: 'Toutes' },
-          { id: 'blocking', label: 'Bloquantes ◆' },
-          { id: 'choice', label: 'Choix' },
-          { id: 'review_segment', label: 'Revue' },
-          { id: 'provide_asset', label: 'Apports' },
-          { id: 'unlock_gate', label: 'Déblocages' },
-        ] as f (f.id)}
-          <button
-            type="button"
-            class="gov-filter-chip"
-            class:active={filterKind === f.id}
-            onclick={() => (filterKind = f.id as FilterKind)}
-          >
-            {f.label}
-          </button>
-        {/each}
-      </div>
+        <div class="gov-filter-bar" role="group" aria-label="Filtrer les décisions">
+          {#each [
+            { id: 'all', label: 'Toutes' },
+            { id: 'blocking', label: 'Bloquantes ◆' },
+            { id: 'choice', label: 'Choix' },
+            { id: 'review_segment', label: 'Revue' },
+            { id: 'provide_asset', label: 'Apports' },
+            { id: 'unlock_gate', label: 'Déblocages' },
+          ] as f (f.id)}
+            <button
+              type="button"
+              class="gov-filter-chip"
+              class:active={filterKind === f.id}
+              onclick={() => (filterKind = f.id as FilterKind)}
+            >
+              {f.label}
+            </button>
+          {/each}
+        </div>
 
-      <div class="gov-queue-list">
-        {#each filteredDecisions as item (item.decisionId)}
-          <button
-            type="button"
-            class="gov-queue-item"
-            class:selected={selectedCard?.decisionId === item.decisionId}
-            onclick={() => (selectedDecisionId = item.decisionId)}
-          >
-            <div class="gov-queue-item-top">
-              <span class="gov-badge">{KIND_LABELS[item.kind]}</span>
-              {#if item.blocking}
-                <span class="gov-badge warn">Bloquant</span>
-              {/if}
-              <span class="gov-muted">{STAGE_LABELS[item.stage]}</span>
-            </div>
-            <div class="gov-queue-item-title">{item.title}</div>
-            <div class="gov-queue-item-meta">
-              {#if autopilot.scopeMode === 'channel' && item.projectId}
-                {projectTitleFor(item.projectId)} ·
-              {/if}
-              {item.requestedByAgent}
-            </div>
-          </button>
-        {/each}
+        <div class="gov-queue-list">
+          {#each filteredDecisions as item (item.decisionId)}
+            <button
+              type="button"
+              class="gov-queue-item"
+              class:selected={selectedCard?.decisionId === item.decisionId}
+              onclick={() => (selectedDecisionId = item.decisionId)}
+            >
+              <div class="gov-queue-item-top">
+                <span class="gov-badge">{KIND_LABELS[item.kind]}</span>
+                {#if item.blocking}
+                  <span class="gov-badge warn">Bloquant</span>
+                {/if}
+                <span class="gov-muted">{STAGE_LABELS[item.stage]}</span>
+              </div>
+              <div class="gov-queue-item-title">{item.title}</div>
+              <div class="gov-queue-item-meta">
+                {#if autopilot.scopeMode === 'channel' && item.projectId}
+                  {projectTitleFor(item.projectId)} ·
+                {/if}
+                {item.requestedByAgent}
+              </div>
+            </button>
+          {/each}
+        </div>
       </div>
-    </div>
     {/if}
 
     {#if selectedCard}

@@ -14,6 +14,12 @@
   import { ACTIVITY_DRAWER_ORDER } from './lib/activityBar';
   import { disposeUiStateSync, scheduleUiStateSync } from './lib/uiStateSync.svelte';
   import { listenToBrowserShortcuts, runShellShortcut } from './lib/shellShortcuts';
+  import {
+    isAltGrModified,
+    isEditableKeyboardTarget,
+    isImeComposing,
+    resolveEventElement,
+  } from './lib/keyboardTarget';
 
   const loadTitlebar = () => import('./components/Titlebar.svelte');
   const loadSidebar = () => import('./components/Sidebar.svelte');
@@ -125,19 +131,126 @@
     }
   }
 
+  function restoreEditableRange(el: HTMLElement, range: Range | null): void {
+    el.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    sel.removeAllRanges();
+    if (range && el.contains(range.startContainer) && el.contains(range.endContainer)) {
+      sel.addRange(range);
+      return;
+    }
+    const end = document.createRange();
+    end.selectNodeContents(el);
+    end.collapse(false);
+    sel.addRange(end);
+  }
+
+  function insertPlainTextIntoContentEditable(
+    el: HTMLElement,
+    savedRange: Range | null,
+    rawText: string,
+  ): void {
+    const normalized = rawText
+      .replace(/\r\n?/g, '\n')
+      .replace(/\u00A0/g, ' ')
+      .replace(/\u200B/g, '');
+    if (!normalized) return;
+    restoreEditableRange(el, savedRange);
+    try {
+      if (document.execCommand('insertText', false, normalized)) {
+        return;
+      }
+    } catch {
+      // Fallback Range ci-dessous
+    }
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!el.contains(range.startContainer)) return;
+    range.deleteContents();
+    const lines = normalized.split('\n');
+    const frag = document.createDocumentFragment();
+    let lastNode: Node | null = null;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i]) {
+        lastNode = document.createTextNode(lines[i]);
+        frag.appendChild(lastNode);
+      }
+      if (i < lines.length - 1) {
+        lastNode = document.createElement('br');
+        frag.appendChild(lastNode);
+      }
+    }
+    range.insertNode(frag);
+    if (lastNode) {
+      const after = document.createRange();
+      after.setStartAfter(lastNode);
+      after.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(after);
+    }
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: normalized }));
+  }
+
   function handleGlobalContextMenu(event: MouseEvent): void {
     if (event.defaultPrevented) return;
     event.preventDefault();
-    const target = event.target as HTMLElement | null;
-    const editable = target?.closest('input, textarea, [contenteditable="true"]') as
-      | HTMLInputElement
-      | HTMLTextAreaElement
-      | HTMLElement
-      | null;
-    const selectedText = window.getSelection()?.toString() ?? '';
+    const target = resolveEventElement(event.target);
+    const editable = target?.closest(
+      'input, textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]',
+    ) as HTMLInputElement | HTMLTextAreaElement | HTMLElement | null;
+    const isNativeInput =
+      editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement;
+    const sel = window.getSelection();
+    const savedRange =
+      editable &&
+      !isNativeInput &&
+      sel &&
+      sel.rangeCount > 0 &&
+      editable.contains(sel.getRangeAt(0).startContainer)
+        ? sel.getRangeAt(0).cloneRange()
+        : null;
+    const selectedText =
+      isNativeInput && editable
+        ? editable.value.slice(editable.selectionStart ?? 0, editable.selectionEnd ?? 0)
+        : (sel?.toString() ?? '');
     const items: AppCtxMenuItem[] = [];
 
     if (editable) {
+      items.push({
+        id: 'cut',
+        label: 'Couper',
+        shortcut: 'Ctrl+X',
+        icon: 'scissors',
+        disabled: !selectedText,
+        action: () => {
+          if (!selectedText) return;
+          void navigator.clipboard?.writeText(selectedText).catch(() => undefined);
+          if (editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement) {
+            const start = editable.selectionStart ?? 0;
+            const end = editable.selectionEnd ?? start;
+            editable.focus();
+            editable.setRangeText('', start, end, 'start');
+            editable.dispatchEvent(new Event('input', { bubbles: true }));
+          } else {
+            restoreEditableRange(editable, savedRange);
+            let cutOk = false;
+            try {
+              cutOk = document.execCommand('delete');
+            } catch {
+              cutOk = false;
+            }
+            if (!cutOk) {
+              const s = window.getSelection();
+              if (s && s.rangeCount > 0) {
+                s.getRangeAt(0).deleteContents();
+              }
+              editable.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
+            }
+          }
+        },
+      });
       items.push({
         id: 'copy',
         label: 'Copier',
@@ -161,11 +274,32 @@
               if (editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement) {
                 const start = editable.selectionStart ?? editable.value.length;
                 const end = editable.selectionEnd ?? start;
+                editable.focus();
                 editable.setRangeText(text, start, end, 'end');
                 editable.dispatchEvent(new Event('input', { bubbles: true }));
+              } else {
+                insertPlainTextIntoContentEditable(editable, savedRange, text);
               }
             })
             .catch(() => undefined);
+        },
+      });
+      items.push({
+        id: 'select-all',
+        label: 'Tout sélectionner',
+        shortcut: 'Ctrl+A',
+        action: () => {
+          editable.focus();
+          if (editable instanceof HTMLInputElement || editable instanceof HTMLTextAreaElement) {
+            editable.select();
+          } else {
+            const s = window.getSelection();
+            if (!s) return;
+            const r = document.createRange();
+            r.selectNodeContents(editable);
+            s.removeAllRanges();
+            s.addRange(r);
+          }
         },
       });
     } else if (selectedText.trim()) {
@@ -314,14 +448,18 @@
     };
 
     const onKeydown = async (event: KeyboardEvent) => {
+      const altGr = isAltGrModified(event);
       if (
         (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !altGr &&
         (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '_' || event.key === '0')
       ) {
         event.preventDefault();
         return;
       }
       if (workspaceHub.locked) return;
+      if (isImeComposing(event)) return;
       if (event.key === 'Escape' && workspaceLayout.contextMenu) {
         event.preventDefault();
         workspaceLayout.closeContextMenu();
@@ -332,12 +470,24 @@
         creatorsRadar.closePlayer();
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !altGr &&
+        event.key.toLowerCase() === 'j'
+      ) {
         event.preventDefault();
         app.toggleWorkPanel();
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'j') {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        !altGr &&
+        event.key.toLowerCase() === 'j'
+      ) {
         event.preventDefault();
         void import('./lib/localChat.svelte')
           .then(({ localChat }) => {
@@ -347,20 +497,19 @@
           .catch(() => undefined);
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !altGr &&
+        event.key.toLowerCase() === 'k'
+      ) {
         event.preventDefault();
         runShellShortcut('command_palette');
         return;
       }
 
-      const target = event.target as HTMLElement | null;
-      const isEditable = Boolean(
-        target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT' ||
-            target.isContentEditable),
-      );
+      const isEditable = isEditableKeyboardTarget(event.target);
 
       // Lot B3: Browser tab shortcuts when focus is in WebView2 UI.
       if (
@@ -368,6 +517,7 @@
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
+        !altGr &&
         !isEditable
       ) {
         const lower = event.key.toLowerCase();
@@ -378,7 +528,7 @@
         }
       }
 
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !isEditable) {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && !altGr && !isEditable) {
         const digitMatch = /^Digit([1-5])$/.exec(event.code);
         if (digitMatch) {
           const index = Number(digitMatch[1]) - 1;
@@ -402,7 +552,7 @@
         }
       }
 
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         if (app.commandPaletteOpen) {
           app.closeCommandPalette();
         } else if (workspaceHub.modalOpen) {
