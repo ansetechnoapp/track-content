@@ -217,10 +217,10 @@ const updateRulerHover = (ev: PointerEvent) => (rulerHover = computeRulerHoverIn
   <div class="tl-resize-grip" role="separator" aria-label="Redimensionner" onpointerdown={(e) => { if (e.button === 0) { e.preventDefault(); heightDrag = { startY: e.clientY, startHeight: localHeightPx }; } }}></div>
   {/if}
   <TimelineChronologiesBar {comp} bind:ctxMenu />
-  <TimelineToolbar {comp} {fps} bind:pxPerSec {rhythmView} {onLinkButton} {zoomAtPlayhead} {recenterOnPlayhead} {fitZoom} />
   {#if comp && timelineViewport.showOverviewBar}
   <TimelineOverviewBar {comp} allClips={studio.allClips} durationUs={studio.durationUs} playheadUs={studio.playheadUs} {pxPerSec} scrollLeftPx={hScrollLeft} viewportWidthPx={lanesViewportW} {displayedWorkArea} {...overviewBarHandlers} />
   {/if}
+  <TimelineToolbar {comp} {fps} bind:pxPerSec {rhythmView} {onLinkButton} {zoomAtPlayhead} {recenterOnPlayhead} {fitZoom} />
   {#if rhythmView && studio.shareSelectionEnabled}<TimelineShareBar {fps} bind:shareScopeOpen />{/if}
   <TimelineWorkAreaBar {comp} bind:workScopeOpen bind:quickActionsOpen bind:markerModalOpen {displayedWorkArea} workAreaDurationUs={wa.durationUs} workAreaFrameCount={wa.frameCount} workAreaScopeLabel={wa.scopeLabel} {hiddenTrackIds} canAnimateStill={wa.canAnimateStill} canFindBroll={wa.canFindBroll} canCutAudio={wa.canCutAudio} canSubrender={wa.canSubrender} {workAreaIncludesTrack} {clearWorkArea} />
   {#if !comp}<div class="empty-box" style="margin:12px;">Timeline prête — créez un montage ou déposez un média.</div>{:else}

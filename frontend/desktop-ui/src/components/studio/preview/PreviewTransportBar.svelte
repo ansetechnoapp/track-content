@@ -362,15 +362,6 @@
         <button
           type="button"
           class="icon-btn"
-          title={studio.nativeFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
-          aria-label={studio.nativeFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
-          onclick={() => void studio.setNativeFullscreen(!studio.nativeFullscreen)}
-        >
-          <Icon name={studio.nativeFullscreen ? 'exitFullscreen' : 'fullscreen'} size={13} />
-        </button>
-        <button
-          type="button"
-          class="icon-btn"
           title="Agrandir l’aperçu du montage"
           disabled={!studio.activeComp}
           onclick={() => (studio.expandedPreviewOpen = true)}

@@ -100,6 +100,7 @@ export class AppState {
   sidebarSearchOpen = $state(false);
   sidebarSearchQuery = $state('');
   windowMaximized = $state(false);
+  windowFullscreen = $state(false);
   projectsExpanded = $state(true);
   archivedExpanded = $state(false);
 
@@ -959,6 +960,20 @@ export class AppState {
       .catch((error: unknown) =>
         this.notify('error', error instanceof Error ? error.message : 'Ouverture impossible.'),
       );
+  }
+
+  async setWindowFullscreen(fullscreen: boolean): Promise<void> {
+    try {
+      await bridge.call('window.command', {
+        action: fullscreen ? 'enter_fullscreen' : 'exit_fullscreen',
+      });
+      this.windowFullscreen = fullscreen;
+    } catch (error) {
+      this.notify(
+        'error',
+        error instanceof Error ? error.message : 'Impossible de modifier le plein écran.',
+      );
+    }
   }
 
   quitApp(): void {

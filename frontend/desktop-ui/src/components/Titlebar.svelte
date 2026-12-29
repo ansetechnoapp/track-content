@@ -641,6 +641,31 @@
           {/if}
         </div>
       {/if}
+
+      <button
+        type="button"
+        class="icon-btn"
+        class:active={app.windowFullscreen}
+        aria-label={app.windowFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
+        aria-pressed={app.windowFullscreen}
+        title={app.isBrowser
+          ? app.windowFullscreen
+            ? 'Quitter le plein écran (Échap)'
+            : 'Passer en plein écran'
+          : undefined}
+        use:tooltip={app.isBrowser
+          ? null
+          : {
+              label: app.windowFullscreen ? 'Quitter le plein écran' : 'Plein écran',
+              shortcut: app.windowFullscreen ? 'Échap' : undefined,
+              detail: app.windowFullscreen
+                ? 'Restaure la barre des tâches et le cadre de la fenêtre'
+                : 'Affiche la fenêtre Track Content en plein écran sans bordure',
+            }}
+        onclick={() => void app.setWindowFullscreen(!app.windowFullscreen)}
+      >
+        <Icon name={app.windowFullscreen ? 'exitFullscreen' : 'fullscreen'} size={13.5} />
+      </button>
     </div>
 
     <div class="tb-vdiv subtle"></div>

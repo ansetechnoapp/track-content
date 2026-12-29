@@ -1,5 +1,14 @@
 # Référence UI/UX — Track Content Desktop
 
+## Barre de titre — Déplacement du plein écran natif (Option B) — 29 décembre 2026
+
+**Statut :** code UI v2 modifié et synchronisé (`pnpm check`, `pnpm build`) ; aucune capture live n’a été faite car aucune fenêtre Desktop n’était active (`agent-control.mjs status` → `running: false`).
+
+- **Décision utilisateur (Option B) :** le bouton `fullscreen` / `exitFullscreen` qui déclenche `window.command` (`enter_fullscreen` / `exit_fullscreen` → `window.set_fullscreen(Fullscreen::Borderless(None) | None)`) quitte la barre de transport du lecteur de montage (`PreviewTransportBar.svelte`), où il voisinait avec `Dim` et `⤢`, pour rejoindre la zone droite de `Titlebar.svelte` (`.tb-actions-group`), juste après `.tb-panel-cluster` et juste avant `.tb-vdiv.subtle` et `.win-controls` (`— □ ×`).
+- **Portée et propriété d’état :** l’état et la méthode ont été transférés de `studio.svelte.ts` (`nativeFullscreen` / `setNativeFullscreen`) vers `app` (`frontend/desktop-ui/src/lib/state.svelte.ts` : `windowFullscreen` / `setWindowFullscreen`), à côté de `windowMaximized`. Le bouton est désormais visible sur tous les écrans, y compris **Navigateur** (où il utilise `title` natif plutôt que `use:tooltip` pour éviter l’occlusion CEF). `Échap` (`App.svelte`) appelle `app.setWindowFullscreen(false)`.
+- **Séparation préservée :** `⤢` (*« Agrandir l’aperçu du montage »*, `studio.expandedPreviewOpen`) reste seul dans `PreviewTransportBar.svelte`. Remplace l’emplacement du 30 octobre 2026 (voir section *Bouton plein écran près du menu des panneaux*).
+- **Non vérifié à l’exécution :** rendu pixel de la barre de titre en large/compact et sur **Navigateur** (`980 px`), activation réelle du plein écran sans bordure sous Windows, et resynchronisation Rust → UI si l’OS modifie l’état de fenêtre.
+
 ## Cockpit multi-plateformes — lots C1 à C2b — 26 décembre 2026
 
 **Statut :** code intégré et observé dans une vraie fenêtre WebView2 + CEF v12, avec des données isolées. L’audience, le lien publié, la courbe et l’épinglage ont aussi été vus en thème clair. Les états YouTube « connecté », « accord attendu » et « à reconnecter » ont été affichés avec une réponse simulée dans la page : aucun compte Google n’a été utilisé. Maquettes (non encore approuvées), comparaison et captures : [fiche du cockpit](../../../design/native-desktop-mockups/multiplatform-cockpit-2026-12-26/README.md). Compte rendu : [ALL-C-LOTS-LOCAL-REPORT.md](./multiplatform-cockpit-evolution/ALL-C-LOTS-LOCAL-REPORT.md).

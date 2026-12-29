@@ -574,8 +574,8 @@
           studio.libraryDrawerOpen = false;
         } else if (app.createModalOpen) {
           app.closeCreateModal();
-        } else if (studio.nativeFullscreen) {
-          void studio.setNativeFullscreen(false);
+        } else if (app.windowFullscreen) {
+          void app.setWindowFullscreen(false);
         } else if (app.workPanelVisible && workspaceLayout.workPanelAsOverlay) {
           app.closeWorkPanel();
         }

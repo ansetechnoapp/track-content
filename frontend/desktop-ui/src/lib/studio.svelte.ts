@@ -175,7 +175,6 @@ export class StudioState {
   playing = $state(false);
   montageSoloMuted = $state(false);
   expandedPreviewOpen = $state(false);
-  nativeFullscreen = $state(false);
   playbackRate = $state<number>(1);
   playbackSeekNonce = $state<number>(0);
   loopMode = $state<LoopMode>('off');
@@ -351,20 +350,6 @@ export class StudioState {
   setTimelineHeightOverride(height: number | null): void {
     this.timelineHeightOverride = height;
     writeStoredWidth(TIMELINE_HEIGHT_KEY, height);
-  }
-
-  async setNativeFullscreen(fullscreen: boolean): Promise<void> {
-    try {
-      await bridge.call('window.command', {
-        action: fullscreen ? 'enter_fullscreen' : 'exit_fullscreen',
-      });
-      this.nativeFullscreen = fullscreen;
-    } catch (error) {
-      app.notify(
-        'error',
-        error instanceof Error ? error.message : 'Impossible de modifier le plein écran.',
-      );
-    }
   }
 
   private silenceHost(): StudioSilenceHost {
