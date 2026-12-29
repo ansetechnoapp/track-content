@@ -1,8 +1,8 @@
 //! Moteur natif LiveScene / Motion Craft 30 fps — 8 composants structurés + `custom_html`
-//! libre (HTML/CSS/SVG/GSAP 3.14.2 façon HyperFrames), logos SVG/PNG, présence humaine,
+//! libre (HTML/CSS/SVG/GSAP 3.14.2 + Three.js 0.180.0 opt-in), logos SVG/PNG, présence humaine,
 //! overrides Canva/Figma persistés (`sceneOverrides`) sans rechargement, auto-bake transparent
 //! à l'export/`fast-preview`, audit pré-rendu (`DomPreRenderAudit` + `BROKEN_IMAGE`),
-//! cache SHA-256 et `sfxCues` déterministes (Lots MC1 → LS1).
+//! cache SHA-256 et `sfxCues` déterministes (Lots MC1 → LS4 + CapCut Evolution).
 
 use std::collections::HashMap;
 use std::fs;
@@ -45,6 +45,10 @@ const LIVE_SCENE_RUNTIME_JS: &str =
     include_str!("../../resources/motion-runtimes/live-scene-runtime.js");
 const GSAP_MIN_JS: &str =
     include_str!("../../resources/motion-runtimes/gsap-3.14.2/gsap.min.js");
+const THREE_CORE_MIN_JS: &str =
+    include_str!("../../resources/motion-runtimes/three-0.180.0/three.core.min.js");
+const THREE_MODULE_MIN_JS: &str =
+    include_str!("../../resources/motion-runtimes/three-0.180.0/three.module.min.js");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -207,6 +211,7 @@ pub fn motion_craft_catalog_json() -> Value {
         "liveSceneContract": {
             "attributes": ["data-tc-id", "data-tc-label", "data-tc-kind", "data-tc-start", "data-tc-duration"],
             "gsapVersion": "3.14.2",
+            "threeVersion": "0.180.0",
             "autoBakeOnExport": true
         },
         "humanPresenceOptions": {
@@ -218,7 +223,7 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "kinetic_stat_hero",
                 "label": "Compteur Statistique Héro",
-                "when": "Ouverture ou chiffre choc : compteur roulant 0 -> N, date source et pastilles/logos de marques.",
+                "when": "Ouverture ou chiffre choc plein cadre : compteur roulant 0 -> N, date source et pastilles/logos de marques.",
                 "params": ["eyebrow?", "targetValue", "prefix?", "suffix?", "unitLabel", "sourceDate?", "brands[{name,logoSlug?,logoPath?,colorHex?}]", "backdrop?", "speakerOverlay?"]
             },
             {
@@ -230,7 +235,7 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "workflow_pipeline_flow",
                 "label": "Schéma Pipeline ByteByteGo (Trim Path)",
-                "when": "Expliquer un mécanisme étape par étape : nœuds + flèches tracées 1 par 1 + compteurs live avec logos.",
+                "when": "Expliquer un mécanisme étape par étape : nœuds SVG éditables + flèches tracées 1 par 1 + compteurs live avec logos.",
                 "params": ["title?", "nodes[{label,sublabel?,colorHex?,stepTimeSec?}]", "counters[{name,logoSlug?,logoPath?,unit,colorHex?,mode}]", "conclusionBanner?", "conclusionAtSec?", "backdrop?", "speakerOverlay?"]
             },
             {
@@ -242,7 +247,7 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "clean_typo_punch",
                 "label": "Respiration Typographique Pure (0 boîte)",
-                "when": "Punchline ou transition rythmique façon Fireship / CodeHead sur fond mat ou B-roll humain assombri.",
+                "when": "Punchline ou transition rythmique plein cadre sur fond mat ou B-roll intégré (pour un titre transparent sur B-roll, utiliser TextClip natif).",
                 "params": ["kicker?", "lines[1..3]", "accentWord?", "accentColorHex?", "backdrop?", "speakerOverlay?"]
             },
             {
@@ -260,14 +265,14 @@ pub fn motion_craft_catalog_json() -> Value {
             {
                 "id": "chapter_card_clean",
                 "label": "Carte d'Ouverture de Chapitre Épurée",
-                "when": "Marquer une transition d'acte ou de chapitre avec numéro, logo optionnel, titre fort, fond B-roll optionnel et barre de progression.",
+                "when": "Marquer une transition d'acte ou de chapitre plein cadre avec numéro, logo optionnel, titre fort, fond B-roll optionnel et barre de progression.",
                 "params": ["chapterLabel?", "chapterNumber", "title", "subtitle?", "logoSlug?", "logoPath?", "accentColorHex?", "backdrop?", "speakerOverlay?"]
             },
             {
                 "id": "custom_html",
-                "label": "Scène Libre HTML / CSS / SVG / GSAP (HyperFrames)",
-                "when": "Créer une mise en scène sur-mesure illimitée en HTML/CSS/SVG + GSAP 3.14.2 local annotée data-tc-id pour rester 100 % manipulable façon Figma/Canva par l'utilisateur.",
-                "params": ["html", "css?", "script?", "fullBleed?", "useGsap?", "sfxCues?", "backdrop?", "speakerOverlay?"]
+                "label": "Scène Libre HTML / CSS / SVG / GSAP / Three.js",
+                "when": "Créer une mise en scène sur-mesure en HTML/CSS/SVG + GSAP 3.14.2 local (ou Three.js 0.180.0 opt-in via useThree:true + window.__tcOnSeek(t)) annotée data-tc-id pour rester 100 % manipulable à la souris.",
+                "params": ["html", "css?", "script?", "fullBleed?", "useGsap?", "useThree?", "sfxCues?", "backdrop?", "speakerOverlay?"]
             }
         ]
     })
@@ -994,6 +999,17 @@ fn render_motion_craft_html(
     } else {
         String::new()
     };
+    let three_tag = if component == MotionCraftComponentId::CustomHtml
+        && params.get("useThree").and_then(Value::as_bool).unwrap_or(false)
+    {
+        format!(
+            "<script id=\"mc-three-core-src\" type=\"text/plain\">{}</script>\n<script id=\"mc-three-src\" type=\"text/plain\">{}</script>\n<script type=\"module\">\nconst coreSrc = document.getElementById('mc-three-core-src')?.textContent || '';\nconst moduleSrc = document.getElementById('mc-three-src')?.textContent || '';\nconst coreUrl = URL.createObjectURL(new Blob([coreSrc], {{ type: 'text/javascript' }}));\nlet moduleUrl = null;\ntry {{\n  const patchedModuleSrc = moduleSrc.replaceAll('\"./three.core.min.js\"', JSON.stringify(coreUrl));\n  moduleUrl = URL.createObjectURL(new Blob([patchedModuleSrc], {{ type: 'text/javascript' }}));\n  window.THREE = await import(moduleUrl);\n}} catch (err) {{\n  window.__tcErrors = window.__tcErrors || [];\n  window.__tcErrors.push({{ stage: 'three_import', message: String(err) }});\n}} finally {{\n  if (moduleUrl) URL.revokeObjectURL(moduleUrl);\n  URL.revokeObjectURL(coreUrl);\n}}\nwindow.__tcThreeReady = true;\nwindow.dispatchEvent(new Event('tc-three-ready'));\n</script>",
+            THREE_CORE_MIN_JS.replace("</", "<\\/"),
+            THREE_MODULE_MIN_JS.replace("</", "<\\/")
+        )
+    } else {
+        String::new()
+    };
 
     Ok(STAGE_TEMPLATE_HTML
         .replace("__MC_WIDTH__", &width.to_string())
@@ -1010,6 +1026,7 @@ fn render_motion_craft_html(
         .replace("__MC_BOTTOM_PAD__", &bottom_pad)
         .replace("__MC_SPEAKER_BOTTOM__", &speaker_bottom)
         .replace("__MC_GSAP_SCRIPT__", &gsap_tag)
+        .replace("<!-- __MC_THREE_SCRIPT__ -->", &three_tag)
         .replace("__MC_CONFIG_JSON__", &cfg_json)
         .replace("__MC_LIVE_RUNTIME_JS__", &LIVE_SCENE_RUNTIME_JS.replace("</", "<\\/")))
 }
@@ -1156,7 +1173,7 @@ fn resolve_runtime_and_renderer() -> Result<(PathBuf, PathBuf, PathBuf), String>
 
     let runtime_dir = crate::runtime_paths::resolve_runtime_dir(&dist_root)
         .filter(|directory| directory.join("node.exe").is_file())
-    .ok_or_else(|| "Dossier runtime local (node.exe + ffmpeg.exe) introuvable.".to_owned())?;
+        .ok_or_else(|| "Dossier runtime local (node.exe + ffmpeg.exe) introuvable.".to_owned())?;
 
     let renderer = [
         crate::runtime_paths::desktop_path(
@@ -2101,12 +2118,12 @@ fn shift_preview_clock(html: String, source_in_sec: f64) -> String {
     }
     let shim = format!(
         "<script>window.addEventListener('message', (evt) => {{\n\
-         const d = evt.data;\n\
-         if (!d || d.tcSceneTime || (d.type !== 'ls-seek' && d.type !== 'mc-seek')) return;\n\
-         evt.stopImmediatePropagation();\n\
-         const timeSec = Number(d.timeSec || 0) + {source_in_sec:.6};\n\
-         window.dispatchEvent(new MessageEvent('message', {{ data: {{ ...d, timeSec, tcSceneTime: true }} }}));\n\
-         }}, true);</script></head>"
+          const d = evt.data;\n\
+          if (!d || d.tcSceneTime || (d.type !== 'ls-seek' && d.type !== 'mc-seek')) return;\n\
+          evt.stopImmediatePropagation();\n\
+          const timeSec = Number(d.timeSec || 0) + {source_in_sec:.6};\n\
+          window.dispatchEvent(new MessageEvent('message', {{ data: {{ ...d, timeSec, tcSceneTime: true }} }}));\n\
+        }}, true);</script></head>"
     );
     html.replacen("</head>", &shim, 1)
 }
@@ -2198,11 +2215,12 @@ pub fn build_motion_craft_preview_html(
         req.media_url_template.as_deref(),
         &mut hashes,
     )?;
+    let full_scene_duration_sec = built_for_hash.scene_duration_sec.unwrap_or(duration_sec);
     let html = render_motion_craft_html(
         component,
         width,
         height,
-        built_for_hash.scene_duration_sec.unwrap_or(duration_sec),
+        full_scene_duration_sec,
         &tokens,
         &normalized_params,
         &normalized_overrides,
@@ -2221,6 +2239,8 @@ pub fn build_motion_craft_preview_html(
         "clipDurationUs": vclip.duration_us,
         "component": component,
         "durationSec": duration_sec,
+        "sourceInSec": built_for_hash.source_in_sec,
+        "sceneDurationSec": full_scene_duration_sec,
         "width": width,
         "height": height,
         "params": params,
@@ -2372,7 +2392,8 @@ fn embed_saved_recipe(
     Ok(updated)
 }
 
-/// Contrôle léger, sans navigateur : drapeau levé, recette jamais cuite, ou MP4 absent ou vide.
+/// Contrôle léger, sans navigateur : drapeau levé, recette jamais cuite, fenêtre modifiée
+/// (coupe / étirement trim-right), ou MP4 absent ou vide.
 fn live_scene_mp4_is_stale(
     comp: &Composition,
     clip: &super::composition::VideoClip,
@@ -2380,6 +2401,8 @@ fn live_scene_mp4_is_stale(
 ) -> bool {
     recipe.mp4_dirty
         || recipe.cache_key.is_empty()
+        || clip.source_in_us != 0
+        || ((clip.duration_us as f64 / 1_000_000.0) - recipe.duration_sec).abs() >= 0.05
         || !comp
             .assets
             .iter()
@@ -2911,6 +2934,7 @@ mod tests {
             if comp_id == MotionCraftComponentId::CustomHtml {
                 assert!(built1.html.contains("HyperFrames Natif"));
                 assert!(built1.html.contains("gsap"));
+                assert!(!built1.html.contains("mc-three-src"));
                 req.scene_overrides = Some(json!({
                     "elements": { "hero_card": { "dx": 50, "rotationDeg": 4.0 } },
                     "added": []
@@ -2923,6 +2947,33 @@ mod tests {
         let catalog = motion_craft_catalog_json();
         assert_eq!(catalog["components"].as_array().unwrap().len(), 9);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn custom_html_three_js_injection_is_strictly_opt_in() {
+        let tokens = DesignTokens::default();
+        let make_req = |use_three: bool| -> MotionCraftRenderRequest {
+            serde_json::from_value(json!({
+                "component": "custom_html",
+                "durationSec": 2.0,
+                "params": {
+                    "html": "<div data-tc-id='label'>3D</div>",
+                    "useThree": use_three
+                }
+            }))
+            .unwrap()
+        };
+        let without_three = build_motion_craft_scene(&make_req(false), &tokens).unwrap();
+        let with_three = build_motion_craft_scene(&make_req(true), &tokens).unwrap();
+        assert!(!without_three.html.contains("mc-three-core-src"));
+        assert!(!without_three.html.contains("mc-three-src"));
+        assert!(with_three.html.contains("mc-three-core-src"));
+        assert!(with_three.html.contains("mc-three-src"));
+        assert!(with_three.html.contains("replaceAll('\"./three.core.min.js\"', JSON.stringify(coreUrl))"));
+        assert!(with_three.html.contains("URL.revokeObjectURL(moduleUrl)"));
+        assert!(with_three.html.contains("URL.revokeObjectURL(coreUrl)"));
+        assert!(with_three.html.contains("tc-three-ready"));
+        assert_ne!(without_three.cache_key, with_three.cache_key);
     }
 
     #[test]
@@ -3157,7 +3208,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let mp4 = dir.join("scene.mp4");
         let mut comp: Composition = Composition::blank("projet", "Scènes");
-        let clip: super::super::composition::VideoClip = serde_json::from_value(json!({
+        let mut clip: super::super::composition::VideoClip = serde_json::from_value(json!({
             "clip_id": "scene", "asset_id": "scene", "track_id": comp.tracks[0].track_id,
             "start_us": 0, "source_in_us": 0, "duration_us": 2_000_000
         }))
@@ -3186,6 +3237,15 @@ mod tests {
         recipe.mp4_dirty = false;
         recipe.cache_key.clear();
         assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "recette jamais cuite");
+        recipe.cache_key = "abc".to_owned();
+        assert!(!live_scene_mp4_is_stale(&comp, &clip, &recipe));
+        clip.source_in_us = 500_000;
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "scène coupée (source_in_us != 0)");
+        clip.source_in_us = 0;
+        clip.duration_us = 2_040_000;
+        assert!(!live_scene_mp4_is_stale(&comp, &clip, &recipe), "tolérance < 50 ms");
+        clip.duration_us = 2_100_000;
+        assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "scène étirée (>= 50 ms)");
         let _ = fs::remove_dir_all(&dir);
     }
 }

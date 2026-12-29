@@ -91,6 +91,8 @@ export interface CachedSceneBundle {
   compositionRevision: number | null;
   component: string;
   durationSec: number;
+  sourceInSec?: number;
+  sceneDurationSec?: number;
   width: number;
   height: number;
   params: JsonObj;

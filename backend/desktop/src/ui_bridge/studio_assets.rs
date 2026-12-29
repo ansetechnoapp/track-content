@@ -273,19 +273,21 @@ pub fn handle_composition_split_at_playhead(
     let mut new_clip_ids: Vec<String> = Vec::new();
     let mut response = mutate_composition(project_id, composition_id, |composition| {
         const MIN_SPLIT_PART_US: i64 = 100_000;
+        // Parité CapCut : couper un clip membre d'un groupe lié coupe tout le groupe sous la tête de lecture.
         let targets: Vec<String> = if let Some(ref clip_id) = selected_clip_id {
-            vec![clip_id.clone()]
+            composition.expand_linked_group_ids(&[clip_id.clone()])
         } else {
             collect_clips_spanning_playhead(composition, playhead_us, MIN_SPLIT_PART_US)
         };
         if targets.is_empty() {
             return Err("Aucun clip à couper sous la tête de lecture.".to_owned());
         }
+        let mut split_pairs: Vec<(String, String)> = Vec::new();
         for target_id in targets {
             if let Some(track_id) = composition.track_id_for_clip(&target_id)
                 && composition.track_is_locked(track_id)
             {
-                if selected_clip_id.is_some() {
+                if selected_clip_id.as_deref() == Some(target_id.as_str()) {
                     return Err("La piste de ce clip est verrouillée.".to_owned());
                 }
                 continue;
@@ -294,6 +296,7 @@ pub fn handle_composition_split_at_playhead(
                 split_single_clip(composition, &target_id, playhead_us, MIN_SPLIT_PART_US)
             {
                 split_count += 1;
+                split_pairs.push((target_id, created_id.clone()));
                 new_clip_ids.push(created_id);
             }
         }
@@ -303,6 +306,8 @@ pub fn handle_composition_split_at_playhead(
                     .to_owned(),
             );
         }
+        // Les moitiés gauches restent dans le groupe existant ; les moitiés droites forment un nouveau groupe indépendant.
+        composition.split_linked_groups_for_pairs(&split_pairs);
         composition.validate()
     })?;
     response["splitCount"] = json!(split_count);
@@ -474,6 +479,11 @@ fn split_single_clip(
 }
 
 fn copy_clip_metadata_on_split(composition: &mut Composition, original_id: &str, split_id: &str) {
+    crate::editing_studio::motion_craft_recipes::share_recipe_after_split(
+        composition,
+        original_id,
+        split_id,
+    );
     if let Some(&rate) = composition.video_playback_rates.get(original_id) {
         composition
             .video_playback_rates
@@ -522,7 +532,7 @@ fn copy_clip_metadata_on_split(composition: &mut Composition, original_id: &str,
             seq.clip_ids.insert(pos + 1, split_id.to_owned());
         }
     }
-    composition.attach_split_clip_to_linked_group(original_id, split_id);
+    composition.attach_split_clip_to_template_instances(original_id, split_id);
 }
 
 pub fn handle_composition_restore(
@@ -1180,4 +1190,125 @@ fn extract_sourcing_items(outputs: &Value) -> Value {
         })
         .collect();
     json!(mapped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_single_clip;
+    use crate::editing_studio::motion_craft_recipes::{
+        MotionCraftClipRecipe, SceneWindow, scene_window,
+    };
+    use crate::editing_studio::{
+        AudioClip, AudioClipKind, Composition, CompositionAsset, CompositionAssetKind, VideoClip,
+    };
+
+    #[test]
+    fn split_live_scene_preserves_scene_window_and_partitions_sfx() {
+        let mut comp = Composition::blank("proj_split", "Split LiveScene");
+        let video_track = comp.tracks[0].track_id.clone();
+        let audio_track = comp.add_track().expect("audio track");
+        comp.assets.push(CompositionAsset {
+            asset_id: "ls-vid".into(),
+            kind: CompositionAssetKind::Video,
+            name: "scene.mp4".into(),
+            path: "C:/fixture/scene.mp4".into(),
+            sha256: "0".repeat(64),
+            duration_us: 4_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.assets.push(CompositionAsset {
+            asset_id: "sfx-asset".into(),
+            kind: CompositionAssetKind::Audio,
+            name: "whoosh.wav".into(),
+            path: "C:/fixture/whoosh.wav".into(),
+            sha256: "1".repeat(64),
+            duration_us: 1_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "ls-1".into(),
+            asset_id: "ls-vid".into(),
+            track_id: video_track,
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 4_000_000,
+        });
+        comp.audio_clips.push(AudioClip {
+            clip_id: "sfx-early".into(),
+            asset_id: "sfx-asset".into(),
+            track_id: audio_track.clone(),
+            kind: AudioClipKind::Effect,
+            start_us: 500_000,
+            source_in_us: 0,
+            duration_us: 400_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+            voiceover_generation: None,
+        });
+        comp.audio_clips.push(AudioClip {
+            clip_id: "sfx-late".into(),
+            asset_id: "sfx-asset".into(),
+            track_id: audio_track,
+            kind: AudioClipKind::Effect,
+            start_us: 2_500_000,
+            source_in_us: 0,
+            duration_us: 400_000,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+            voiceover_generation: None,
+        });
+        let recipe: MotionCraftClipRecipe = serde_json::from_value(serde_json::json!({
+            "component": "clean_typo_punch",
+            "durationSec": 4.0,
+            "fps": 30,
+            "aspectRatio": "16:9",
+            "width": 1920,
+            "height": 1080,
+            "params": { "lines": ["Split"] },
+            "linkedSfxClipIds": ["sfx-early", "sfx-late"],
+            "cacheKey": "abc"
+        }))
+        .unwrap();
+        comp.motion_craft_recipes.insert("ls-1".into(), recipe);
+
+        let right_id =
+            split_single_clip(&mut comp, "ls-1", 2_000_000, 100_000).expect("split succeeds");
+        let left = comp.video_clips.iter().find(|c| c.clip_id == "ls-1").unwrap();
+        let right = comp.video_clips.iter().find(|c| c.clip_id == right_id).unwrap();
+        let left_rec = &comp.motion_craft_recipes["ls-1"];
+        let right_rec = &comp.motion_craft_recipes[&right_id];
+
+        assert_eq!(
+            scene_window(left_rec, left.source_in_us, left.duration_us),
+            SceneWindow {
+                source_in_sec: 0.0,
+                duration_sec: 2.0,
+                scene_duration_sec: Some(4.0),
+            }
+        );
+        assert_eq!(
+            scene_window(right_rec, right.source_in_us, right.duration_us),
+            SceneWindow {
+                source_in_sec: 2.0,
+                duration_sec: 2.0,
+                scene_duration_sec: Some(4.0),
+            }
+        );
+        assert_eq!(left_rec.linked_sfx_clip_ids, vec!["sfx-early".to_owned()]);
+        assert_eq!(right_rec.linked_sfx_clip_ids, vec!["sfx-late".to_owned()]);
+    }
 }

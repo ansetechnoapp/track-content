@@ -17,6 +17,18 @@
   const staticBackup = new Map();
   let hoveredId = null;
   let altPick = null;
+  let lastGestureActiveMs = 0;
+
+  function isSceneElement(el) {
+    return el instanceof HTMLElement || el instanceof SVGElement;
+  }
+
+  function notifyGestureActive() {
+    const now = Date.now();
+    if (now - lastGestureActiveMs < 800) return;
+    lastGestureActiveMs = now;
+    postParent({ type: 'ls-gesture-active' });
+  }
 
   function normalizeOverrides(raw) {
     const out = { elements: {}, added: [] };
@@ -106,8 +118,10 @@
     const cs = window.getComputedStyle(el);
     const alignRaw = String(cs.textAlign || 'center').toLowerCase();
     const textAlign = alignRaw === 'right' || alignRaw === 'end' ? 'right' : (alignRaw === 'left' || alignRaw === 'start' ? 'left' : 'center');
+    const isSvg = el instanceof SVGElement;
+    const rawColor = isSvg && cs.fill && cs.fill !== 'none' ? cs.fill : cs.color;
     return {
-      color: cssColorToHex(cs.color, '#F8FAFC'),
+      color: cssColorToHex(rawColor, '#F8FAFC'),
       bgColor: cssColorToHex(cs.backgroundColor, 'transparent'),
       fontSizePx: Math.round(parseFloat(cs.fontSize) || 28),
       borderRadiusPx: Math.round(parseFloat(cs.borderRadius) || 0),
@@ -121,17 +135,21 @@
   function tagUnnamedBlocks() {
     if (CFG.component !== 'custom_html') return;
     const named = '[data-tc-id], [data-mc-box]';
+    const skipTags = ['STYLE', 'SCRIPT', 'BR', 'DEFS', 'CLIPPATH', 'LINEARGRADIENT', 'RADIALGRADIENT', 'FILTER', 'MASK', 'METADATA', 'TITLE', 'DESC'];
     let autoIdx = 0;
     const isVisualBlock = (el) => {
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'IMG' || tag === 'VIDEO' || tag === 'SVG' || tag === 'CANVAS') return true;
       if (Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim())) return true;
-      if (el.tagName === 'IMG' || el.tagName === 'VIDEO') return true;
       const cs = window.getComputedStyle(el);
       return cssColorToHex(cs.backgroundColor, 'transparent') !== 'transparent'
         || cs.backgroundImage !== 'none'
         || parseFloat(cs.borderTopWidth) > 0;
     };
     const visit = (el) => {
-      if (!(el instanceof HTMLElement) || ['STYLE', 'SCRIPT', 'BR'].includes(el.tagName)) return;
+      if (!isSceneElement(el)) return;
+      const tag = (el.tagName || '').toUpperCase();
+      if (skipTags.includes(tag)) return;
       if (el.matches(named) || window.getComputedStyle(el).display === 'none') return;
       const r = el.getBoundingClientRect();
       const isBackdrop = el.children.length > 0
@@ -139,12 +157,14 @@
       if (!isBackdrop && !el.querySelector(named) && isVisualBlock(el)) {
         el.setAttribute('data-tc-id', `auto_node_${autoIdx}`);
         el.setAttribute('data-tc-auto', '1');
-        el.setAttribute('data-tc-label', (el.textContent || '').trim().slice(0, 32) || `Bloc ${autoIdx + 1}`);
-        el.setAttribute('data-tc-kind', (el.textContent || '').trim() ? 'text' : 'block');
+        el.setAttribute('data-tc-label', (el.textContent || '').trim().slice(0, 32) || (tag === 'SVG' ? `Vecteur ${autoIdx + 1}` : `Bloc ${autoIdx + 1}`));
+        el.setAttribute('data-tc-kind', tag === 'SVG' ? 'shape' : ((el.textContent || '').trim() ? 'text' : 'block'));
         autoIdx += 1;
         return;
       }
-      Array.from(el.children).forEach(visit);
+      if (tag !== 'SVG') {
+        Array.from(el.children).forEach(visit);
+      }
     };
     Array.from(stage.children).forEach(visit);
   }
@@ -153,7 +173,7 @@
     tagUnnamedBlocks();
     const all = Array.from(document.querySelectorAll('[data-tc-id], [data-mc-box]'));
     all.forEach((el, idx) => {
-      if (!(el instanceof HTMLElement)) return;
+      if (!isSceneElement(el)) return;
       let id = el.getAttribute('data-tc-id') || el.getAttribute('data-mc-box');
       if (!id) id = `el_${idx}`;
       el.setAttribute('data-tc-id', id);
@@ -282,7 +302,7 @@
   function restorePreOverrideInlineStyles() {
     appliedInlineBackup.forEach((snap, id) => {
       const el = findElementById(id);
-      if (!el || el.getAttribute('data-tc-added') === '1') return;
+      if (!isSceneElement(el) || el.getAttribute('data-tc-added') === '1') return;
       if (snap.touchedOpacity) el.style.opacity = snap.opacity;
       if (snap.touchedTransform) el.style.transform = snap.transform;
     });
@@ -320,10 +340,11 @@
   function applyOverridesAtTime(timeSec) {
     const all = Array.from(document.querySelectorAll('[data-tc-id]'));
     all.forEach((el) => {
-      if (!(el instanceof HTMLElement)) return;
+      if (!isSceneElement(el)) return;
       const id = el.getAttribute('data-tc-id');
       if (!id) return;
       const isAdded = el.getAttribute('data-tc-added') === '1';
+      const isSvg = el instanceof SVGElement;
       const ov = getElementOverride(id);
       const hasOv = isAdded || (overrides.elements && Boolean(overrides.elements[id]));
       if (!hasOv && el.getAttribute('data-tc-auto') === '1') return;
@@ -366,7 +387,15 @@
         }
       }
 
-      if (typeof ov.color === 'string' && ov.color) setStaticStyle(el, id, 'color', ov.color);
+      if (typeof ov.color === 'string' && ov.color) {
+        setStaticStyle(el, id, 'color', ov.color);
+        if (isSvg) {
+          const svgTag = (el.tagName || '').toLowerCase();
+          if ((svgTag === 'text' || svgTag === 'tspan' || svgTag === 'path' || svgTag === 'circle' || svgTag === 'rect') && el.getAttribute('fill') !== 'none') {
+            setStaticStyle(el, id, 'fill', ov.color);
+          }
+        }
+      }
       if (typeof ov.bgColor === 'string' && ov.bgColor) setStaticStyle(el, id, 'backgroundColor', ov.bgColor);
       if (typeof ov.fontSizePx === 'number' && ov.fontSizePx > 6) setStaticStyle(el, id, 'fontSize', `${ov.fontSizePx}px`);
       if (typeof ov.fontFamily === 'string' && ov.fontFamily) setStaticStyle(el, id, 'fontFamily', ov.fontFamily);
@@ -421,6 +450,10 @@
       const rot = Number(ov.rotationDeg || 0);
       const hasXform = isAdded || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1 || Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001 || Math.abs(rot) > 0.05;
       if (hasXform) {
+        if (isSvg) {
+          setStaticStyle(el, id, 'transformBox', 'fill-box');
+          setStaticStyle(el, id, 'transformOrigin', 'center');
+        }
         snap.transform = el.style.transform;
         snap.touchedTransform = true;
         let baseX = '';
@@ -454,7 +487,7 @@
     const out = [];
     const all = Array.from(document.querySelectorAll('[data-tc-id]'));
     all.forEach((el, idx) => {
-      if (!(el instanceof HTMLElement)) return;
+      if (!isSceneElement(el)) return;
       const id = el.getAttribute('data-tc-id');
       if (!id) return;
       const isAdded = el.getAttribute('data-tc-added') === '1';
@@ -518,7 +551,7 @@
     document.body.classList.toggle('mc-interactive', interactive);
     if (figmaLayer) figmaLayer.style.display = interactive ? 'block' : 'none';
     addedLayer.querySelectorAll('[data-tc-added="1"]').forEach((n) => {
-      if (n instanceof HTMLElement) n.style.pointerEvents = interactive ? 'auto' : 'none';
+      if (isSceneElement(n)) n.style.pointerEvents = interactive ? 'auto' : 'none';
     });
     if (!interactive) {
       selectedId = null;
@@ -613,6 +646,65 @@
     return { dx, dy };
   }
 
+  /** Édite un élément SVG `<text>` via un `<input>` HTML temporaire (contentEditable ne s'applique pas à SVGTextElement). */
+  function openSvgInlineInput(editNode, initialValue, onCommit) {
+    const existing = document.getElementById('tc-svg-inline-input');
+    if (existing) existing.remove();
+    const r = editNode.getBoundingClientRect();
+    const W = Number(CFG.width || window.innerWidth || 1920);
+    const H = Number(CFG.height || window.innerHeight || 1080);
+    const inp = document.createElement('input');
+    inp.id = 'tc-svg-inline-input';
+    inp.type = 'text';
+    inp.value = initialValue;
+    const boxW = Math.max(180, Math.min(W - 32, Math.round(r.width + 48)));
+    const boxH = Math.max(38, Math.round(r.height + 16));
+    const left = Math.max(16, Math.min(W - boxW - 16, Math.round(r.left + r.width / 2 - boxW / 2)));
+    const top = Math.max(16, Math.min(H - boxH - 16, Math.round(r.top + r.height / 2 - boxH / 2)));
+    const cs = window.getComputedStyle(editNode);
+    const fontPx = Math.max(16, Math.min(48, Math.round(parseFloat(cs.fontSize) || 24)));
+    inp.style.cssText = [
+      'position:fixed',
+      `left:${left}px`,
+      `top:${top}px`,
+      `width:${boxW}px`,
+      `height:${boxH}px`,
+      'z-index:140',
+      'padding:4px 12px',
+      'border:3px solid #22C55E',
+      'border-radius:8px',
+      'background:rgba(17,19,24,0.94)',
+      'color:#F8FAFC',
+      `font-size:${fontPx}px`,
+      'font-weight:700',
+      'text-align:center',
+      'outline:none',
+      'box-shadow:0 12px 32px rgba(0,0,0,0.55)',
+    ].join(';');
+    document.body.appendChild(inp);
+    inp.focus();
+    inp.select();
+
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      inp.removeEventListener('blur', onBlur);
+      inp.removeEventListener('keydown', onKey);
+      const val = inp.value;
+      inp.remove();
+      onCommit(commit, val);
+    };
+    const onBlur = () => finish(true);
+    const onKey = (ke) => {
+      ke.stopPropagation();
+      if (ke.key === 'Enter') { ke.preventDefault(); finish(true); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); finish(false); }
+    };
+    inp.addEventListener('blur', onBlur);
+    inp.addEventListener('keydown', onKey);
+  }
+
   window.addEventListener('message', (evt) => {
     const data = evt.data;
     if (!data || typeof data !== 'object') return;
@@ -645,7 +737,7 @@
   }, true);
 
   document.addEventListener('contextmenu', (e) => {
-    if (!interactive || (e.target instanceof Element && e.target.closest('[contenteditable="true"]'))) return;
+    if (!interactive || (e.target instanceof Element && e.target.closest('[contenteditable="true"], #tc-svg-inline-input'))) return;
     e.preventDefault();
     postParent({ type: 'ls-context-menu', ...stagePoint(e) });
   });
@@ -661,7 +753,7 @@
     if (!interactive || e.button !== 0) return;
     const target = e.target;
     if (!(target instanceof Element)) return;
-    if (target.closest('[contenteditable="true"]')) return;
+    if (target.closest('[contenteditable="true"], #tc-svg-inline-input')) return;
     if (target.closest('[data-mc-target-slide]') || target.closest('[data-mc-target-resize]')) return;
 
     const handleEl = target.closest('[data-tc-handle]');
@@ -671,6 +763,7 @@
       if (!el || ov.locked) return;
       e.preventDefault();
       e.stopPropagation();
+      notifyGestureActive();
       const handle = handleEl.getAttribute('data-tc-handle');
       const r = el.getBoundingClientRect();
       const cx = r.left + r.width / 2;
@@ -698,7 +791,7 @@
     }
 
     const boxEl = target.closest('[data-tc-id]');
-    if (boxEl instanceof HTMLElement) {
+    if (isSceneElement(boxEl)) {
       const id = boxEl.getAttribute('data-tc-id');
       if (!id) return;
       selectElement(id, true);
@@ -730,6 +823,7 @@
     if (dragState.mode === 'move') {
       if (!dragState.moved && Math.hypot(dxClient, dyClient) < 3) return;
       dragState.moved = true;
+      notifyGestureActive();
       let rawDx = dxClient;
       let rawDy = dyClient;
       if (e.shiftKey) {
@@ -743,6 +837,7 @@
       showHud(`X: ${ov.dx >= 0 ? '+' : ''}${ov.dx}px · Y: ${ov.dy >= 0 ? '+' : ''}${ov.dy}px`);
     } else if (dragState.mode === 'resize') {
       dragState.moved = true;
+      notifyGestureActive();
       const h = dragState.handle;
       const sxSign = h.includes('w') ? -1 : (h.includes('e') ? 1 : 0);
       const sySign = h.includes('n') ? -1 : (h.includes('s') ? 1 : 0);
@@ -771,6 +866,7 @@
       showHud(`Échelle : ${Math.round(nextSx * 100)}% × ${Math.round(nextSy * 100)}%`);
     } else if (dragState.mode === 'rotate') {
       dragState.moved = true;
+      notifyGestureActive();
       const curAngle = Math.atan2(e.clientY - dragState.cy, e.clientX - dragState.cx);
       let deg = dragState.origRot + ((curAngle - dragState.startAngle) * 180) / Math.PI;
       if (e.shiftKey) deg = Math.round(deg / 15) * 15;
@@ -810,6 +906,7 @@
       if (!item || item.kind === 'image' || item.kind === 'arrow' || item.locked) return;
       e.preventDefault();
       e.stopPropagation();
+      notifyGestureActive();
       const prev = addedEl.textContent || '';
       addedEl.contentEditable = 'true';
       addedEl.focus();
@@ -835,26 +932,81 @@
       return;
     }
 
-    const editNode =
+    let editNode =
       target.closest('[data-mc-num-path]') ||
       target.closest('[data-mc-text-path]') ||
-      (CFG.component === 'custom_html' ? target.closest('[data-tc-id]') : null);
-    if (!(editNode instanceof HTMLElement)) return;
+      null;
+    if (!editNode) {
+      const containerBox = target.closest('[data-tc-id]');
+      if (isSceneElement(containerBox)) {
+        const editableDescendants = Array.from(containerBox.querySelectorAll('[data-mc-num-path], [data-mc-text-path]'));
+        if (editableDescendants.length === 1) {
+          editNode = editableDescendants[0];
+        } else if (editableDescendants.length > 1) {
+          let best = editableDescendants[0];
+          let bestDist = Infinity;
+          for (const cand of editableDescendants) {
+            const cr = cand.getBoundingClientRect();
+            const dist = Math.abs(e.clientY - (cr.top + cr.height / 2));
+            if (dist < bestDist) { bestDist = dist; best = cand; }
+          }
+          editNode = best;
+        } else if (CFG.component === 'custom_html') {
+          editNode = containerBox;
+        }
+      }
+    }
+    if (!isSceneElement(editNode)) return;
     const box = editNode.closest('[data-tc-id]');
     const boxId = box ? box.getAttribute('data-tc-id') : null;
     if (boxId && getElementOverride(boxId).locked) return;
 
     e.preventDefault();
     e.stopPropagation();
+    notifyGestureActive();
     const numPath = editNode.getAttribute('data-mc-num-path');
     const textPath = editNode.getAttribute('data-mc-text-path');
     const prev = editNode.textContent || '';
-    if (numPath && CFG.params && CFG.params[numPath] !== undefined) {
-      editNode.textContent = String(CFG.params[numPath]);
-    }
+    const initialEditVal =
+      numPath && CFG.params && CFG.params[numPath] !== undefined ? String(CFG.params[numPath]) : prev;
     // La frappe modifie les nœuds eux-mêmes : on en garde une copie, seule façon de revenir au texte d'origine.
     const textBase = !numPath && !textPath && boxId ? staticBackupFor(editNode, boxId) : null;
     const nodesBefore = textBase && !textBase.nodes ? Array.from(editNode.childNodes, (n) => n.cloneNode(true)) : null;
+
+    const commitValue = (commit, rawInput) => {
+      const raw = String(rawInput ?? '').trim();
+      if (commit && raw !== prev) {
+        if (numPath) {
+          const parsed = Number(raw.replace(/[^\d.-]/g, ''));
+          if (Number.isFinite(parsed)) {
+            if (CFG.params) CFG.params[numPath] = parsed;
+            postParent({ type: 'ls-text-patch', elementId: boxId, numPath, value: parsed, overrides });
+          }
+          wrappedSeek(currentTimeSec);
+        } else if (textPath) {
+          editNode.textContent = raw;
+          postParent({ type: 'ls-text-patch', elementId: boxId, textPath, value: raw, overrides });
+        } else if (boxId) {
+          if (textBase && nodesBefore) textBase.nodes = nodesBefore;
+          editNode.textContent = raw;
+          const ov = ensureElementOverride(boxId);
+          ov.text = raw;
+          emitOverridesChanged(boxId, ov);
+        }
+      } else if (!commit) {
+        editNode.textContent = prev;
+      }
+      updateFigmaSelectionBox();
+    };
+
+    if (editNode instanceof SVGElement) {
+      openSvgInlineInput(editNode, initialEditVal, commitValue);
+      return;
+    }
+
+    if (numPath && CFG.params && CFG.params[numPath] !== undefined) {
+      editNode.textContent = initialEditVal;
+    }
     editNode.contentEditable = 'true';
     editNode.focus();
     try {
@@ -868,27 +1020,7 @@
       editNode.removeEventListener('blur', onBlur);
       editNode.removeEventListener('keydown', onKey);
       editNode.contentEditable = 'false';
-      const raw = (editNode.textContent || '').trim();
-      if (commit && raw !== prev) {
-        if (numPath) {
-          const parsed = Number(raw.replace(/[^\d.-]/g, ''));
-          if (Number.isFinite(parsed)) {
-            if (CFG.params) CFG.params[numPath] = parsed;
-            postParent({ type: 'ls-text-patch', elementId: boxId, numPath, value: parsed, overrides });
-          }
-          wrappedSeek(currentTimeSec);
-        } else if (textPath) {
-          postParent({ type: 'ls-text-patch', elementId: boxId, textPath, value: raw, overrides });
-        } else if (boxId) {
-          if (textBase && nodesBefore) textBase.nodes = nodesBefore;
-          const ov = ensureElementOverride(boxId);
-          ov.text = raw;
-          emitOverridesChanged(boxId, ov);
-        }
-      } else if (!commit) {
-        editNode.textContent = prev;
-      }
-      updateFigmaSelectionBox();
+      commitValue(commit, editNode.textContent || '');
     };
     const onBlur = () => finish(true);
     const onKey = (ke) => {
@@ -943,9 +1075,16 @@
     }
   });
 
-  indexSceneElements();
-  renderAddedElements();
-  setInteractiveMode(interactive);
-  wrappedSeek(currentTimeSec);
-  postParent({ type: 'ls-ready', layers: collectLayers() });
+  const bootLiveRuntime = () => {
+    indexSceneElements();
+    renderAddedElements();
+    setInteractiveMode(interactive);
+    wrappedSeek(currentTimeSec);
+    postParent({ type: 'ls-ready', layers: collectLayers() });
+  };
+  if (window.__tcWaitForThree && !window.__tcReady) {
+    window.addEventListener('tc-stage-ready', bootLiveRuntime, { once: true });
+  } else {
+    bootLiveRuntime();
+  }
 })();

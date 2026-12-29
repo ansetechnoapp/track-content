@@ -531,19 +531,25 @@ export class StudioState {
     return c.linked_clip_groups.some((group) => group.includes(this.selectedClipId!));
   }
 
-  selectClip(clipId: string | null, additive = false): void {
+  selectClip(clipId: string | null, additive = false, isolate = false): void {
     if (!clipId) {
       this.selectedClipId = null;
       this.selectedClipIds = [];
       this.inspectorDomainTab = 0;
       return;
     }
+    const group = !isolate
+      ? (this.activeComp?.linked_clip_groups ?? []).find((g) => g.includes(clipId))
+      : undefined;
+    const targetIds = group && group.length >= 2 ? [...group] : [clipId];
     if (additive) {
-      if (this.selectedClipIds.includes(clipId)) {
-        this.selectedClipIds = this.selectedClipIds.filter((id) => id !== clipId);
+      const allPresent = targetIds.every((id) => this.selectedClipIds.includes(id));
+      if (allPresent) {
+        const removeSet = new Set(targetIds);
+        this.selectedClipIds = this.selectedClipIds.filter((id) => !removeSet.has(id));
         this.selectedClipId = this.selectedClipIds[0] ?? null;
       } else {
-        this.selectedClipIds = [...this.selectedClipIds, clipId];
+        this.selectedClipIds = [...new Set([...this.selectedClipIds, ...targetIds])];
         this.selectedClipId = clipId;
       }
     } else {
@@ -551,7 +557,7 @@ export class StudioState {
         this.inspectorDomainTab = 0;
       }
       this.selectedClipId = clipId;
-      this.selectedClipIds = [clipId];
+      this.selectedClipIds = targetIds;
     }
   }
 

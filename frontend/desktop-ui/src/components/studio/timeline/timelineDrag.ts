@@ -51,6 +51,7 @@ export interface ClipDragState {
   pointerId: number;
   ctrlKey: boolean;
   shiftKey: boolean;
+  altKey: boolean;
   wasAlreadySelected: boolean;
 }
 

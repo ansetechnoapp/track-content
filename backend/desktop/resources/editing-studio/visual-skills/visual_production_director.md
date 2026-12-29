@@ -25,7 +25,7 @@ Ce skill global est **obligatoire aux étapes `09 · visual_shot_list` (Porte A)
 
 ## Phase 2 — Porte B : Storyboard Illustré & Triple Auto-Audit (Étape 11 · Avant Montage)
 
-Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / captures ciblées → LiveScene v1 8 composants + `custom_html` GSAP 3.14.2 annoté `data-tc-id` → présence humaine → IA générative `<= 25 %`) :
+Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / captures ciblées → LiveScene v1 8 composants + `custom_html` HTML/SVG/GSAP/Three.js annoté `data-tc-id` → présence humaine → IA générative `<= 25 %`) :
 
 1. **Contrôle structurel strict (0 carte de travail, 0 licence manquante, Hook 0–30 s propre) :**
    ```text
@@ -49,9 +49,14 @@ Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / c
 
 ---
 
-## Phase 3 — LiveScene Éditable & Contrôle d'Écart Montage (`drift`)
+## Phase 3 — Règle d'Or Natif vs LiveScene, Three.js & Contrôle d'Écart (`drift`)
 
-- Sur tout `custom_html`, annoter chaque bloc avec `data-tc-id`, `data-tc-label`, `data-tc-kind`, `data-tc-start` et `data-tc-duration` (zéro écrasement de `sceneOverrides` humains).
+- **Séparation stricte en 2 familles (règle d'opacité) :**
+  - **Habillage transparent par-dessus un B-roll** *(titre court, lower-third, badge, annotation)* → poser **directement en clips natifs** (`TextClip` / `GraphicClip` / `VectorRig`) et les structurer via **`linked_clip_groups` (`Grouper Ctrl+G`)**. Ne jamais emballer un titre simple sur B-roll dans une `LiveScene` (qui est cuite en H.264 opaque).
+  - **Scène motion plein cadre** *(data-viz, barres, schémas, UI zoom, cartes, matrices, chapitres, `custom_html`, éventuellement avec `params.backdrop`)* → utiliser **`LiveScene` (`editing-studio motion craft-render`)**, avec un budget sain d'environ **8 à 20 `LiveScene`s par vidéo longue**. Ne jamais tenter d'« éclater » une `LiveScene` : l'humain l'édite directement à la souris dans l'aperçu et ouvre sa sous-timeline sur place d'un double-clic.
+- **Contrat `custom_html` & Three.js opt-in :**
+  - Annoter chaque élément visible (HTML **et** `<svg>` / `<g>`) avec `data-tc-id`, `data-tc-label`, `data-tc-kind`, `data-tc-start` et `data-tc-duration` (zéro écrasement des `sceneOverrides` humains).
+  - Pour une scène 3D WebGL : activer `params.useThree: true`, raccorder l'horloge déterministe via `window.__tcOnSeek = (t) => { ... }`, et **toujours** poser tous les textes, légendes et repères en surcouche HTML/SVG `[data-tc-id]` par-dessus le `<canvas>` WebGL pour qu'ils restent cliquables à la souris.
 - Aux étapes `12` et `15`, exécuter :
   ```text
   track-content-desktop --compact editing-studio storyboard drift <project-id>

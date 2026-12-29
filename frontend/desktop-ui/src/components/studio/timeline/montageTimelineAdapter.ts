@@ -1,5 +1,6 @@
 import { bridge } from '../../../lib/ipc';
 import type { ExtendedComposition, UnifiedClipRef } from '../../../lib/studio.svelte';
+import { motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
 import { clipKeyframeDots, clipVisualBadges } from './timelineMediaVisuals';
 import type {
   CanvasTimelineClip,
@@ -76,6 +77,10 @@ export function projectMontageToCanvasTracks(input: MontageCanvasProjectionInput
     transitionOutByClip.set(tr.from_clip_id, tr.kind);
     transitionInByClip.set(tr.to_clip_id, tr.kind);
   }
+  const groupNumberByClip = new Map<string, number>();
+  (comp.linked_clip_groups ?? []).forEach((grp, idx) => {
+    for (const id of grp) groupNumberByClip.set(id, idx + 1);
+  });
 
   const tracks: CanvasTimelineTrack[] = [];
   for (const track of comp.tracks) {
@@ -135,12 +140,22 @@ export function projectMontageToCanvasTracks(input: MontageCanvasProjectionInput
           : clip.kind === 'video' && assetPath
             ? videoThumbs[assetPath]
             : undefined;
+      const isLiveScene =
+        clip.kind === 'video' &&
+        (motionCraftLive.isKnownLiveSceneClip(clip.clipId) ||
+          Boolean(
+            (comp as ExtendedComposition & { motion_craft_recipes?: Record<string, unknown> })
+              .motion_craft_recipes?.[clip.clipId],
+          ));
+      const groupNum = groupNumberByClip.get(clip.clipId);
       const badgeParts: string[] = [];
+      if (isLiveScene) badgeParts.push('◈ Scène');
+      if (groupNum !== undefined) badgeParts.push(`G${groupNum}`);
       if (badges.isCandidate) badgeParts.push('À VALIDER');
       if (badges.fxCount > 0) badgeParts.push(`FX·${badges.fxCount}`);
       if (badges.varCount > 0) badgeParts.push(`VAR·${badges.varCount}`);
       if (badges.playbackRate !== null) badgeParts.push(`${badges.playbackRate.toFixed(1)}×`);
-      const prefix = `${linkedClipIds.has(clip.clipId) ? '🔗 ' : ''}${mutedSourceSet.has(clip.clipId) ? '🔇 ' : ''}`;
+      const prefix = `${linkedClipIds.has(clip.clipId) ? '⫘ ' : ''}${mutedSourceSet.has(clip.clipId) ? '🔇 ' : ''}`;
 
       clips.push({
         id: clip.clipId,

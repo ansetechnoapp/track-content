@@ -323,7 +323,7 @@
         {/if}
         <span class="motion-modebar-target">
           Cible : {motionWorkspace.selectedGroupId
-            ? `NULL · ${(studio.activeComp?.transform_groups ?? []).find((g) => g.group_id === motionWorkspace.selectedGroupId)?.name ?? 'Groupe'}`
+            ? `Parent 2D · ${(studio.activeComp?.transform_groups ?? []).find((g) => g.group_id === motionWorkspace.selectedGroupId)?.name ?? 'Objet nul'}`
             : (studio.selectedClip?.label ?? 'Aucun')}
         </span>
       </div>

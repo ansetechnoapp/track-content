@@ -1,4 +1,4 @@
-//! Sous-projets / clips composés réutilisables (Lot X3 — T12).
+//! Sous-projets / clips composés réutilisables (Lot X3 — T12 + Lot 3 groupement CapCut).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -480,6 +480,9 @@ pub fn insert_subproject_into_composition(
         name: _name,
         clip_ids: inserted_ids.clone(),
     });
+    if inserted_ids.len() >= 2 {
+        let _ = comp.link_clip_group(inserted_ids.clone());
+    }
 
     Ok(inserted_ids)
 }
@@ -648,6 +651,8 @@ mod tests {
         assert_eq!(target.text_clips[1].start_us, 12_000_000);
         assert_eq!(target.sequences.len(), 1);
         assert_eq!(target.sequences[0].name, "Bloc Titre");
+        assert_eq!(target.linked_clip_groups.len(), 1);
+        assert_eq!(target.linked_clip_groups[0].len(), 3);
     }
 
     #[test]

@@ -139,6 +139,7 @@
 </style>
 <style id="mc-custom-css"></style>
 __MC_GSAP_SCRIPT__
+<!-- __MC_THREE_SCRIPT__ -->
 </head>
 <body>
 <div id="mc-backdrop-wrap">
@@ -365,7 +366,7 @@ __MC_GSAP_SCRIPT__
     nodes.forEach((nd, i) => {
       const x = i * (boxW + gap), col = esc(nd.colorHex || T.accentPrimaryHex);
       if (i > 0) { const x1 = x - gap + 6, x2 = x - 6, len = Math.max(10, x2 - x1); svgParts.push(`<line id="wf-edge-${i}" x1="${x1}" y1="110" x2="${x2}" y2="110" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${len}" stroke-dashoffset="${len}" />`); }
-      svgParts.push(`<g id="wf-node-${i}" opacity="0.22"><rect x="${x}" y="44" width="${boxW}" height="132" rx="14" fill="${T.surfaceBgHex}" stroke="${col}" stroke-width="2.5" /><text x="${x + boxW/2}" y="104" text-anchor="middle" fill="${T.textPrimaryHex}" font-size="24" font-weight="800">${esc(nd.label || '')}</text><text x="${x + boxW/2}" y="138" text-anchor="middle" fill="${T.textMutedHex}" font-size="16" font-weight="600">${esc(nd.sublabel || '')}</text></g>`);
+      svgParts.push(`<g id="wf-node-${i}" data-tc-id="wf_node_${i}" data-mc-box="wf_node_${i}" data-tc-label="Étape ${esc(nd.label || String(i + 1))}" data-tc-kind="card" data-tc-start="${nodeTimes[i].toFixed(2)}" style="opacity:0.22"><rect x="${x}" y="44" width="${boxW}" height="132" rx="14" fill="${T.surfaceBgHex}" stroke="${col}" stroke-width="2.5" /><text x="${x + boxW/2}" y="104" text-anchor="middle" fill="${T.textPrimaryHex}" font-size="24" font-weight="800" data-mc-text-path="nodes.${i}.label">${esc(nd.label || '')}</text><text x="${x + boxW/2}" y="138" text-anchor="middle" fill="${T.textMutedHex}" font-size="16" font-weight="600" data-mc-text-path="nodes.${i}.sublabel">${esc(nd.sublabel || '')}</text></g>`);
     });
     const cAt = typeof P.conclusionAtSec === 'number' ? P.conclusionAtSec : CFG.durationSec * 0.78;
     stage.innerHTML = `
@@ -379,7 +380,7 @@ __MC_GSAP_SCRIPT__
         const at = nodeTimes[i], p = easeOutCubic((t - at) / 0.35);
         if (t >= at) activeCount += 1;
         const g = document.getElementById('wf-node-' + i);
-        if (g) g.setAttribute('opacity', String(0.22 + 0.78 * p));
+        if (g) g.style.opacity = String(0.22 + 0.78 * p);
         if (i > 0) { const edge = document.getElementById('wf-edge-' + i); if (edge) { const len = Number(edge.getAttribute('stroke-dasharray') || 60); edge.setAttribute('stroke-dashoffset', String(len * (1 - easeOutCubic((t - (at - 0.22)) / 0.28)))); } }
       });
       counters.forEach((c, i) => { const el = document.getElementById('wf-c-num-' + i); if (el) el.textContent = String(c.mode === 'fixed_one' ? (activeCount > 0 ? 1 : 0) : activeCount); });
@@ -569,14 +570,21 @@ __MC_GSAP_SCRIPT__
       window.gsap.globalTimeline.autoRemoveChildren = false;
       window.gsap.globalTimeline.seek(0);
     }
-    if (typeof P.script === 'string' && P.script.trim()) {
-      try {
-        const runner = new Function('stage', 'gsap', 'CFG', 'timelines', P.script);
-        runner(stage, window.gsap || null, CFG, window.__timelines);
-      } catch (err) {
-        recordTcError('custom_html_script', err);
-        console.error('LiveScene custom_html script error:', err);
+    const runCustomScript = () => {
+      if (typeof P.script === 'string' && P.script.trim()) {
+        try {
+          const runner = new Function('stage', 'gsap', 'CFG', 'timelines', 'THREE', P.script);
+          runner(stage, window.gsap || null, CFG, window.__timelines, window.THREE || null);
+        } catch (err) {
+          recordTcError('custom_html_script', err);
+          console.error('LiveScene custom_html script error:', err);
+        }
       }
+    };
+    if (P.useThree && !window.THREE) {
+      window.__tcPendingCustomScript = runCustomScript;
+    } else {
+      runCustomScript();
     }
     const timedNodes = Array.from(stage.querySelectorAll('[data-start],[data-tc-start]'));
     seekImpl = (t) => {
@@ -586,7 +594,7 @@ __MC_GSAP_SCRIPT__
       if (window.gsap) seekGsapTimeline(window.gsap.globalTimeline, t);
       if (Array.isArray(window.__timelines)) window.__timelines.forEach((tl) => seekGsapTimeline(tl, t));
       timedNodes.forEach((el) => {
-        if (!(el instanceof HTMLElement)) return;
+        if (!(el instanceof HTMLElement || el instanceof SVGElement)) return;
         const st = Number(el.getAttribute('data-tc-start') ?? el.getAttribute('data-start') ?? 0);
         const duRaw = el.getAttribute('data-tc-duration') ?? el.getAttribute('data-duration');
         const du = duRaw !== null ? Number(duRaw) : CFG.durationSec;
@@ -604,6 +612,13 @@ __MC_GSAP_SCRIPT__
       seekImpl(currentTimeSec);
     } catch (err) {
       recordTcError('seek_error', err);
+    }
+    if (typeof window.__tcOnSeek === 'function') {
+      try {
+        window.__tcOnSeek(currentTimeSec);
+      } catch (err) {
+        recordTcError('on_seek_error', err);
+      }
     }
     seekSpeaker(currentTimeSec);
     applyAllStaticOffsets();
@@ -654,8 +669,28 @@ __MC_GSAP_SCRIPT__
     });
   }
 
-  seekTo(Number(CFG.initialTimeSec || 0));
-  window.__tcReady = true;
+  const finalizeStageBoot = () => {
+    if (typeof window.__tcPendingCustomScript === 'function') {
+      const fn = window.__tcPendingCustomScript;
+      window.__tcPendingCustomScript = null;
+      fn();
+    }
+    seekTo(Number(CFG.initialTimeSec || 0));
+    window.__tcReady = true;
+    window.dispatchEvent(new Event('tc-stage-ready'));
+  };
+
+  if (CFG.component === 'custom_html' && P.useThree && !window.THREE) {
+    window.__tcWaitForThree = true;
+    const onThreeReady = () => {
+      window.removeEventListener('tc-three-ready', onThreeReady);
+      finalizeStageBoot();
+    };
+    window.addEventListener('tc-three-ready', onThreeReady);
+    if (window.__tcThreeReady) onThreeReady();
+  } else {
+    finalizeStageBoot();
+  }
 })();
 </script>
 <script>

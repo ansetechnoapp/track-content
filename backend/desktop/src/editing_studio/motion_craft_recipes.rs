@@ -96,7 +96,7 @@ pub fn scene_window(
 
 /// Après une coupe : les deux moitiés gardent la recette et la durée de la scène d'origine,
 /// et chacune ne garde que les bruitages placés de son côté.
-pub(crate) fn share_recipe_after_split(comp: &mut Composition, first_id: &str, second_id: &str) {
+pub fn share_recipe_after_split(comp: &mut Composition, first_id: &str, second_id: &str) {
     let Some(mut first) = comp.motion_craft_recipes.get(first_id).cloned() else {
         return;
     };
@@ -126,7 +126,7 @@ pub(crate) fn share_recipe_after_split(comp: &mut Composition, first_id: &str, s
 }
 
 /// La copie d'un clip garde sa recette, mais pas les bruitages : ils appartiennent à l'original.
-pub(crate) fn share_recipe_after_duplicate(comp: &mut Composition, source_id: &str, copy_id: &str) {
+pub fn share_recipe_after_duplicate(comp: &mut Composition, source_id: &str, copy_id: &str) {
     if let Some(mut recipe) = comp.motion_craft_recipes.get(source_id).cloned() {
         recipe.linked_sfx_clip_ids.clear();
         comp.motion_craft_recipes.insert(copy_id.to_owned(), recipe);

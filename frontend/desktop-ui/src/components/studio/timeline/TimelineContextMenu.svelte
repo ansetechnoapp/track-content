@@ -5,6 +5,7 @@
   import { clampToViewport, portalToBody } from '../../../lib/layoutGuards';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
+  import { isMotionCraftHaystack, motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
   import {
     formatRulerLabel,
     type CtxMenuState,
@@ -276,9 +277,26 @@
         {@const isMutedSrc = mutedSourceSet.has(targetClip.clipId)}
         {@const isLinked = linkedClipIds.has(targetClip.clipId)}
         {@const isVisual = targetClip.kind === 'video' || targetClip.kind === 'image'}
+        {@const isLiveScene = targetClip.kind === 'video' && (motionCraftLive.isKnownLiveSceneClip(targetClip.clipId) || Boolean((comp as (typeof comp & { motion_craft_recipes?: Record<string, unknown> }) | null)?.motion_craft_recipes?.[targetClip.clipId]) || isMotionCraftHaystack(targetClip.label))}
         {@const variations = comp?.clip_visual_variations?.[targetClip.clipId]}
         {@const canSubrenderClip = targetClip.durationUs >= 1_000_000 && targetClip.durationUs <= 30_000_000}
         <div class="tl-ctx-title" title={targetClip.label}>{targetClip.label}</div>
+
+        {#if isLiveScene}
+          <button
+            class="tl-ctx-item"
+            onclick={() => {
+              if (app.studioView === 'montage_video') {
+                motionCraftLive.openInPlaceLiveScene(targetClip.clipId);
+              } else {
+                motionWorkspace.openLiveScene(targetClip.clipId);
+              }
+              ctxMenu = null;
+            }}
+          >
+            <span>◈ Ouvrir la sous-timeline</span>
+          </button>
+        {/if}
 
         <button
           class="tl-ctx-item"
@@ -333,6 +351,16 @@
           onclick={() => { void studio.deleteSide('right'); ctxMenu = null; }}
         >
           <span>Supprimer à droite du curseur</span><span class="tl-ctx-kbd">W</span>
+        </button>
+        <div class="tl-ctx-sep"></div>
+
+        <!-- Groupement CapCut 1er niveau (Lot 3) -->
+        <button
+          class="tl-ctx-item"
+          disabled={studio.selectedClipIds.length < 2 && !isLinked}
+          onclick={() => { void studio.toggleLinkSelection(targetClip.clipId); ctxMenu = null; }}
+        >
+          <span>{isLinked ? 'Séparer le groupe' : 'Grouper'}</span><span class="tl-ctx-kbd">{isLinked ? 'Ctrl+Maj+G' : 'Ctrl+G'}</span>
         </button>
         <div class="tl-ctx-sep"></div>
 
@@ -468,13 +496,6 @@
                 <span>Extraire le son</span><span class="tl-ctx-kbd">Ctrl+Maj+S</span>
               </button>
             {/if}
-            <button
-              class="tl-ctx-item"
-              disabled={studio.selectedClipIds.length < 2 && !isLinked}
-              onclick={() => { void studio.toggleLinkSelection(targetClip.clipId); ctxMenu = null; }}
-            >
-              <span>{isLinked ? 'Séparer' : 'Grouper'}</span><span class="tl-ctx-kbd">{isLinked ? 'Ctrl+Maj+G' : 'Ctrl+G'}</span>
-            </button>
             <button class="tl-ctx-item" onclick={() => { studio.copyClipAttributes(); ctxMenu = null; }}>
               <span>Copier les attributs</span><span class="tl-ctx-kbd">Ctrl+Maj+C</span>
             </button>

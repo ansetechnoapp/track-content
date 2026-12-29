@@ -1,7 +1,7 @@
-/** Store unifié LiveScene v1 (Lots MC4.1 → LS3.1) :
+/** Store unifié LiveScene v1 (Lots MC4.1 → LS3.1 + CapCut Option C+) :
  *  - 1 seule vérité vivante à 60 fps conservée entre les vues (zéro reset au switch Montage ↔ Scène)
- *  - Mutations DOM instantanées + mise à jour optimiste synchrone des calques/barres à 60 fps
- *  - Préchargement silencieux des scènes adjacentes (transition fluide sans écran de chargement)
+ *  - Focus Scène in-place dans Montage vidéo (`focusedLiveSceneClipId`) façon Clip combiné CapCut
+ *  - Alignement `sourceInSec` / `sceneDurationSec` sur les scènes coupées avec Ctrl+B
  *  - Couche `sceneOverrides` séparée ; Ctrl+Z / Ctrl+Y partagent la pile unique `studio.undoStack` */
 
 import { untrack } from 'svelte';
@@ -32,11 +32,17 @@ export * from './motionCraftModel';
 
 class LiveSceneStore {
   clipId = $state<string | null>(null);
+  /** Clip LiveScene ouvert en mode Focus Scène in-place dans la timeline basse de Montage vidéo. */
+  focusedLiveSceneClipId = $state<string | null>(null);
   compositionId = $state<string | null>(null);
   hasRecipe = $state<boolean>(false);
   component = $state<string>('clean_typo_punch');
   durationSec = $state<number>(3.0);
   originalDurationSec = $state<number>(3.0);
+  /** Décalage source dans la scène entière (non nul sur la seconde moitié après Ctrl+B). */
+  sourceInSec = $state<number>(0.0);
+  /** Durée totale de la scène complète (avant découpe partielle). */
+  sceneDurationSec = $state<number>(3.0);
   sceneWidth = $state<number>(1920);
   sceneHeight = $state<number>(1080);
   params = $state<JsonObj>({});
@@ -49,7 +55,6 @@ class LiveSceneStore {
   loading = $state<boolean>(false);
   saving = $state<boolean>(false);
   baking = $state<boolean>(false);
-  unpacking = $state<boolean>(false);
   loadError = $state<string | null>(null);
   statusMessage = $state<string | null>(null);
   dismissedClipId = $state<string | null>(null);
@@ -75,6 +80,7 @@ class LiveSceneStore {
   private loadedRev: number | null = null;
   private saveTimer: number | null = null;
   private htmlTimer: number | null = null;
+  private lastHumanLeaseTouchMs = 0;
 
   get selectedBoxId(): string | null {
     return this.selectedElementId;
@@ -152,6 +158,47 @@ class LiveSceneStore {
     }
   }
 
+  /** Protège la timeline contre une écriture agent concurrente dès le début d'un geste souris. */
+  private touchHumanLeaseThrottled(): void {
+    const now = Date.now();
+    if (now - this.lastHumanLeaseTouchMs < 1000) return;
+    const pid = this.sceneProjectId || app.activeProject.projectId;
+    if (!pid) return;
+    this.lastHumanLeaseTouchMs = now;
+    workspaceLeases.touchHumanActivity(pid, 'timeline_all', this.compositionId || studio.activeCompId || '*');
+  }
+
+  /** Bascule vers la manipulation du cadre externe du clip (position/échelle/cadrage natif). */
+  dismissLiveClip(clipId: string): void {
+    this.selectedElementId = null;
+    this.hoveredElementId = null;
+    this.dismissedClipId = clipId;
+    this.broadcastToIframes({ type: 'ls-select', elementId: null });
+  }
+
+  /** Option C+ : ouvre la sous-timeline LiveScene sur place dans la zone basse de Montage vidéo. */
+  openInPlaceLiveScene(clipId: string): void {
+    const comp = studio.activeComp;
+    if (!comp || !clipId) return;
+    const vclip = comp.video_clips.find((v) => v.clip_id === clipId);
+    if (!vclip) return;
+    this.focusedLiveSceneClipId = clipId;
+    this.dismissedClipId = null;
+    studio.selectClip(clipId);
+    const clipEnd = vclip.start_us + vclip.duration_us;
+    if (studio.playheadUs < vclip.start_us || studio.playheadUs >= clipEnd) {
+      studio.seek(vclip.start_us + Math.min(250_000, Math.round(vclip.duration_us * 0.2)));
+    }
+    const localSec = Math.max(0, (studio.playheadUs - vclip.start_us) / 1_000_000);
+    void this.loadClip(clipId, localSec);
+  }
+
+  /** Quitte le mode Focus Scène in-place pour revenir immédiatement au montage principal. */
+  closeInPlaceLiveScene(): void {
+    this.focusedLiveSceneClipId = null;
+    this.selectElement(null);
+  }
+
   /** Ne réinitialise QUE lorsque la composition active change réellement (jamais lors d'un switch de vue !). */
   syncCompositionContext(nextCompId: string | null): void {
     if (this.trackedCompId === null) {
@@ -170,8 +217,11 @@ class LiveSceneStore {
     this.htmlTimer = null;
     this.hoveredElementId = null;
     this.clipId = null;
+    this.focusedLiveSceneClipId = null;
     this.compositionId = null;
     this.hasRecipe = false;
+    this.sourceInSec = 0;
+    this.sceneDurationSec = 3.0;
     this.liveHtml = null;
     this.layers = [];
     this.selectedElementId = null;
@@ -213,7 +263,7 @@ class LiveSceneStore {
 
   /** Ce qui oblige à recharger l'iframe ; les retouches, elles, s'appliquent en direct. */
   private sceneSignature(): string {
-    return JSON.stringify([this.component, this.durationSec, this.params]);
+    return JSON.stringify([this.component, this.durationSec, this.sourceInSec, this.sceneDurationSec, this.params]);
   }
 
   private ensureGestureUndoSnapshot(): void {
@@ -223,11 +273,12 @@ class LiveSceneStore {
   }
 
   private syncLayersOptimistically(): void {
-    this.layers = mergeLayersWithOverrides(this.layers, this.sceneOverrides, this.durationSec);
+    this.layers = mergeLayersWithOverrides(this.layers, this.sceneOverrides, Math.max(this.durationSec, this.sceneDurationSec));
   }
 
   /** Applique une nouvelle couche de retouches partout : store, cache, iframe et enregistrement. */
   private commitOverrides(next: LiveSceneOverrides): void {
+    this.touchHumanLeaseThrottled();
     this.sceneOverrides = next;
     this.paramsVersion += 1;
     this.mp4Dirty = true;
@@ -254,6 +305,8 @@ class LiveSceneStore {
       compositionRevision: this.loadedRev,
       component: this.component,
       durationSec: this.durationSec,
+      sourceInSec: this.sourceInSec,
+      sceneDurationSec: this.sceneDurationSec,
       width: this.sceneWidth,
       height: this.sceneHeight,
       params: JSON.parse(JSON.stringify(this.params)) as JsonObj,
@@ -293,12 +346,15 @@ class LiveSceneStore {
         })
         .then((res) => {
           if (res?.found && typeof res.html === 'string' && res.html.length > 0) {
+            const durSec = Number(res.durationSec ?? item.durationUs / 1_000_000);
             this.sceneCache.set(cacheKey, {
               clipId: item.clipId,
               compositionId: cid,
               compositionRevision: rev,
               component: String(res.component ?? item.component),
-              durationSec: Number(res.durationSec ?? item.durationUs / 1_000_000),
+              durationSec: durSec,
+              sourceInSec: Number(res.sourceInSec ?? 0),
+              sceneDurationSec: Number(res.sceneDurationSec ?? durSec),
               width: Number(res.width ?? studio.activeComp?.width ?? 1920),
               height: Number(res.height ?? studio.activeComp?.height ?? 1080),
               params:
@@ -382,6 +438,8 @@ class LiveSceneStore {
       this.component = cached.component;
       this.durationSec = cached.durationSec;
       this.originalDurationSec = cached.durationSec;
+      this.sourceInSec = Math.max(0, Number(cached.sourceInSec ?? 0));
+      this.sceneDurationSec = Math.max(cached.durationSec, Number(cached.sceneDurationSec ?? cached.durationSec));
       this.sceneWidth = cached.width;
       this.sceneHeight = cached.height;
       this.params = JSON.parse(JSON.stringify(cached.params)) as JsonObj;
@@ -436,10 +494,15 @@ class LiveSceneStore {
       if (res?.found && typeof res.html === 'string' && res.html.length > 0) {
         const sceneBefore = this.sceneSignature();
         const overridesBefore = JSON.stringify(this.sceneOverrides);
+        const durSec = Number(res.durationSec ?? clipDurSec);
+        const srcIn = Math.max(0, Number(res.sourceInSec ?? (clipRef?.sourceInUs ?? 0) / 1_000_000));
+        const scDur = Math.max(durSec, Number(res.sceneDurationSec ?? (srcIn + durSec)));
         this.hasRecipe = true;
         this.component = String(res.component ?? 'clean_typo_punch');
-        this.durationSec = Number(res.durationSec ?? clipDurSec);
+        this.durationSec = durSec;
         this.originalDurationSec = clipDurSec;
+        this.sourceInSec = srcIn;
+        this.sceneDurationSec = scDur;
         this.sceneWidth = Number(res.width ?? studio.activeComp?.width ?? 1920);
         this.sceneHeight = Number(res.height ?? studio.activeComp?.height ?? 1080);
         this.params =
@@ -469,6 +532,8 @@ class LiveSceneStore {
         this.layers = [];
         this.sceneOverrides = { elements: {}, added: [] };
         this.mp4Dirty = false;
+        this.sourceInSec = 0;
+        this.sceneDurationSec = clipDurSec;
         const lowLabel = (clipRef?.label ?? '').toLowerCase();
         const guessed =
           MOTION_CRAFT_COMPONENTS.find((c) => lowLabel.includes(c.id))?.id ?? 'clean_typo_punch';
@@ -532,6 +597,7 @@ class LiveSceneStore {
   private async persistRecipe(pid: string, compId: string, cidClip: string): Promise<void> {
     this.saving = true;
     try {
+      this.lastHumanLeaseTouchMs = Date.now();
       workspaceLeases.touchHumanActivity(pid, 'timeline_all', compId || '*');
       const res = await bridge.call<{ composition?: Composition }>('studio.motion.craft.save_recipe', {
         projectId: pid,
@@ -600,6 +666,7 @@ class LiveSceneStore {
   /** Modifie un élément EN DIRECT (0 rechargement d'iframe, 60fps synchrone dans la sous-timeline, persistance auto). */
   patchElementOverride(elementId: string, patch: Partial<LiveElementOverride>): void {
     if (!elementId) return;
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     const addedIdx = next.added.findIndex((a) => a.id === elementId);
@@ -641,6 +708,7 @@ class LiveSceneStore {
   }
 
   addElement(kind: 'text' | 'badge' | 'image' | 'arrow', extra?: Partial<LiveAddedElement>): string {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     const id = `added_${kind}_${Date.now().toString(36)}`;
     const next = normalizeOverrides(this.sceneOverrides);
@@ -655,7 +723,7 @@ class LiveSceneStore {
       kind,
       xPct: 50,
       yPct: 50,
-      startSec: 0,
+      startSec: this.sourceInSec,
       durationSec: Math.max(0.5, Number(this.durationSec) || 3),
       ...defaults[kind],
       ...extra,
@@ -695,6 +763,7 @@ class LiveSceneStore {
   }
 
   removeOrHideElement(elementId: string): void {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     const idx = next.added.findIndex((a) => a.id === elementId);
@@ -720,6 +789,7 @@ class LiveSceneStore {
   }
 
   resetElementOverride(elementId: string): void {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     delete next.elements[elementId];
@@ -729,6 +799,7 @@ class LiveSceneStore {
   /** Oublie les retouches dont l'élément n'existe plus dans la scène régénérée. */
   clearOrphanedOverrides(): void {
     if (!this.sceneOverrides.orphanedElements) return;
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     const next = normalizeOverrides(this.sceneOverrides);
     delete next.orphanedElements;
@@ -743,6 +814,7 @@ class LiveSceneStore {
   }
 
   resetBoxOffsets(localTimeSec = 0): void {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     const nextParams = JSON.parse(JSON.stringify(this.params)) as JsonObj;
     delete nextParams.boxOffsets;
@@ -758,6 +830,7 @@ class LiveSceneStore {
   }
 
   setParamsFromInspector(nextParams: JsonObj, localTimeSec = 0): void {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     this.params = JSON.parse(JSON.stringify(nextParams)) as JsonObj;
     this.paramsVersion += 1;
@@ -771,6 +844,7 @@ class LiveSceneStore {
   }
 
   setComponentFromInspector(nextComp: string, localTimeSec = 0): void {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     this.component = nextComp;
     if (!this.hasRecipe || nextComp === 'custom_html') {
@@ -786,8 +860,10 @@ class LiveSceneStore {
   }
 
   setDurationFromInspector(nextDuration: number): void {
+    this.touchHumanLeaseThrottled();
     this.ensureGestureUndoSnapshot();
     this.durationSec = Math.max(0.8, Math.min(20, Number(nextDuration) || 3));
+    this.sceneDurationSec = Math.max(this.durationSec, this.sourceInSec + this.durationSec);
     this.mp4Dirty = true;
     this.updateCacheForCurrent(true);
     if (this.hasRecipe) {
@@ -797,6 +873,10 @@ class LiveSceneStore {
 
   applyRuntimeMessage(data: Record<string, unknown>, localTimeSec = 0): void {
     const type = String(data.type ?? '');
+    if (type === 'ls-gesture-active') {
+      this.touchHumanLeaseThrottled();
+      return;
+    }
     if (type === 'ls-ready' || type === 'ls-layers') {
       if (Array.isArray(data.layers)) {
         this.layers = data.layers as LiveSceneLayerInfo[];
@@ -822,6 +902,7 @@ class LiveSceneStore {
       return;
     }
     if (type === 'ls-override-patch') {
+      this.touchHumanLeaseThrottled();
       this.ensureGestureUndoSnapshot();
       if (data.overrides) {
         const orphanedElements = this.sceneOverrides.orphanedElements;
@@ -838,6 +919,7 @@ class LiveSceneStore {
       return;
     }
     if (type === 'ls-text-patch') {
+      this.touchHumanLeaseThrottled();
       this.ensureGestureUndoSnapshot();
       if (typeof data.numPath === 'string') {
         const num = Number(data.value);
@@ -862,6 +944,7 @@ class LiveSceneStore {
       return;
     }
     if (type === 'ls-target-rect-patch' && typeof data.slideIndex === 'number') {
+      this.touchHumanLeaseThrottled();
       this.ensureGestureUndoSnapshot();
       const next = JSON.parse(JSON.stringify(this.params)) as JsonObj;
       const slides = Array.isArray(next.slides) ? [...(next.slides as JsonObj[])] : [];
@@ -887,14 +970,15 @@ class LiveSceneStore {
       window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    // La cuisson enregistre aussi la retouche en attente : le geste a déjà son instantané.
-    const recordUndo = !this.pendingGestureUndoPushed;
+    // Cuisson silencieuse : ne doit jamais empiler un instantané d'annulation supplémentaire.
+    const recordUndo = false;
     this.baking = true;
     this.statusMessage = null;
     const targetClipId = this.clipId;
     try {
       const pid = app.activeProject.projectId;
       if (pid) {
+        this.lastHumanLeaseTouchMs = Date.now();
         workspaceLeases.touchHumanActivity(pid, 'timeline_all', studio.activeCompId || '*');
       }
       const durChanged = Math.abs(this.durationSec - this.originalDurationSec) >= 0.05;
@@ -928,36 +1012,6 @@ class LiveSceneStore {
       return false;
     } finally {
       this.baking = false;
-    }
-  }
-
-  async unpackToNativeLayers(keepSourceClip = true): Promise<boolean> {
-    if (!this.clipId || this.unpacking) return false;
-    await this.flushPendingSave();
-    this.unpacking = true;
-    this.statusMessage = null;
-    const targetClipId = this.clipId;
-    try {
-      const pid = app.activeProject.projectId;
-      if (pid) {
-        workspaceLeases.touchHumanActivity(pid, 'timeline_all', studio.activeCompId || '*');
-      }
-      const res = (await studio.mutate('studio.motion.craft.unpack_layers', {
-        clipId: targetClipId,
-        keepSourceClip,
-        groupLayers: false,
-      })) as Record<string, unknown> | null;
-      if (res?.ok) {
-        const created = Array.isArray(res.createdClipIds) ? (res.createdClipIds as string[]) : [];
-        this.reset();
-        if (created.length > 0) studio.selectClip(created[0]);
-        else studio.selectClip(null);
-        app.notify('success', `Scène éclatée en ${created.length} calques indépendants.`);
-        return true;
-      }
-      return false;
-    } finally {
-      this.unpacking = false;
     }
   }
 }

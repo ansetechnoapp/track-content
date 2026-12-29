@@ -1,3 +1,4 @@
+import { app } from '../../../lib/state.svelte';
 import { studio, type ExtendedComposition, type UnifiedClipRef } from '../../../lib/studio.svelte';
 import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
 import { isMotionCraftHaystack, motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
@@ -14,7 +15,7 @@ function isLiveSceneClip(comp: ExtendedComposition, clip: UnifiedClipRef): boole
   return isMotionCraftHaystack(`${asset?.path ?? ''} ${sourcePath} ${asset?.name ?? ''} ${clip.label}`);
 }
 
-/** Double-clic sur un clip LiveScene : ouvre l'Atelier ◈ Scène vivante (calques + sous-timeline voix). */
+/** Double-clic sur un clip LiveScene : ouvre le Focus Scène in-place dans Montage vidéo (Option C+). */
 export function createLiveSceneDoubleClick() {
   let lastClipId = '';
   let lastAtMs = 0;
@@ -22,7 +23,7 @@ export function createLiveSceneDoubleClick() {
     reset(): void {
       lastClipId = '';
     },
-    /** Retourne `true` quand le clic a ouvert l'atelier et ne doit pas démarrer un glisser. */
+    /** Retourne `true` quand le clic a ouvert la sous-timeline et ne doit pas démarrer un glisser. */
     handle(comp: ExtendedComposition, clip: UnifiedClipRef, kind: CanvasHitTarget['kind']): boolean {
       const now = Date.now();
       if (
@@ -34,11 +35,14 @@ export function createLiveSceneDoubleClick() {
       ) {
         lastClipId = '';
         lastAtMs = 0;
-        // Hors du clip, l'atelier s'ouvrirait sur une autre scène que celle qu'on vient de choisir.
         if (studio.playheadUs < clip.startUs || studio.playheadUs >= clip.startUs + clip.durationUs) {
           studio.seek(clip.startUs);
         }
-        motionWorkspace.openLiveScene(clip.clipId);
+        if (app.studioView === 'montage_video') {
+          motionCraftLive.openInPlaceLiveScene(clip.clipId);
+        } else {
+          motionWorkspace.openLiveScene(clip.clipId);
+        }
         return true;
       }
       lastClipId = clip.clipId;

@@ -136,8 +136,7 @@ pub fn map_ui_rpc_to_write_scope(
         }
         "studio.motion.craft.update_clip"
         | "studio.motion.craft.save_recipe"
-        | "studio.motion.craft.bake_dirty"
-        | "studio.motion.craft.unpack_layers" => {
+        | "studio.motion.craft.bake_dirty" => {
             return Some((LeaseScopeKind::TimelineAll, composition_id_or_star(params)));
         }
         "studio.motion.craft.render" => {

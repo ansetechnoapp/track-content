@@ -82,9 +82,9 @@ mod tests {
         let expected_paths = [
             "src/editing_studio/brand_logos.rs",
             "src/editing_studio/fast_preview.rs",
+            "src/editing_studio/linked_groups.rs",
             "src/editing_studio/motion_craft.rs",
             "src/editing_studio/motion_craft_recipes.rs",
-            "src/editing_studio/motion_craft_unpack.rs",
             "src/editing_studio/motion_craft_overrides.rs",
             "src/editing_studio/targeted_edits.rs",
             "src/editing_studio/write_guard.rs",
@@ -96,7 +96,6 @@ mod tests {
             "ui/src/lib/studio/studioSelectionSync.svelte.ts",
             "ui/src/components/studio/preview/PreviewFloatingContextBar.svelte",
             "schemas/studio-fast-preview-request.v1.schema.json",
-            "schemas/studio-motion-craft-unpack-request.v1.schema.json",
             "schemas/studio-motion-craft-update-request.v1.schema.json",
             "src/ui_bridge/studio_motion_craft.rs",
             "schemas/studio-motion-craft-request.v1.schema.json",

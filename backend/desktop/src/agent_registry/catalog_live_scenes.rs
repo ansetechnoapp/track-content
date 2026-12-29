@@ -19,7 +19,7 @@ pub struct LiveSceneCard {
 const CARDS: [LiveSceneCard; 9] = [
     LiveSceneCard {
         id: "mc.kinetic_stat_hero",
-        when: "Un seul chiffre fort à faire monter à l'écran.",
+        when: "Un seul chiffre fort à faire monter à l'écran (plein cadre).",
         required_params: &["targetValue", "unitLabel"],
         optional_params: &["eyebrow", "prefix", "suffix", "sourceDate", "brands"],
         entry_command: CRAFT_RENDER,
@@ -51,7 +51,7 @@ const CARDS: [LiveSceneCard; 9] = [
     },
     LiveSceneCard {
         id: "mc.clean_typo_punch",
-        when: "Une phrase choc de 1 à 3 lignes, sans décor.",
+        when: "Phrase choc plein cadre (1-3 lignes ; transparent sur B-roll -> TextClip natif).",
         required_params: &["lines"],
         optional_params: &["kicker", "accentWord", "accentColorHex"],
         entry_command: CRAFT_RENDER,
@@ -75,7 +75,7 @@ const CARDS: [LiveSceneCard; 9] = [
     },
     LiveSceneCard {
         id: "mc.chapter_card_clean",
-        when: "Ouvrir un chapitre ou une partie de la vidéo.",
+        when: "Carton de chapitre plein cadre (si transparent sur B-roll -> TextClip natif).",
         required_params: &["chapterNumber", "title"],
         optional_params: &["chapterLabel", "subtitle", "logoSlug"],
         entry_command: CRAFT_RENDER,
@@ -83,11 +83,11 @@ const CARDS: [LiveSceneCard; 9] = [
     },
     LiveSceneCard {
         id: "mc.custom_html",
-        when: "Scène HTML/SVG/GSAP sur mesure quand aucun autre composant ne convient.",
+        when: "Scène HTML/SVG/GSAP (ou Three.js opt-in useThree + surcouche [data-tc-id]).",
         required_params: &["html"],
-        optional_params: &["css", "script", "useGsap", "sfxCues"],
+        optional_params: &["css", "script", "useGsap", "useThree", "sfxCues"],
         entry_command: CRAFT_RENDER,
-        keywords: &["scene", "animation", "anime", "motion", "svg", "html", "gsap", "sur mesure", "illustration"],
+        keywords: &["scene", "animation", "anime", "motion", "svg", "html", "gsap", "three", "3d", "webgl", "sur mesure", "illustration"],
     },
 ];
 

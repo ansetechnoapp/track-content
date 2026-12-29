@@ -6,6 +6,7 @@
   import { studioLiveSync } from '../../lib/studioLiveSync.svelte';
   import StudioInspector from './StudioInspector.svelte';
   import StudioTimelineStrip from './StudioTimelineStrip.svelte';
+  import LiveSceneTimelinePanel from './motion-workspace/LiveSceneTimelinePanel.svelte';
   import StudioSkillModals from './StudioSkillModals.svelte';
   import ZoneLockShield from './ZoneLockShield.svelte';
   import '../../styles/studio-nle-overhaul.css';
@@ -23,6 +24,9 @@
   } from '../../lib/catalog';
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
+  import { motionWorkspace } from '../../lib/motionWorkspace.svelte';
+  import { MOTION_CRAFT_COMPONENTS, motionCraftLive } from '../../lib/studio/motionCraftLive.svelte';
+  import { isEditableKeyboardTarget, isImeComposing } from '../../lib/keyboardTarget';
   import { tooltip } from '../../lib/tooltip';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { workspaceLayout } from '../../lib/workspaceLayout.svelte';
@@ -74,6 +78,32 @@
 
   const timelineView = $derived(mode === 'timeline');
   const rhythmView = $derived(mode === 'rhythm');
+
+  const focusedLiveSceneClip = $derived.by(() => {
+    if (timelineView || rhythmView) return null;
+    const id = motionCraftLive.focusedLiveSceneClipId;
+    const comp = studio.activeComp;
+    if (!id || !comp) return null;
+    const vclip = comp.video_clips.find((v) => v.clip_id === id);
+    if (!vclip) return null;
+    const asset = comp.assets.find((a) => a.asset_id === vclip.asset_id);
+    const compLabel =
+      MOTION_CRAFT_COMPONENTS.find((c) => c.id === motionCraftLive.component)?.label ??
+      motionCraftLive.component;
+    return {
+      clipId: id,
+      label: asset?.name?.replace(/\.[^.]+$/, '') || id,
+      componentLabel: compLabel,
+    };
+  });
+
+  $effect(() => {
+    const id = motionCraftLive.focusedLiveSceneClipId;
+    const comp = studio.activeComp;
+    if (id && comp && !comp.video_clips.some((v) => v.clip_id === id)) {
+      motionCraftLive.closeInPlaceLiveScene();
+    }
+  });
 
   const projectAvailable = $derived((studio.data?.projectId ?? '').trim() !== '');
   const visibleTabs = $derived<string[]>([...COMPOSITION_PANELS]);
@@ -280,6 +310,19 @@
     event.preventDefault();
     studio.setTimelineHeightOverride(timelineHeightPx + delta);
   }
+
+  function handleFocusSceneKeydown(event: KeyboardEvent): void {
+    if (!focusedLiveSceneClip) return;
+    if (isEditableKeyboardTarget(event.target) || isImeComposing(event)) return;
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      if (motionCraftLive.selectedElementId) {
+        motionCraftLive.selectElement(null);
+      } else {
+        motionCraftLive.closeInPlaceLiveScene();
+      }
+    }
+  }
 </script>
 
 <svelte:window
@@ -287,6 +330,7 @@
   onpointerup={stopTimelineResize}
   onpointercancel={stopTimelineResize}
   onblur={stopTimelineResize}
+  onkeydown={handleFocusSceneKeydown}
 />
 
 <div class="studio-root" bind:this={rootEl}>
@@ -588,11 +632,47 @@
   ></div>
 
   <div class="studio-timeline-shield-wrap" style="position:relative; flex:0 0 auto;">
-    <StudioTimelineStrip
-      expandedTimeline={timelineView}
-      {rhythmView}
-      timelineHeightPx={timelineHeightPx}
-    />
+    {#if focusedLiveSceneClip}
+      <div class="ls-inplace-focus" style="height:{timelineHeightPx}px;">
+        <div class="ls-inplace-bar">
+          <button
+            type="button"
+            class="ls-inplace-back"
+            title="Revenir au montage principal (Échap)"
+            onclick={() => motionCraftLive.closeInPlaceLiveScene()}
+          >
+            ← Montage principal
+          </button>
+          <span class="ls-inplace-sep" aria-hidden="true">›</span>
+          <span class="ls-inplace-crumb">◈ {focusedLiveSceneClip.label}</span>
+          <span class="ls-inplace-meta">{focusedLiveSceneClip.componentLabel}</span>
+          <div class="ls-inplace-right">
+            <span class="ls-inplace-esc">Échap pour revenir</span>
+            <button
+              type="button"
+              class="ls-inplace-ext"
+              title="Ouvrir dans l’atelier complet Motion & Vector (calques + outils vectoriels)"
+              onclick={() => {
+                const id = focusedLiveSceneClip.clipId;
+                motionCraftLive.closeInPlaceLiveScene();
+                motionWorkspace.openLiveScene(id);
+              }}
+            >
+              Atelier complet ↗
+            </button>
+          </div>
+        </div>
+        <div class="ls-inplace-body">
+          <LiveSceneTimelinePanel />
+        </div>
+      </div>
+    {:else}
+      <StudioTimelineStrip
+        expandedTimeline={timelineView}
+        {rhythmView}
+        timelineHeightPx={timelineHeightPx}
+      />
+    {/if}
     <ZoneLockShield
       projectId={activeProjectId}
       scope="timeline_all"
@@ -607,6 +687,80 @@
 <style>
   .studio-root {
     position: relative;
+  }
+  .ls-inplace-focus {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--bg-panel);
+    border-radius: var(--radius-panel);
+    border: 1px solid var(--accent-stroke);
+    overflow: hidden;
+  }
+  .ls-inplace-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--separator);
+    font-size: 11.5px;
+  }
+  .ls-inplace-back {
+    padding: 3px 9px;
+    border: 1px solid var(--accent-stroke);
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .ls-inplace-back:hover {
+    background: var(--bg-surface-hover);
+  }
+  .ls-inplace-sep {
+    color: var(--text-muted);
+  }
+  .ls-inplace-crumb {
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 280px;
+  }
+  .ls-inplace-meta {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .ls-inplace-right {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ls-inplace-esc {
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+  .ls-inplace-ext {
+    padding: 2px 8px;
+    border: 1px solid var(--separator);
+    border-radius: var(--radius-sm);
+    background: var(--bg-panel);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    cursor: pointer;
+  }
+  .ls-inplace-ext:hover {
+    color: var(--text-primary);
+    background: var(--bg-surface-hover);
+  }
+  .ls-inplace-body {
+    flex: 1 1 0;
+    min-height: 0;
   }
   .niche-guard-banner {
     display: flex;

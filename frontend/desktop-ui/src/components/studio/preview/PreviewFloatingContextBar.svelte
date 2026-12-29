@@ -37,9 +37,10 @@
   let askOpen = $state(false);
 
   const inSceneWorkspace = $derived(motionWorkspace.workspaceMode === 'live_scene' && app.studioView === 'timeline');
+  const inPlaceFocused = $derived(Boolean(live && motionCraftLive.focusedLiveSceneClipId === live.clipId && app.studioView === 'montage_video'));
   const liveOwned = $derived(
     Boolean(live) &&
-      (studio.selectedClipId === live?.clipId || (inSceneWorkspace && motionCraftLive.selectedElementId !== null)),
+      (studio.selectedClipId === live?.clipId || ((inSceneWorkspace || inPlaceFocused) && motionCraftLive.selectedElementId !== null)),
   );
   const layer = $derived(liveOwned ? motionCraftLive.selectedLayer : null);
   const nativeBox = $derived(!liveOwned && selectedBox && selectedBox.clipId !== live?.clipId ? selectedBox : null);
@@ -98,6 +99,14 @@
 
   function updateNativeText(patch: Record<string, unknown>): void {
     if (nativeText) void studio.mutate('studio.composition.update_clip', { clipId: nativeText.clip_id, ...patch });
+  }
+
+  function openSceneSubtimeline(clipId: string): void {
+    if (app.studioView === 'montage_video') {
+      motionCraftLive.openInPlaceLiveScene(clipId);
+    } else {
+      motionWorkspace.openLiveScene(clipId);
+    }
   }
 
   async function replaceMedia(): Promise<void> {
@@ -165,12 +174,11 @@
         <button type="button" class="ctx-btn icon" title="Réinitialiser cet élément" aria-label="Réinitialiser cet élément" disabled={layer.isAdded} onclick={() => motionCraftLive.resetElementOverride(layer.id)}><Icon name="restore" size={13} /></button>
         <button type="button" class="ctx-btn icon" title={layer.isAdded ? 'Supprimer' : 'Masquer'} aria-label={layer.isAdded ? 'Supprimer' : 'Masquer'} onclick={() => motionCraftLive.removeOrHideElement(layer.id)}><Icon name={layer.isAdded ? 'trash' : 'eyeOff'} size={13} /></button>
       {:else if mode === 'scene' && live}
-        {#if !inSceneWorkspace}
-          <button type="button" class="ctx-btn" onclick={() => motionWorkspace.openLiveScene(live.clipId)}>◈ Atelier Scène</button>
-        {/if}
-        <button type="button" class="ctx-btn" disabled={motionCraftLive.unpacking} onclick={() => void motionCraftLive.unpackToNativeLayers(true)}>Éclater en calques</button>
-        {#if motionCraftLive.mp4Dirty}
-          <button type="button" class="ctx-btn" disabled={motionCraftLive.baking} onclick={() => void motionCraftLive.bakeMp4({ localTimeSec: live.localTimeSec })}>{motionCraftLive.baking ? 'Cuisson…' : 'Recuire MP4'}</button>
+        {#if inPlaceFocused}
+          <button type="button" class="ctx-btn" title="Revenir au montage principal (Échap)" onclick={() => motionCraftLive.closeInPlaceLiveScene()}>← Montage principal</button>
+        {:else if !inSceneWorkspace}
+          <button type="button" class="ctx-btn" title="Ouvrir la sous-timeline sur place dans Montage vidéo" onclick={() => openSceneSubtimeline(live.clipId)}>◈ Sous-timeline</button>
+          <button type="button" class="ctx-btn" title="Manipuler le cadre global du clip (position, échelle, cadrage)" onclick={() => motionCraftLive.dismissLiveClip(live.clipId)}>Cadre global</button>
         {/if}
       {:else if nativeBox}
         {#if nativeText}

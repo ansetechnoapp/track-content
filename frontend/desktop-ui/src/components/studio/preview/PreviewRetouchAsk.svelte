@@ -17,19 +17,37 @@
   function submitToIntegratedChat(): void {
     const t = target();
     if (!t || !instruction.trim()) return;
+    const subId = typeof t.subElementId === 'string' && t.subElementId.trim() ? t.subElementId.trim() : null;
+    const timeHint =
+      typeof t.localTimeSec === 'number' && Number.isFinite(t.localTimeSec)
+        ? ` @ ${t.localTimeSec.toFixed(2)}s`
+        : '';
     const entity = createDragEntity({
       kind: 'clip',
       id: t.clipId,
-      label: 'elementId' in t && typeof t.elementId === 'string' && t.elementId ? `${t.clipId} · ${t.elementId}` : t.clipId,
-      detail: `Retouche aperçu (${t.clipKind})`,
+      label: subId ? `${t.clipId} · #${subId}` : t.clipId,
+      detail: subId
+        ? `Retouche aperçu (${t.clipKind} · #${subId}${timeHint})`
+        : `Retouche aperçu (${t.clipKind}${timeHint})`,
       startUs: studio.playheadUs,
       projectId: app.activeProject.projectId,
       compositionId: studio.activeCompId,
+      ...(subId || t.component || t.localTimeSec !== undefined
+        ? {
+            meta: {
+              ...(subId ? { subElementId: subId } : {}),
+              ...(t.component ? { component: t.component } : {}),
+              ...(t.localTimeSec !== undefined ? { localTimeSec: t.localTimeSec } : {}),
+              ...(t.subElementRect ? { subElementRect: t.subElementRect } : {}),
+            },
+          }
+        : {}),
     });
+    const promptPrefix = subId ? `[Élément #${subId}${timeHint}] ` : '';
     sendEntityToChat(entity, {
       openPanel: true,
       mode: 'studio',
-      promptText: instruction.trim(),
+      promptText: `${promptPrefix}${instruction.trim()}`,
     });
     instruction = '';
     onClose();

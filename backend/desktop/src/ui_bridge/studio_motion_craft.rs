@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use crate::editing_studio::StudioStore;
 use crate::editing_studio::fast_preview::{FastPreviewRequest, run_fast_preview};
 use crate::editing_studio::motion_craft::{
     MotionCraftPreviewHtmlRequest, MotionCraftRenderRequest, MotionCraftSaveRecipeRequest,
@@ -10,10 +11,6 @@ use crate::editing_studio::motion_craft::{
     list_composition_live_scenes, motion_craft_catalog_json, render_motion_craft_clip,
     save_motion_craft_clip_recipe_only, update_motion_craft_clip_on_timeline,
 };
-use crate::editing_studio::motion_craft_unpack::{
-    MotionCraftUnpackRequest, unpack_motion_craft_clip_on_timeline,
-};
-use crate::editing_studio::StudioStore;
 use crate::ui_bridge::protocol::PushEvent;
 
 pub(super) fn dispatch(
@@ -31,7 +28,6 @@ pub(super) fn dispatch(
         "studio.motion.craft.save_recipe" => handle_save_recipe(pid, params),
         "studio.motion.craft.update_clip" => handle_update_clip(pid, params, events),
         "studio.motion.craft.bake_dirty" => handle_bake_dirty(pid, params, events),
-        "studio.motion.craft.unpack_layers" => handle_unpack_layers(pid, params, events),
         "studio.motion.craft.fast_preview" => handle_fast_preview(pid, params),
         _ => return None,
     };
@@ -204,25 +200,6 @@ fn handle_update_clip(
         .map_err(|e| format!("Requête mise à jour Motion Craft invalide : {e}"))?;
     req.from_studio_ui = true;
     let result = update_motion_craft_clip_on_timeline(&req)?;
-    if let Some(comp) = result.get("composition") {
-        events.push(PushEvent::new(
-            "studio.composition.updated",
-            json!({ "projectId": req.project_id, "composition": comp }),
-        ));
-    }
-    Ok(result)
-}
-
-fn handle_unpack_layers(
-    pid: &str,
-    params: &Value,
-    events: &mut Vec<PushEvent>,
-) -> Result<Value, String> {
-    let payload = inject_project_id(pid, params);
-    let mut req: MotionCraftUnpackRequest = serde_json::from_value(payload)
-        .map_err(|e| format!("Requête éclatement Motion Craft invalide : {e}"))?;
-    req.from_studio_ui = true;
-    let result = unpack_motion_craft_clip_on_timeline(&req)?;
     if let Some(comp) = result.get("composition") {
         events.push(PushEvent::new(
             "studio.composition.updated",

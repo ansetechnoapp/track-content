@@ -1,5 +1,5 @@
 /**
- * Fidélité du moteur LiveScene (Lots LS4-A, LS4-A.1 et LS4-B) : 8 essais bloquants dans un vrai Edge/Chromium sans fenêtre.
+ * Fidélité du moteur LiveScene (Lots LS4-A, LS4-A.1, LS4-B & CapCut Evolution) : 10 essais bloquants dans un vrai Edge/Chromium sans fenêtre.
  * Les scènes sont assemblées avec les vrais fichiers du moteur, comme `render_motion_craft_html` (motion_craft.rs).
  * Tout est écrit dans os.tmpdir() puis supprimé : ni le dépôt ni la base utilisateur ne sont touchés.
  */
@@ -48,7 +48,13 @@ const escapeScript = (source) => source.replaceAll('</', '<\\/');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function buildSceneHtml({ component, params = {}, sceneOverrides = { elements: {}, added: [] }, durationSec = 4 }) {
+function buildSceneHtml({
+  component,
+  params = {},
+  sceneOverrides = { elements: {}, added: [] },
+  durationSec = 4,
+  interactive = false,
+}) {
   const config = {
     component,
     width: WIDTH,
@@ -57,11 +63,34 @@ function buildSceneHtml({ component, params = {}, sceneOverrides = { elements: {
     tokens: TOKENS,
     params,
     sceneOverrides,
-    interactive: false,
+    interactive,
     initialTimeSec: 0,
   };
-  const gsap = component === 'custom_html'
+  const gsap = component === 'custom_html' && params.useGsap !== false
     ? `<script>${escapeScript(readRuntime('gsap-3.14.2/gsap.min.js'))}</script>`
+    : '';
+  const three = component === 'custom_html' && params.useThree === true
+    ? `<script id="mc-three-core-src" type="text/plain">${escapeScript(readRuntime('three-0.180.0/three.core.min.js'))}</script>
+<script id="mc-three-src" type="text/plain">${escapeScript(readRuntime('three-0.180.0/three.module.min.js'))}</script>
+<script type="module">
+const coreSrc = document.getElementById('mc-three-core-src')?.textContent || '';
+const moduleSrc = document.getElementById('mc-three-src')?.textContent || '';
+const coreUrl = URL.createObjectURL(new Blob([coreSrc], { type: 'text/javascript' }));
+let moduleUrl = null;
+try {
+  const patchedModuleSrc = moduleSrc.replaceAll('"./three.core.min.js"', JSON.stringify(coreUrl));
+  moduleUrl = URL.createObjectURL(new Blob([patchedModuleSrc], { type: 'text/javascript' }));
+  window.THREE = await import(moduleUrl);
+} catch (err) {
+  window.__tcErrors = window.__tcErrors || [];
+  window.__tcErrors.push({ stage: 'three_import', message: String(err) });
+} finally {
+  if (moduleUrl) URL.revokeObjectURL(moduleUrl);
+  URL.revokeObjectURL(coreUrl);
+}
+window.__tcThreeReady = true;
+window.dispatchEvent(new Event('tc-three-ready'));
+</script>`
     : '';
   const replacements = {
     __MC_WIDTH__: String(WIDTH),
@@ -78,6 +107,7 @@ function buildSceneHtml({ component, params = {}, sceneOverrides = { elements: {
     __MC_BOTTOM_PAD__: String(TOKENS.bottomSafeZonePx + 48),
     __MC_SPEAKER_BOTTOM__: String(TOKENS.bottomSafeZonePx + 16),
     __MC_GSAP_SCRIPT__: gsap,
+    '<!-- __MC_THREE_SCRIPT__ -->': three,
     __MC_CONFIG_JSON__: escapeScript(JSON.stringify(config)),
     __MC_LIVE_RUNTIME_JS__: escapeScript(readRuntime('live-scene-runtime.js')),
   };
@@ -545,4 +575,192 @@ test('isolated_edge_profile_blocks_signin_cleans_temp_and_supports_source_in_sec
   const prefs = JSON.parse(fs.readFileSync(path.join(profileDir, 'Default', 'Preferences'), 'utf8'));
   assert.equal(prefs.signin?.allowed, false);
   assert.equal(prefs.edge?.implicit_signin_enabled, false);
+});
+
+test('svg_element_supports_drag_transform_and_inline_text_edit', { timeout: TEST_TIMEOUT_MS }, async (t) => {
+  const scene = await openScene('svg-interactive', {
+    component: 'workflow_pipeline_flow',
+    durationSec: 4,
+    interactive: true,
+    params: {
+      title: 'Flux SVG',
+      nodes: [
+        { label: 'Étape A', sublabel: 'Entrée', stepTimeSec: 0.1 },
+        { label: 'Étape B', sublabel: 'Sortie', stepTimeSec: 0.2 },
+      ],
+      counters: [{ name: 'Nœuds', unit: 'actifs', mode: 'active_count' }],
+    },
+  });
+
+  // Vérifie que les nœuds SVG <g data-tc-id="wf_node_i"> sont exposés par live-scene-runtime.js
+  // et supportent le déplacement souris (transform-box: fill-box) + l'édition inline du <text>.
+  const initial = await browser.evaluate(`(async () => {
+    window.__tcSeek(2.0);
+    const msgs = [];
+    window.addEventListener('message', (ev) => {
+      if (ev.data?.source === 'tc-live-scene') msgs.push(ev.data);
+    });
+    window.__tcMsgs = msgs;
+
+    const layers = await new Promise((resolve) => {
+      window.addEventListener('message', function onLayers(ev) {
+        if (ev.data?.type !== 'ls-layers') return;
+        window.removeEventListener('message', onLayers);
+        resolve(ev.data.layers);
+      });
+      window.postMessage({ type: 'ls-set-overrides', overrides: { elements: {}, added: [] } }, '*');
+    });
+
+    const node0 = document.querySelector('[data-tc-id="wf_node_0"]');
+    const node1 = document.querySelector('[data-tc-id="wf_node_1"]');
+    const r0 = node0.getBoundingClientRect();
+    const r1 = node1.getBoundingClientRect();
+    return {
+      isSvg0: node0 instanceof SVGElement && !(node0 instanceof HTMLElement),
+      hasLayer0: layers.some((l) => l.id === 'wf_node_0'),
+      hasLayer1: layers.some((l) => l.id === 'wf_node_1'),
+      r0: { left: r0.left, top: r0.top, width: r0.width, height: r0.height },
+      r1: { left: r1.left, top: r1.top, width: r1.width, height: r1.height },
+    };
+  })()`);
+  assert.equal(initial.isSvg0, true, 'wf_node_0 doit être un SVGElement (non HTMLElement)');
+  assert.equal(initial.hasLayer0, true, 'wf_node_0 doit apparaître dans ls-layers');
+  assert.equal(initial.hasLayer1, true, 'wf_node_1 doit apparaître dans ls-layers');
+
+  // Déplacement souris réel (pointerdown -> pointermove -> pointerup) sur wf_node_1.
+  const dragResult = await browser.evaluate(`(async () => {
+    const node1 = document.querySelector('[data-tc-id="wf_node_1"]');
+    const before = node1.getBoundingClientRect();
+    const sx = before.left + before.width / 2;
+    const sy = before.top + before.height / 2;
+    node1.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: sx, clientY: sy, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { button: 0, clientX: sx + 48, clientY: sy - 22, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { button: 0, clientX: sx + 48, clientY: sy - 22, bubbles: true }));
+    window.__tcSeek(2.0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const after = node1.getBoundingClientRect();
+    const cs = getComputedStyle(node1);
+    const selected = window.__tcMsgs.find((m) => m.type === 'ls-select' && m.elementId === 'wf_node_1');
+    return {
+      dx: after.left - before.left,
+      dy: after.top - before.top,
+      transformBox: cs.transformBox,
+      selected: Boolean(selected),
+    };
+  })()`);
+  t.diagnostic(`drag SVG wf_node_1 : dx=${dragResult.dx.toFixed(1)}, dy=${dragResult.dy.toFixed(1)}, transformBox=${dragResult.transformBox}`);
+  assert.equal(dragResult.selected, true, 'le clic souris sur wf_node_1 doit émettre ls-select');
+  assert.equal(dragResult.transformBox, 'fill-box', 'un SVGElement déplacé doit utiliser transform-box: fill-box');
+  assert.ok(Math.abs(dragResult.dx - 48) <= 3, `dx SVG attendu ~48 px, obtenu ${dragResult.dx}`);
+  assert.ok(Math.abs(dragResult.dy - (-22)) <= 3, `dy SVG attendu ~-22 px, obtenu ${dragResult.dy}`);
+
+  // Édition inline du <text data-mc-text-path="nodes.0.label"> dans wf_node_0 via <input id="tc-svg-inline-input">.
+  await scene.setOverrides({ elements: { wf_node_0: { dx: 15, dy: 10 } }, added: [] });
+  const editResult = await browser.evaluate(`(async () => {
+    window.__tcSeek(2.0);
+    const node0 = document.querySelector('[data-tc-id="wf_node_0"]');
+    const label0 = node0.querySelector('[data-mc-text-path="nodes.0.label"]');
+    label0.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    const inp = document.getElementById('tc-svg-inline-input');
+    if (!inp) return { inputOpened: false };
+    const beforeVal = inp.value;
+    inp.value = 'Étape A modifiée';
+    inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const patch = window.__tcMsgs.find((m) => m.type === 'ls-text-patch' && m.textPath === 'nodes.0.label');
+    return {
+      inputOpened: true,
+      beforeVal,
+      textAfter: label0.textContent,
+      patchValue: patch ? patch.value : null,
+      patchElementId: patch ? patch.elementId : null,
+    };
+  })()`);
+  t.diagnostic(`édition inline SVG : ${JSON.stringify(editResult)}`);
+  assert.equal(editResult.inputOpened, true, 'le double-clic sur un <text> SVG doit ouvrir #tc-svg-inline-input');
+  assert.equal(editResult.beforeVal, 'Étape A');
+  assert.equal(editResult.textAfter, 'Étape A modifiée');
+  assert.equal(editResult.patchElementId, 'wf_node_0');
+  assert.equal(editResult.patchValue, 'Étape A modifiée');
+});
+
+test('custom_html_use_three_loads_offline_and_seeks_deterministically', { timeout: TEST_TIMEOUT_MS }, async (t) => {
+  await openScene('custom-three-offline', {
+    component: 'custom_html',
+    durationSec: 4,
+    interactive: true,
+    params: {
+      useThree: true,
+      useGsap: false,
+      html: `<canvas id="gl-canvas" width="640" height="360"></canvas>
+        <div data-tc-id="overlay_title" data-tc-label="Titre 3D" data-tc-kind="text" style="position:absolute;left:120px;top:90px;padding:16px 28px;font-size:48px;font-weight:800;color:#F8FAFC;background:rgba(17,19,24,0.75);border-radius:12px;">Cube 3D</div>`,
+      css: '#gl-canvas { position:absolute; inset:0; width:1920px; height:1080px; display:block; }',
+      script: `
+        const scene = new THREE.Scene();
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(1, 1, 1),
+          new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
+        );
+        scene.add(mesh);
+        window.__tcThreeSeekLog = [];
+        window.__tcThreeInfo = {
+          revision: THREE.REVISION,
+          isScene: scene instanceof THREE.Scene,
+          childCount: scene.children.length,
+        };
+        window.__tcOnSeek = (timeSec) => {
+          mesh.rotation.y = timeSec * Math.PI;
+          mesh.position.x = timeSec * 2;
+          window.__tcThreeSeekLog.push(Number(timeSec.toFixed(3)));
+          window.__tcThreeMeshState = { rotY: mesh.rotation.y, posX: mesh.position.x };
+        };
+      `,
+    },
+  });
+
+  const probe = await browser.evaluate(`(async () => {
+    const msgs = [];
+    window.addEventListener('message', (ev) => {
+      if (ev.data?.source === 'tc-live-scene') msgs.push(ev.data);
+    });
+    window.__tcSeek(0.5);
+    const s05a = { ...window.__tcThreeMeshState };
+    window.__tcSeek(1.25);
+    const s125 = { ...window.__tcThreeMeshState };
+    window.__tcSeek(0.5);
+    const s05b = { ...window.__tcThreeMeshState };
+
+    const overlay = document.querySelector('[data-tc-id="overlay_title"]');
+    const rect = overlay.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    overlay.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: cx, clientY: cy, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { button: 0, clientX: cx, clientY: cy, bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const selected = msgs.find((m) => m.type === 'ls-select' && m.elementId === 'overlay_title');
+
+    return {
+      errors: window.__tcErrors || [],
+      threeLoaded: Boolean(window.THREE),
+      info: window.__tcThreeInfo,
+      s05a,
+      s125,
+      s05b,
+      seekLog: window.__tcThreeSeekLog,
+      hitIsOverlay: hit === overlay || overlay.contains(hit),
+      selectedOverlay: Boolean(selected),
+    };
+  })()`);
+  t.diagnostic(`Three.js info=${JSON.stringify(probe.info)}, seekLog=${JSON.stringify(probe.seekLog)}, errors=${JSON.stringify(probe.errors)}`);
+  assert.deepEqual(probe.errors, [], `aucune erreur attendue lors du chargement hors-ligne de Three.js : ${JSON.stringify(probe.errors)}`);
+  assert.equal(probe.threeLoaded, true, 'window.THREE doit être chargé hors-ligne');
+  assert.equal(probe.info?.revision, '180');
+  assert.equal(probe.info?.isScene, true);
+  assert.equal(probe.info?.childCount, 1);
+  assert.ok(Math.abs(probe.s125.rotY - 1.25 * Math.PI) <= 1e-6);
+  assert.ok(Math.abs(probe.s05a.rotY - probe.s05b.rotY) <= 1e-6 && Math.abs(probe.s05a.posX - probe.s05b.posX) <= 1e-6, 'window.__tcOnSeek doit être déterministe');
+  assert.deepEqual(probe.seekLog.slice(-3), [0.5, 1.25, 0.5]);
+  assert.equal(probe.hitIsOverlay, true, 'la surcouche HTML [data-tc-id] doit rester au-dessus du canvas WebGL');
+  assert.equal(probe.selectedOverlay, true, 'la surcouche HTML [data-tc-id] doit émettre ls-select au clic');
 });

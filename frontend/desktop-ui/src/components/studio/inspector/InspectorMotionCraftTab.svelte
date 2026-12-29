@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from '../../../lib/state.svelte';
   import { studio } from '../../../lib/studio.svelte';
   import { motionWorkspace } from '../../../lib/motionWorkspace.svelte';
   import {
@@ -17,7 +18,6 @@
   } = $props();
 
   let subTab = $state<'element' | 'scene'>('element');
-  let keepSourceOnUnpack = $state<boolean>(true);
   let advancedJson = $state<string>('{}');
   let advancedError = $state<string | null>(null);
   let showHumanSection = $state<boolean>(false);
@@ -34,7 +34,6 @@
   const component = $derived(motionCraftLive.component);
   const durationSec = $derived(motionCraftLive.durationSec);
   const params = $derived(motionCraftLive.params);
-  const unpacking = $derived(motionCraftLive.unpacking);
   const orphanCount = $derived(
     isSynced ? Object.keys(motionCraftLive.sceneOverrides.orphanedElements ?? {}).length : 0,
   );
@@ -124,6 +123,14 @@
     }
   }
 
+  function openSubtimeline(): void {
+    if (app.studioView === 'montage_video') {
+      motionCraftLive.openInPlaceLiveScene(selectedId);
+    } else {
+      motionWorkspace.openLiveScene(selectedId);
+    }
+  }
+
   const backdropObj = $derived((params.backdrop as JsonObj | undefined) ?? {});
   const speakerObj = $derived((params.speakerOverlay as JsonObj | undefined) ?? {});
   const itemsList = $derived(Array.isArray(params.items) ? (params.items as JsonObj[]) : []);
@@ -147,10 +154,10 @@
       <button
         type="button"
         class="btn xs primary"
-        onclick={() => motionWorkspace.openLiveScene(selectedId)}
-        title="Ouvrir l’atelier Scène vivante (calques + sous-timeline voix)"
+        onclick={openSubtimeline}
+        title="Ouvrir la sous-timeline sur place dans Montage vidéo"
       >
-        ◈ Atelier
+        ◈ Sous-timeline
       </button>
     {/if}
   </div>
@@ -226,8 +233,20 @@
         <textarea class="text-area mono" rows="4" value={String(params.css ?? '')} oninput={(e) => patchParam('css', e.currentTarget.value)} disabled={selectedTrackLocked}></textarea>
       </div>
       <div class="mc-field-col">
-        <span class="k">Script GSAP 3.14.2</span>
+        <span class="k">Script GSAP 3.14.2 / Three.js</span>
         <textarea class="text-area mono" rows="4" value={String(params.script ?? '')} oninput={(e) => patchParam('script', e.currentTarget.value)} disabled={selectedTrackLocked}></textarea>
+      </div>
+      <div class="flat-row">
+        <span class="k">Moteur 3D Three.js</span>
+        <label class="mc-check">
+          <input
+            type="checkbox"
+            checked={Boolean(params.useThree)}
+            onchange={(e) => patchParam('useThree', e.currentTarget.checked)}
+            disabled={selectedTrackLocked}
+          />
+          <span>Activer (opt-in)</span>
+        </label>
       </div>
 
     {:else if component === 'kinetic_stat_hero'}
@@ -388,17 +407,6 @@
       <button type="button" class="btn sm primary" style="width:100%; margin-top:6px;" disabled={selectedTrackLocked} onclick={() => void motionCraftLive.saveRecipeNow()}>
         Activer l’édition LiveScene
       </button>
-    {:else}
-      <details class="mc-details">
-        <summary>Conversion en pistes natives (Voie 1)</summary>
-        <div class="flat-row" style="margin-top:4px;">
-          <span class="k">Garder le bloc source</span>
-          <label class="mc-check"><input type="checkbox" bind:checked={keepSourceOnUnpack} /><span>Oui</span></label>
-        </div>
-        <button type="button" class="btn sm" style="width:100%; margin-top:4px;" disabled={selectedTrackLocked || unpacking} onclick={() => void motionCraftLive.unpackToNativeLayers(keepSourceOnUnpack)}>
-          {unpacking ? 'Éclatement…' : 'Éclater en pistes natives'}
-        </button>
-      </details>
     {/if}
   {/if}
 </div>

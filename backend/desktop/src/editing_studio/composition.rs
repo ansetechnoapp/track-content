@@ -2440,13 +2440,29 @@ impl Composition {
             check_range(clip.start_us, clip.source_in_us, clip.duration_us)?;
             let source_duration_us =
                 scale_video_time_us(clip.duration_us, self.video_playback_rate(&clip.clip_id));
-            check_asset(
-                &self.assets,
-                &clip.asset_id,
-                CompositionAssetKind::Video,
-                clip.source_in_us,
-                source_duration_us,
-            )?;
+            if self.motion_craft_recipes.contains_key(&clip.clip_id) {
+                let asset = self
+                    .assets
+                    .iter()
+                    .find(|asset| asset.asset_id == clip.asset_id)
+                    .ok_or("Un clip pointe vers un média absent de la composition.")?;
+                if asset.kind != CompositionAssetKind::Video {
+                    return Err("Le type de média ne correspond pas à la piste du clip.".into());
+                }
+                if clip.source_in_us.saturating_add(source_duration_us) > 20_000_000 {
+                    return Err(
+                        "Une LiveScene ne peut pas dépasser 20 secondes de durée source.".into(),
+                    );
+                }
+            } else {
+                check_asset(
+                    &self.assets,
+                    &clip.asset_id,
+                    CompositionAssetKind::Video,
+                    clip.source_in_us,
+                    source_duration_us,
+                )?;
+            }
         }
         for clip in &self.image_clips {
             check_clip_id(&mut clip_ids, &clip.clip_id)?;
@@ -3965,5 +3981,59 @@ mod tests {
             Some(&super::CompositionBlendMode::Screen)
         );
         assert_eq!(decoded.transform_groups.len(), 1);
+    }
+
+    #[test]
+    fn live_scene_allows_trim_right_beyond_baked_asset_up_to_20s() {
+        let mut comp = Composition::blank("project", "LiveScene 20s");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(CompositionAsset {
+            asset_id: "ls-asset".into(),
+            kind: CompositionAssetKind::Video,
+            name: "scene.mp4".into(),
+            path: "C:/fixture/scene.mp4".into(),
+            sha256: "0".repeat(64),
+            duration_us: 4_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "ls-1".into(),
+            asset_id: "ls-asset".into(),
+            track_id: track_id.clone(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 12_000_000,
+        });
+        let recipe = serde_json::from_value(serde_json::json!({
+            "component": "clean_typo_punch",
+            "durationSec": 4.0,
+            "fps": 30,
+            "aspectRatio": "16:9",
+            "width": 1920,
+            "height": 1080,
+            "params": { "lines": ["Test"] },
+            "cacheKey": "abc"
+        }))
+        .unwrap();
+        comp.motion_craft_recipes.insert("ls-1".into(), recipe);
+        assert!(comp.validate().is_ok());
+
+        comp.video_clips[0].duration_us = 20_000_000;
+        assert!(comp.validate().is_ok());
+
+        comp.video_clips[0].source_in_us = 1_000_000;
+        comp.video_clips[0].duration_us = 19_000_001;
+        assert!(comp.validate().is_err());
+
+        // Un clip vidéo classique (non LiveScene) reste borné à asset.duration_us.
+        comp.video_clips[0].source_in_us = 0;
+        comp.video_clips[0].duration_us = 5_000_000;
+        comp.motion_craft_recipes.clear();
+        assert!(comp.validate().is_err());
     }
 }

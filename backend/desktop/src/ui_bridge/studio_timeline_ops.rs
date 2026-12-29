@@ -6,7 +6,7 @@
 //! - Presse-papiers clips (`paste_clips`) et copie/collage d'attributs (`paste_attributes`)
 //! - Édition étendue de l'inspecteur (`update_clip_extended` : images-clés, courbes Bézier,
 //!   variations visuelles, débit vidéo, entrée source, fondus, traitements texte, quiz)
-//! - Liaison / déliaison de clips (`toggle_link`)
+//! - Liaison / déliaison de clips (`toggle_link`, parité CapCut : dissolution complète)
 //! - Gestion complète des pistes (`insert_track`, `rename_track`, `move_track`, `delete_track`,
 //!   `duplicate_track`, `transfer_track`)
 //! - Gestion complète des chronologies (`duplicate`, `pin`, `reorder`)
@@ -443,14 +443,16 @@ pub(crate) fn apply_delete_clips(
     ripple: bool,
 ) -> Result<usize, String> {
     let mut seen = HashSet::new();
-    let unique_ids: Vec<String> = clip_ids
+    let seed_ids: Vec<String> = clip_ids
         .iter()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty() && seen.insert(s.clone()))
         .collect();
-    if unique_ids.is_empty() {
+    if seed_ids.is_empty() {
         return Err("Aucun clip valide à supprimer.".to_owned());
     }
+    // Parité CapCut : supprimer un membre d'un groupe lié supprime tout le groupe solidairement.
+    let unique_ids = composition.expand_linked_group_ids(&seed_ids);
 
     if ripple {
         let mut targets: Vec<(String, i64)> = Vec::new();
@@ -853,6 +855,11 @@ fn clone_clip_at(
     }
 
     copy_clip_metadata(composition, clip_id, &new_id);
+    crate::editing_studio::motion_craft_recipes::share_recipe_after_duplicate(
+        composition,
+        clip_id,
+        &new_id,
+    );
     composition.validate()?;
     Ok(new_id)
 }
@@ -1437,12 +1444,11 @@ pub fn handle_composition_toggle_link(
         if let Some(single_id) = clip_id
             && clip_ids.len() < 2
         {
-            if composition.linked_clip_group(single_id).is_some() {
-                composition.unlink_clip(single_id);
+            if composition.dissolve_linked_group_for_clip(single_id) {
                 return composition.validate();
             }
             return Err(
-                "Sélectionne au moins deux clips sur des pistes distinctes pour les lier."
+                "Sélectionne au moins deux clips pour les grouper."
                     .to_owned(),
             );
         }
@@ -1455,15 +1461,13 @@ pub fn handle_composition_toggle_link(
                     clip_ids.iter().all(|id| group_set.contains(id.as_str()))
                 });
             if all_same_group {
-                for id in &clip_ids {
-                    composition.unlink_clip(id);
-                }
+                composition.dissolve_linked_groups_for_clips(&clip_ids);
             } else {
                 composition.link_clip_group(clip_ids.clone())?;
             }
             return composition.validate();
         }
-        Err("Aucun clip sélectionné à lier ou délier.".to_owned())
+        Err("Aucun clip sélectionné à grouper ou séparer.".to_owned())
     })
 }
 
@@ -1646,9 +1650,14 @@ pub fn handle_composition_transfer_track(
             .or_insert_with(|| ensure_asset(&source_comp, &mut target_comp, &v.asset_id))
             .clone();
         let mut cloned = v.clone();
-        cloned.clip_id = format!("clip-{}", uuid::Uuid::new_v4().simple());
+        let new_cid = format!("clip-{}", uuid::Uuid::new_v4().simple());
+        cloned.clip_id = new_cid.clone();
         cloned.track_id = dst_track_id.clone();
         cloned.asset_id = aid;
+        if let Some(mut recipe) = source_comp.motion_craft_recipes.get(&v.clip_id).cloned() {
+            recipe.linked_sfx_clip_ids.clear();
+            target_comp.motion_craft_recipes.insert(new_cid, recipe);
+        }
         target_comp.video_clips.push(cloned);
     }
     for im in source_comp.image_clips.iter().filter(|c| c.track_id == track_id) {
@@ -2161,7 +2170,11 @@ pub fn handle_composition_share_selection(
 #[cfg(test)]
 mod tests {
     use super::{MoveClipsRequest, apply_delete_side, apply_move_clips, duplicate_single_clip};
-    use crate::editing_studio::{Composition, TextAlignment, TextClip};
+    use crate::editing_studio::{
+        Composition, CompositionAsset, CompositionAssetKind, MediaFitMode, TextAlignment, TextClip,
+        VideoClip,
+    };
+    use serde_json::json;
 
     fn sample_comp_with_text() -> Composition {
         let mut comp = Composition::blank("proj-test", "Montage test");
@@ -2726,5 +2739,125 @@ mod tests {
         assert_eq!(comp.text_clips.len(), 1);
         assert_eq!(comp.text_clips[0].clip_id, "text-3");
         assert_eq!(comp.text_clips[0].start_us, 0);
+    }
+
+    #[test]
+    fn apply_delete_clips_deletes_linked_group_members_together() {
+        let mut comp = sample_comp_with_text();
+        let second_track = comp.add_track().expect("second track");
+        comp.text_clips.push(TextClip {
+            clip_id: "text-2".into(),
+            track_id: second_track,
+            start_us: 500_000,
+            duration_us: 2_000_000,
+            text: "Lié".into(),
+            font_size_px: 40.0,
+            color_hex: "#FFFFFF".into(),
+            x_percent: 50.0,
+            y_percent: 60.0,
+            alignment: TextAlignment::Center,
+            bold: false,
+            box_style: None,
+        });
+        comp.link_clip_group(vec!["text-1".into(), "text-2".into()])
+            .expect("link");
+        let deleted = super::apply_delete_clips(&mut comp, &["text-1".to_owned()], false)
+            .expect("group delete");
+        assert_eq!(deleted, 2);
+        assert!(comp.text_clips.is_empty());
+        assert!(comp.linked_clip_groups.is_empty());
+    }
+
+    fn comp_with_live_scene_and_broll() -> Composition {
+        let mut comp = Composition::blank("proj_ops_ls", "Ops LiveScene");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(CompositionAsset {
+            asset_id: "vid-ls".into(),
+            kind: CompositionAssetKind::Video,
+            name: "scene.mp4".into(),
+            path: "C:/fixture/scene.mp4".into(),
+            sha256: "0".repeat(64),
+            duration_us: 4_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.assets.push(CompositionAsset {
+            asset_id: "vid-broll".into(),
+            kind: CompositionAssetKind::Video,
+            name: "broll.mp4".into(),
+            path: "C:/fixture/broll.mp4".into(),
+            sha256: "1".repeat(64),
+            duration_us: 4_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "ls-1".into(),
+            asset_id: "vid-ls".into(),
+            track_id: track_id.clone(),
+            start_us: 0,
+            source_in_us: 0,
+            duration_us: 4_000_000,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "broll-1".into(),
+            asset_id: "vid-broll".into(),
+            track_id,
+            start_us: 4_000_000,
+            source_in_us: 0,
+            duration_us: 4_000_000,
+        });
+        let recipe = serde_json::from_value(json!({
+            "component": "clean_typo_punch",
+            "durationSec": 4.0,
+            "fps": 30,
+            "aspectRatio": "16:9",
+            "width": 1920,
+            "height": 1080,
+            "params": { "lines": ["Live"] },
+            "linkedSfxClipIds": ["sfx-1"],
+            "cacheKey": "abc"
+        }))
+        .unwrap();
+        comp.motion_craft_recipes.insert("ls-1".into(), recipe);
+        comp.video_fit_modes
+            .insert("ls-1".into(), MediaFitMode::Cover);
+        comp
+    }
+
+    #[test]
+    fn paste_attributes_does_not_copy_live_scene_recipe() {
+        let mut comp = comp_with_live_scene_and_broll();
+        super::copy_clip_metadata(&mut comp, "ls-1", "broll-1");
+        assert!(comp.motion_craft_recipes.contains_key("ls-1"));
+        assert!(!comp.motion_craft_recipes.contains_key("broll-1"));
+        assert_eq!(
+            comp.video_fit_modes.get("broll-1"),
+            Some(&MediaFitMode::Cover)
+        );
+    }
+
+    #[test]
+    fn duplicate_single_clip_keeps_recipe_and_clears_linked_sfx() {
+        let mut comp = comp_with_live_scene_and_broll();
+        let dup_id = duplicate_single_clip(&mut comp, "ls-1").expect("duplicate live scene");
+        assert_eq!(
+            comp.motion_craft_recipes["ls-1"].linked_sfx_clip_ids,
+            vec!["sfx-1".to_owned()]
+        );
+        assert!(comp.motion_craft_recipes.contains_key(&dup_id));
+        assert!(
+            comp.motion_craft_recipes[&dup_id]
+                .linked_sfx_clip_ids
+                .is_empty()
+        );
     }
 }

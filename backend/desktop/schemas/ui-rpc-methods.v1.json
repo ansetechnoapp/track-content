@@ -423,7 +423,6 @@
     {"method":"studio.motion.craft.preview_html","params":[],"gate":null},
     {"method":"studio.motion.craft.render","params":["composition","dryRun","dry_run"],"gate":null},
     {"method":"studio.motion.craft.save_recipe","params":[],"gate":null},
-    {"method":"studio.motion.craft.unpack_layers","params":["composition"],"gate":null},
     {"method":"studio.motion.craft.update_clip","params":["composition"],"gate":null},
     {"method":"studio.packaging.audit","params":["badge","channelId","maxWords","max_words","projectId","thumbnailHeadline","title"],"gate":null},
     {"method":"studio.preview.capture","params":["compositionId","contactSheetCount","outputPath","projectId","timecodeSec","width"],"gate":null},

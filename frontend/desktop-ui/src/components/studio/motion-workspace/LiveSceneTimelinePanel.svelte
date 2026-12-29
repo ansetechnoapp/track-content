@@ -9,13 +9,29 @@
   } from '../../../lib/studio/motionCraftLive.svelte';
 
   const comp = $derived(studio.activeComp);
-  const clipId = $derived(motionWorkspace.activeLiveSceneClipId ?? motionCraftLive.clipId);
+  const clipId = $derived(
+    motionCraftLive.focusedLiveSceneClipId ??
+      motionWorkspace.activeLiveSceneClipId ??
+      motionCraftLive.clipId,
+  );
   const vclip = $derived(
     comp && clipId ? (comp.video_clips.find((v) => v.clip_id === clipId) ?? null) : null,
   );
   const clipStartUs = $derived(vclip?.start_us ?? 0);
   const clipDurUs = $derived(Math.max(500_000, vclip?.duration_us ?? 3_000_000));
   const clipDurSec = $derived(clipDurUs / 1_000_000);
+  const sourceInSec = $derived(
+    motionCraftLive.clipId === clipId
+      ? Math.max(0, motionCraftLive.sourceInSec)
+      : Math.max(0, (vclip?.source_in_us ?? 0) / 1_000_000),
+  );
+  const sceneDurSec = $derived(
+    Math.max(
+      clipDurSec,
+      sourceInSec + clipDurSec,
+      motionCraftLive.clipId === clipId ? motionCraftLive.sceneDurationSec : clipDurSec,
+    ),
+  );
   const localTimeSec = $derived(
     Math.max(0, Math.min(clipDurSec, (studio.playheadUs - clipStartUs) / 1_000_000)),
   );
@@ -262,9 +278,14 @@
 
   const rulerTicks = $derived.by(() => {
     const step = clipDurSec <= 4 ? 0.5 : clipDurSec <= 10 ? 1.0 : 2.0;
-    const out: Array<{ sec: number; pct: number }> = [];
+    const out: Array<{ sec: number; labelSec: number; pct: number }> = [];
     for (let t = 0; t <= clipDurSec + 0.001; t += step) {
-      out.push({ sec: Number(t.toFixed(2)), pct: (Math.min(t, clipDurSec) / clipDurSec) * 100 });
+      const clamped = Math.min(t, clipDurSec);
+      out.push({
+        sec: Number(clamped.toFixed(2)),
+        labelSec: Number((sourceInSec + clamped).toFixed(2)),
+        pct: (clamped / clipDurSec) * 100,
+      });
     }
     return out;
   });
@@ -304,6 +325,7 @@
     const startX = e.clientX;
     const origStart = layer.startSec;
     const origDur = layer.durationSec;
+    const maxSceneEnd = sceneDurSec;
 
     const onMove = (me: PointerEvent) => {
       const deltaSec = ((me.clientX - startX) / laneW) * clipDurSec;
@@ -311,13 +333,13 @@
       let nextStart = origStart;
       let nextDur = origDur;
       if (mode === 'move') {
-        nextStart = Math.max(0, Math.min(clipDurSec - origDur, snap(origStart + deltaSec)));
+        nextStart = Math.max(0, Math.min(Math.max(0, maxSceneEnd - origDur), snap(origStart + deltaSec)));
       } else if (mode === 'trim_left') {
         const end = origStart + origDur;
         nextStart = Math.max(0, Math.min(end - 0.15, snap(origStart + deltaSec)));
         nextDur = Math.max(0.15, Number((end - nextStart).toFixed(2)));
       } else {
-        nextDur = Math.max(0.15, Math.min(clipDurSec - origStart, snap(origDur + deltaSec)));
+        nextDur = Math.max(0.15, Math.min(Math.max(0.15, maxSceneEnd - origStart), snap(origDur + deltaSec)));
       }
       motionCraftLive.patchElementOverride(layer.id, { startSec: nextStart, durationSec: nextDur });
     };
@@ -339,8 +361,13 @@
         {studio.playing ? '❚❚ Pause' : '▶ Lire'}
       </button>
       <span class="mono ls-tl-tc">
-        {localTimeSec.toFixed(2)}s / {clipDurSec.toFixed(2)}s
+        {(sourceInSec + localTimeSec).toFixed(2)}s / {(sourceInSec + clipDurSec).toFixed(2)}s
       </span>
+      {#if sourceInSec > 0.01}
+        <span class="ls-split-pill mono" title="Extrait coupé de la scène d'origine (Ctrl+B)">
+          Fenêtre {sourceInSec.toFixed(2)}–{(sourceInSec + clipDurSec).toFixed(2)}s
+        </span>
+      {/if}
       <label class="ls-loop-toggle">
         <input type="checkbox" bind:checked={loopScene} />
         <span>Boucler la scène</span>
@@ -357,7 +384,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="ls-row-lane ls-ruler-lane" bind:this={trackLaneEl} onpointerdown={startRulerScrub}>
         {#each rulerTicks as tk (tk.sec)}
-          <span class="ls-tick mono" style="left:{tk.pct}%;">{tk.sec}s</span>
+          <span class="ls-tick mono" style="left:{tk.pct}%;">{tk.labelSec}s</span>
         {/each}
         {#each sfxMarkers as sfx (sfx.id)}
           <span class="ls-sfx-pin" style="left:{sfx.pct}%;" title={`SFX : ${sfx.label} (${sfx.relSec.toFixed(2)}s)`}>◆</span>
@@ -387,9 +414,14 @@
 
     <div class="ls-tl-tracks-scroll">
       {#each layers as layer (layer.id)}
-        {@const leftPct = (Math.max(0, layer.startSec) / clipDurSec) * 100}
-        {@const widthPct = Math.max(4, (Math.min(layer.durationSec, clipDurSec - layer.startSec) / clipDurSec) * 100)}
-        {@const endSec = Math.min(clipDurSec, layer.startSec + layer.durationSec)}
+        {@const relStart = layer.startSec - sourceInSec}
+        {@const relEnd = layer.startSec + layer.durationSec - sourceInSec}
+        {@const outOfWindow = relEnd <= 0.02 || relStart >= clipDurSec - 0.02}
+        {@const visStart = Math.max(0, Math.min(clipDurSec, relStart))}
+        {@const visEnd = Math.max(visStart, Math.min(clipDurSec, relEnd))}
+        {@const leftPct = (visStart / clipDurSec) * 100}
+        {@const widthPct = outOfWindow ? 0 : Math.max(4, ((visEnd - visStart) / clipDurSec) * 100)}
+        {@const endSec = Math.min(sceneDurSec, layer.startSec + layer.durationSec)}
         {@const isSel = selectedElementId === layer.id}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -402,27 +434,31 @@
           <button
             type="button"
             class="ls-row-head ls-row-head-btn"
-            class:is-hidden={layer.hidden}
+            class:is-hidden={layer.hidden || outOfWindow}
             onclick={() => motionCraftLive.selectElement(layer.id)}
             title={layer.label}
           >
             <span class="ls-head-label">{layer.label}</span>
           </button>
           <div class="ls-row-lane">
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div
-              class="ls-el-bar"
-              class:is-selected={isSel}
-              class:is-hidden={layer.hidden}
-              class:is-locked={layer.locked}
-              style="left:{leftPct}%; width:{widthPct}%;"
-              onpointerdown={(e) => startBarDrag(e, layer, 'move')}
-            >
-              <div class="ls-trim-handle left" onpointerdown={(e) => startBarDrag(e, layer, 'trim_left')}></div>
-              <span class="ls-bar-label">{layer.label}</span>
-              <span class="ls-bar-time mono">{layer.startSec.toFixed(2)}–{endSec.toFixed(2)}s</span>
-              <div class="ls-trim-handle right" onpointerdown={(e) => startBarDrag(e, layer, 'trim_right')}></div>
-            </div>
+            {#if !outOfWindow}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
+                class="ls-el-bar"
+                class:is-selected={isSel}
+                class:is-hidden={layer.hidden}
+                class:is-locked={layer.locked}
+                style="left:{leftPct}%; width:{widthPct}%;"
+                onpointerdown={(e) => startBarDrag(e, layer, 'move')}
+              >
+                <div class="ls-trim-handle left" onpointerdown={(e) => startBarDrag(e, layer, 'trim_left')}></div>
+                <span class="ls-bar-label">{layer.label}</span>
+                <span class="ls-bar-time mono">{layer.startSec.toFixed(2)}–{endSec.toFixed(2)}s</span>
+                <div class="ls-trim-handle right" onpointerdown={(e) => startBarDrag(e, layer, 'trim_right')}></div>
+              </div>
+            {:else}
+              <span class="ls-out-hint mono">Hors fenêtre ({layer.startSec.toFixed(2)}–{endSec.toFixed(2)}s)</span>
+            {/if}
             <div class="ls-playhead-line" style="left:{playheadPct}%;"></div>
           </div>
         </div>
@@ -436,6 +472,7 @@
   .ls-tl-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 10px; background: var(--bg-surface); border-bottom: 1px solid var(--separator); font-size: 11px; }
   .ls-tl-left { display: inline-flex; align-items: center; gap: 10px; }
   .ls-tl-tc { font-size: 11px; color: var(--text-primary); font-weight: 700; }
+  .ls-split-pill { font-size: 10px; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-stroke); }
   .ls-loop-toggle { display: inline-flex; align-items: center; gap: 5px; color: var(--text-muted); font-size: 11px; cursor: pointer; }
   .ls-tl-hint { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ls-tl-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
@@ -457,6 +494,7 @@
   .ls-wave-bars { position: absolute; inset: 4px 2px; display: flex; align-items: center; gap: 1px; pointer-events: none; }
   .ls-wave-bar { flex: 1 1 0; background: var(--accent); opacity: 0.72; border-radius: 1px; }
   .ls-voice-empty { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--text-muted); pointer-events: none; }
+  .ls-out-hint { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); font-size: 10px; color: var(--text-muted); font-style: italic; pointer-events: none; }
   .ls-el-bar { position: absolute; top: 3px; bottom: 3px; border-radius: 5px; background: var(--bg-surface); border: 1.5px solid var(--accent); display: flex; align-items: center; justify-content: space-between; padding: 0 11px; gap: 6px; cursor: grab; user-select: none; overflow: hidden; }
   .ls-el-bar.is-selected { background: var(--accent-soft); }
   .ls-el-bar.is-hidden { opacity: 0.38; }

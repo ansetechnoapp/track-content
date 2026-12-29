@@ -24,7 +24,7 @@
 
   const targetLabel = $derived(
     activeGroup
-      ? `NULL · ${activeGroup.name}`
+      ? `Parent 2D · ${activeGroup.name}`
       : (studio.selectedClip?.label ?? 'Aucun clip'),
   );
 
@@ -283,7 +283,7 @@
     <div class="motion-ds-actions">
       <span class="motion-ds-title">Dope Sheet · {targetLabel}</span>
       {#if activeGroup}
-        <span class="motion-null-badge">NULL</span>
+        <span class="motion-null-badge">PARENT 2D</span>
       {/if}
       {#if groups.length > 0}
         <select
@@ -296,7 +296,7 @@
         >
           <option value="">Clip sélectionné</option>
           {#each groups as grp (grp.group_id)}
-            <option value={grp.group_id}>NULL · {grp.name}</option>
+            <option value={grp.group_id}>Parent 2D · {grp.name}</option>
           {/each}
         </select>
       {/if}
@@ -349,7 +349,7 @@
   </div>
 
   {#if !targetId}
-    <div class="motion-empty-hint">Sélectionnez un calque ou un Null Object pour éditer ses clés.</div>
+    <div class="motion-empty-hint">Sélectionnez un calque ou un Objet nul (Parent 2D) pour éditer ses clés.</div>
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="motion-ds-rows" bind:this={rowsEl} onpointerdown={startLasso}>

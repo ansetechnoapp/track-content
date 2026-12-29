@@ -1,9 +1,10 @@
 import { flushSync } from 'svelte';
 import { bridge } from '../../../lib/ipc';
 import { studio, type ExtendedComposition, type UnifiedClipRef } from '../../../lib/studio.svelte';
+import { motionCraftLive } from '../../../lib/studio/motionCraftLive.svelte';
 import { TIMELINE_MAX_PX_PER_SEC, TIMELINE_MIN_PX_PER_SEC } from '../../../lib/studio/timelineViewport.svelte';
 import { computeWheelZoomFactor, isZoomWheelGesture, normalizeWheelDelta } from '../../../lib/timelineWheel';
-import { clipOverlapsRange } from './timelineHelpers';
+import { clipOverlapsRange, sourceLimitForClip } from './timelineHelpers';
 import { getCachedVideoThumb, getCachedWaveform, requestAudioWaveform, requestVideoThumb } from './timelineMediaVisuals';
 import {
   buildDragOrigins,
@@ -15,6 +16,20 @@ import {
   type ExternalDragKind,
   type ExternalDropPreview,
 } from './timelineDrag';
+
+/** Limite de source pour trim-left/trim-right : une LiveScene peut s'étirer jusqu'à 20 s (recalculée à l'export). */
+export function resolveClipSourceLimitUs(
+  clipId: string,
+  allClips: UnifiedClipRef[],
+  comp: ExtendedComposition | null,
+): number | null {
+  const recipes = (comp as (ExtendedComposition & { motion_craft_recipes?: Record<string, unknown> }) | null)
+    ?.motion_craft_recipes;
+  if (motionCraftLive.isKnownLiveSceneClip(clipId) || Boolean(recipes?.[clipId])) {
+    return 20_000_000;
+  }
+  return sourceLimitForClip(clipId, allClips, comp?.assets ?? []);
+}
 
 export function computeEmptyHiddenTrackIds(
   hideEmptyTracks: boolean,
@@ -150,7 +165,10 @@ export function createInitialClipDrag(params: {
   scrollLeft: number;
 }): { drag: ClipDragState | null; lockedLinked: boolean; wasAlreadySelected: boolean } {
   const { ev, clip, mode, selectedClipIds, linkedGroups, allClips, lockedTrackIds, scrollLeft } = params;
-  const movingClipIds = mode === 'move' ? expandMovingClipIds(clip.clipId, selectedClipIds, linkedGroups) : [clip.clipId];
+  const movingClipIds =
+    mode === 'move' && !ev.altKey
+      ? expandMovingClipIds(clip.clipId, selectedClipIds, linkedGroups)
+      : [clip.clipId];
   const origins = buildDragOrigins(movingClipIds, allClips);
   if (Object.values(origins).some((o) => lockedTrackIds.has(o.trackId))) {
     return { drag: null, lockedLinked: true, wasAlreadySelected: false };
@@ -167,7 +185,7 @@ export function createInitialClipDrag(params: {
       startClientX: ev.clientX, startClientY: ev.clientY, startScrollLeft: scrollLeft,
       deltaUs: 0, previewStartUs: clip.startUs, previewDurationUs: clip.durationUs, previewSourceInUs: clip.sourceInUs ?? 0,
       moved: false, pointerX: ev.clientX, pointerY: ev.clientY, collision: false, targetTrackLocked: false,
-      snapGuideUs: null, pointerId: ev.pointerId, ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, wasAlreadySelected,
+      snapGuideUs: null, pointerId: ev.pointerId, ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, altKey: ev.altKey, wasAlreadySelected,
     },
   };
 }
@@ -348,12 +366,13 @@ export function computeHiddenTrackIds(params: {
 export function applyUnmovedClipClick(
   d: ClipDragState,
   selectedClipIds: string[],
-  selectClip: (id: string, additive: boolean) => void,
+  selectClip: (id: string, additive: boolean, isolate?: boolean) => void,
 ): void {
   if (d.mode !== 'move') return;
-  if (d.ctrlKey || d.shiftKey) selectClip(d.clipId, true);
-  else if (d.wasAlreadySelected && selectedClipIds.length > 1) selectClip(d.clipId, false);
-  else if (!selectedClipIds.includes(d.clipId)) selectClip(d.clipId, false);
+  if (d.ctrlKey || d.shiftKey) selectClip(d.clipId, true, d.altKey);
+  else if (d.altKey) selectClip(d.clipId, false, true);
+  else if (d.wasAlreadySelected && selectedClipIds.length > 1) selectClip(d.clipId, false, false);
+  else if (!selectedClipIds.includes(d.clipId)) selectClip(d.clipId, false, false);
 }
 
 export function computeFitZoomPx(
