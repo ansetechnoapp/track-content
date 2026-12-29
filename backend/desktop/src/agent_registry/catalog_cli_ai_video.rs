@@ -1,4 +1,4 @@
-//! Registre SSOT des commandes CLI `cli.editing_studio.ai_video.*` (Lots L1-L3).
+//! Registre SSOT des commandes CLI `cli.editing_studio.ai_video.*` (Lots L1-L3 + Lot B).
 
 use super::catalog_cli::cli;
 use super::{Category, CommandDescriptor, Domain, HumanGate, RiskLevel};
@@ -8,8 +8,21 @@ const KEYWORDS: &[&str] = &[
     "a-roll",
     "b-roll",
     "google flow",
+    "flow",
+    "veo",
     "loremotion",
+    "ltx",
     "hf zerogpu",
+    "firefly",
+    "vheer",
+    "taaft",
+    "zsky",
+    "upsampler",
+    "upscale",
+    "i2v",
+    "text_to_video",
+    "480p",
+    "720p",
     "provenance",
     "monetisation",
     "quota",
@@ -47,7 +60,7 @@ pub fn cli_ai_video_commands() -> Vec<CommandDescriptor> {
             Visuals,
             Inspect,
             "Planifier un lot A-roll/B-roll IA selon quotas 0 €",
-            "Évalue les beats vidéo IA du ScriptVisualDocument contre les plafonds niche (<= 20 %, 8 clips) et choisit le fournisseur commercial optimal.",
+            "Évalue les beats vidéo IA du ScriptVisualDocument contre les plafonds niche (<= 20 %, 8 clips) et choisit le fournisseur commercial optimal (dont repli TAAFT + Upsampler).",
             "editing-studio ai-video plan-batch <project-id> --doc <doc.json> [--aspect <16:9|9:16>]",
             &["editing-studio ai-video plan-batch"],
             KEYWORDS,

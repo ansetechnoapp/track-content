@@ -9,6 +9,8 @@ pub use tc_core::runtime_paths as script_bridge;
 pub use tc_core::{host_wakeup as host_window, worker};
 #[path = "../../../src/active_planner/mod.rs"]
 pub mod active_planner;
+#[path = "../../../src/assisted_generation/mod.rs"]
+pub mod assisted_generation;
 #[path = "../../../src/autopilot/mod.rs"]
 pub mod autopilot;
 #[path = "../../../src/capability_lab/mod.rs"]

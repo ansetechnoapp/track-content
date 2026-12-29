@@ -570,25 +570,43 @@ impl DownloadState {
                     if self.records.contains_key(&id) {
                         continue;
                     }
+                    let clean_page = media_import::clean_url(&page_url);
                     let context = project_context_at_download(project_history, started_at_us);
-                    let project_id = context
-                        .map(|context| context.project_id.as_str())
-                        .unwrap_or("");
-                    let project = context
-                        .and_then(|context| context.project.clone())
-                        .filter(|candidate| candidate.project_id == project_id);
+                    let armed_match = super::provider_provenance::match_armed_assisted_project(
+                        (page_id > 0).then_some(page_id),
+                        &clean_page,
+                    );
+                    let (project_id, project, generation) =
+                        if let Some((_job_id, armed_pid)) = armed_match {
+                            let resolved_project = media_import::project_context(&armed_pid)
+                                .ok()
+                                .and_then(|c| c.import_project);
+                            (
+                                armed_pid,
+                                resolved_project,
+                                context.map_or(0, |context| context.generation),
+                            )
+                        } else {
+                            let pid = context
+                                .map(|context| context.project_id.as_str())
+                                .unwrap_or("")
+                                .to_owned();
+                            let proj = context
+                                .and_then(|context| context.project.clone())
+                                .filter(|candidate| candidate.project_id == pid);
+                            (pid, proj, context.map_or(0, |context| context.generation))
+                        };
                     let receipt = DownloadReceipt {
                         schema_version: RECEIPT_SCHEMA_VERSION,
                         id: id.clone(),
                         revision: 0,
                         filename,
-                        page: media_import::clean_url(&page_url),
+                        page: clean_page,
                         page_id_at_start: (page_id > 0).then_some(page_id),
                         project,
                         active_project_id_at_start: (!project_id.trim().is_empty())
-                            .then(|| project_id.to_owned()),
-                        project_generation_at_start: context
-                            .map_or(0, |context| context.generation),
+                            .then_some(project_id),
+                        project_generation_at_start: generation,
                         candidate_project_id: None,
                         download_failed: false,
                         import_attempts: 0,

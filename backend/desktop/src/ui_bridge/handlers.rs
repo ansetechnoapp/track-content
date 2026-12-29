@@ -477,6 +477,15 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                         ))
                     })
             }
+            m if m.starts_with("assisted.") => {
+                super::assisted::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode assisted inconnue : {m}"),
+                        ))
+                    })
+            }
             m if m.starts_with("drive.") => {
                 match super::drive::dispatch_drive(m, &request.params, context, &mut events) {
                     Some(res) => res,

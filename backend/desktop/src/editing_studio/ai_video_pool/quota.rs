@@ -232,7 +232,24 @@ impl AiVideoQuotaStore {
         }
     }
 
+    /// Retourne le meilleur upscaler commercial disponible (ex. `upsampler`, 3/j) pour rehausser un clip 480p.
+    pub fn recommend_upscaler(&self, registry: &AiVideoRegistry, now_sec: i64) -> Option<String> {
+        let mut upscalers: Vec<&AiVideoProviderSpec> = registry
+            .providers
+            .iter()
+            .filter(|spec| {
+                spec.commercial_status == CommercialStatus::VerifiedCommercial
+                    && spec.tier == "utility_upscaler"
+                    && self.status_for(spec, now_sec).available_now
+            })
+            .collect();
+        upscalers.sort_by_key(|p| p.priority);
+        upscalers.first().map(|p| p.id.clone())
+    }
+
     /// Sélectionne le meilleur fournisseur commercial disponible maintenant pour un rôle + mode donnés.
+    /// Exclut `tier == "utility_upscaler"` (ex. `upsampler`) de la génération primaire afin de préserver
+    /// ses crédits pour l'upscale 480p -> 1080p, sauf si explicitement demandé via `preferred_id`.
     pub fn recommend_provider(
         &self,
         registry: &AiVideoRegistry,
@@ -243,9 +260,10 @@ impl AiVideoQuotaStore {
         now_sec: i64,
     ) -> Option<String> {
         let is_9x16 = aspect_ratio.trim() == "9:16";
-        let eligible = |spec: &AiVideoProviderSpec| -> bool {
+        let eligible = |spec: &AiVideoProviderSpec, allow_utility: bool| -> bool {
             spec.commercial_status == CommercialStatus::VerifiedCommercial
                 && spec.execution_lane != "external_drive"
+                && (allow_utility || spec.tier != "utility_upscaler")
                 && spec.supports_role(role)
                 && spec.supports_mode(mode)
                 && (if is_9x16 { spec.supports_9x16 } else { spec.supports_16x9 })
@@ -253,12 +271,15 @@ impl AiVideoQuotaStore {
         };
         if let Some(pref) = preferred_id.map(str::trim).filter(|s| !s.is_empty())
             && let Some(spec) = registry.providers.iter().find(|p| p.id == pref)
-            && eligible(spec)
+            && eligible(spec, true)
         {
             return Some(spec.id.clone());
         }
-        let mut candidates: Vec<&AiVideoProviderSpec> =
-            registry.providers.iter().filter(|p| eligible(p)).collect();
+        let mut candidates: Vec<&AiVideoProviderSpec> = registry
+            .providers
+            .iter()
+            .filter(|p| eligible(p, false))
+            .collect();
         candidates.sort_by_key(|p| p.priority);
         candidates.first().map(|p| p.id.clone())
     }

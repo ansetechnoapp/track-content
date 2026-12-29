@@ -3,6 +3,7 @@
   import '../../styles/governance.css';
   import { autopilot, type AutopilotStage } from '../../lib/autopilot.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
+  import { assistedGeneration } from '../../lib/assistedGeneration.svelte';
   import { app } from '../../lib/state.svelte';
   import { visionMissions } from '../../lib/visionMissions.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
@@ -10,9 +11,10 @@
   import GovernanceDecisionInbox from './GovernanceDecisionInbox.svelte';
   import GovernanceRulesPanel from './GovernanceRulesPanel.svelte';
   import GovernanceHistoryPanel from './GovernanceHistoryPanel.svelte';
+  import AssistedGenerationQueuePanel from './AssistedGenerationQueuePanel.svelte';
   import VisionMissionQueuePanel from '../vision/VisionMissionQueuePanel.svelte';
 
-  type GovTab = 'inbox' | 'vision' | 'rules' | 'history';
+  type GovTab = 'inbox' | 'vision' | 'assisted' | 'rules' | 'history';
 
   const STAGES: { id: AutopilotStage; num: number; label: string }[] = [
     { id: 'ideation', num: 1, label: 'Idéation' },
@@ -63,6 +65,7 @@
       void activePlanner.loadForContext(pid || undefined).catch(() => undefined);
       void workspaceLeases.refresh().catch(() => undefined);
       void visionMissions.refresh().catch(() => undefined);
+      void assistedGeneration.refresh().catch(() => undefined);
     });
   });
 
@@ -85,6 +88,7 @@
     void activePlanner.loadForContext(pid || undefined).catch(() => undefined);
     void workspaceLeases.refresh().catch(() => undefined);
     void visionMissions.refresh().catch(() => undefined);
+    void assistedGeneration.refresh().catch(() => undefined);
   }
 </script>
 
@@ -198,6 +202,20 @@
     <button
       type="button"
       role="tab"
+      aria-selected={activeTab === 'assisted'}
+      class="gov-tab"
+      class:active={activeTab === 'assisted'}
+      onclick={() => (activeTab = 'assisted')}
+    >
+      <span>Prompts Assistés</span>
+      {#if assistedGeneration.summary.pendingCount > 0}
+        <span class="gov-badge accent">{assistedGeneration.summary.pendingCount}</span>
+      {/if}
+    </button>
+
+    <button
+      type="button"
+      role="tab"
       aria-selected={activeTab === 'rules'}
       class="gov-tab"
       class:active={activeTab === 'rules'}
@@ -235,6 +253,8 @@
     <GovernanceDecisionInbox onOpenRules={() => (activeTab = 'rules')} />
   {:else if activeTab === 'vision'}
     <VisionMissionQueuePanel scope="all" />
+  {:else if activeTab === 'assisted'}
+    <AssistedGenerationQueuePanel />
   {:else if activeTab === 'rules'}
     <GovernanceRulesPanel />
   {:else}

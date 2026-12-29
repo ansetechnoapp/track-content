@@ -2,6 +2,7 @@
 
 pub mod active_planner;
 pub mod analytics;
+pub mod assisted;
 pub mod autopilot;
 pub mod browser;
 pub mod capability_lab;
@@ -154,6 +155,7 @@ impl UiBridgeServer {
 
         if write_session_file {
             spawn_vision_inbox_watcher(Arc::clone(&hub), Arc::clone(&shutdown));
+            spawn_assisted_inbox_watcher(Arc::clone(&hub), Arc::clone(&shutdown));
         }
 
         let accept_token = token.clone();
@@ -354,6 +356,44 @@ fn spawn_vision_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
                         for event in vision::inbox_events(&report) {
                             hub.broadcast(&event);
                         }
+                    }
+                }
+            }
+        });
+}
+
+/// Fil de veille ciblé `_assisted_inbox/` (Lot C) : scrute toutes les 25 s uniquement
+/// lorsqu'au moins un job `queued` ou `armed` attend dans la file multi-projets.
+fn spawn_assisted_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
+    let _ = thread::Builder::new()
+        .name("assisted-inbox-watcher".to_owned())
+        .spawn(move || {
+            let mut tracker =
+                crate::assisted_generation::inbox::AssistedInboxStabilityTracker::default();
+            while !shutdown.load(Ordering::Acquire) {
+                for _ in 0..100 {
+                    if shutdown.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+                if shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                if let Ok(mut store) =
+                    crate::assisted_generation::store::AssistedGenerationStore::open()
+                    && store.has_pending_jobs()
+                    && let Ok(report) =
+                        crate::assisted_generation::inbox::poll_assisted_inbox_once(
+                            &mut store,
+                            &mut tracker,
+                            None,
+                            None,
+                            true,
+                        )
+                {
+                    for event in assisted::inbox_events(&report) {
+                        hub.broadcast(&event);
                     }
                 }
             }

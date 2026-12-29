@@ -1,6 +1,6 @@
 /**
  * Store Svelte 5 du Chat multi-abonnements intégré (Claude Code, Codex CLI, Antigravity agy.exe),
- * avec suivi temps réel Quotas, Context Window et Relais de secours (Lots 1-4 + Q1/Q2).
+ * avec suivi temps réel Quotas « Niveau Terminal », Context Window, Pool Vidéo IA et Relais (Lots 1-4 + Q1/Q2 + Lot A).
  */
 
 import { bridge } from './ipc';
@@ -130,13 +130,14 @@ class LocalChatStore {
   loading = $state(false);
   refreshingModels = $state(false);
   refreshingUsage = $state(false);
+  refreshingProviders = $state<string[]>([]);
   sending = $state(false);
   streaming = $state(false);
   error = $state<string | null>(null);
   pointerGhost = $state<CanvasPointerDragSnapshot | null>(null);
   focusComposerSeq = $state(0);
 
-  // Lots Q1/Q2 : Quotas, Context Window & Relais de secours
+  // Lots Q1/Q2 + Lot A : Quotas, Context Window & Relais de secours
   providerQuotas = $state<ProviderQuotaSnapshot[]>([]);
   threadContext = $state<ThreadContextSnapshot | null>(null);
   mediaQuotas = $state<MediaQuotasSnapshot | null>(null);
@@ -250,6 +251,12 @@ class LocalChatStore {
       const data = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
       const tid = typeof data.threadId === 'string' ? data.threadId : '';
       const mid = typeof data.messageId === 'string' ? data.messageId : '';
+
+      if (event === 'chat.usage.updated') {
+        this.applyUsagePayload(data as unknown as ChatUsageStatusPayload);
+        void this.loadStatus();
+        return;
+      }
 
       if (event === 'chat.stream.delta' && tid === this.activeThreadId) {
         const msg = this.messages.find((m) => m.messageId === mid);
@@ -389,12 +396,21 @@ class LocalChatStore {
         threadId: this.activeThreadId ?? undefined,
       });
       this.applyUsagePayload(res);
-      app.notify('success', 'Quotas et contexte actualisés.');
+      if (res.refreshingProviders && res.refreshingProviders.length > 0) {
+        app.notify('info', 'Quotas mis à jour · Antigravity en synchronisation arrière-plan…');
+      } else {
+        app.notify('success', 'Quotas et contexte actualisés.');
+      }
     } catch (err) {
       app.notify('error', err instanceof Error ? err.message : String(err));
     } finally {
       this.refreshingUsage = false;
     }
+  }
+
+  async enableClaudeOauthAndRefresh(): Promise<void> {
+    await this.updateFallbackPolicy({ allowClaudeOauthProbe: true });
+    await this.refreshUsage();
   }
 
   async updateFallbackPolicy(patch: Partial<FallbackPolicy>): Promise<void> {
@@ -459,6 +475,9 @@ class LocalChatStore {
 
   private applyUsagePayload(res: ChatUsageStatusPayload): void {
     this.providerQuotas = res.providers ?? [];
+    this.refreshingProviders = Array.isArray(res.refreshingProviders)
+      ? res.refreshingProviders
+      : [];
     if (res.threadContext && res.threadContext.threadId === this.activeThreadId) {
       this.threadContext = res.threadContext;
     } else if (!this.activeThreadId) {
@@ -553,7 +572,6 @@ class LocalChatStore {
         this.messages = [];
         this.threadContext = null;
       }
-      // Ne jamais écraser un brouillon commencé par l'utilisateur avant la fin du chargement initial.
       if (
         !this.activeThreadId &&
         this.threads.length > 0 &&

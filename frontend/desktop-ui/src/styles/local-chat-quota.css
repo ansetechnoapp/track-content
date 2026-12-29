@@ -1,4 +1,4 @@
-/* Quotas, Context Window & Relais de secours (Lot Q2) — 100 % tokens.css (Clair & Sombre) */
+/* Quotas « Niveau Terminal », Context Window, Pool Vidéo IA 0 € & Relais (Lot Q2 + Lot A) — 100 % tokens.css */
 
 .lcq-wrap {
   position: relative;
@@ -74,8 +74,8 @@
   right: 0;
   bottom: calc(100% + 8px);
   z-index: 98;
-  width: min(320px, 86vw);
-  max-height: 440px;
+  width: min(336px, 88vw);
+  max-height: 480px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -159,11 +159,11 @@
   color: var(--text-muted);
 }
 
-/* Micro-barres 4 px + repere vertical pace 1 px */
+/* Micro-barres 5 px lisibles + repere vertical pace 1 px */
 .lcq-bar-track {
   position: relative;
   width: 100%;
-  height: 4px;
+  height: 5px;
   border-radius: var(--radius-pill);
   background: var(--bg-app);
   overflow: visible;
@@ -197,8 +197,8 @@
 .lcq-prov-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 8px;
+  gap: 6px;
+  padding: 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -233,7 +233,7 @@
 
 .lcq-prov-tag {
   font-size: 9.5px;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-panel);
@@ -244,6 +244,28 @@
 .lcq-prov-tag.is-server {
   color: var(--success);
   border-color: var(--border);
+}
+
+.lcq-prov-tag.is-sync {
+  color: var(--accent);
+  border-color: var(--accent-stroke);
+}
+
+.lcq-group-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.lcq-group-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
 }
 
 .lcq-win-row {
@@ -263,7 +285,8 @@
 
 .lcq-win-pct {
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .lcq-win-pct.is-warn {
@@ -278,6 +301,31 @@
   font-size: 10px;
   color: var(--text-muted);
   line-height: 1.35;
+}
+
+.lcq-cta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lcq-cta-btn {
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-stroke);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lcq-cta-btn:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 
 .lcq-fallback-row {
@@ -345,14 +393,50 @@
 .lcq-media-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   margin-top: 6px;
+}
+
+.lcq-media-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--separator);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.lcq-peak-pill {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warning-soft);
+  color: var(--warning);
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .lcq-media-row {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.lcq-svc-quota {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 /* Banniere de relais inline dans le fil */

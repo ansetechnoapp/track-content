@@ -1,14 +1,14 @@
 //! Persistance SQLite WAL autonome du Chat local (`local_chat.db`).
 //!
 //! 0 octet ajouté dans `src/storage/mod.rs`. Chaque projet garde ses propres fils,
-//! brouillons, puces `tc-entity` attachées, favoris de modèles, cache de sonde CLI,
-//! contexte actif par fil (`chat_thread_usage`), cache de quotas (`chat_provider_quota_cache`)
-//! avec colonne `account_slot` extensible, journal local (`chat_usage_events`) et
-//! politique de relais (`chat_fallback_policy`).
+//! brouillons, puces `tc-entity` attachées, favoris de modèles, cache de sonde CLI
+//! (`binary_path`, `binary_mtime_ms`, `version`), contexte actif par fil (`chat_thread_usage`),
+//! cache de quotas (`chat_provider_quota_cache` + `model_groups_json`), journal local
+//! (`chat_usage_events`) et politique de relais (`chat_fallback_policy`).
 
 use super::providers::{ALL_PROVIDER_IDS, ChatModelSpec};
 use super::usage::{
-    FallbackPolicy, QuotaWindowSnapshot, ThreadContextSnapshot, round1,
+    FallbackPolicy, ModelGroupQuotaSnapshot, QuotaWindowSnapshot, ThreadContextSnapshot, round1,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -21,99 +21,110 @@ use uuid::Uuid;
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS chat_threads (
-  thread_id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  provider_id TEXT NOT NULL,
-  model_id TEXT NOT NULL,
-  effort TEXT NOT NULL DEFAULT 'medium',
-  mode TEXT NOT NULL DEFAULT 'conseil',
-  provider_session_id TEXT,
-  provider_session_provider TEXT,
-  draft_text TEXT NOT NULL DEFAULT '',
-  draft_entities_json TEXT NOT NULL DEFAULT '[]',
-  status TEXT NOT NULL DEFAULT 'idle',
-  created_at_ms INTEGER NOT NULL,
-  updated_at_ms INTEGER NOT NULL
+    thread_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    effort TEXT NOT NULL DEFAULT 'medium',
+    mode TEXT NOT NULL DEFAULT 'conseil',
+    provider_session_id TEXT,
+    provider_session_provider TEXT,
+    draft_text TEXT NOT NULL DEFAULT '',
+    draft_entities_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'idle',
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_threads_project
-  ON chat_threads(project_id, updated_at_ms DESC);
+    ON chat_threads(project_id, updated_at_ms DESC);
 
 CREATE TABLE IF NOT EXISTS chat_messages (
-  message_id TEXT PRIMARY KEY,
-  thread_id TEXT NOT NULL,
-  role TEXT NOT NULL,
-  content TEXT NOT NULL,
-  provider_id TEXT NOT NULL DEFAULT '',
-  model_id TEXT NOT NULL DEFAULT '',
-  effort TEXT NOT NULL DEFAULT 'medium',
-  mode TEXT NOT NULL DEFAULT 'conseil',
-  entities_json TEXT NOT NULL DEFAULT '[]',
-  tools_json TEXT NOT NULL DEFAULT '[]',
-  status TEXT NOT NULL DEFAULT 'complete',
-  error_text TEXT,
-  created_at_ms INTEGER NOT NULL
+    message_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    provider_id TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL DEFAULT '',
+    effort TEXT NOT NULL DEFAULT 'medium',
+    mode TEXT NOT NULL DEFAULT 'conseil',
+    entities_json TEXT NOT NULL DEFAULT '[]',
+    tools_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'complete',
+    error_text TEXT,
+    created_at_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_messages_thread
-  ON chat_messages(thread_id, created_at_ms ASC);
+    ON chat_messages(thread_id, created_at_ms ASC);
 
 CREATE TABLE IF NOT EXISTS chat_model_favorites (
-  provider_id TEXT NOT NULL,
-  model_id TEXT NOT NULL,
-  pinned_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (provider_id, model_id)
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    pinned_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (provider_id, model_id)
 );
 
 CREATE TABLE IF NOT EXISTS chat_provider_cache (
-  provider_id TEXT PRIMARY KEY,
-  version TEXT,
-  models_json TEXT NOT NULL DEFAULT '[]',
-  updated_at_ms INTEGER NOT NULL
+    provider_id TEXT PRIMARY KEY,
+    version TEXT,
+    binary_path TEXT,
+    binary_mtime_ms INTEGER,
+    models_json TEXT NOT NULL DEFAULT '[]',
+    updated_at_ms INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS chat_thread_usage (
-  thread_id TEXT PRIMARY KEY,
-  provider_id TEXT NOT NULL,
-  model_id TEXT NOT NULL,
-  active_context_tokens INTEGER NOT NULL DEFAULT 0,
-  context_window_max INTEGER NOT NULL DEFAULT 200000,
-  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-  session_total_tokens INTEGER NOT NULL DEFAULT 0,
-  turns_counted INTEGER NOT NULL DEFAULT 0,
-  updated_at_ms INTEGER NOT NULL
+    thread_id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    active_context_tokens INTEGER NOT NULL DEFAULT 0,
+    context_window_max INTEGER NOT NULL DEFAULT 200000,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    session_total_tokens INTEGER NOT NULL DEFAULT 0,
+    turns_counted INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS chat_provider_quota_cache (
-  provider_id TEXT NOT NULL,
-  account_slot TEXT NOT NULL DEFAULT 'default',
-  provenance TEXT NOT NULL DEFAULT 'unavailable',
-  primary_json TEXT,
-  secondary_json TEXT,
-  cooldown_until_ms INTEGER,
-  note TEXT,
-  updated_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (provider_id, account_slot)
+    provider_id TEXT NOT NULL,
+    account_slot TEXT NOT NULL DEFAULT 'default',
+    provenance TEXT NOT NULL DEFAULT 'unavailable',
+    primary_json TEXT,
+    secondary_json TEXT,
+    model_groups_json TEXT,
+    cooldown_until_ms INTEGER,
+    note TEXT,
+    updated_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (provider_id, account_slot)
 );
 
 CREATE TABLE IF NOT EXISTS chat_fallback_policy (
-  policy_key TEXT PRIMARY KEY DEFAULT 'default',
-  mode TEXT NOT NULL DEFAULT 'ask',
-  order_json TEXT NOT NULL DEFAULT '[\"claude_code\",\"codex_cli\",\"antigravity_cli\"]',
-  allow_claude_oauth_probe INTEGER NOT NULL DEFAULT 0,
-  updated_at_ms INTEGER NOT NULL
+    policy_key TEXT PRIMARY KEY DEFAULT 'default',
+    mode TEXT NOT NULL DEFAULT 'ask',
+    order_json TEXT NOT NULL DEFAULT '[\"claude_code\",\"codex_cli\",\"antigravity_cli\"]',
+    allow_claude_oauth_probe INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS chat_usage_events (
-  event_id TEXT PRIMARY KEY,
-  provider_id TEXT NOT NULL,
-  model_id TEXT NOT NULL,
-  input_tokens INTEGER NOT NULL DEFAULT 0,
-  output_tokens INTEGER NOT NULL DEFAULT 0,
-  created_at_ms INTEGER NOT NULL
+    event_id TEXT PRIMARY KEY,
+    provider_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_chat_usage_events_provider_time
-  ON chat_usage_events(provider_id, created_at_ms DESC);
+    ON chat_usage_events(provider_id, created_at_ms DESC);
 ";
+
+#[derive(Clone, Debug, Default)]
+pub struct CachedProviderMeta {
+    pub version: Option<String>,
+    pub binary_path: Option<String>,
+    pub binary_mtime_ms: Option<i64>,
+    pub models: Vec<ChatModelSpec>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,6 +176,7 @@ pub struct CachedProviderQuota {
     pub provenance: String,
     pub primary: Option<QuotaWindowSnapshot>,
     pub secondary: Option<QuotaWindowSnapshot>,
+    pub model_groups: Vec<ModelGroupQuotaSnapshot>,
     pub cooldown_until_ms: Option<i64>,
     pub note: Option<String>,
     pub updated_at_ms: i64,
@@ -186,6 +198,23 @@ pub fn default_db_path() -> Result<PathBuf, String> {
     Ok(root.join("local_chat.db"))
 }
 
+fn ensure_column(conn: &Connection, table: &str, col: &str, col_type: &str) {
+    let pragma = format!("PRAGMA table_info({table})");
+    let has_col = conn
+        .prepare(&pragma)
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| row.get::<_, String>(1))
+                .ok()
+                .map(|rows| rows.flatten().any(|name| name == col))
+        })
+        .unwrap_or(false);
+    if !has_col {
+        let alter = format!("ALTER TABLE {table} ADD COLUMN {col} {col_type}");
+        let _ = conn.execute(&alter, []);
+    }
+}
+
 impl LocalChatStore {
     pub fn open() -> Result<Self, String> {
         let path = default_db_path()?;
@@ -205,6 +234,15 @@ impl LocalChatStore {
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("Initialisation schéma local_chat.db impossible : {e}"))?;
+        // Migrations idempotentes Lot A sur bases local_chat.db déjà existantes.
+        ensure_column(&conn, "chat_provider_cache", "binary_path", "TEXT");
+        ensure_column(&conn, "chat_provider_cache", "binary_mtime_ms", "INTEGER");
+        ensure_column(
+            &conn,
+            "chat_provider_quota_cache",
+            "model_groups_json",
+            "TEXT",
+        );
         Ok(Self { conn })
     }
 
@@ -647,20 +685,31 @@ impl LocalChatStore {
             .collect())
     }
 
-    pub fn load_provider_cache(
-        &self,
-    ) -> Result<HashMap<String, (Option<String>, Vec<ChatModelSpec>)>, String> {
+    pub fn load_provider_cache(&self) -> Result<HashMap<String, CachedProviderMeta>, String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT provider_id, version, models_json FROM chat_provider_cache")
+            .prepare(
+                "SELECT provider_id, version, binary_path, binary_mtime_ms, models_json
+                 FROM chat_provider_cache",
+            )
             .map_err(|e| format!("Lecture cache fournisseurs impossible : {e}"))?;
         let rows = stmt
             .query_map([], |row| {
                 let pid: String = row.get(0)?;
                 let ver: Option<String> = row.get(1)?;
-                let raw: String = row.get(2)?;
+                let binary_path: Option<String> = row.get(2)?;
+                let binary_mtime_ms: Option<i64> = row.get(3)?;
+                let raw: String = row.get(4)?;
                 let models: Vec<ChatModelSpec> = serde_json::from_str(&raw).unwrap_or_default();
-                Ok((pid, (ver, models)))
+                Ok((
+                    pid,
+                    CachedProviderMeta {
+                        version: ver,
+                        binary_path,
+                        binary_mtime_ms,
+                        models,
+                    },
+                ))
             })
             .map_err(|e| e.to_string())?;
         let mut map = HashMap::new();
@@ -675,20 +724,30 @@ impl LocalChatStore {
         &mut self,
         provider_id: &str,
         version: Option<&str>,
+        binary_path: Option<&str>,
+        binary_mtime_ms: Option<i64>,
         models: &[ChatModelSpec],
     ) -> Result<(), String> {
         let models_json = serde_json::to_string(models).unwrap_or_else(|_| "[]".to_owned());
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO chat_provider_cache (provider_id, version, models_json, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![provider_id, version, models_json, now_ms()],
+                "INSERT OR REPLACE INTO chat_provider_cache
+                 (provider_id, version, binary_path, binary_mtime_ms, models_json, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    provider_id,
+                    version,
+                    binary_path,
+                    binary_mtime_ms,
+                    models_json,
+                    now_ms()
+                ],
             )
             .map_err(|e| format!("Sauvegarde cache fournisseur impossible : {e}"))?;
         Ok(())
     }
 
-    // ── Lots Q1/Q2 : Contexte de fil, Cache Quotas & Politique de Relais ─────
+    // ── Lots Q1/Q2 + Lot A : Contexte de fil, Cache Quotas & Politique de Relais ─────
 
     #[allow(clippy::too_many_arguments)]
     pub fn record_thread_usage(
@@ -797,7 +856,6 @@ impl LocalChatStore {
                 params![eid, provider_id, model_id, input_tokens as i64, output_tokens as i64, now],
             )
             .map_err(|e| format!("Insertion événement usage impossible : {e}"))?;
-        // Purge douce au-delà de 30 jours.
         let cutoff = now.saturating_sub(30 * 24 * 60 * 60 * 1_000);
         let _ = self.conn.execute(
             "DELETE FROM chat_usage_events WHERE created_at_ms < ?1",
@@ -826,7 +884,7 @@ impl LocalChatStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT provider_id, provenance, primary_json, secondary_json,
+                "SELECT provider_id, provenance, primary_json, secondary_json, model_groups_json,
                         cooldown_until_ms, note, updated_at_ms
                  FROM chat_provider_quota_cache
                  WHERE account_slot = 'default'",
@@ -837,15 +895,19 @@ impl LocalChatStore {
                 let pid: String = row.get(0)?;
                 let primary_raw: Option<String> = row.get(2)?;
                 let secondary_raw: Option<String> = row.get(3)?;
+                let groups_raw: Option<String> = row.get(4)?;
                 Ok((
                     pid,
                     CachedProviderQuota {
                         provenance: row.get(1)?,
                         primary: primary_raw.and_then(|s| serde_json::from_str(&s).ok()),
                         secondary: secondary_raw.and_then(|s| serde_json::from_str(&s).ok()),
-                        cooldown_until_ms: row.get(4)?,
-                        note: row.get(5)?,
-                        updated_at_ms: row.get(6)?,
+                        model_groups: groups_raw
+                            .and_then(|s| serde_json::from_str(&s).ok())
+                            .unwrap_or_default(),
+                        cooldown_until_ms: row.get(5)?,
+                        note: row.get(6)?,
+                        updated_at_ms: row.get(7)?,
                     },
                 ))
             })
@@ -869,20 +931,50 @@ impl LocalChatStore {
         cooldown_until_ms: Option<i64>,
         note: Option<&str>,
     ) -> Result<(), String> {
+        self.save_quota_cache_with_groups(
+            provider_id,
+            account_slot,
+            provenance,
+            primary,
+            secondary,
+            &[],
+            cooldown_until_ms,
+            note,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_quota_cache_with_groups(
+        &mut self,
+        provider_id: &str,
+        account_slot: &str,
+        provenance: &str,
+        primary: Option<&QuotaWindowSnapshot>,
+        secondary: Option<&QuotaWindowSnapshot>,
+        model_groups: &[ModelGroupQuotaSnapshot],
+        cooldown_until_ms: Option<i64>,
+        note: Option<&str>,
+    ) -> Result<(), String> {
         let p_json = primary.and_then(|w| serde_json::to_string(w).ok());
         let s_json = secondary.and_then(|w| serde_json::to_string(w).ok());
+        let g_json = if model_groups.is_empty() {
+            None
+        } else {
+            serde_json::to_string(model_groups).ok()
+        };
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO chat_provider_quota_cache
                  (provider_id, account_slot, provenance, primary_json, secondary_json,
-                  cooldown_until_ms, note, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                  model_groups_json, cooldown_until_ms, note, updated_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     provider_id,
                     account_slot,
                     provenance,
                     p_json,
                     s_json,
+                    g_json,
                     cooldown_until_ms,
                     note,
                     now_ms()
@@ -903,12 +995,17 @@ impl LocalChatStore {
             .as_ref()
             .map(|c| c.provenance.as_str())
             .unwrap_or("unavailable");
-        self.save_quota_cache(
+        let groups = existing
+            .as_ref()
+            .map(|c| c.model_groups.as_slice())
+            .unwrap_or(&[]);
+        self.save_quota_cache_with_groups(
             provider_id,
             "default",
             provenance,
             existing.as_ref().and_then(|c| c.primary.as_ref()),
             existing.as_ref().and_then(|c| c.secondary.as_ref()),
+            groups,
             Some(cooldown_until_ms),
             note.or(existing.as_ref().and_then(|c| c.note.as_deref())),
         )

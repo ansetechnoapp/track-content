@@ -1,6 +1,9 @@
 <script lang="ts">
+  import '../../../styles/local-chat-quota.css';
   import { app } from '../../../lib/state.svelte';
   import { settingsStore } from '../../../lib/settings.svelte';
+  import { localChat } from '../../../lib/localChat.svelte';
+  import { quotaTone, type MediaQuotaItem } from '../../../lib/localChatUsage';
   import {
     connectionsHub,
     type ConnectionServiceStatus,
@@ -48,14 +51,49 @@
 
   const statusText = $derived.by(() => {
     if (isCef) return 'Navigateur intégré · 0 clé';
+    if (service.id === 'pexels' && !service.configured) return 'API en pause · CEF prêt';
     if (!service.configured) return 'Non configuré';
     if (oauthConfigured) return 'Connecté · OAuth';
     return 'Connecté · Clé';
   });
 
   const statusTone = $derived(
-    isCef ? 'cef' : service.configured ? 'ok' : 'idle',
+    isCef
+      ? 'cef'
+      : service.id === 'pexels' && !service.configured
+        ? 'cef'
+        : service.configured
+          ? 'ok'
+          : 'idle',
   );
+
+  const serviceQuotas = $derived.by<MediaQuotaItem[]>(() => {
+    const mq = localChat.mediaQuotas;
+    if (!mq) return [];
+    const stt = mq.stt?.providers ?? [];
+    const creative = mq.creative ?? [];
+    const aiVideo = mq.aiVideo?.providers ?? [];
+    const out: MediaQuotaItem[] = [];
+    if (service.id === 'google_flow') {
+      const flow = aiVideo.find((p) => p.id === 'google_flow');
+      if (flow) out.push({ id: flow.id, label: 'Quota jour', usedPercent: flow.usedPercent, summary: flow.summary });
+    } else if (service.id === 'gemini') {
+      const g = stt.find((p) => p.id.toLowerCase().includes('gemini'));
+      if (g) out.push(g);
+    } else if (service.id === 'groq') {
+      const g = stt.find((p) => p.id.toLowerCase().includes('groq'));
+      if (g) out.push(g);
+    } else if (service.id === 'cloudflare') {
+      const cfStt = stt.find((p) => p.id.toLowerCase().includes('cloudflare'));
+      const cfFlux = creative.find((c) => c.id === 'cf_flux');
+      if (cfStt) out.push(cfStt);
+      if (cfFlux) out.push(cfFlux);
+    } else if (service.id === 'poof' || service.id === 'cloudinary' || service.id === 'imagekit') {
+      const item = creative.find((c) => c.id === service.id);
+      if (item) out.push(item);
+    }
+    return out;
+  });
 
   const canStartOAuth = $derived.by(() => {
     if (service.id === 'google_drive') return googleClientReady;
@@ -140,6 +178,28 @@
 
   {#if service.sharedNote}
     <p class="svc-note">{service.sharedNote}</p>
+  {/if}
+
+  {#if serviceQuotas.length > 0 && (service.configured || isCef)}
+    <div class="lcq-svc-quota">
+      {#each serviceQuotas as mq (mq.id)}
+        {@const tone = quotaTone(mq.usedPercent)}
+        <div class="lcq-media-row">
+          <div class="lcq-win-meta">
+            <span>{mq.label}</span>
+            <span class="mono">{mq.summary}</span>
+          </div>
+          <div class="lcq-bar-track" aria-hidden="true">
+            <div
+              class="lcq-bar-fill"
+              class:is-warn={tone === 'warn'}
+              class:is-danger={tone === 'danger'}
+              style="width:{Math.min(100, mq.usedPercent)}%;"
+            ></div>
+          </div>
+        </div>
+      {/each}
+    </div>
   {/if}
 
   <div class="svc-primary-row">
@@ -232,15 +292,15 @@
           <div class="drawer-label">{service.id === 'github' || service.id === 'hf' ? 'Jeton Fine-grained (recommandé, 3 clics)' : 'Clé API (Windows Keyring)'}</div>
           <ConnectionKeyFields {service} {busy} onSave={saveKey}>
             {#snippet actions()}
-            {#if keyStored}
-              <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'delete')}>{service.id === 'cloudflare' ? 'Effacer clé Workers AI' : 'Effacer clé API'}</button>
-            {/if}
-            {#if edgeStored}
-              <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'delete_edge')}>Effacer jeton Edge</button>
-            {/if}
-            {#if oauthConfigured && service.id !== 'google_drive'}
-              <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'disconnect')}>Déconnecter OAuth</button>
-            {/if}
+              {#if keyStored}
+                <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'delete')}>{service.id === 'cloudflare' ? 'Effacer clé Workers AI' : 'Effacer clé API'}</button>
+              {/if}
+              {#if edgeStored}
+                <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'delete_edge')}>Effacer jeton Edge</button>
+              {/if}
+              {#if oauthConfigured && service.id !== 'google_drive'}
+                <button type="button" class="svc-btn danger" disabled={busy} onclick={() => (confirmAction = 'disconnect')}>Déconnecter OAuth</button>
+              {/if}
             {/snippet}
           </ConnectionKeyFields>
         </div>

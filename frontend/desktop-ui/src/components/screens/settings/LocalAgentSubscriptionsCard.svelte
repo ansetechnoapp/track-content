@@ -3,9 +3,12 @@
   import '../../../styles/local-chat-quota.css';
   import { localChat } from '../../../lib/localChat.svelte';
   import {
+    formatResetAbsolute,
     formatResetCountdown,
     formatTokenCompact,
+    formatWindowLabel,
     quotaTone,
+    type QuotaWindowSnapshot,
   } from '../../../lib/localChatUsage';
 
   onMount(() => {
@@ -27,6 +30,39 @@
   }
 </script>
 
+{#snippet lasQuotaBar(win: QuotaWindowSnapshot)}
+  {@const pct = win.usedPercent ?? 0}
+  {@const tone = quotaTone(win.usedPercent)}
+  {@const resetTxt = formatResetCountdown(win.resetsAtMs)}
+  {@const resetAbs = formatResetAbsolute(win.resetsAtMs)}
+  <div class="lcq-win-row" title={resetAbs ? `Réinitialisation : ${resetAbs}` : undefined}>
+    <div class="lcq-win-meta">
+      <span>{formatWindowLabel(win)}{resetTxt ? ` · ${resetTxt}` : ''}</span>
+      <span
+        class="lcq-win-pct"
+        class:is-warn={tone === 'warn'}
+        class:is-danger={tone === 'danger'}
+      >
+        {win.usedPercent !== null ? `${Math.round(pct)}% utilisé` : '—'}
+      </span>
+    </div>
+    <div class="lcq-bar-track" aria-hidden="true">
+      <div
+        class="lcq-bar-fill"
+        class:is-warn={tone === 'warn'}
+        class:is-danger={tone === 'danger'}
+        style="width:{Math.min(100, pct)}%;"
+      ></div>
+      {#if win.pacePercent !== null}
+        <span
+          class="lcq-bar-pace"
+          style="left:{Math.min(100, Math.max(0, win.pacePercent))}%;"
+        ></span>
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
 <section class="las-card" aria-label="Abonnements Agents Locaux">
   <header class="las-head">
     <div>
@@ -40,7 +76,9 @@
         disabled={localChat.refreshingUsage}
         onclick={() => void localChat.refreshUsage()}
       >
-        {localChat.refreshingUsage ? 'Actualisation…' : 'Actualiser les quotas'}
+        {localChat.refreshingUsage || localChat.refreshingProviders.length > 0
+          ? 'Actualisation…'
+          : 'Actualiser les quotas'}
       </button>
       <button
         type="button"
@@ -56,12 +94,15 @@
   <div class="las-grid">
     {#each localChat.providers as prov (prov.providerId)}
       {@const q = localChat.quotaForProvider(prov.providerId)}
+      {@const groups = q?.modelGroups ?? []}
       <article class="las-item">
         <div class="las-item-head">
           <span class="las-dot" class:ok={prov.ready}></span>
           <strong>{prov.label}</strong>
           <span class="badge" class:success={prov.ready}>{prov.statusLabel}</span>
-          {#if q}
+          {#if q?.refreshing}
+            <span class="lcq-prov-tag is-sync" style="margin-left:auto;">Synchro…</span>
+          {:else if q}
             <span class="lcq-prov-tag" class:is-server={q.provenance === 'server'} style="margin-left:auto;">
               {q.provenanceLabel}
             </span>
@@ -69,39 +110,23 @@
         </div>
         <p class="las-note">{prov.subscriptionNote}</p>
 
-        {#if q && (q.primary || q.secondary)}
-          <div style="display:flex;flex-direction:column;gap:5px;margin-top:2px;">
-            {#each [q.primary, q.secondary].filter((w) => w !== null) as win (`las:${prov.providerId}:${win.label}`)}
-              {@const pct = win.usedPercent ?? 0}
-              {@const tone = quotaTone(win.usedPercent)}
-              {@const resetTxt = formatResetCountdown(win.resetsAtMs)}
-              <div class="lcq-win-row">
-                <div class="lcq-win-meta">
-                  <span>{win.label}{resetTxt ? ` · ${resetTxt}` : ''}</span>
-                  <span
-                    class="lcq-win-pct"
-                    class:is-warn={tone === 'warn'}
-                    class:is-danger={tone === 'danger'}
-                  >
-                    {win.usedPercent !== null ? `${Math.round(pct)}%` : '—'}
-                  </span>
-                </div>
-                <div class="lcq-bar-track" aria-hidden="true">
-                  <div
-                    class="lcq-bar-fill"
-                    class:is-warn={tone === 'warn'}
-                    class:is-danger={tone === 'danger'}
-                    style="width:{Math.min(100, pct)}%;"
-                  ></div>
-                  {#if win.pacePercent !== null}
-                    <span
-                      class="lcq-bar-pace"
-                      style="left:{Math.min(100, Math.max(0, win.pacePercent))}%;"
-                    ></span>
-                  {/if}
-                </div>
+        {#if q && groups.length > 0 && prov.providerId === 'antigravity_cli'}
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:2px;">
+            {#each groups as grp (grp.id)}
+              <div class="lcq-group-block" title={grp.description ?? undefined}>
+                <div class="lcq-group-title">{grp.name}</div>
+                {#if grp.primary}{@render lasQuotaBar(grp.primary)}{/if}
+                {#if grp.secondary}{@render lasQuotaBar(grp.secondary)}{/if}
               </div>
             {/each}
+          </div>
+        {:else if q && (q.primary || q.secondary)}
+          <div style="display:flex;flex-direction:column;gap:5px;margin-top:2px;">
+            {#if q.primary}{@render lasQuotaBar(q.primary)}{/if}
+            {#if q.secondary}{@render lasQuotaBar(q.secondary)}{/if}
+            {#if q.note}
+              <div class="lcq-note">{q.note}</div>
+            {/if}
           </div>
         {:else if q}
           <div class="lcq-win-meta">
@@ -114,11 +139,25 @@
               {q.local7dTokens > 0 ? ` (${formatTokenCompact(q.local7dTokens)})` : ''}
             </span>
           </div>
+          <div class="lcq-cta-row">
+            {#if q.note}
+              <span class="lcq-note">{q.note}</span>
+            {/if}
+            {#if prov.providerId === 'claude_code' && !localChat.fallbackPolicy.allowClaudeOauthProbe}
+              <button
+                type="button"
+                class="lcq-cta-btn"
+                onclick={() => void localChat.enableClaudeOauthAndRefresh()}
+              >
+                Activer % serveur
+              </button>
+            {/if}
+          </div>
         {/if}
 
         {#if prov.binaryPath}
           <div class="las-path mono" title={prov.binaryPath}>
-            {prov.version ? `${prov.version} · ` : ''}{prov.binaryPath}
+            {prov.version ? `CLI ${prov.version}` : 'CLI détecté'} · survoler pour le chemin
           </div>
         {:else}
           <div class="las-hint">{prov.installHint}</div>
@@ -194,13 +233,13 @@
   }
   .las-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
     gap: 8px;
   }
   .las-item {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     padding: 9px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-subtle);

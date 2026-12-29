@@ -2,7 +2,7 @@
 //!
 //! Couche fine au-dessus des harnais CLI locaux authentifiés sur les abonnements existants
 //! (0 € d'API payante au token), avec mémoire de fil SQLite WAL autonome (`local_chat.db`),
-//! suivi précis des quotas & Context Window (`usage.rs`), relais de secours sûr,
+//! suivi précis des quotas & Context Window (`usage.rs`, `usage_probes.rs`), relais de secours sûr,
 //! protection Win32 Job Object (`KILL_ON_JOB_CLOSE`) et coupe-circuit fail-closed en mode `Conseil`.
 
 pub mod guard;
@@ -11,9 +11,12 @@ pub mod providers;
 pub mod runner;
 pub mod store;
 pub mod usage;
+pub mod usage_probes;
 
+use crate::events::EventHub;
 use providers::{ALL_PROVIDER_IDS, LocalProviderProbe, probe_all_fast, refresh_provider_metadata_blocking};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use store::LocalChatStore;
 use usage::FallbackPolicy;
 
@@ -41,12 +44,18 @@ pub fn status_snapshot_fast() -> Value {
     })
 }
 
-/// Rafraîchit les métadonnées (versions + `agy.exe models`) et met à jour le cache SQLite.
+/// Rafraîchit les métadonnées (versions + `binary_path`/`mtime` + `agy.exe models`) dans SQLite.
 pub fn refresh_all_providers_blocking() -> Result<Value, String> {
     let mut store = LocalChatStore::open()?;
     for pid in ALL_PROVIDER_IDS {
-        let (ver, models) = refresh_provider_metadata_blocking(pid);
-        let _ = store.save_provider_cache(pid, ver.as_deref(), &models);
+        let (ver, bin_path, bin_mtime, models) = refresh_provider_metadata_blocking(pid);
+        let _ = store.save_provider_cache(
+            pid,
+            ver.as_deref(),
+            bin_path.as_deref(),
+            bin_mtime,
+            &models,
+        );
     }
     Ok(status_snapshot_fast())
 }
@@ -57,10 +66,18 @@ pub fn usage_status_fast(thread_id: Option<&str>) -> Result<Value, String> {
     Ok(usage::compute_usage_status_fast(&store, thread_id))
 }
 
-/// Rafraîchissement à la demande des quotas (respecte opt-in Claude OAuth et cooldowns).
+/// Rafraîchissement à la demande des quotas (CLI sans hub WebSocket).
 pub fn refresh_usage_blocking(thread_id: Option<&str>) -> Result<Value, String> {
+    refresh_usage_with_hub(thread_id, None)
+}
+
+/// Rafraîchissement à la demande avec diffusion WebSocket `chat.usage.updated` pour la sonde async `agy`.
+pub fn refresh_usage_with_hub(
+    thread_id: Option<&str>,
+    hub: Option<Arc<EventHub>>,
+) -> Result<Value, String> {
     let mut store = LocalChatStore::open()?;
-    usage::refresh_usage_blocking(&mut store, thread_id)
+    usage::refresh_usage_with_hub(&mut store, thread_id, hub)
 }
 
 pub fn get_fallback_policy() -> Result<FallbackPolicy, String> {
@@ -106,13 +123,19 @@ fn build_unified_model_list(
 mod tests {
     use super::guard::{is_cli_readonly_allowed, is_rpc_readonly_allowed};
     use super::providers::{
-        PROVIDER_ANTIGRAVITY, PROVIDER_CLAUDE, PROVIDER_CODEX, parse_agy_models_output,
+        PROVIDER_ANTIGRAVITY, PROVIDER_CLAUDE, PROVIDER_CODEX, extract_semver_token,
+        parse_agy_models_output,
     };
     use super::runner::{compose_turn_prompt, merge_stream_replace_text, parse_stream_json_line};
     use super::store::LocalChatStore;
     use super::usage::{
-        FallbackPolicy, QuotaWindowSnapshot, classify_quota_error, compute_active_context,
-        compute_pace_percent, extract_claude_usage_from_jsonl_line, parse_usage_from_stream_value,
+        FallbackPolicy, QuotaWindowSnapshot, classify_quota_error, collect_media_quotas_snapshot,
+        compute_active_context, compute_pace_percent, extract_claude_usage_from_jsonl_line,
+        parse_usage_from_stream_value,
+    };
+    use super::usage_probes::{
+        parse_agy_usage_json, parse_claude_oauth_usage_body, parse_percent_window_0_100,
+        retain_unexpired_window,
     };
     use crate::editing_studio::cloud_stt::quota::CloudSttQuotaStore;
     use serde_json::json;
@@ -204,7 +227,7 @@ mod tests {
         assert_eq!(detail.thread.draft_text, "Brouillon en cours");
 
         let favs = store
-            .set_favorite(PROVIDER_ANTIGRAVITY, "gemini-4-neon", true)
+            .set_favorite(PROVIDER_ANTIGRAVITY, "gemini-4-neon-medium", true)
             .expect("pin favorite");
         assert_eq!(favs.len(), 1);
 
@@ -234,8 +257,116 @@ mod tests {
     }
 
     #[test]
+    fn claude_percent_parser_never_multiplies_small_percents_by_100() {
+        let now = 1_798_500_000_000i64;
+        for (raw, expected) in [(0.0, 0.0), (0.4, 0.4), (0.8, 0.8), (1.0, 1.0), (82.0, 82.0)] {
+            let obj = json!({ "utilization": raw, "resets_at": null });
+            let win = parse_percent_window_0_100(&obj, "5h", 300, now).expect("parsed");
+            assert_eq!(
+                win.used_percent,
+                Some(expected),
+                "utilization {raw} must stay {expected}%"
+            );
+        }
+
+        let body = json!({
+            "five_hour": { "utilization": 0.8, "utilization_precise": 0.8, "resets_at": null },
+            "seven_day": { "utilization": 82.0, "utilization_precise": 82.0, "resets_at": "2026-12-31T02:00:00+00:00" },
+            "seven_day_breakdown": {
+                "rows": [
+                    { "key": "claude_code", "display_name": "Claude Code", "percent": 98 },
+                    { "key": "chat", "display_name": "Chats", "percent": 2 }
+                ]
+            }
+        });
+        let parsed = parse_claude_oauth_usage_body(&body, now);
+        assert_eq!(parsed.primary.and_then(|w| w.used_percent), Some(0.8));
+        assert_eq!(parsed.secondary.and_then(|w| w.used_percent), Some(82.0));
+        assert!(parsed.note.contains("Claude Code 98%"));
+    }
+
+    #[test]
+    fn agy_165_usage_json_parser_handles_snake_case_groups_and_omitted_reset_time() {
+        let now = 1_798_500_000_000i64;
+        let raw = r#"{
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "description": "Gemini Neon, Carbon, Helium, Hydrogen",
+                            "buckets": [
+                                { "id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.8243, "reset_time": "2027-01-02T23:02:22Z" },
+                                { "id": "gemini-5h", "window": "5h", "remaining_fraction": 0.8954, "reset_time": "2026-12-30T01:08:30Z" }
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "description": "Claude Opus 5.5, Claude Sonnet 5.5",
+                            "buckets": [
+                                { "id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2027-01-02T18:14:11Z" },
+                                { "id": "3p-5h", "window": "5h", "remaining_fraction": 1 }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let parsed = parse_agy_usage_json(raw, now).expect("agy 1.6.5 parsed");
+        assert_eq!(parsed.model_groups.len(), 2);
+        assert_eq!(parsed.primary.as_ref().and_then(|w| w.used_percent), Some(10.5));
+        assert_eq!(parsed.secondary.as_ref().and_then(|w| w.used_percent), Some(17.6));
+        assert_eq!(
+            parsed.model_groups[1].secondary.as_ref().and_then(|w| w.used_percent),
+            Some(50.0)
+        );
+        assert_eq!(
+            parsed.model_groups[1].primary.as_ref().and_then(|w| w.used_percent),
+            Some(0.0)
+        );
+        assert_eq!(parsed.model_groups[1].primary.as_ref().and_then(|w| w.resets_at_ms), None);
+        assert_eq!(extract_semver_token("2.1.358 (Claude Code)"), Some("2.1.358".to_owned()));
+    }
+
+    #[test]
+    fn retain_unexpired_window_drops_elapsed_resets_and_media_snapshot_includes_ai_video() {
+        let now = 1_798_500_000_000i64;
+        let expired = QuotaWindowSnapshot {
+            label: "5h".to_owned(),
+            window_minutes: 300,
+            used_percent: Some(99.0),
+            resets_at_ms: Some(now - 5_000),
+            pace_percent: Some(100.0),
+            source: "server".to_owned(),
+            note: None,
+        };
+        assert!(retain_unexpired_window(Some(expired), now).is_none());
+
+        let active = QuotaWindowSnapshot {
+            label: "5h".to_owned(),
+            window_minutes: 300,
+            used_percent: Some(42.0),
+            resets_at_ms: Some(now + 600_000),
+            pace_percent: None,
+            source: "server".to_owned(),
+            note: None,
+        };
+        assert!(retain_unexpired_window(Some(active), now).is_some());
+
+        let media = collect_media_quotas_snapshot();
+        let providers = media
+            .pointer("/aiVideo/providers")
+            .and_then(|v| v.as_array())
+            .expect("aiVideo providers array");
+        assert!(providers.iter().any(|p| p["id"] == "google_flow"));
+        assert!(providers.iter().any(|p| p["id"] == "taaft"));
+        assert!(providers.iter().any(|p| p["id"] == "upsampler"));
+    }
+
+    #[test]
     fn context_window_avoids_codex_double_counting_and_scales_claude_1m() {
-        // Cas réel observé sur Codex : input_tokens=187119 inclut DÉJÀ cached_input_tokens=185344.
         let codex_line = json!({
             "type": "event_msg",
             "payload": {
@@ -263,7 +394,6 @@ mod tests {
         assert_eq!(delta.primary_limit.as_ref().and_then(|w| w.used_percent), Some(31.0));
         assert_eq!(delta.secondary_limit.as_ref().and_then(|w| w.used_percent), Some(5.0));
 
-        // Cas réel observé sur Claude : 366 780 tokens actifs -> plafond 1M (jamais 183%).
         let claude_line = json!({
             "type": "assistant",
             "message": {
@@ -303,13 +433,12 @@ mod tests {
 
     #[test]
     fn agy_models_parser_filters_fetching_banner_and_pace_math_is_bounded() {
-        let raw = "Fetching available models...\ngemini-4-neon\tFast multimodal\nclaude-opus-5-5-thinking\tClaude via AGY\n";
+        let raw = "Fetching available models...\ngemini-4-neon-medium\tFast multimodal\nclaude-opus-5-5-high\tClaude via AGY\n";
         let models = parse_agy_models_output(raw);
         assert_eq!(models.len(), 2);
         assert!(!models.iter().any(|m| m.model_id.eq_ignore_ascii_case("fetching")));
 
         let now = 1_700_000_000_000i64;
-        // 300 min window, resets in 150 min => 50% elapsed
         let pace = compute_pace_percent(300, Some(now + 150 * 60_000), now);
         assert_eq!(pace, Some(50.0));
 

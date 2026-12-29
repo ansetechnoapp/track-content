@@ -749,6 +749,7 @@ impl Batch {
         if let Some(prov_summary) = super::provider_provenance::seal_browser_import_provenance(
             &self.project.project_id,
             &self.page,
+            &final_path.to_string_lossy(),
             kind,
             &hash,
             None,

@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import '../../styles/assisted-queue.css';
   import { browser } from '../../lib/browser.svelte';
   import { navigatorActions } from '../../lib/navigatorActions.svelte';
+  import { assistedGeneration } from '../../lib/assistedGeneration.svelte';
 
   let {
     variant = 'titlebar',
@@ -8,11 +11,16 @@
     variant?: 'titlebar' | 'dock';
   } = $props();
 
+  onMount(() => {
+    if (!assistedGeneration.jobs.length) void assistedGeneration.refresh();
+  });
+
   const captureTooltip = $derived(
     navigatorActions.controlled
       ? 'Activer le mode sélection pour capturer des médias vers le projet'
       : 'Activer la capture média (la première activation rouvre rapidement les onglets en mode capture)',
   );
+  const armedJob = $derived(assistedGeneration.activeArmedJob);
 </script>
 
 <div class="nav-actions-group" class:in-titlebar={variant === 'titlebar'} class:in-dock={variant === 'dock'}>
@@ -53,6 +61,17 @@
       {#if navigatorActions.projectMediaCount !== null}
         <span class="media-pill-count mono">{navigatorActions.projectMediaCount}</span>
       {/if}
+    </button>
+  {/if}
+
+  {#if armedJob}
+    <button
+      type="button"
+      class="asq-nav-armed-pill"
+      title="Téléchargement armé vers « {armedJob.projectTitle} » ({armedJob.providerLabel}) — cliquer pour recopier le prompt"
+      onclick={() => void assistedGeneration.copyPrompt(armedJob)}
+    >
+      <span>⚡ Armé · {armedJob.projectTitle}</span>
     </button>
   {/if}
 

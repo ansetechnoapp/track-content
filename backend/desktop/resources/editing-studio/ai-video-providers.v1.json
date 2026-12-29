@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26",
+  "updatedAt": "2026-12-29",
   "timezoneReference": "WAT (UTC+1 / Cotonou)",
   "defaultEpisodeCaps": {
     "maxAiVideoSharePct": 20,
@@ -215,7 +215,7 @@
       "hasEmbeddedAiAudio": false,
       "defaultTrimTailMs": 0,
       "retentionPurgeHours": 6,
-      "notes": "Telecharger immediatement (purge serveur 6 h). Upscale recommande pour plein ecran."
+      "notes": "Telecharger immediatement (purge serveur 6 h). Upscale recommande via Upsampler pour plein ecran."
     },
     {
       "id": "taaft",
@@ -253,7 +253,7 @@
       "hasEmbeddedAiAudio": true,
       "defaultTrimTailMs": 0,
       "retentionPurgeHours": null,
-      "notes": "Reset 00h00 UTC = 01h00 WAT; file 18-20 min; pas de First-Frame I2V; reserver aux fonds floutes/incrustes ou upscales."
+      "notes": "Reset 00h00 UTC = 01h00 WAT; file 18-20 min (lancer en lot anticipe background_batch); pas de First-Frame I2V; reserver aux fonds floutes/incrustes ou upscales via Upsampler."
     },
     {
       "id": "zsky",
@@ -333,7 +333,7 @@
       "hasEmbeddedAiAudio": false,
       "defaultTrimTailMs": 0,
       "retentionPurgeHours": null,
-      "notes": "Ideal pour rehausser les B-roll 480p TAAFT/Vheer sans GPU local."
+      "notes": "Reserve a l'upscale 480p -> 1080p des B-roll TAAFT/Vheer sans GPU local (exclu de la generation primaire par defaut)."
     },
     {
       "id": "colab_gpu_notebook",
@@ -463,6 +463,14 @@
         "pavo-ai.work"
       ],
       "reason": "App Pavo non commerciale et domaine signale sur liste noire securite."
+    },
+    {
+      "id": "vidou",
+      "hosts": [
+        "vidou.ai",
+        "www.vidou.ai"
+      ],
+      "reason": "Licence commerciale gratuite insuffisamment verrouillee et purge 8 h (bloque en adsense_*)."
     }
   ]
 }

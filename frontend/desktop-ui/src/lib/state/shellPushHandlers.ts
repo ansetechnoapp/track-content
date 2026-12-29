@@ -85,7 +85,6 @@ registerPushListener('analytics.updated', async (payload) => {
     import('../studio/retentionRibbon.svelte'),
   ]);
   analyticsStore.applyPush(payload);
-  // Les alertes de piliers et la courbe du montage viennent des mêmes chiffres.
   channelPlan.applyPush(payload);
   void retentionRibbon.reload();
 });
@@ -100,6 +99,9 @@ registerPushListener('vision.queue.changed', async (payload) => {
 });
 registerPushListener('vision.report_ready', async (payload) => {
   (await import('../visionMissions.svelte')).visionMissions.applyPush(payload);
+});
+registerPushListener('assisted.queue.changed', async (payload) => {
+  (await import('../assistedGeneration.svelte')).assistedGeneration.applyPush(payload);
 });
 
 function dispatchPush(event: string, payload: unknown): boolean {
@@ -199,7 +201,6 @@ export function applyShellPushEvent(
     return;
   }
   if (event === 'agent.work_panel.command') {
-    // Délégué à agentControlHandler.ts (avec acquittement réel agent.live.ack).
     return;
   }
   if (event === 'agent.message' && payload && typeof payload === 'object') {

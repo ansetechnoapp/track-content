@@ -1,13 +1,15 @@
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { confinedPath } from './media-research-core.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const API = 'https://api.openverse.org/v1/images/';
+const UA = 'TrackContentDesktop/0.1 (local-editorial-research; non-commercial-indexing)';
 const TERMS = 'https://github.com/WordPress/openverse/blob/main/documentation/terms_of_service.md';
 const LICENSES = Object.freeze({ cc0: 'CC0', pdm: 'Public Domain Mark', by: 'CC BY', 'by-sa': 'CC BY-SA' });
 const EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function projectLocalDate() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
@@ -22,6 +24,7 @@ function optionsFrom(args) {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag === '--help' || flag === '-h') return { help: true };
+    if (flag === '--append') { options.append = true; continue; }
     if (!accepted.has(flag) || !args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`Option invalide ou sans valeur : ${flag}`);
     if (options[flag]) throw new Error(`Option répétée : ${flag}`);
     options[flag] = args[++i].trim();
@@ -94,15 +97,26 @@ export function toOpenverseAsset(item, { checkedAt = projectLocalDate() } = {}) 
 }
 
 async function searchOpenverse(url) {
-  const response = await fetch(url, {
-    headers: { Accept: 'application/json', 'User-Agent': 'TrackContent-MediaResearch/1.0' },
-    signal: AbortSignal.timeout(30000),
-  });
-  if (response.status === 429) {
-    const retry = response.headers.get('retry-after');
-    throw new Error(`Openverse limite temporairement les recherches (HTTP 429). Réessayer${retry ? ` après ${retry} s` : ' plus tard'}.`);
+  let response = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': UA },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (response.status === 429 || response.status >= 500) {
+      const retry = Number(response.headers.get('retry-after') || 0);
+      if (attempt < 2) {
+        const waitMs = Number.isFinite(retry) && retry > 0 ? Math.min(12_000, retry * 1000) : 1_200 * (attempt + 1);
+        await sleep(waitMs);
+        continue;
+      }
+      if (response.status === 429) {
+        throw new Error(`Openverse limite temporairement les recherches (HTTP 429). Réessayer${retry ? ` après ${retry} s` : ' plus tard'}.`);
+      }
+    }
+    break;
   }
-  if (!response.ok) throw new Error(`Recherche Openverse impossible (HTTP ${response.status}).`);
+  if (!response?.ok) throw new Error(`Recherche Openverse impossible (HTTP ${response?.status ?? 'réseau'}).`);
   const result = await response.json();
   const candidates = [];
   let skippedCandidates = 0;
@@ -121,14 +135,14 @@ async function searchOpenverse(url) {
 function printHelp() {
   console.log('Recherche d’images ouvertes Openverse (aucune clé requise).\n');
   console.log('  node tools/openverse-image-search.mjs --query "montagnes au lever du soleil" [--license cc0,pdm] [--limit 8]');
-  console.log('  node tools/openverse-image-search.mjs --query "..." --pick <uuid> --manifest work/media-research-tests/2026-10-13/openverse.json');
+  console.log('  node tools/openverse-image-search.mjs --query "..." --pick <uuid> --manifest work/media-research-tests/openverse.json [--append]');
   console.log('Puis : pnpm run video:media-research --manifest <manifeste> --local-project-id <folderId> --acquire');
 }
 
 async function main() {
   const options = optionsFrom(process.argv.slice(2));
   if (options.help) return printHelp();
-  if (!options['--query']) throw new Error('Utilisation : --query <termes> [--license cc0,pdm] [--limit 8] [--pick <uuid> --manifest <chemin>].');
+  if (!options['--query']) throw new Error('Utilisation : --query <termes> [--license cc0,pdm] [--limit 8] [--pick <uuid> --manifest <chemin>] [--append].');
   const url = buildSearchUrl(options['--query'], options['--license'] || 'cc0,pdm', options['--limit'] || 8);
   const search = await searchOpenverse(url);
   if (!options['--pick']) {
@@ -149,13 +163,25 @@ async function main() {
   const manifestPath = confinedPath(repo, options['--manifest']);
   await mkdir(path.dirname(manifestPath), { recursive: true });
   confinedPath(repo, await realpath(path.dirname(manifestPath)));
+  let existingAssets = [];
+  if (options.append) {
+    try {
+      const prev = JSON.parse(await readFile(manifestPath, 'utf8'));
+      if (Array.isArray(prev?.assets)) existingAssets = prev.assets;
+    } catch {
+      existingAssets = [];
+    }
+  }
+  const assets = existingAssets.some((a) => a.id === picked.id)
+    ? existingAssets
+    : [...existingAssets, picked];
   const manifest = {
     format: 'track-content-media-acquisition-v1', schemaVersion: 1, scope: 'research',
     topic: options['--query'], researchDate: picked.licenseCheckedAt,
     sourceSearch: { provider: 'openverse', authentication: 'anonymous', licenseFilter: url.searchParams.get('license'), resultCount: search.resultCount, termsUrl: TERMS },
-    assets: [picked], transcripts: [],
+    assets, transcripts: [],
   };
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx' });
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2), options.append ? 'utf8' : { flag: 'wx' });
   console.log(JSON.stringify({
     manifest: path.relative(repo, manifestPath).replaceAll('\\', '/'),
     selected: { id: picked.id, title: picked.title, creator: picked.creator, licenseName: picked.licenseName, sourceUrl: picked.sourceUrl, attribution: picked.attribution },

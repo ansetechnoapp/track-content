@@ -39,6 +39,9 @@ pub fn is_rpc_readonly_allowed(method: &str) -> bool {
         "dossier.load",
         "projects.list",
         "project.media_gallery",
+        "assisted.list",
+        "assisted.show",
+        "assisted.copy_batch",
         "chat.status",
         "chat.models.list",
         "chat.threads.list",
@@ -96,6 +99,13 @@ pub fn is_rpc_readonly_allowed(method: &str) -> bool {
         "workspace.lease.checkpoints",
     ];
     const EXPLICIT_DENY: &[&str] = &[
+        "assisted.enqueue",
+        "assisted.arm",
+        "assisted.disarm",
+        "assisted.deliver",
+        "assisted.pick_deliver",
+        "assisted.cancel",
+        "assisted.poll_inbox",
         "chat.usage.refresh",
         "chat.fallback.set",
         "chat.threads.fork_summary",
@@ -165,6 +175,7 @@ pub fn is_cli_readonly_allowed(args: &[String]) -> bool {
         ["desktop", "status" | "inspect" | "capabilities", ..] => true,
         ["desktop", "rpc", "list", ..] => true,
         ["desktop", "rpc", method, ..] => is_rpc_readonly_allowed(method),
+        ["assisted", "list" | "show" | "copy-batch", ..] => true,
         ["chat", "status"] | ["chat", "models"] => true,
         ["chat", "usage", rest @ ..]
             if !rest.contains(&"--refresh")

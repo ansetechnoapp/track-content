@@ -1,5 +1,6 @@
 /**
- * Types et formateurs purs pour le suivi Quotas, Context Window & Relais (Lot Q2).
+ * Types et formateurs purs pour le suivi Quotas « Niveau Terminal »,
+ * Context Window, Pool Vidéo IA 0 € & Relais (Lot Q2 + Lot A).
  */
 
 export interface QuotaWindowSnapshot {
@@ -12,6 +13,14 @@ export interface QuotaWindowSnapshot {
   note: string | null;
 }
 
+export interface ModelGroupQuotaSnapshot {
+  id: string;
+  name: string;
+  description?: string | null;
+  primary: QuotaWindowSnapshot | null;
+  secondary: QuotaWindowSnapshot | null;
+}
+
 export interface ProviderQuotaSnapshot {
   providerId: string;
   label: string;
@@ -21,6 +30,8 @@ export interface ProviderQuotaSnapshot {
   provenanceLabel: string;
   primary: QuotaWindowSnapshot | null;
   secondary: QuotaWindowSnapshot | null;
+  modelGroups?: ModelGroupQuotaSnapshot[];
+  refreshing?: boolean;
   local5hTokens: number;
   local7dTokens: number;
   local5hTurns: number;
@@ -58,17 +69,40 @@ export interface MediaQuotaItem {
   inCooldown?: boolean;
 }
 
+export interface AiVideoQuotaItem {
+  id: string;
+  label: string;
+  usedPercent: number;
+  summary: string;
+  remaining: number;
+  limit: number;
+  availableNow: boolean;
+  blockedReason: string | null;
+  lane: string;
+  tier: string;
+}
+
+export interface AiVideoPoolQuotaSnapshot {
+  utcDay: string;
+  watHour: number;
+  flowPeakPauseActive: boolean;
+  totalCommercialRemainingToday: number;
+  providers: AiVideoQuotaItem[];
+}
+
 export interface MediaQuotasSnapshot {
   stt: {
     utcDay: string;
     providers: MediaQuotaItem[];
   } | null;
   creative: MediaQuotaItem[];
+  aiVideo?: AiVideoPoolQuotaSnapshot | null;
 }
 
 export interface ChatUsageStatusPayload {
   ok: boolean;
   updatedAtMs: number;
+  refreshingProviders?: string[];
   providers: ProviderQuotaSnapshot[];
   threadContext: ThreadContextSnapshot | null;
   fallbackPolicy: FallbackPolicy;
@@ -122,6 +156,20 @@ export function formatResetCountdown(resetsAtMs: number | null | undefined, nowM
   return `reset dans ${mins}m`;
 }
 
+export function formatResetAbsolute(resetsAtMs: number | null | undefined): string | null {
+  if (!resetsAtMs || !Number.isFinite(resetsAtMs)) return null;
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(resetsAtMs);
+  } catch {
+    return null;
+  }
+}
+
 export function formatFreshness(updatedAtMs: number | null | undefined, nowMs = Date.now()): string {
   if (!updatedAtMs) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - updatedAtMs) / 1000));
@@ -132,14 +180,37 @@ export function formatFreshness(updatedAtMs: number | null | undefined, nowMs = 
   return `il y a ${h} h`;
 }
 
+export function formatWindowLabel(win: QuotaWindowSnapshot): string {
+  if (win.label === '5h' || win.windowMinutes <= 360) return 'Session 5 h';
+  if (win.label === '7j' || win.windowMinutes >= 1_440) return 'Semaine 7 j';
+  return win.label;
+}
+
+/** Retourne les fenêtres 5h/7j pertinentes pour le fournisseur (tient compte des sous-groupes Antigravity). */
+function worstWindowsForProvider(q: ProviderQuotaSnapshot): {
+  primaryPct: number | null;
+  secondaryPct: number | null;
+} {
+  let p = q.primary?.usedPercent ?? null;
+  let s = q.secondary?.usedPercent ?? null;
+  if (q.modelGroups && q.modelGroups.length > 0) {
+    for (const g of q.modelGroups) {
+      const gp = g.primary?.usedPercent ?? null;
+      const gs = g.secondary?.usedPercent ?? null;
+      if (typeof gp === 'number') p = p === null ? gp : Math.max(p, gp);
+      if (typeof gs === 'number') s = s === null ? gs : Math.max(s, gs);
+    }
+  }
+  return { primaryPct: p, secondaryPct: s };
+}
+
 /** Retourne le résumé compact pour l'en-tête d'un fournisseur dans ChatModelPicker. */
 export function compactProviderQuotaLine(q: ProviderQuotaSnapshot | undefined): {
   text: string | null;
   tone: QuotaTone;
 } {
   if (!q) return { text: null, tone: 'neutral' };
-  const p = q.primary?.usedPercent;
-  const s = q.secondary?.usedPercent;
+  const { primaryPct: p, secondaryPct: s } = worstWindowsForProvider(q);
   if (typeof p === 'number' && typeof s === 'number') {
     const worst = Math.max(p, s);
     return {
@@ -151,6 +222,12 @@ export function compactProviderQuotaLine(q: ProviderQuotaSnapshot | undefined): 
     return {
       text: `${q.primary?.label ?? '5h'} ${Math.round(p)}%`,
       tone: quotaTone(p),
+    };
+  }
+  if (typeof s === 'number') {
+    return {
+      text: `${q.secondary?.label ?? '7j'} ${Math.round(s)}%`,
+      tone: quotaTone(s),
     };
   }
   if (q.local5hTurns > 0) {
@@ -173,14 +250,14 @@ export function computeRingIndicator(
   tooltip: string;
 } {
   const ctxPct = threadContext && threadContext.turnsCounted > 0 ? threadContext.usedPercent : null;
-  const pPct = activeProvider?.primary?.usedPercent ?? null;
-  const sPct = activeProvider?.secondary?.usedPercent ?? null;
+  const { primaryPct: pPct, secondaryPct: sPct } = activeProvider
+    ? worstWindowsForProvider(activeProvider)
+    : { primaryPct: null, secondaryPct: null };
   const quotaWorst =
     typeof pPct === 'number' && typeof sPct === 'number'
       ? Math.max(pPct, sPct)
       : (pPct ?? sPct);
 
-  // Priorité visuelle : si une limite abonnement >= 70% est tendue, l'afficher en priorité ; sinon la Context Window du fil.
   if (typeof quotaWorst === 'number' && (quotaWorst >= 70 || ctxPct === null)) {
     const parts = [activeProvider?.label ?? 'Abonnement'];
     if (typeof pPct === 'number') parts.push(`5h ${Math.round(pPct)}%`);

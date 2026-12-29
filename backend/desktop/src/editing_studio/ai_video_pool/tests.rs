@@ -66,8 +66,10 @@ fn builtin_registry_loads_whitelist_and_blacklist_cleanly() {
     assert!(reg.providers.iter().any(|p| p.id == "google_flow"));
     assert!(reg.providers.iter().any(|p| p.id == "loremotion"));
     assert!(reg.providers.iter().any(|p| p.id == "hf_zerogpu"));
+    assert!(reg.providers.iter().any(|p| p.id == "taaft"));
     assert!(reg.blacklisted_providers.iter().any(|p| p.id == "movoa"));
     assert!(reg.blacklisted_providers.iter().any(|p| p.id == "pavo_app"));
+    assert!(reg.blacklisted_providers.iter().any(|p| p.id == "vidou"));
 }
 
 #[test]
@@ -84,6 +86,10 @@ fn url_classifier_distinguishes_whitelist_blacklist_and_denied_models() {
     assert!(matches!(
         classify_url_provider(&reg, "https://movoa.ai/video/photo-to-video"),
         HostClassification::Blacklisted(b) if b.id == "movoa"
+    ));
+    assert!(matches!(
+        classify_url_provider(&reg, "https://vidou.ai/generate"),
+        HostClassification::Blacklisted(b) if b.id == "vidou"
     ));
 
     let ltx_ok = build_provenance_from_url(
@@ -138,14 +144,12 @@ fn quota_store_enforces_wat_peak_pause_and_daily_resets() {
     let dir = tmp_dir("quota");
     let mut store = AiVideoQuotaStore::load_from(dir.join("quotas.json"));
 
-    // 2026-12-26 15:00:00 UTC = 16:00:00 WAT (dans la pause pointe Google Flow 15h-18h WAT)
     let peak_ts = 1_798_297_200i64;
     let (_, utc_h) = utc_day_and_hour(peak_ts);
     assert_eq!(utc_h, 15);
     let report_peak = store.pool_status_report(&reg, peak_ts);
     assert!(report_peak.flow_peak_pause_active);
     assert_eq!(report_peak.wat_hour, 16);
-    // Pendant la pause Flow, la recommandation bascule automatiquement sur LoreMotion (P2)
     let rec_peak = store.recommend_provider(
         &reg,
         AiVideoRole::ARollHero,
@@ -156,7 +160,6 @@ fn quota_store_enforces_wat_peak_pause_and_daily_resets() {
     );
     assert_eq!(rec_peak.as_deref(), Some("loremotion"));
 
-    // 2026-12-26 09:00:00 UTC = 10:00:00 WAT (hors pointe -> Google Flow P1 prioritaire)
     let morning_ts = peak_ts - 6 * 3_600;
     let rec_morning = store.recommend_provider(
         &reg,
@@ -168,7 +171,6 @@ fn quota_store_enforces_wat_peak_pause_and_daily_resets() {
     );
     assert_eq!(rec_morning.as_deref(), Some("google_flow"));
 
-    // Consommer les 5 clips Flow du jour puis vérifier le basculement sur LoreMotion
     let st = store
         .record_clip_usage(&reg, "google_flow", Some("veo-3.1-lite"), 5, morning_ts)
         .unwrap();
@@ -188,18 +190,66 @@ fn quota_store_enforces_wat_peak_pause_and_daily_resets() {
         Some("loremotion")
     );
 
-    // Vérifier le refus du modèle interdit minimax-h3 sur LoreMotion
     assert!(
         store
             .record_clip_usage(&reg, "loremotion", Some("minimax-h3"), 1, morning_ts)
             .is_err()
     );
 
-    // 24h01 plus tard, le quota glissant de Google Flow repart à 5
     let next_day_ts = morning_ts + 86_460;
     let rep_next = store.pool_status_report(&reg, next_day_ts);
     let flow_next = rep_next.providers.iter().find(|p| p.id == "google_flow").unwrap();
     assert_eq!(flow_next.remaining, 5);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn upsampler_is_excluded_from_primary_generation_and_broll_falls_back_to_taaft() {
+    let reg = load_builtin_registry().unwrap();
+    let dir = tmp_dir("taaft_upsampler");
+    let mut store = AiVideoQuotaStore::load_from(dir.join("q.json"));
+    let peak_ts = 1_798_297_200i64; // 15:00 UTC = 16:00 WAT (Flow en pause pointe)
+
+    // Épuiser tous les générateurs I2V 720p+ (LoreMotion 12, HF ZeroGPU 3, ZSky 10) + Vheer 8
+    store.record_clip_usage(&reg, "loremotion", Some("ltx-2.5"), 12, peak_ts).unwrap();
+    store.record_clip_usage(&reg, "hf_zerogpu", Some("wan-2.2-ti2v-5b"), 3, peak_ts).unwrap();
+    store.record_clip_usage(&reg, "zsky", Some("zsky-720p"), 10, peak_ts).unwrap();
+    store.record_clip_usage(&reg, "vheer", Some("vheer-video-quality"), 8, peak_ts).unwrap();
+
+    // Upsampler (utility_upscaler, 3/j) NE DOIT PAS être choisi en génération primaire
+    assert_eq!(
+        store.recommend_provider(&reg, AiVideoRole::BRollInsert, AiVideoMode::FirstFrameI2v, "16:9", None, peak_ts),
+        None
+    );
+    // Mais reste disponible si demandé explicitement ou via recommend_upscaler()
+    assert_eq!(store.recommend_upscaler(&reg, peak_ts).as_deref(), Some("upsampler"));
+
+    // Dans plan_ai_video_batch, un B-roll insert bascule proprement sur TAAFT (background_batch + needsUpscale -> upsampler)
+    let mut doc = ScriptVisualDocument::new("proj_taaft");
+    doc.passages.push(sample_passage("p1", 0, 20, VisualBeatRole::ArchiveProof));
+    let mut broll = sample_passage("p2", 20, 24, VisualBeatRole::BrollAction);
+    broll.target_medium = VisualTargetMedium::AiVideoClip;
+    doc.passages.push(broll);
+
+    let plan = plan_ai_video_batch(
+        &doc,
+        &BTreeMap::new(),
+        &HashSet::new(),
+        &reg,
+        &store,
+        &EpisodeAiCaps::default(),
+        "16:9",
+        peak_ts,
+    );
+    assert!(plan.within_monetization_caps);
+    assert_eq!(plan.beats.len(), 1);
+    let beat = &plan.beats[0];
+    assert_eq!(beat.mode, AiVideoMode::TextToVideo);
+    assert_eq!(beat.recommended_provider.as_deref(), Some("taaft"));
+    assert_eq!(beat.dispatch_strategy, "background_batch");
+    assert!(beat.needs_upscale);
+    assert_eq!(beat.recommended_upscaler.as_deref(), Some("upsampler"));
+
     let _ = fs::remove_dir_all(dir);
 }
 
@@ -220,7 +270,6 @@ fn sqlite_provenance_persists_across_projects_and_blocks_upscale_laundering() {
     let loaded = get_provenance(&conn, &sha_in).unwrap().unwrap();
     assert_eq!(loaded.commercial_status, CommercialStatus::NonCommercial);
 
-    // Un upscale Apache-2.0 sur Colab ne peut JAMAIS blanchir une entrée non commerciale
     let colab_out = MediaProvenanceV1 {
         provider_id: "colab_gpu_notebook".to_owned(),
         model_id: "realesrgan-upscale".to_owned(),
@@ -242,9 +291,8 @@ fn batch_planner_derives_states_enforces_caps_and_allows_zero_ai_episodes() {
     let dir = tmp_dir("planner");
     let store = AiVideoQuotaStore::load_from(dir.join("q.json"));
     let caps = EpisodeAiCaps::default();
-    let morning_ts = 1_798_275_600i64; // 09:00 UTC = 10:00 WAT
+    let morning_ts = 1_798_275_600i64;
 
-    // 1. Épisode 0 clip IA -> 100 % valide
     let mut doc = ScriptVisualDocument::new("proj_1");
     doc.passages.push(sample_passage("p1", 0, 10, VisualBeatRole::ArchiveProof));
     doc.passages.push(sample_passage("p2", 10, 20, VisualBeatRole::SchemaMotion));
@@ -261,7 +309,6 @@ fn batch_planner_derives_states_enforces_caps_and_allows_zero_ai_episodes() {
     assert!(empty_plan.within_monetization_caps);
     assert_eq!(empty_plan.beats.len(), 0);
 
-    // 2. Ajout de 1 A-roll IA de 4 s sur 25 s (16 % <= 20 %) avec image ancre -> AnchorReady
     doc.passages.push(sample_passage("p3", 20, 25, VisualBeatRole::ARoll));
     doc.candidates.push(
         serde_json::from_value(serde_json::json!({
@@ -314,9 +361,10 @@ fn batch_planner_derives_states_enforces_caps_and_allows_zero_ai_episodes() {
     assert_eq!(plan.beats.len(), 1);
     assert_eq!(plan.beats[0].state, AiVideoBeatState::AnchorReady);
     assert_eq!(plan.beats[0].recommended_provider.as_deref(), Some("google_flow"));
+    assert!(!plan.beats[0].needs_upscale);
+    assert_eq!(plan.beats[0].dispatch_strategy, "on_demand");
     assert!(plan.beats[0].mute_ai_audio);
 
-    // 3. Projection read-only shot-list.v1.json
     let shot_list = build_shot_list_v1(&doc, &specs, "documentary_investigation", "16:9");
     assert_eq!(shot_list["schemaVersion"], 1);
     assert_eq!(shot_list["scenes"].as_array().unwrap().len(), 3);
@@ -354,7 +402,6 @@ fn colab_drive_receipt_ingester_verifies_sha256_and_enforces_anti_laundering() {
     fs::create_dir_all(&jobs_dir).unwrap();
     fs::create_dir_all(&videos_dir).unwrap();
 
-    // Clip 1 : génération Apache-2.0 propre
     let clip_bytes = b"fake-mp4-colab-wan22-bytes";
     let clip_sha = sha256_bytes(clip_bytes);
     fs::write(videos_dir.join("hero_01.mp4"), clip_bytes).unwrap();
@@ -375,7 +422,6 @@ fn colab_drive_receipt_ingester_verifies_sha256_and_enforces_anti_laundering() {
     )
     .unwrap();
 
-    // Clip 2 : tentative d'upscale d'un clip blacklisté (anti-blanchiment)
     let bad_src_sha = sha256_bytes(b"movoa-source");
     upsert_provenance(
         &conn,
@@ -410,7 +456,6 @@ fn colab_drive_receipt_ingester_verifies_sha256_and_enforces_anti_laundering() {
     )
     .unwrap();
 
-    // Clip 3 : SHA-256 falsifié -> rejeté
     fs::write(
         jobs_dir.join("colab-job3.provenance.json"),
         serde_json::json!({
@@ -447,7 +492,7 @@ fn target_medium_ai_video_clip_is_detected_without_explicit_spec() {
     let dir = tmp_dir("target_medium_ai_video");
     let store = AiVideoQuotaStore::load_from(dir.join("q.json"));
     let caps = EpisodeAiCaps::default();
-    let morning_ts = 1_798_275_600i64; // 09:00 UTC = 10:00 WAT
+    let morning_ts = 1_798_275_600i64;
 
     let mut doc = ScriptVisualDocument::new("proj_ai_medium");
     doc.passages.push(sample_passage("p1", 0, 20, VisualBeatRole::ArchiveProof));

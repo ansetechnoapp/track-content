@@ -68,6 +68,32 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
             if *script_id == "capcut.caption-conversion-preflight" {
                 keywords.push("sous-titres capcut".to_owned());
             }
+            if *script_id == "video.scene-media-acquire" {
+                keywords.extend(
+                    [
+                        "video:scene-media",
+                        "b-roll",
+                        "broll",
+                        "a-roll",
+                        "image",
+                        "images",
+                        "photo",
+                        "photos",
+                        "pixabay",
+                        "wikimedia",
+                        "nasa",
+                        "archive",
+                        "archives",
+                        "libres",
+                        "sans navigateur",
+                        "illustrations",
+                        "sourcing",
+                        "media",
+                    ]
+                    .into_iter()
+                    .map(str::to_owned),
+                );
+            }
             out.push(CommandDescriptor {
                 id,
                 surface: Surface::Script,
@@ -103,26 +129,75 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
         }
     }
 
-    // 2. agent-control.mjs helpers
-    let helpers = [
-        ("cdp", "Inspection CDP WebView", "Inspecte le DOM et la console via CDP."),
-        ("flow_inspect", "Inspecteur Google Flow", "Inspecte l'état de la session Google Flow dans CEF."),
-        ("broll_search", "Recherche B-Roll", "Lance une recherche B-roll automatisée."),
-        ("broll_results", "Résultats B-Roll", "Récupère les résultats de recherche B-roll."),
-        ("browser_ensure", "Assurer Navigateur Prêt", "Vérifie ou démarre la session navigateur CEF."),
+    // 2. agent-control.mjs helpers (CEF intégré)
+    let helpers: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "cdp",
+            "Inspection CDP WebView",
+            "Inspecte le DOM et la console via CDP.",
+            &["cdp", "dom", "webview"],
+        ),
+        (
+            "flow_inspect",
+            "Inspecteur Google Flow",
+            "Inspecte l'état de la session Google Flow dans CEF.",
+            &["flow", "google flow", "image", "generation"],
+        ),
+        (
+            "broll_search",
+            "Recherche B-Roll CEF",
+            "Lance une recherche B-roll automatisée sur Pexels, Pixabay, Mixkit ou Coverr dans CEF.",
+            &["broll", "b-roll", "pexels", "mixkit", "coverr", "video", "stock"],
+        ),
+        (
+            "broll_results",
+            "Résultats B-Roll CEF",
+            "Récupère les résultats de recherche B-roll depuis l'onglet CEF.",
+            &["broll", "b-roll", "resultats", "pexels", "mixkit", "coverr"],
+        ),
+        (
+            "browser_ensure",
+            "Assurer Navigateur Prêt",
+            "Vérifie ou démarre la session navigateur CEF.",
+            &["navigateur", "cef", "browser", "profil"],
+        ),
+        (
+            "capture_web_proof",
+            "Capture Web Preuve Officielle 1920x1080",
+            "Capture une page officielle (pricing, UI SaaS, article) en PNG 1920x1080 dans 01_sources/references/ avec SHA-256.",
+            &[
+                "capture",
+                "screenshot",
+                "preuve",
+                "web",
+                "site",
+                "interface",
+                "saas",
+                "pricing",
+                "benchlab",
+                "url",
+            ],
+        ),
     ];
-    for (slug, title, summary) in helpers {
+    for (slug, title, summary, extra_kw) in helpers {
         let cli_name = slug.replace('_', "-");
+        let mut keywords = vec!["agent-control".to_owned(), cli_name.clone(), "cef".to_owned()];
+        keywords.extend(extra_kw.iter().map(|s| (*s).to_owned()));
+        let command_template = if *slug == "capture_web_proof" {
+            "node backend/desktop/agent-control.mjs capture-web-proof --url <https://...> --folder-id <folderId>".to_owned()
+        } else {
+            format!("node backend/desktop/agent-control.mjs {cli_name}")
+        };
         out.push(CommandDescriptor {
             id: format!("script.agent_control.{slug}"),
             surface: Surface::Script,
             domain: Domain::Browser,
             category: Category::Inspect,
-            title: title.to_owned(),
-            summary: summary.to_owned(),
-            command_template: format!("node backend/desktop/agent-control.mjs {cli_name}"),
-            aliases: vec![cli_name.clone()],
-            keywords: vec!["agent-control".to_owned(), cli_name.clone(), "cef".to_owned()],
+            title: (*title).to_owned(),
+            summary: (*summary).to_owned(),
+            command_template: command_template.clone(),
+            aliases: vec![cli_name],
+            keywords,
             schema_id: None,
             live_action: None,
             ui_rpc_equivalents: Vec::new(),
@@ -136,11 +211,138 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
             preconditions: Vec::new(),
             unblock_with: vec!["cli.browser.cdp".to_owned()],
             typical_next: Vec::new(),
-            example_invocation: format!("node backend/desktop/agent-control.mjs {cli_name}"),
+            example_invocation: command_template,
         });
     }
 
-    // 3. Dynamic aggregation of real Studio Skills (4 sections)
+    // 2b. Scripts HTTP rapides 0 € sans navigateur (recherche images, archives, icônes, presse, YT)
+    let http_tools: &[(&str, Domain, &str, &str, &str, &[&str])] = &[
+        (
+            "script.tools.video_scene_media",
+            Domain::Visuals,
+            "Batch Rapide B-Roll & Images Libres (video:scene-media)",
+            "Pipeline batch 0 navigateur : Pixabay API + Wikimedia + NASA + Internet Archive + LOC + Musées CC0 + PySceneDetect + pHash.",
+            "pnpm run video:scene-media --project-id <folderId> --query \"<action sujet cadrage>\" --role b_roll --prefer video --duration-sec 5",
+            &[
+                "video:scene-media",
+                "broll",
+                "b-roll",
+                "a-roll",
+                "images",
+                "image",
+                "photo",
+                "illustrations",
+                "libres",
+                "sans navigateur",
+                "pixabay",
+                "wikimedia",
+                "nasa",
+                "archives",
+                "rapide",
+                "chercher",
+                "sourcing",
+            ],
+        ),
+        (
+            "script.tools.media_archive_search",
+            Domain::Visuals,
+            "Recherche Archives & Icônes HTTP (Wikimedia / NASA / IA / Musées / Iconify)",
+            "Interroge sans clé ni navigateur Wikimedia Commons, Internet Archive, NASA, Met Museum, Art Institute of Chicago, LOC, Iconify SVG et Wikipedia.",
+            "node tools/media-archive-search.mjs --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|loc|iconify|wikipedia> --query \"<termes>\"",
+            &[
+                "media-archive-search",
+                "wikimedia",
+                "internet archive",
+                "nasa",
+                "musee",
+                "met-museum",
+                "iconify",
+                "svg",
+                "icone",
+                "icones",
+                "logo",
+                "archive",
+                "images",
+                "image",
+                "sans navigateur",
+                "cc0",
+                "domaine public",
+            ],
+        ),
+        (
+            "script.tools.openverse_image_search",
+            Domain::Visuals,
+            "Recherche Images CC0 / CC-BY Openverse (HTTP)",
+            "Recherche d'images illustratives ouvertes Openverse sans navigateur ni clé, avec filtrage strict hors NC/ND.",
+            "node tools/openverse-image-search.mjs --query \"<termes>\" --license cc0,pdm --limit 8",
+            &[
+                "openverse",
+                "image",
+                "images",
+                "photo",
+                "photos",
+                "illustrations",
+                "cc0",
+                "cc-by",
+                "libre",
+                "sans navigateur",
+                "chercher",
+            ],
+        ),
+        (
+            "script.tools.web_research_py",
+            Domain::Visuals,
+            "Recherche Web, Fact-Check, Presse & Transcriptions YouTube (HTTP)",
+            "Recherche web (DuckDuckGo/Bing/Wikipedia), extraction d'articles (trafilatura), transcriptions YouTube et pHash sans navigateur.",
+            "python tools/web_research_py.py <web-search|web-extract|yt-search|yt-transcript|image-phash> \"<requete>\"",
+            &[
+                "web-search",
+                "fact-check",
+                "factcheck",
+                "presse",
+                "article",
+                "information",
+                "informations",
+                "youtube",
+                "transcript",
+                "transcription",
+                "citation",
+                "wikipedia",
+                "phash",
+                "sans navigateur",
+                "recherche",
+            ],
+        ),
+    ];
+    for (id, domain, title, summary, cmd_tpl, kw) in http_tools {
+        out.push(CommandDescriptor {
+            id: (*id).to_owned(),
+            surface: Surface::Script,
+            domain: *domain,
+            category: Category::Discover,
+            title: (*title).to_owned(),
+            summary: (*summary).to_owned(),
+            command_template: (*cmd_tpl).to_owned(),
+            aliases: vec![(*id).to_owned()],
+            keywords: kw.iter().map(|s| (*s).to_owned()).collect(),
+            schema_id: None,
+            live_action: None,
+            ui_rpc_equivalents: Vec::new(),
+            screens: vec!["editing_studio".to_owned()],
+            studio_views: vec!["script_visuals".to_owned()],
+            risk: RiskLevel::Read,
+            human_gate: HumanGate::None,
+            idempotent: true,
+            supports_dry_run: false,
+            ui_v2_wired: true,
+            preconditions: Vec::new(),
+            unblock_with: Vec::new(),
+            typical_next: vec!["cli.editing_studio.script_visuals.check".to_owned()],
+            example_invocation: (*cmd_tpl).to_owned(),
+        });
+    }
+
+    // 3. Dynamic aggregation of real Studio Skills (5 sections)
     if let Ok(catalogs) = load_skill_catalogs() {
         let text_motion = catalogs.merge(SkillSection::TextMotion, motion_skills_catalog());
         let video_montage =

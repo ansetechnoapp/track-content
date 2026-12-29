@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/assisted-job-create-request.v1.schema.json",
+  "title": "AssistedJobCreateRequestV1",
+  "description": "Requête d'enfilement dans la File Multi-Projets « Prompts & Génération Assistée » (Lot C). Refuse strictement toute délégation de recherche/stock/web (NO_RESEARCH_DELEGATION) et tout fournisseur non commercial.",
+  "type": "object",
+  "required": [
+    "projectId",
+    "kind",
+    "providerId",
+    "promptText"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "projectTitle": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 160
+    },
+    "folderId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "channelId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "passageId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "ai_video_clip",
+        "ai_image_escalated",
+        "ai_video_upscale",
+        "audio_or_voice_external"
+      ]
+    },
+    "providerId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "targetUrl": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 512
+    },
+    "modelHint": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 120
+    },
+    "aspectRatio": {
+      "type": "string",
+      "enum": [
+        "16:9",
+        "9:16",
+        "1:1"
+      ]
+    },
+    "dispatchStrategy": {
+      "type": "string",
+      "enum": [
+        "on_demand",
+        "background_batch"
+      ]
+    },
+    "promptText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "negativePrompt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 1000
+    },
+    "anchorImagePath": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 512
+    },
+    "expectedResolution": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 32
+    },
+    "needsUpscale": {
+      "type": "boolean"
+    },
+    "recommendedUpscaler": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80
+    },
+    "notes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 600
+    }
+  }
+}

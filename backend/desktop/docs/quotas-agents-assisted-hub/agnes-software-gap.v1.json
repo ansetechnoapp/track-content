@@ -1,0 +1,10 @@
+{
+  "title": "Connecteur HTTP Agnes AI Free API (720p I2V 4-12s) — attente validation juridique vs Pavo",
+  "layer": "rust",
+  "severity": "medium",
+  "referenceTimecode": "00:00",
+  "evidencePath": "backend/desktop/docs/architecture-review/QUOTAS-AGENTS-ASSISTED-HUB-LOCAL-OPINION.md",
+  "symptom": "Aucun connecteur HTTP direct 720p I2V 4-12s sans navigateur dans ai_video_pool; Agnes AI Free API (#3, 83/100) est differé tant que la séparation contractuelle vis-à-vis de app.pavo-ai.work (blacklisté) et une clé API gratuite live ne sont pas vérifiées.",
+  "proposedSolution": "Ajouter un connecteur opt-in dans src/editing_studio/ai_video_pool/ avec slot Windows Keyring dédié uniquement après audit CGU commercial et test d'étanchéité de domaine hors pavo-ai.work.",
+  "targetLot": "Post-Lot-C"
+}

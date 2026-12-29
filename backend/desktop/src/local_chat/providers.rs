@@ -1,17 +1,18 @@
 //! Détection locale des 3 abonnements CLI (`Claude Code`, `Codex`, `Antigravity agy.exe`)
 //! et catalogue unifié des modèles (0 € d'API payante au token).
 //!
-//! Règles terrain Windows validées :
+//! Règles terrain Windows validées (Lot A) :
 //! - Sonde rapide `< 2 ms` purement disque (aucun sous-processus au démarrage ni dans `connections.status`).
-//! - `agy.exe` sondé hors `PATH` sous `%USERPROFILE%\.gemini\bin\agy.exe` (jamais le shim `gemini.exe` cassé).
-//! - `claude.exe` sondé dans `PATH` + `%USERPROFILE%\.local\bin\claude.exe` (jamais `--bare`).
-//! - `codex` : résolution prioritaire du binaire Rust natif `vendor/x86_64-pc-windows-msvc/codex/codex.exe`
-//!   (sans empiler `cmd.exe -> node.exe`), repli sur `codex.exe`/`codex.cmd`.
+//! - Élection par `mtime` le plus récent pour `agy.exe` (`%LOCALAPPDATA%\agy\bin\agy.exe` 1.6.5 > `.gemini\bin` 1.5.2),
+//!   `codex.exe` (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` 0.180.0 > pnpm 0.104.0) et `claude.exe`.
+//! - Jamais de repli sur `gemini.exe` (shim Bun souvent cassé) ni `--bare`.
 
+use super::store::CachedProviderMeta;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 pub const PROVIDER_CLAUDE: &str = "claude_code";
 pub const PROVIDER_CODEX: &str = "codex_cli";
@@ -72,36 +73,80 @@ fn roaming_app_data_dir() -> Option<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty())
 }
 
-fn find_in_path(names: &[&str]) -> Option<PathBuf> {
-    let raw_path = std::env::var_os("PATH")?;
+pub(crate) fn file_mtime_ms(path: &Path) -> Option<i64> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let modified = meta.modified().ok()?;
+    let ms = modified.duration_since(UNIX_EPOCH).ok()?.as_millis();
+    Some(ms.min(i64::MAX as u128) as i64)
+}
+
+fn collect_in_path(names: &[&str]) -> Vec<PathBuf> {
+    let Some(raw_path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
     for dir in std::env::split_paths(&raw_path) {
         for name in names {
             let candidate = dir.join(name);
             if candidate.is_file() {
-                return Some(candidate);
+                found.push(candidate);
             }
         }
     }
-    None
+    found
 }
 
-/// Résout `claude.exe` natif (PATH puis `%USERPROFILE%\.local\bin\claude.exe`).
-pub fn resolve_claude_binary() -> Option<PathBuf> {
-    if let Some(found) = find_in_path(&["claude.exe", "claude"]) {
-        return Some(found);
-    }
-    if let Some(home) = user_home_dir() {
-        let local_bin = home.join(".local").join("bin").join("claude.exe");
-        if local_bin.is_file() {
-            return Some(local_bin);
+fn find_in_path(names: &[&str]) -> Option<PathBuf> {
+    collect_in_path(names).into_iter().next()
+}
+
+/// Élit parmi les fichiers existants celui dont le `mtime` est le plus récent
+/// (à `mtime` égal, conserve l'ordre prioritaire initial).
+pub(crate) fn pick_newest_binary(candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut best: Option<(i64, usize, PathBuf)> = None;
+    for (idx, cand) in candidates.into_iter().enumerate() {
+        if !cand.is_file() {
+            continue;
+        }
+        let key = cand
+            .canonicalize()
+            .unwrap_or_else(|_| cand.clone())
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let mtime = file_mtime_ms(&cand).unwrap_or(0);
+        let replace = match best {
+            None => true,
+            Some((best_mtime, best_idx, _)) => {
+                mtime > best_mtime || (mtime == best_mtime && idx < best_idx)
+            }
+        };
+        if replace {
+            best = Some((mtime, idx, cand));
         }
     }
-    None
+    best.map(|(_, _, p)| p)
 }
 
-/// Tente de localiser le binaire Rust natif `codex.exe` dans les dossiers vendor npm/pnpm
+/// Résout `claude.exe` natif en élisant le binaire le plus récent (`PATH` + `~/.local/bin`).
+pub fn resolve_claude_binary() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(home) = user_home_dir() {
+        candidates.push(home.join(".local").join("bin").join("claude.exe"));
+    }
+    candidates.extend(collect_in_path(&["claude.exe", "claude"]));
+    pick_newest_binary(candidates)
+}
+
+/// Collecte les binaires Rust natifs `codex.exe` dans les dossiers vendor npm/pnpm
 /// pour éviter l'empilement `cmd.exe -> node.exe -> codex.exe`.
-fn resolve_codex_native_vendor_exe() -> Option<PathBuf> {
+fn collect_codex_native_vendor_exes() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(local) = local_app_data_dir() {
         roots.push(local.join("pnpm").join("global"));
@@ -114,18 +159,18 @@ fn resolve_codex_native_vendor_exe() -> Option<PathBuf> {
         "@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
         "@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
     ];
+    let pnpm_pkg_candidates = [
+        "node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
+        "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
+    ];
+    let mut found = Vec::new();
     for root in &roots {
         for rel in &rel_candidates {
             let candidate = root.join(rel);
             if candidate.is_file() {
-                return Some(candidate);
+                found.push(candidate);
             }
         }
-        // pnpm global layout: `<local>/pnpm/global/<v>/.pnpm/...` (v9/v10) et `<v>/node_modules/.pnpm/...`.
-        let pnpm_pkg_candidates = [
-            "node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
-            "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/codex/codex.exe",
-        ];
         if let Ok(entries) = fs::read_dir(root) {
             for entry in entries.flatten() {
                 let entry_path = entry.path();
@@ -134,7 +179,7 @@ fn resolve_codex_native_vendor_exe() -> Option<PathBuf> {
                     for rel in &rel_candidates {
                         let direct = nm.join(rel);
                         if direct.is_file() {
-                            return Some(direct);
+                            found.push(direct);
                         }
                     }
                 }
@@ -150,7 +195,7 @@ fn resolve_codex_native_vendor_exe() -> Option<PathBuf> {
                         for rel in &pnpm_pkg_candidates {
                             let cand = pkg.path().join(rel);
                             if cand.is_file() {
-                                return Some(cand);
+                                found.push(cand);
                             }
                         }
                     }
@@ -158,38 +203,53 @@ fn resolve_codex_native_vendor_exe() -> Option<PathBuf> {
             }
         }
     }
-    None
+    found
 }
 
-/// Résout `codex` (binaire Rust natif `vendor/.../codex.exe` en priorité, sinon PATH).
+/// Résout `codex` en élisant le binaire natif `.exe` le plus récent
+/// (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe` 0.180.0, `PATH`, puis vendor pnpm/npm),
+/// avec repli sur les wrappers `.cmd` uniquement si aucun `.exe` natif n'existe.
 pub fn resolve_codex_binary() -> Option<PathBuf> {
-    if let Some(native) = resolve_codex_native_vendor_exe() {
-        return Some(native);
+    let mut native_candidates = Vec::new();
+    if let Some(local) = local_app_data_dir() {
+        native_candidates.push(
+            local
+                .join("Programs")
+                .join("OpenAI")
+                .join("Codex")
+                .join("bin")
+                .join("codex.exe"),
+        );
     }
-    find_in_path(&["codex.exe", "codex.CMD", "codex.cmd", "codex"])
+    native_candidates.extend(collect_in_path(&["codex.exe", "codex"]));
+    native_candidates.extend(collect_codex_native_vendor_exes());
+    if let Some(newest) = pick_newest_binary(native_candidates) {
+        return Some(newest);
+    }
+    find_in_path(&["codex.CMD", "codex.cmd"])
 }
 
-/// Résout `agy.exe` d'Antigravity (`%USERPROFILE%\.gemini\bin\agy.exe` en priorité).
+/// Résout `agy.exe` d'Antigravity en élisant le binaire le plus récent
+/// (`%LOCALAPPDATA%\agy\bin\agy.exe` 1.6.5, `PATH`, `~/.gemini/bin/agy.exe`, `Programs/...`).
 /// Ne retombe JAMAIS sur `gemini.exe` (shim Bun souvent cassé).
 pub fn resolve_antigravity_binary() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(local) = local_app_data_dir() {
+        candidates.push(local.join("agy").join("bin").join("agy.exe"));
+    }
+    candidates.extend(collect_in_path(&["agy.exe", "antigravity.exe", "agy"]));
     if let Some(home) = user_home_dir() {
-        let agy = home.join(".gemini").join("bin").join("agy.exe");
-        if agy.is_file() {
-            return Some(agy);
-        }
+        candidates.push(home.join(".gemini").join("bin").join("agy.exe"));
     }
     if let Some(local) = local_app_data_dir() {
         for rel in [
             "Programs/Antigravity/bin/agy.exe",
             "Programs/Antigravity IDE/bin/agy.exe",
         ] {
-            let candidate = local.join(rel);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+            candidates.push(local.join(rel));
         }
     }
-    find_in_path(&["agy.exe", "antigravity.exe", "agy"])
+    pick_newest_binary(candidates)
 }
 
 fn read_agy_version_fast(binary: &Path) -> Option<String> {
@@ -202,6 +262,60 @@ fn read_agy_version_fast(binary: &Path) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+}
+
+/// Extrait le numéro de version semver (ex. `2.1.358`) d'une chaîne `--version`.
+pub fn extract_semver_token(raw: &str) -> Option<String> {
+    for token in raw.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';')) {
+        let clean = token.trim_start_matches('v').trim();
+        let parts: Vec<&str> = clean.split('.').collect();
+        if parts.len() >= 2
+            && parts.iter().all(|p| {
+                !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())
+            })
+        {
+            return Some(clean.to_owned());
+        }
+    }
+    None
+}
+
+/// Retourne la version courante de `claude.exe` pour le `User-Agent` OAuth (fallback `"2.1"`).
+pub fn claude_user_agent_version(cached_meta: Option<&CachedProviderMeta>) -> String {
+    cached_meta
+        .and_then(|m| m.version.as_deref())
+        .and_then(extract_semver_token)
+        .unwrap_or_else(|| "2.1".to_owned())
+}
+
+fn cached_version_if_fresh(
+    bin: Option<&Path>,
+    meta: Option<&CachedProviderMeta>,
+) -> Option<String> {
+    let meta = meta?;
+    let ver = meta.version.as_deref()?.trim();
+    if ver.is_empty() {
+        return None;
+    }
+    let Some(bin_path) = bin else {
+        return Some(ver.to_owned());
+    };
+    let current_path = bin_path.to_string_lossy();
+    let current_mtime = file_mtime_ms(bin_path);
+    match (&meta.binary_path, meta.binary_mtime_ms) {
+        (Some(saved_path), Some(saved_mtime)) => {
+            if saved_path.eq_ignore_ascii_case(&current_path) && current_mtime == Some(saved_mtime)
+            {
+                Some(ver.to_owned())
+            } else {
+                None
+            }
+        }
+        (Some(saved_path), None) => saved_path
+            .eq_ignore_ascii_case(&current_path)
+            .then(|| ver.to_owned()),
+        (None, _) => Some(ver.to_owned()),
+    }
 }
 
 /// Lit passivement le modèle configuré dans `~/.codex/config.toml` (0 sous-processus).
@@ -281,7 +395,7 @@ pub fn default_model_id_for(provider_id: &str) -> String {
     match provider_id {
         PROVIDER_CLAUDE => "sonnet".to_owned(),
         PROVIDER_CODEX => read_codex_configured_model().unwrap_or_else(|| "gpt-5.4".to_owned()),
-        PROVIDER_ANTIGRAVITY => "gemini-4-neon".to_owned(),
+        PROVIDER_ANTIGRAVITY => "gemini-4-neon-medium".to_owned(),
         _ => "sonnet".to_owned(),
     }
 }
@@ -385,7 +499,7 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
             make_model(
                 PROVIDER_ANTIGRAVITY,
                 "Antigravity",
-                "gemini-4-neon",
+                "gemini-4-neon-medium",
                 "Gemini 4 Neon (Antigravity)",
                 "Modèle principal multimodal rapide sur abonnement Antigravity",
                 "1M",
@@ -395,8 +509,8 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
             make_model(
                 PROVIDER_ANTIGRAVITY,
                 "Antigravity",
-                "carbon",
-                "Carbon (Antigravity)",
+                "gemini-4-carbon-high",
+                "Gemini 4 Carbon (Antigravity)",
                 "Analyse approfondie, recherche visuelle et planification longue",
                 "1M",
                 "high",
@@ -405,8 +519,8 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
             make_model(
                 PROVIDER_ANTIGRAVITY,
                 "Antigravity",
-                "hydrogen",
-                "Hydrogen (Antigravity)",
+                "gemini-4-hydrogen-low",
+                "Gemini 4 Hydrogen (Antigravity)",
                 "Exécution rapide pour tâches légères du Studio",
                 "1M",
                 "low",
@@ -419,7 +533,7 @@ pub fn curated_models_for(provider_id: &str) -> Vec<ChatModelSpec> {
 
 /// Sonde rapide `< 2 ms` purement disque (0 sous-processus, sûre pour `connections.status`).
 pub fn probe_all_fast(
-    cached_models: &std::collections::HashMap<String, (Option<String>, Vec<ChatModelSpec>)>,
+    cached_models: &HashMap<String, CachedProviderMeta>,
 ) -> Vec<LocalProviderProbe> {
     let claude_bin = resolve_claude_binary();
     let codex_bin = resolve_codex_binary();
@@ -428,9 +542,8 @@ pub fn probe_all_fast(
     let merge_models = |pid: &str| -> Vec<ChatModelSpec> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        if let Some((_, cached)) = cached_models.get(pid) {
-            for m in cached {
-                // Nettoie un éventuel faux modèle "Fetching" issu d'un ancien cache agy.
+        if let Some(meta) = cached_models.get(pid) {
+            for m in &meta.models {
                 if m.model_id.eq_ignore_ascii_case("fetching") {
                     continue;
                 }
@@ -447,19 +560,22 @@ pub fn probe_all_fast(
         out
     };
 
-    let claude_ver = cached_models
-        .get(PROVIDER_CLAUDE)
-        .and_then(|(v, _)| v.clone());
-    let codex_ver = cached_models
-        .get(PROVIDER_CODEX)
-        .and_then(|(v, _)| v.clone());
+    let claude_ver = cached_version_if_fresh(
+        claude_bin.as_deref(),
+        cached_models.get(PROVIDER_CLAUDE),
+    );
+    let codex_ver = cached_version_if_fresh(
+        codex_bin.as_deref(),
+        cached_models.get(PROVIDER_CODEX),
+    );
     let agy_ver = agy_bin
         .as_deref()
         .and_then(read_agy_version_fast)
         .or_else(|| {
-            cached_models
-                .get(PROVIDER_ANTIGRAVITY)
-                .and_then(|(v, _)| v.clone())
+            cached_version_if_fresh(
+                agy_bin.as_deref(),
+                cached_models.get(PROVIDER_ANTIGRAVITY),
+            )
         });
 
     vec![
@@ -496,7 +612,7 @@ pub fn probe_all_fast(
             binary_path: codex_bin.map(|p| p.to_string_lossy().into_owned()),
             version: codex_ver,
             subscription_note: "Utilise votre abonnement Codex local (0 € API).".to_owned(),
-            install_hint: "Installer `@openai/codex` puis lancer `codex login` une fois.".to_owned(),
+            install_hint: "Installer Codex CLI puis lancer `codex login` une fois.".to_owned(),
             models: merge_models(PROVIDER_CODEX),
         },
         LocalProviderProbe {
@@ -514,7 +630,7 @@ pub fn probe_all_fast(
             version: agy_ver,
             subscription_note: "Utilise votre abonnement Antigravity local via agy.exe (0 € API)."
                 .to_owned(),
-            install_hint: "Installer Antigravity (`~/.gemini/bin/agy.exe`) et se connecter à son compte."
+            install_hint: "Installer Antigravity CLI (`%LOCALAPPDATA%\\agy\\bin\\agy.exe`) et se connecter."
                 .to_owned(),
             models: merge_models(PROVIDER_ANTIGRAVITY),
         },
@@ -625,61 +741,42 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<ChatModelSpec> {
     out
 }
 
+pub(crate) fn probe_binary_version_blocking(bin: &Path) -> Option<String> {
+    let out = build_binary_command(bin, &["--version"]).output().ok()?;
+    out.status.success().then(|| {
+        let raw = String::from_utf8_lossy(&out.stdout);
+        raw.lines().next().unwrap_or("").trim().to_owned()
+    }).filter(|s| !s.is_empty())
+}
+
 /// Rafraîchit en arrière-plan version + modèles dynamiques (`agy.exe models`, `--version`)
 /// via `system_command::background_command` (zéro fenêtre console).
 pub fn refresh_provider_metadata_blocking(
     provider_id: &str,
-) -> (Option<String>, Vec<ChatModelSpec>) {
+) -> (Option<String>, Option<String>, Option<i64>, Vec<ChatModelSpec>) {
     match provider_id {
         PROVIDER_CLAUDE => {
-            let ver = resolve_claude_binary().and_then(|bin| {
-                let out = crate::system_command::background_command(&bin)
-                    .arg("--version")
-                    .output()
-                    .ok()?;
-                out.status.success().then(|| {
-                    String::from_utf8_lossy(&out.stdout)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_owned()
-                })
-            });
-            (ver, curated_models_for(PROVIDER_CLAUDE))
+            let bin = resolve_claude_binary();
+            let path_str = bin.as_ref().map(|p| p.to_string_lossy().into_owned());
+            let mtime = bin.as_deref().and_then(file_mtime_ms);
+            let ver = bin.as_deref().and_then(probe_binary_version_blocking);
+            (ver, path_str, mtime, curated_models_for(PROVIDER_CLAUDE))
         }
         PROVIDER_CODEX => {
-            let ver = resolve_codex_binary().and_then(|bin| {
-                let out = build_binary_command(&bin, &["--version"]).output().ok()?;
-                out.status.success().then(|| {
-                    String::from_utf8_lossy(&out.stdout)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_owned()
-                })
-            });
-            (ver, curated_models_for(PROVIDER_CODEX))
+            let bin = resolve_codex_binary();
+            let path_str = bin.as_ref().map(|p| p.to_string_lossy().into_owned());
+            let mtime = bin.as_deref().and_then(file_mtime_ms);
+            let ver = bin.as_deref().and_then(probe_binary_version_blocking);
+            (ver, path_str, mtime, curated_models_for(PROVIDER_CODEX))
         }
         PROVIDER_ANTIGRAVITY => {
             let Some(bin) = resolve_antigravity_binary() else {
-                return (None, curated_models_for(PROVIDER_ANTIGRAVITY));
+                return (None, None, None, curated_models_for(PROVIDER_ANTIGRAVITY));
             };
-            let ver = read_agy_version_fast(&bin).or_else(|| {
-                let out = crate::system_command::background_command(&bin)
-                    .arg("--version")
-                    .output()
-                    .ok()?;
-                out.status.success().then(|| {
-                    String::from_utf8_lossy(&out.stdout)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_owned()
-                })
-            });
+            let path_str = Some(bin.to_string_lossy().into_owned());
+            let mtime = file_mtime_ms(&bin);
+            let ver = read_agy_version_fast(&bin)
+                .or_else(|| probe_binary_version_blocking(&bin));
             let discovered = crate::system_command::background_command(&bin)
                 .arg("models")
                 .output()
@@ -692,9 +789,9 @@ pub fn refresh_provider_metadata_blocking(
             } else {
                 discovered
             };
-            (ver, models)
+            (ver, path_str, mtime, models)
         }
-        _ => (None, Vec::new()),
+        _ => (None, None, None, Vec::new()),
     }
 }
 

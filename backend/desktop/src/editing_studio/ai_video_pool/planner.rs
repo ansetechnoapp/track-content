@@ -1,5 +1,10 @@
 //! Planification déterministe des lots A-roll/B-roll IA (Étape 09 -> 10),
 //! projection lecture seule `shot-list.v1.json` et ingestion L3 des reçus Google Drive Colab.
+//!
+//! Lot B : active le repli contrôlé `b_roll_insert -> taaft (text_to_video, 100/j, background_batch)`
+//! quand les moteurs 720p+ I2V sont indisponibles/épuisés ou sans ancre, expose `needsUpscale`,
+//! `recommendedUpscaler` (`upsampler`) et `dispatchStrategy`, tout en gardant intacts les plafonds
+//! anti-100 %-IA (`<= 20 %`, hard-block `> 25 %`, max `8` clips).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -23,6 +28,10 @@ use super::{
     CommercialStatus, EpisodeAiCaps, MediaProvenanceV1, OriginKind, WatermarkStatus,
 };
 
+fn default_dispatch_strategy() -> String {
+    "on_demand".to_owned()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedAiVideoBeat {
@@ -35,6 +44,12 @@ pub struct PlannedAiVideoBeat {
     pub state: AiVideoBeatState,
     pub recommended_provider: Option<String>,
     pub execution_lane: String,
+    #[serde(default)]
+    pub needs_upscale: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_upscaler: Option<String>,
+    #[serde(default = "default_dispatch_strategy")]
+    pub dispatch_strategy: String,
     pub anchor_image_path: Option<String>,
     pub prompt: String,
     pub mute_ai_audio: bool,
@@ -76,6 +91,14 @@ fn is_ai_video_passage(passage: &ScriptVisualPassage, spec: Option<&AiVideoBeatS
             && passage.visual_role == VisualBeatRole::FlowIllustration
 }
 
+fn is_low_res_480p(registry: &AiVideoRegistry, provider_id: &str) -> bool {
+    registry
+        .providers
+        .iter()
+        .find(|p| p.id == provider_id)
+        .is_some_and(|p| p.max_resolution.eq_ignore_ascii_case("480p"))
+}
+
 /// Planifie les beats vidéo IA d'un épisode à partir du `ScriptVisualDocument` SSOT
 /// et des specs compagnons, en calculant l'état de chaque beat sans jamais dupliquer de champ `status`.
 pub fn plan_ai_video_batch(
@@ -112,7 +135,6 @@ pub fn plan_ai_video_batch(
             AiVideoRole::BRollInsert => b_roll_count += 1,
         }
 
-        let mode = spec.map_or(AiVideoMode::FirstFrameI2v, |s| s.mode);
         let preferred = spec.and_then(|s| s.preferred_provider.as_deref());
 
         // Résout l'image ancre (First-Frame I2V) depuis les candidats du passage.
@@ -139,6 +161,62 @@ pub fn plan_ai_video_batch(
             .iter()
             .any(|c| c.kind == VisualCandidateKind::Video && !c.media_path.trim().is_empty());
 
+        // Sélection du mode & fournisseur :
+        // - `ARollHero` reste strictement `FirstFrameI2v` (sauf spec explicite), jamais dégradé en 480p.
+        // - `BRollInsert` sans spec explicite privilégie d'abord un fournisseur I2V 720p+ ;
+        //   si indisponible (ex. pause pointe Flow 15h-18h WAT + quotas 720p épuisés) OU sans image ancre
+        //   alors que seul un I2V 480p reste, bascule proprement en `TextToVideo` (`taaft`, 100/j).
+        let (mode, recommended_provider) = if let Some(s) = spec {
+            let rec = quota.recommend_provider(
+                registry,
+                role,
+                s.mode,
+                aspect_ratio,
+                preferred,
+                now_sec,
+            );
+            (s.mode, rec)
+        } else if role == AiVideoRole::ARollHero {
+            let rec = quota.recommend_provider(
+                registry,
+                role,
+                AiVideoMode::FirstFrameI2v,
+                aspect_ratio,
+                preferred,
+                now_sec,
+            );
+            (AiVideoMode::FirstFrameI2v, rec)
+        } else {
+            let i2v_rec = quota.recommend_provider(
+                registry,
+                role,
+                AiVideoMode::FirstFrameI2v,
+                aspect_ratio,
+                preferred,
+                now_sec,
+            );
+            let i2v_is_720p_plus = i2v_rec
+                .as_deref()
+                .is_some_and(|id| !is_low_res_480p(registry, id));
+            if i2v_is_720p_plus || (anchor_image_path.is_some() && i2v_rec.is_some()) {
+                (AiVideoMode::FirstFrameI2v, i2v_rec)
+            } else {
+                let t2v_rec = quota.recommend_provider(
+                    registry,
+                    role,
+                    AiVideoMode::TextToVideo,
+                    aspect_ratio,
+                    preferred,
+                    now_sec,
+                );
+                if t2v_rec.is_some() {
+                    (AiVideoMode::TextToVideo, t2v_rec)
+                } else {
+                    (AiVideoMode::FirstFrameI2v, i2v_rec)
+                }
+            }
+        };
+
         let state = if transferred_passage_ids.contains(&passage.passage_id) {
             AiVideoBeatState::Transferred
         } else if has_imported_video {
@@ -149,13 +227,23 @@ pub fn plan_ai_video_batch(
             AiVideoBeatState::Planned
         };
 
-        let recommended_provider =
-            quota.recommend_provider(registry, role, mode, aspect_ratio, preferred, now_sec);
-        let execution_lane = recommended_provider
+        let provider_spec = recommended_provider
             .as_deref()
-            .and_then(|id| registry.providers.iter().find(|p| p.id == id))
+            .and_then(|id| registry.providers.iter().find(|p| p.id == id));
+        let execution_lane = provider_spec
             .map(|p| p.execution_lane.clone())
             .unwrap_or_else(|| "none_available".to_owned());
+        let needs_upscale =
+            provider_spec.is_some_and(|p| p.max_resolution.eq_ignore_ascii_case("480p"));
+        let recommended_upscaler = if needs_upscale {
+            quota.recommend_upscaler(registry, now_sec)
+        } else {
+            None
+        };
+        let dispatch_strategy = match recommended_provider.as_deref() {
+            Some("taaft" | "colab_gpu_notebook") => "background_batch".to_owned(),
+            _ => "on_demand".to_owned(),
+        };
 
         let prompt = spec
             .map(|s| s.motion_prompt.trim())
@@ -175,6 +263,18 @@ pub fn plan_ai_video_batch(
             Some("Préparer d'abord l'image clé 16:9 dans Frame & Design (Previs 0 crédit) avant tir I2V.".to_owned())
         } else if recommended_provider.is_none() {
             Some("Aucun fournisseur commercial disponible à cette heure (vérifier pause Flow 15h-18h WAT ou replier sur FlowImage/MotionGraphic).".to_owned())
+        } else if recommended_provider.as_deref() == Some("taaft") {
+            Some(match recommended_upscaler.as_deref() {
+                Some(up) => format!(
+                    "Lot anticipé (file 18-20 min) : clip 480p TAAFT à rehausser via {up} (ou fond flouté/incrusté)."
+                ),
+                None => "Lot anticipé (file 18-20 min) : réserver ce clip 480p TAAFT aux fonds floutés ou écrans incrustés.".to_owned(),
+            })
+        } else if needs_upscale {
+            Some(match recommended_upscaler.as_deref() {
+                Some(up) => format!("Clip 480p : rehaussement 1080p recommandé via {up} pour plein écran."),
+                None => "Clip 480p : privilégier incrustation/floutage si aucun crédit Upsampler disponible.".to_owned(),
+            })
         } else {
             None
         };
@@ -189,6 +289,9 @@ pub fn plan_ai_video_batch(
             state,
             recommended_provider,
             execution_lane,
+            needs_upscale,
+            recommended_upscaler,
+            dispatch_strategy,
             anchor_image_path,
             prompt,
             mute_ai_audio: caps.mute_ai_audio_by_default,

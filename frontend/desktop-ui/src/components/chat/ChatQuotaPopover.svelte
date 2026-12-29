@@ -4,9 +4,12 @@
   import {
     computeRingIndicator,
     formatFreshness,
+    formatResetAbsolute,
     formatResetCountdown,
     formatTokenCompact,
+    formatWindowLabel,
     quotaTone,
+    type QuotaWindowSnapshot,
   } from '../../lib/localChatUsage';
 
   let open = $state(false);
@@ -25,13 +28,14 @@
 
   const ctx = $derived(localChat.threadContext);
   const ctxTone = $derived(quotaTone(ctx?.usedPercent));
-  const mediaItems = $derived.by(() => {
-    const out = [
-      ...(localChat.mediaQuotas?.stt?.providers ?? []),
-      ...(localChat.mediaQuotas?.creative ?? []),
-    ];
-    return out;
-  });
+  const sttAndCreative = $derived([
+    ...(localChat.mediaQuotas?.stt?.providers ?? []),
+    ...(localChat.mediaQuotas?.creative ?? []),
+  ]);
+  const aiVideoPool = $derived(localChat.mediaQuotas?.aiVideo ?? null);
+  const mediaTotalCount = $derived(
+    sttAndCreative.length + (aiVideoPool?.providers?.length ?? 0),
+  );
 
   function providerShort(id: string): string {
     if (id === 'claude_code') return 'Claude';
@@ -58,6 +62,40 @@
     }
   }
 </script>
+
+{#snippet quotaBar(win: QuotaWindowSnapshot)}
+  {@const pct = win.usedPercent ?? 0}
+  {@const tone = quotaTone(win.usedPercent)}
+  {@const resetTxt = formatResetCountdown(win.resetsAtMs)}
+  {@const resetAbs = formatResetAbsolute(win.resetsAtMs)}
+  <div class="lcq-win-row" title={resetAbs ? `Réinitialisation : ${resetAbs}` : undefined}>
+    <div class="lcq-win-meta">
+      <span>{formatWindowLabel(win)}{resetTxt ? ` · ${resetTxt}` : ''}</span>
+      <span
+        class="lcq-win-pct"
+        class:is-warn={tone === 'warn'}
+        class:is-danger={tone === 'danger'}
+      >
+        {win.usedPercent !== null ? `${Math.round(pct)}% utilisé` : '—'}
+      </span>
+    </div>
+    <div class="lcq-bar-track" aria-hidden="true">
+      <div
+        class="lcq-bar-fill"
+        class:is-warn={tone === 'warn'}
+        class:is-danger={tone === 'danger'}
+        style="width:{Math.min(100, pct)}%;"
+      ></div>
+      {#if win.pacePercent !== null}
+        <span
+          class="lcq-bar-pace"
+          style="left:{Math.min(100, Math.max(0, win.pacePercent))}%;"
+          title="Repère de cadence : {Math.round(win.pacePercent)}% de la fenêtre écoulée"
+        ></span>
+      {/if}
+    </div>
+  </div>
+{/snippet}
 
 <svelte:window
   onpointerdown={handleWindowPointerDown}
@@ -110,7 +148,7 @@
           title="Actualiser les quotas"
           onclick={() => void localChat.refreshUsage()}
         >
-          {localChat.refreshingUsage ? '…' : '↻'}
+          {localChat.refreshingUsage || localChat.refreshingProviders.length > 0 ? '…' : '↻'}
         </button>
       </div>
 
@@ -168,6 +206,7 @@
 
         {#each localChat.providerQuotas as prov (prov.providerId)}
           {@const isSelected = localChat.selectedProviderId === prov.providerId}
+          {@const groups = prov.modelGroups ?? []}
           <div class="lcq-prov-card" class:is-active={isSelected}>
             <div class="lcq-prov-head">
               <span class="lcq-prov-name-wrap">
@@ -175,9 +214,13 @@
                 <span class="lcq-prov-name">{prov.label}</span>
               </span>
               <span style="display:inline-flex;align-items:center;gap:4px;">
-                <span class="lcq-prov-tag" class:is-server={prov.provenance === 'server'}>
-                  {prov.provenanceLabel}
-                </span>
+                {#if prov.refreshing}
+                  <span class="lcq-prov-tag is-sync">Synchro…</span>
+                {:else}
+                  <span class="lcq-prov-tag" class:is-server={prov.provenance === 'server'}>
+                    {prov.provenanceLabel}
+                  </span>
+                {/if}
                 {#if !isSelected && prov.ready}
                   <button
                     type="button"
@@ -191,39 +234,29 @@
               </span>
             </div>
 
-            {#if prov.primary || prov.secondary}
-              {#each [prov.primary, prov.secondary].filter((w) => w !== null) as win (`${prov.providerId}:${win.label}`)}
-                {@const pct = win.usedPercent ?? 0}
-                {@const tone = quotaTone(win.usedPercent)}
-                {@const resetTxt = formatResetCountdown(win.resetsAtMs)}
-                <div class="lcq-win-row">
-                  <div class="lcq-win-meta">
-                    <span>{win.label}{resetTxt ? ` · ${resetTxt}` : ''}</span>
-                    <span
-                      class="lcq-win-pct"
-                      class:is-warn={tone === 'warn'}
-                      class:is-danger={tone === 'danger'}
-                    >
-                      {win.usedPercent !== null ? `${Math.round(pct)}%` : '—'}
-                    </span>
-                  </div>
-                  <div class="lcq-bar-track" aria-hidden="true">
-                    <div
-                      class="lcq-bar-fill"
-                      class:is-warn={tone === 'warn'}
-                      class:is-danger={tone === 'danger'}
-                      style="width:{Math.min(100, pct)}%;"
-                    ></div>
-                    {#if win.pacePercent !== null}
-                      <span
-                        class="lcq-bar-pace"
-                        style="left:{Math.min(100, Math.max(0, win.pacePercent))}%;"
-                        title="Repère de cadence : {Math.round(win.pacePercent)}% de la fenêtre écoulée"
-                      ></span>
-                    {/if}
-                  </div>
+            {#if groups.length > 0 && prov.providerId === 'antigravity_cli'}
+              {#each groups as grp (grp.id)}
+                <div class="lcq-group-block" title={grp.description ?? undefined}>
+                  <div class="lcq-group-title">{grp.name}</div>
+                  {#if grp.primary}{@render quotaBar(grp.primary)}{/if}
+                  {#if grp.secondary}{@render quotaBar(grp.secondary)}{/if}
                 </div>
               {/each}
+            {:else if prov.primary || prov.secondary}
+              {#if prov.primary}{@render quotaBar(prov.primary)}{/if}
+              {#if prov.secondary}{@render quotaBar(prov.secondary)}{/if}
+              {#if groups.length > 0}
+                {#each groups as grp (grp.id)}
+                  <div class="lcq-group-block">
+                    <div class="lcq-group-title">{grp.name}</div>
+                    {#if grp.primary}{@render quotaBar(grp.primary)}{/if}
+                    {#if grp.secondary}{@render quotaBar(grp.secondary)}{/if}
+                  </div>
+                {/each}
+              {/if}
+              {#if prov.note}
+                <div class="lcq-note">{prov.note}</div>
+              {/if}
             {:else}
               <div class="lcq-win-meta">
                 <span>
@@ -235,9 +268,20 @@
                   {prov.local7dTokens > 0 ? ` (${formatTokenCompact(prov.local7dTokens)})` : ''}
                 </span>
               </div>
-              {#if prov.note}
-                <div class="lcq-note">{prov.note}</div>
-              {/if}
+              <div class="lcq-cta-row">
+                {#if prov.note}
+                  <span class="lcq-note">{prov.note}</span>
+                {/if}
+                {#if prov.providerId === 'claude_code' && !localChat.fallbackPolicy.allowClaudeOauthProbe}
+                  <button
+                    type="button"
+                    class="lcq-cta-btn"
+                    onclick={() => void localChat.enableClaudeOauthAndRefresh()}
+                  >
+                    Activer % serveur
+                  </button>
+                {/if}
+              </div>
             {/if}
           </div>
         {/each}
@@ -287,14 +331,14 @@
         </label>
       </section>
 
-      {#if mediaItems.length > 0}
+      {#if mediaTotalCount > 0}
         <details class="lcq-media-details">
           <summary class="lcq-media-summary">
-            <span>Quotas médias 0 € (STT &amp; Frame)</span>
-            <span class="mono">{mediaItems.length}</span>
+            <span>Quotas médias &amp; Vidéo IA 0 €</span>
+            <span class="mono">{mediaTotalCount}</span>
           </summary>
           <div class="lcq-media-list">
-            {#each mediaItems as item (item.id)}
+            {#each sttAndCreative as item (item.id)}
               {@const mTone = quotaTone(item.usedPercent)}
               <div class="lcq-media-row">
                 <div class="lcq-win-meta">
@@ -311,6 +355,32 @@
                 </div>
               </div>
             {/each}
+
+            {#if aiVideoPool && aiVideoPool.providers.length > 0}
+              <div class="lcq-media-subhead">
+                <span>Pool Vidéo IA 0 € ({aiVideoPool.totalCommercialRemainingToday} disp./j)</span>
+                {#if aiVideoPool.flowPeakPauseActive}
+                  <span class="lcq-peak-pill">Pause Flow 15h–18h WAT</span>
+                {/if}
+              </div>
+              {#each aiVideoPool.providers as v (v.id)}
+                {@const vTone = v.blockedReason ? 'warn' : quotaTone(v.usedPercent)}
+                <div class="lcq-media-row">
+                  <div class="lcq-win-meta">
+                    <span>{v.label}</span>
+                    <span class="mono">{v.summary}</span>
+                  </div>
+                  <div class="lcq-bar-track" aria-hidden="true">
+                    <div
+                      class="lcq-bar-fill"
+                      class:is-warn={vTone === 'warn'}
+                      class:is-danger={vTone === 'danger'}
+                      style="width:{Math.min(100, v.usedPercent)}%;"
+                    ></div>
+                  </div>
+                </div>
+              {/each}
+            {/if}
           </div>
         </details>
       {/if}

@@ -38,6 +38,7 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("agent-search-response.v1.schema.json"),
     schema!("agent-suggest-response.v1.schema.json"),
     schema!("ai-video-providers.v1.schema.json"),
+    schema!("assisted-job-create-request.v1.schema.json"),
     schema!("desktop-inspect.v1.schema.json"),
     schema!("agent-task-accepted.v1.schema.json"),
     schema!("agent-task-submission.v1.schema.json"),

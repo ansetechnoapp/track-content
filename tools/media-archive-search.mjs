@@ -1,15 +1,9 @@
 #!/usr/bin/env node
 /**
- * Recherche multi-archives sans clé API ni navigateur externe (budget zéro).
- *
- * Fournisseurs vérifiés :
- * - wikimedia : Wikimedia Commons (photos, vidéos OGV/WebM, SVG)
- * - internet-archive : Internet Archive / Prelinger (films domaine public MP4)
- * - nasa : NASA Image & Video Library (images & vidéos domaine public)
- * - met-museum : The Metropolitan Museum of Art (v1.1 search + v1 objects, CC0)
- * - art-institute-chicago : Art Institute of Chicago (CC0 + IIIF)
- * - iconify : Iconify API (200 000+ icônes SVG open-source nettoyées via SVGO)
- * - wikipedia : Wikipedia Search & Summary (fr/en, repérage factuel)
+ * Recherche multi-archives sans clé API ni navigateur externe (budget zéro · durci fin 2026).
+ * - User-Agent + Api-User-Agent conformes Wikimedia 2026
+ * - Backoff exponentiel respectant `Retry-After` sur HTTP 429/403/5xx
+ * - Temporisation douce (180 ms) sur les boucles N+1 Internet Archive / Met Museum
  */
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,9 +13,10 @@ import { confinedPath, inferMediaExtension } from './media-research-core.mjs';
 import { prepareSvgSource } from './svg-asset-prepare.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
-const UA = 'TrackContentMediaResearch/1.0 (https://github.com/track-content; local-production)';
+const UA = 'TrackContentDesktop/0.1 (local-editorial-research; non-commercial-indexing)';
 const ALLOWED_WM_LICENSE = /^(?:cc0|public domain|pd-|cc[- ]by(?:\s|$|-sa))/iu;
 const FORBIDDEN_LICENSE = /\b(?:nc|nd|non-commercial|no-deriv|fair use|copyrighted|all rights reserved)\b/iu;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function todayDate() {
   const parts = Object.fromEntries(
@@ -56,19 +51,43 @@ function slugify(value) {
   );
 }
 
+function retryDelayMs(response, attempt) {
+  const raw = response?.headers?.get('retry-after');
+  if (raw) {
+    const sec = Number(raw.trim());
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(15_000, Math.round(sec * 1000));
+    }
+    const dateMs = Date.parse(raw);
+    if (Number.isFinite(dateMs)) {
+      return Math.min(15_000, Math.max(500, dateMs - Date.now()));
+    }
+  }
+  return Math.min(8_000, 900 * (attempt + 1) * (attempt + 1));
+}
+
 async function fetchJson(url, headers = {}) {
   let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const parsed = new URL(url);
+  const isWikimedia =
+    parsed.hostname.endsWith('wikimedia.org') || parsed.hostname.endsWith('wikipedia.org');
+  const mergedHeaders = {
+    'User-Agent': UA,
+    ...(isWikimedia ? { 'Api-User-Agent': UA } : {}),
+    Accept: 'application/json',
+    ...headers,
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetch(url, {
-        headers: { 'User-Agent': UA, Accept: 'application/json', ...headers },
+        headers: mergedHeaders,
         signal: AbortSignal.timeout(20_000),
       });
-      if (response.status === 429 || response.status >= 500) {
+      if (response.status === 429 || response.status === 403 || response.status >= 500) {
         const body = await response.text().catch(() => '');
         lastErr = new Error(`HTTP ${response.status} sur ${url}: ${body.slice(0, 180)}`);
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 750));
+        if (attempt < 2) {
+          await sleep(retryDelayMs(response, attempt));
           continue;
         }
         throw lastErr;
@@ -80,8 +99,8 @@ async function fetchJson(url, headers = {}) {
       return await response.json();
     } catch (err) {
       lastErr = err;
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 600));
+      if (attempt < 2) {
+        await sleep(750 * (attempt + 1));
         continue;
       }
     }
@@ -171,8 +190,10 @@ export async function searchInternetArchive(query, { collection = '', limit = 8 
   const docs = payload?.response?.docs || [];
   const checkedAt = todayDate();
   const items = [];
-  for (const doc of docs) {
+  for (let i = 0; i < docs.length; i++) {
+    const doc = docs[i];
     if (!doc.identifier) continue;
+    if (i > 0) await sleep(180);
     const meta = await fetchJson(`https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`);
     const rawLicense = String(meta.metadata?.licenseurl || doc.licenseurl || '').trim();
     const licenseUrl = rawLicense.startsWith('http://')
@@ -267,7 +288,9 @@ export async function searchMetMuseum(query, { limit = 8 } = {}) {
   const ids = (search?.objectIDs || []).slice(0, limit * 2);
   const checkedAt = todayDate();
   const items = [];
-  for (const id of ids) {
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    if (i > 0) await sleep(180);
     const obj = await fetchJson(`https://collectionapi.metmuseum.org/public/collection/v1/objects/${id}`);
     if (!obj?.isPublicDomain || !obj?.primaryImageSmall) continue;
     items.push({
@@ -512,9 +535,9 @@ export async function searchArchiveMedia({
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help || !opts.provider || !opts.query) {
-      console.log(
-        'Usage: node tools/media-archive-search.mjs --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|iconify|wikipedia|loc> --query "..." [--kind image|video|svg] [--limit 8] [--pick <id1,id2>] [--manifest <path.json>] [--append] [--output-svg <file.svg>]',
-      );
+    console.log(
+      'Usage: node tools/media-archive-search.mjs --provider <wikimedia|internet-archive|nasa|met-museum|art-institute-chicago|iconify|wikipedia|loc> --query "..." [--kind image|video|svg] [--limit 8] [--pick <id1,id2>] [--manifest <path.json>] [--append] [--output-svg <file.svg>]',
+    );
     if (!opts.help) process.exitCode = 1;
     return;
   }

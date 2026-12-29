@@ -1,5 +1,6 @@
 //! Adaptateur d'exécution non-interactive, streaming coalescé (35 ms),
-//! extraction Context Window / Quotas et relais de secours sûr (Lots Q1 & Q2).
+//! extraction Context Window / Quotas, préambule de routage 9 Tops / `agent resolve` / `software_gap`
+//! et relais de secours sûr (Lots Q1/Q2 + Lot B).
 
 use super::guard::{ENV_ACCESS_MODE, ENV_AGENT_LABEL, ENV_OWNER_ID};
 use super::process_group::ChatProcessGroup;
@@ -12,6 +13,8 @@ use super::usage::{
     QuotaErrorClassification, StreamUsageDelta, classify_quota_error, compute_active_context,
     parse_usage_from_stream_value, suggest_fallback_target,
 };
+use crate::active_planner::store::ActivePlannerStore;
+use crate::editing_studio::ai_video_pool::quota::quick_pool_status;
 use crate::events::{EventHub, PushEvent};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -207,19 +210,22 @@ impl ChatManager {
         };
         let needs_handoff = !prior_messages.is_empty() && resume_session_id.is_none();
 
-        let full_prompt = compose_turn_prompt(
+        let runtime_brief = build_readonly_runtime_brief(&req.project_id);
+        let full_prompt = compose_turn_prompt_with_brief(
             prompt_clean,
             mode,
             &req.project_id,
             req.studio_context.as_ref(),
+            runtime_brief.as_deref(),
             &req.entities,
             if needs_handoff { &prior_messages } else { &[] },
         );
-        let fallback_prompt = compose_turn_prompt(
+        let fallback_prompt = compose_turn_prompt_with_brief(
             prompt_clean,
             mode,
             &req.project_id,
             req.studio_context.as_ref(),
+            runtime_brief.as_deref(),
             &req.entities,
             &prior_messages,
         );
@@ -351,6 +357,74 @@ pub fn normalize_effort(raw: &str) -> &'static str {
     }
 }
 
+/// Construit en lecture seule pure Rust (`< 2 ms`, 0 sous-processus) un condensé d'état projet
+/// et ressources 0 € utilisable en mode `Conseil` (même sans `Bash`) comme en mode `Studio`.
+fn build_readonly_runtime_brief(project_id: &str) -> Option<String> {
+    let mut lines = Vec::new();
+    let pid = project_id.trim();
+    if !pid.is_empty()
+        && let Ok(store) = ActivePlannerStore::open()
+        && let Ok(Some(step)) = store.current_step(pid)
+    {
+        lines.push(format!(
+            "- Étape active : {} (phase={} · {})",
+            step.step_key,
+            step.phase,
+            step.title.chars().take(80).collect::<String>()
+        ));
+    }
+    if let Ok(pool) = quick_pool_status() {
+        let pick = |id: &str| {
+            pool.providers
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| format!("{}/{}", p.remaining, p.limit))
+                .unwrap_or_else(|| "?".to_owned())
+        };
+        let peak = if pool.flow_peak_pause_active { "oui (15h-18h WAT)" } else { "non" };
+        lines.push(format!(
+            "- Pool Vidéo IA 0 € (<=20%, max 8 clips) : Flow {} · LoreMotion {} · TAAFT {} · Upsampler {} · Pause pointe: {}",
+            pick("google_flow"),
+            pick("loremotion"),
+            pick("taaft"),
+            pick("upsampler"),
+            peak,
+        ));
+    }
+    lines.push(
+        "- 6 Routeurs skills (lisibles via Read) : .agents/skills/tc-domain-{pipeline-and-audit,live-scene-and-motion,timeline-editing,voice-and-audio,media-research,packaging-and-niche}/SKILL.md"
+            .to_owned(),
+    );
+    Some(lines.join("\n"))
+}
+
+/// Formate proprement `studio_context` en lignes clé/valeur bornées (ne coupe jamais un JSON au milieu).
+fn format_studio_context_clean(ctx: &Value) -> Option<String> {
+    if ctx.is_null() {
+        return None;
+    }
+    if let Some(obj) = ctx.as_object() {
+        let mut lines = Vec::new();
+        for (k, v) in obj {
+            if v.is_null() {
+                continue;
+            }
+            let val_str = match v {
+                Value::String(s) => s.trim().chars().take(120).collect::<String>(),
+                Value::Array(arr) if arr.is_empty() => continue,
+                other => other.to_string().chars().take(140).collect::<String>(),
+            };
+            if !val_str.is_empty() {
+                lines.push(format!("- {k}: {val_str}"));
+            }
+        }
+        if !lines.is_empty() {
+            return Some(lines.join("\n"));
+        }
+    }
+    None
+}
+
 pub fn compose_turn_prompt(
     user_prompt: &str,
     mode: &str,
@@ -359,19 +433,44 @@ pub fn compose_turn_prompt(
     entities: &[Value],
     handoff_history: &[ChatMessageRecord],
 ) -> String {
+    compose_turn_prompt_with_brief(
+        user_prompt,
+        mode,
+        project_id,
+        studio_context,
+        None,
+        entities,
+        handoff_history,
+    )
+}
+
+fn compose_turn_prompt_with_brief(
+    user_prompt: &str,
+    mode: &str,
+    project_id: &str,
+    studio_context: Option<&Value>,
+    runtime_brief: Option<&str>,
+    entities: &[Value],
+    handoff_history: &[ChatMessageRecord],
+) -> String {
     let mut parts = Vec::new();
     let mode_rule = if mode == "studio" {
-        "Mode Studio (action) : tu peux agir sur le projet via les commandes CLI natives `track-content-desktop` tout en respectant les garde-fous humains. Cite les timecodes exacts (MM:SS.cc) et identifiants de clips modifiés."
+        "Mode Studio (action) : tu agis via les commandes CLI natives `track-content-desktop` en respectant les garde-fous humains. \
+         Protocole obligatoire : (1) Avant toute action non évidente, lance `agent resolve --task \"<intention>\" --project-id <id>` (<= 4 Ko) au lieu de lire des docs longues ; \
+         (2) Vérifie `active-planner next <id>` pour l'étape courante ; \
+         (3) Utilise strictement les 9 Tops natifs 0 € (`video:scene-media`, `media-archive-search.mjs`, `openverse-image-search.mjs`, `web_research_py.py`, `capture-web-proof`, `frame-studio` Flux/Cloudinary/Poof/ImageKit, `cloud_stt`, `voice_studio`, `ai-video pool-status/plan-batch` <= 20 % / 8 clips, `vault`) — zéro script jetable, zéro navigateur externe, zéro délégation de recherche à l'humain ; \
+         (4) Si une capacité moteur manque vraiment, logue un ticket `software_gap` dans Capability Lab et utilise le meilleur repli natif. Cite timecodes (MM:SS.cc) et IDs de clips."
     } else {
         "Mode Conseil (lecture seule stricte) : analyse, conseille et réponds sans modifier aucun fichier ni la base SQLite. Cite les timecodes exacts (MM:SS.cc) et clips pertinents."
     };
     parts.push(format!("[Track Content Studio · projet={project_id}]\n{mode_rule}"));
 
-    if let Some(ctx) = studio_context.filter(|v| !v.is_null())
-        && let Ok(compact) = serde_json::to_string(ctx)
-    {
-        let capped: String = compact.chars().take(1_200).collect();
-        parts.push(format!("[Contexte Studio actif]\n{capped}"));
+    if let Some(ctx) = studio_context.and_then(format_studio_context_clean) {
+        parts.push(format!("[Contexte Studio actif]\n{ctx}"));
+    }
+
+    if let Some(brief) = runtime_brief.filter(|s| !s.trim().is_empty()) {
+        parts.push(format!("[État Projet & Ressources 0 €]\n{brief}"));
     }
 
     if !entities.is_empty() {
@@ -458,7 +557,7 @@ pub fn build_provider_command(
         }
         PROVIDER_CODEX => {
             let bin = resolve_codex_binary().ok_or_else(|| {
-                "Codex CLI introuvable. Installe `@openai/codex` et connecte ton abonnement (`codex login`).".to_owned()
+                "Codex CLI introuvable. Installe Codex CLI et connecte ton abonnement (`codex login`).".to_owned()
             })?;
             let sandbox = if mode == "studio" { "workspace-write" } else { "read-only" };
             let effort_cfg = format!("model_reasoning_effort=\"{effort}\"");
@@ -502,7 +601,7 @@ pub fn build_provider_command(
         }
         PROVIDER_ANTIGRAVITY => {
             let bin = resolve_antigravity_binary().ok_or_else(|| {
-                "Antigravity CLI (`~/.gemini/bin/agy.exe`) introuvable sur ce poste.".to_owned()
+                "Antigravity CLI (`agy.exe`) introuvable sur ce poste.".to_owned()
             })?;
             let agy_mode = if mode == "studio" { "auto" } else { "plan" };
             let mut args: Vec<String> = vec![
@@ -586,7 +685,6 @@ pub fn parse_stream_json_line(provider_id: &str, raw_line: &str) -> ParsedStream
         return parsed;
     }
 
-    // Ne jamais injecter un événement technique (`event_msg`, `turn.completed`, `thread.started`) comme texte.
     if kind == "event_msg" || kind == "turn.completed" || kind == "thread.started" {
         return parsed;
     }
@@ -805,7 +903,6 @@ fn run_worker_turn(ctx: WorkerTurnContext) {
         &ctx.full_prompt,
     );
 
-    // Relais de secours automatique sûr (max 1 bascule/tour, UNIQUEMENT en Conseil ou Studio sans outil exécuté).
     if let Err(ref fail) = outcome
         && !ctx.active_run.cancelled.load(Ordering::Acquire)
         && let Some(ref qerr) = fail.quota_error

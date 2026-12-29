@@ -87,7 +87,6 @@ fn validate_task(task: Option<&str>) -> Result<&str, String> {
 
 fn resolve(task: &str, context: &RuntimeContext) -> Value {
     let project_id = context.active_project_id.as_deref();
-    // Un planner ou des baux illisibles ne doivent pas priver l'agent du reste.
     let leases = project_id
         .and_then(|id| {
             WorkspaceLeaseStore::open()
@@ -192,6 +191,28 @@ fn commands(words: &[String], context: &RuntimeContext) -> Vec<Value> {
         .collect()
 }
 
+/// Scripts rapides 0 € / CEF pertinents (`Surface::Script`, max 2, séparés de `commands`).
+fn scripts(words: &[String], context: &RuntimeContext) -> Vec<Value> {
+    search(words, context, vec![Surface::Script], 6)
+        .iter()
+        .map(|hit| &hit["descriptor"])
+        .filter(|descriptor| {
+            descriptor["summary"]
+                .as_str()
+                .is_none_or(|summary| !summary.starts_with(FROZEN_MARKER))
+        })
+        .take(2)
+        .map(|descriptor| {
+            json!({
+                "id": descriptor["id"],
+                "title": clip_text(descriptor["title"].as_str().unwrap_or_default(), 80),
+                "command": clip_text(descriptor["command_template"].as_str().unwrap_or_default(), 160),
+                "risk": descriptor["risk"],
+            })
+        })
+        .collect()
+}
+
 fn skill_references(words: &[String], resolution: &Resolution<'_>) -> Vec<String> {
     search(words, resolution.context, vec![Surface::Skill], 8)
         .iter()
@@ -241,6 +262,7 @@ fn compose(resolution: &Resolution<'_>) -> Value {
             "active_leases": leases,
         },
         "commands": commands(&words, context),
+        "scripts": scripts(&words, context),
         "live_scene_cards": matching_cards(&words, 2),
         "skill_references": skill_references(&words, resolution),
         "truncated": false,
@@ -262,10 +284,12 @@ fn size(value: &Value) -> usize {
     serde_json::to_string_pretty(value).map_or(usize::MAX, |text| text.len())
 }
 
-/// Raccourcit le moins utile d'abord jusqu'à tenir dans la limite.
+/// Raccourcit le moins utile d'abord jusqu'à tenir dans la limite stricte de 4 Ko.
 fn fit(response: &mut Value) {
-    const LISTS: [(&str, usize); 8] = [
+    const LISTS: [(&str, usize); 10] = [
+        ("/scripts", 1),
         ("/live_scene_cards", 1),
+        ("/scripts", 0),
         ("/active_plan_step/auto_checks", 3),
         ("/active_plan_step/allowed_commands", 4),
         ("/runtime_context/active_leases", 1),
@@ -357,6 +381,26 @@ mod tests {
             .collect();
         assert_eq!(ids[0], "cli.editing_studio.motion.craft_update", "{ids:?}");
         assert!(ids.contains(&"cli.editing_studio.timeline.edit"), "{ids:?}");
+    }
+
+    #[test]
+    fn media_search_without_browser_surfaces_fast_http_scripts_under_4kb() {
+        let answer = compose_task("chercher images libres wikimedia sans navigateur", None);
+        assert!(size(&answer) <= MAX_RESPONSE_BYTES, "{} o", size(&answer));
+        let script_ids: Vec<&str> = answer["scripts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["id"].as_str())
+            .collect();
+        assert!(
+            !script_ids.is_empty(),
+            "expected fast HTTP scripts in resolve output: {answer}"
+        );
+        assert!(
+            script_ids.iter().any(|id| id.contains("media_archive") || id.contains("scene_media") || id.contains("openverse")),
+            "unexpected scripts: {script_ids:?}"
+        );
     }
 
     #[test]

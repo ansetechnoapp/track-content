@@ -6,11 +6,10 @@ pub use tc_core::{
     system_command, worker, worktree_runtime, workspace_hub, workspace_root,
 };
 pub use tc_studio::{
-    active_planner, autopilot, capability_lab, channel_analytics, channel_plan, connections_hub,
-    creators_radar,
-    dossiers, editing_studio, google_drive, local_chat, motion, motion_templates, niche_forge,
-    planner, project_coordinator, project_registry_sync, quiz_video, services, speech,
-    vision_missions,
+    active_planner, assisted_generation, autopilot, capability_lab, channel_analytics,
+    channel_plan, connections_hub, creators_radar, dossiers, editing_studio, google_drive,
+    local_chat, motion, motion_templates, niche_forge, planner, project_coordinator,
+    project_registry_sync, quiz_video, services, speech, vision_missions,
 };
 #[path = "../../../src/agent_cli/mod.rs"]
 pub mod agent_cli;

@@ -56,7 +56,8 @@ pub fn dispatch(
         }
         "chat.usage.refresh" => {
             let tid = opt_str(params, "threadId", "thread_id");
-            local_chat::refresh_usage_blocking(tid).map_err(|e| ("chat_usage_refresh_failed", e))
+            local_chat::refresh_usage_with_hub(tid, context.hub.clone())
+                .map_err(|e| ("chat_usage_refresh_failed", e))
         }
         "chat.fallback.get" => {
             let policy = local_chat::get_fallback_policy().map_err(|e| ("chat_fallback_failed", e))?;

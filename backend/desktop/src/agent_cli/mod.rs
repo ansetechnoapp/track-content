@@ -6,6 +6,7 @@ mod active_planner;
 mod agent_runs;
 mod agent_scripts;
 mod analytics;
+mod assisted;
 mod autopilot;
 mod benchmark;
 mod capcut;
@@ -157,6 +158,7 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         }
         [command, rest @ ..] if command == "chat" => chat::handle_chat_cli(rest),
         [command, rest @ ..] if command == "vision" => vision::dispatch(rest),
+        [command, rest @ ..] if command == "assisted" => assisted::dispatch(rest),
         [command, rest @ ..] if command == "creators" => creators::dispatch(rest),
         [command, rest @ ..] if command == "analytics" => print_json(&analytics::dispatch(rest)?),
         [command, rest @ ..] if command == "autopilot" => autopilot::dispatch(rest),
@@ -1412,6 +1414,7 @@ fn print_help() {
          agent schema show <schema-id-or-filename> [--action <name> | --pointer </$defs/...>]\n\
          agent shortcuts\n\
          vision ensure|list|show|run|copy-batch|release|attach-mp4|import|apply|poll-inbox|policy|cache-status\n\
+         assisted enqueue|list|show|arm|disarm|copy-batch|deliver|cancel|poll-inbox\n\
          benchmark summary|blueprint|list|create|evaluate|delete|gaps\n\
          autopilot status|runs|run|decisions|next-action\n\
          niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
