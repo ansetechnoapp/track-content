@@ -11,12 +11,14 @@ pub mod channel_publish;
 pub(crate) mod cli_notify;
 pub mod connections;
 pub mod creators_radar;
+pub mod dispatch;
 pub mod drive;
 mod embedded_ui;
 pub mod handlers;
 pub mod home;
 pub mod inspect;
 pub mod local_chat;
+pub mod memory;
 pub mod motion;
 pub mod niche_forge;
 #[cfg(test)]
@@ -55,8 +57,6 @@ pub mod workspace_hub;
 pub mod workspace_leases;
 pub mod ws;
 
-// Alias de compatibilité interne pour les anciens chemins historiques.
-
 use browser::{BrowserUiCommand, SharedBrowserHostState};
 use handlers::BridgeContext;
 use protocol::{PushEvent, RpcRequest, RpcResponse, WindowCommand};
@@ -65,7 +65,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Condvar, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver},
 };
@@ -75,6 +75,42 @@ use ws::EventHub;
 
 const MAX_MEDIA_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DROPPED_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
+
+static INBOX_WATCHER_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+
+fn inbox_watcher_wake() -> &'static (Mutex<u64>, Condvar) {
+    INBOX_WATCHER_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+pub(crate) fn notify_inbox_watchers() {
+    let (lock, cv) = inbox_watcher_wake();
+    let mut seq = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *seq = seq.wrapping_add(1);
+    cv.notify_all();
+}
+
+fn wait_inbox_watcher(observed: &mut u64, timeout: Option<Duration>) {
+    let (lock, cv) = inbox_watcher_wake();
+    let guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *guard != *observed {
+        *observed = *guard;
+        return;
+    }
+    let next = match timeout {
+        Some(dur) => cv
+            .wait_timeout(guard, dur)
+            .map(|(g, _)| g)
+            .unwrap_or_else(|e| e.into_inner().0),
+        None => cv
+            .wait(guard)
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    };
+    *observed = *next;
+}
 
 pub struct UiBridgeServer {
     pub port: u16,
@@ -155,6 +191,7 @@ impl UiBridgeServer {
         let dist_root = discover_ui_dist_root();
 
         if write_session_file {
+            crate::dispatch_supervisor::supervisor::ensure_started(Some(Arc::clone(&hub)));
             spawn_vision_inbox_watcher(Arc::clone(&hub), Arc::clone(&shutdown));
             spawn_assisted_inbox_watcher(Arc::clone(&hub), Arc::clone(&shutdown));
         }
@@ -266,7 +303,6 @@ impl UiBridgeServer {
             .remove(request_id)
     }
 
-    /// Accusé natif (moteur CEF) rangé dans la même file que ceux de l'interface.
     pub fn record_live_ack(&self, request_id: String, outcome: Result<serde_json::Value, String>) {
         self.context
             .ui_live_acks
@@ -328,23 +364,14 @@ impl UiBridgeServer {
     }
 }
 
-/// Fil de veille ciblé `_vision_inbox` (Lot V3b) : scrute toutes les 25 s uniquement
-/// lorsqu'au moins une mission attend encore une tranche de rapport.
 fn spawn_vision_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
     let _ = thread::Builder::new()
         .name("vision-inbox-watcher".to_owned())
         .spawn(move || {
             let mut tracker = crate::vision_missions::inbox_watcher::InboxStabilityTracker::default();
+            let mut observed = 0_u64;
             while !shutdown.load(Ordering::Acquire) {
-                for _ in 0..100 {
-                    if shutdown.load(Ordering::Acquire) {
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(250));
-                }
-                if shutdown.load(Ordering::Acquire) {
-                    return;
-                }
+                let mut has_pending = false;
                 if let Ok(mut store) = crate::vision_missions::store::VisionMissionStore::open() {
                     let _ = store.expire_stale_reservations(crate::vision_missions::now_ms());
                     let reports_dir = crate::vision_missions::default_reports_dir();
@@ -358,45 +385,63 @@ fn spawn_vision_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
                             hub.broadcast(&event);
                         }
                     }
+                    has_pending = store
+                        .list_missions(None, None, None)
+                        .map(|list| {
+                            list.iter().any(|m| {
+                                !matches!(
+                                    m.state,
+                                    crate::vision_missions::contract::MissionState::Accepted
+                                        | crate::vision_missions::contract::MissionState::Applied
+                                        | crate::vision_missions::contract::MissionState::Cancelled
+                                )
+                            })
+                        })
+                        .unwrap_or(false);
                 }
+                if shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                let timeout = has_pending.then_some(Duration::from_secs(25));
+                wait_inbox_watcher(&mut observed, timeout);
             }
         });
 }
 
-/// Fil de veille ciblé `_assisted_inbox/` (Lot C) : scrute toutes les 25 s uniquement
-/// lorsqu'au moins un job `queued` ou `armed` attend dans la file multi-projets.
 fn spawn_assisted_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
     let _ = thread::Builder::new()
         .name("assisted-inbox-watcher".to_owned())
         .spawn(move || {
             let mut tracker =
                 crate::assisted_generation::inbox::AssistedInboxStabilityTracker::default();
+            let mut observed = 0_u64;
             while !shutdown.load(Ordering::Acquire) {
-                for _ in 0..100 {
-                    if shutdown.load(Ordering::Acquire) {
-                        return;
+                let mut has_pending = false;
+                if let Ok(mut store) =
+                    crate::assisted_generation::store::AssistedGenerationStore::open()
+                {
+                    has_pending = store.has_pending_jobs();
+                    if has_pending
+                        && let Ok(report) =
+                            crate::assisted_generation::inbox::poll_assisted_inbox_once(
+                                &mut store,
+                                &mut tracker,
+                                None,
+                                None,
+                                true,
+                            )
+                    {
+                        for event in assisted::inbox_events(&report) {
+                            hub.broadcast(&event);
+                        }
+                        has_pending = store.has_pending_jobs();
                     }
-                    thread::sleep(Duration::from_millis(250));
                 }
                 if shutdown.load(Ordering::Acquire) {
                     return;
                 }
-                if let Ok(mut store) =
-                    crate::assisted_generation::store::AssistedGenerationStore::open()
-                    && store.has_pending_jobs()
-                    && let Ok(report) =
-                        crate::assisted_generation::inbox::poll_assisted_inbox_once(
-                            &mut store,
-                            &mut tracker,
-                            None,
-                            None,
-                            true,
-                        )
-                {
-                    for event in assisted::inbox_events(&report) {
-                        hub.broadcast(&event);
-                    }
-                }
+                let timeout = has_pending.then_some(Duration::from_secs(25));
+                wait_inbox_watcher(&mut observed, timeout);
             }
         });
 }
@@ -404,15 +449,15 @@ fn spawn_assisted_inbox_watcher(hub: Arc<EventHub>, shutdown: Arc<AtomicBool>) {
 impl Drop for UiBridgeServer {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
+        notify_inbox_watchers();
         self.context.chat_manager.cancel_all();
         if let Some(path) = self.session_file.take() {
+            crate::dispatch_supervisor::supervisor::request_shutdown();
             remove_ui_v2_session_receipt_if_owned(&path, std::process::id(), self.port);
         }
     }
 }
 
-/// Runs the local UI v2 HTTP/WS bridge without opening a native window.
-/// Prints a single JSON line with connection details on stdout and stays alive until stdin closes.
 pub fn run_bridge_only(dev_url: Option<String>) -> Result<(), String> {
     let server = UiBridgeServer::start_ephemeral()?;
     let entry_url = server.entry_url(dev_url.as_deref());
@@ -485,15 +530,12 @@ fn discover_ui_dist_root() -> Option<PathBuf> {
     None
 }
 
-/// Termine une réponse HTTP sans réinitialiser la connexion : sous charge, Windows
-/// peut annuler une réponse déjà écrite si le socket est fermé sans préavis.
 struct OrderlyClose(TcpStream);
 
 impl Drop for OrderlyClose {
     fn drop(&mut self) {
         let _ = self.0.shutdown(std::net::Shutdown::Write);
         let _ = self.0.set_read_timeout(Some(Duration::from_millis(500)));
-        // Attend la fermeture du client, sans dépendre de lui.
         let mut rest = [0_u8; 256];
         for _ in 0..8 {
             if !matches!(self.0.read(&mut rest), Ok(count) if count > 0) {
@@ -562,7 +604,6 @@ fn handle_connection(
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
         return;
     }
-    // Octets bruts consommés, rejoués au handshake WebSocket.
     let mut raw_head = request_line.clone().into_bytes();
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
@@ -723,6 +764,27 @@ fn handle_connection(
                 .get("compositionId")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
+
+            if matches!(
+                event_name.as_str(),
+                "dispatch.jobs.changed"
+                    | "dispatch.summary.changed"
+                    | "active_planner.updated"
+                    | "autopilot.updated"
+                    | "channel_plan.updated"
+                    | "assisted.queue.changed"
+                    | "vision.missions.changed"
+                    | "workspace.leases.changed"
+            ) {
+                crate::dispatch_supervisor::notify_global_wake();
+            }
+            if matches!(
+                event_name.as_str(),
+                "assisted.queue.changed" | "vision.missions.changed"
+            ) {
+                notify_inbox_watchers();
+            }
+
             if event_name == "studio.composition.updated"
                 && !deleted
                 && !project_id.trim().is_empty()
@@ -1140,7 +1202,6 @@ pub(crate) fn is_allowed_ui_media_path(path: &Path, context: &BridgeContext) -> 
     })
 }
 
-/// Vignettes composites et planches-contacts du Storyboard : `<desktop_data>/cache/storyboard/<project>/<...>`.
 fn is_storyboard_cache_media_file(path: &Path, cache_root: &Path) -> bool {
     let (Ok(canonical), Ok(root)) = (path.canonicalize(), cache_root.canonicalize()) else {
         return false;
@@ -1148,8 +1209,6 @@ fn is_storyboard_cache_media_file(path: &Path, cache_root: &Path) -> bool {
     canonical.is_file() && canonical.starts_with(&root)
 }
 
-/// Images de l'atelier Frame & Design : `<project>/media/frame_studio/<...>`, et rien d'autre
-/// sous `projects/`. Le contrôle porte sur le chemin réel, après résolution des `..` et des liens.
 fn is_frame_studio_media_file(path: &Path, projects_root: &Path) -> bool {
     let (Ok(canonical), Ok(root)) = (path.canonicalize(), projects_root.canonicalize()) else {
         return false;
@@ -1256,8 +1315,8 @@ fn write_http_response_with_cache(
 mod tests {
     use super::protocol::{RpcRequest, WindowCommand};
     use super::{
-        UiBridgeServer, handlers, is_frame_studio_media_file, parse_byte_range, percent_decode, sanitize_drop_filename,
-        studio_assets, ws,
+        UiBridgeServer, handlers, is_frame_studio_media_file, parse_byte_range, percent_decode,
+        sanitize_drop_filename, studio_assets, ws,
     };
     use serde_json::json;
     use std::io::{Read, Write};
@@ -1592,9 +1651,7 @@ mod tests {
         std::fs::write(&media_path, b"png-v1").expect("write v1");
 
         let server = UiBridgeServer::start_ephemeral().expect("start ephemeral bridge");
-        server
-            .context
-            .allow_picked_media_path(&media_path);
+        server.context.allow_picked_media_path(&media_path);
         let port = server.port();
         let token = server.token.clone();
         let encoded_path: String = media_path
@@ -1719,7 +1776,6 @@ mod tests {
             file("hors/p/media/frame_studio/img.png"),
             image.parent().expect("doc dir").to_path_buf(),
             image.with_file_name("absent.png"),
-            // Le préfixe est bon, mais `..` ressort du dossier autorisé.
             image.with_file_name("..").join("..").join("autre.png"),
             image.with_file_name("..").join("..").join("..").join("secret.txt"),
         ];

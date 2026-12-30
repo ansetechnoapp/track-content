@@ -1,13 +1,14 @@
 pub use tc_core::{
-    artifact_access, catalog, desktop_data, domain, events, media,
-    offscreen_renderer_contract, project_media_paths, project_root, runtime_paths, system_command,
-    worktree_runtime, worker, workspace_hub,
+    artifact_access, catalog, desktop_data, dispatch_supervisor, domain, events, execution_scope,
+    media, offscreen_renderer_contract, process_control, project_media_paths, project_root,
+    runtime_paths, sqlite_pragmas, system_command, text_normalize, worktree_runtime, worker,
+    workspace_hub,
 };
 pub use tc_studio::{
     active_planner, assisted_generation, autopilot, capability_lab, channel_analytics,
-    channel_plan, channel_publish, connections_hub, creators_radar,
-    dossiers, editing_studio, google_drive, local_chat, motion, motion_templates, niche_forge,
-    planner, project_coordinator, project_registry_sync, quiz_video, services, speech,
+    channel_plan, channel_publish, connections_hub, creators_radar, dossiers, editing_studio,
+    factory_orchestrator, google_drive, local_chat, memory_index, motion, motion_templates,
+    niche_forge, planner, project_coordinator, project_registry_sync, quiz_video, services, speech,
     vision_missions,
 };
 pub use tc_agent_cli::{
@@ -294,8 +295,6 @@ fn attach_console_for_interactive_cli(args: &[String]) {
     if args.is_empty() {
         return;
     }
-    // A Node/API invocation already supplies redirected handles. Attaching its
-    // parent console would replace or interfere with the CLI's JSON pipes.
     let has_inherited_stdio = unsafe {
         [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
             .into_iter()
@@ -305,8 +304,6 @@ fn attach_console_for_interactive_cli(args: &[String]) {
             })
     };
     if !has_inherited_stdio {
-        // The GUI subsystem intentionally starts without a console. Only a
-        // command-line invocation with no inherited streams joins its parent.
         unsafe {
             AttachConsole(ATTACH_PARENT_PROCESS);
         }

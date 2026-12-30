@@ -8,10 +8,10 @@ use super::{
 use crate::autopilot::store::AutopilotStore;
 use crate::editing_studio::StudioStore;
 use crate::niche_forge::store::NicheForgeStore;
+use crate::sqlite_pragmas::apply_busy_timeout;
 use crate::storage::Database;
 use crate::workspace_hub::store::WorkspaceHubStore;
-use rusqlite::{OptionalExtension, Row, params};
-use std::time::Duration;
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS active_plans (
@@ -153,6 +153,45 @@ impl ActivePlannerStore {
         Self::build(database, hub, forge, autopilot, studio)
     }
 
+    /// Lecture légère mono-connexion de l'étape active (1 handle SQLite au lieu de 9).
+    pub fn current_step_readonly(project_id: &str) -> PlannerResult<Option<ActivePlanStepRecord>> {
+        let project_id = valid_project_id(project_id)?;
+        let database = Database::open().map_err(database_error)?;
+        let table_exists: i64 = database
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='active_plans'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(database_error)?;
+        if table_exists == 0 {
+            return Ok(None);
+        }
+        let step_id: Option<String> = database
+            .connection
+            .query_row(
+                "SELECT current_step_id FROM active_plans WHERE project_id=?1",
+                [project_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(database_error)?
+            .flatten();
+        let Some(step_id) = step_id else {
+            return Ok(None);
+        };
+        database
+            .connection
+            .query_row(
+                &format!("SELECT {STEP_COLUMNS} FROM active_plan_steps WHERE step_id=?1"),
+                [step_id],
+                step_from_row,
+            )
+            .optional()
+            .map_err(database_error)
+    }
+
     #[cfg(test)]
     pub(crate) fn from_path(path: &std::path::Path) -> PlannerResult<Self> {
         let open = || Database::open_at(path).map_err(database_error);
@@ -176,10 +215,7 @@ impl ActivePlannerStore {
         autopilot: AutopilotStore,
         studio: StudioStore,
     ) -> PlannerResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
-            .map_err(database_error)?;
+        apply_busy_timeout(&database.connection).map_err(database_error)?;
         let store = Self {
             database,
             hub,
@@ -221,6 +257,32 @@ impl ActivePlannerStore {
     }
 
     pub(crate) fn active_context(&self) -> PlannerResult<PlannerContext> {
+        if let Some(scope) = crate::execution_scope::ExecutionScope::autonomous_from_env()
+            .map_err(PlannerError::invalid)?
+        {
+            let channel_name: Option<String> = self
+                .database
+                .connection
+                .query_row(
+                    "SELECT name FROM workspace_channels
+                     WHERE account_id=?1 AND channel_id=?2 AND archived=0",
+                    params![scope.account_id, scope.channel_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(database_error)?;
+            let channel_name = channel_name.ok_or_else(|| {
+                PlannerError::new(
+                    "channel_not_found",
+                    "La chaîne du scope autonome est introuvable ou archivée.",
+                )
+            })?;
+            return Ok(PlannerContext {
+                account_id: scope.account_id,
+                channel_id: scope.channel_id,
+                channel_name,
+            });
+        }
         let summary = self.hub.bootstrap_summary().map_err(from_hub)?;
         Ok(PlannerContext {
             account_id: summary.active_account.account_id,
@@ -286,19 +348,7 @@ impl ActivePlannerStore {
     }
 
     pub(crate) fn steps_for(&self, plan_id: &str) -> PlannerResult<Vec<ActivePlanStepRecord>> {
-        let mut statement = self
-            .database
-            .connection
-            .prepare(&format!(
-                "SELECT {STEP_COLUMNS} FROM active_plan_steps
-                 WHERE plan_id=?1 ORDER BY order_index ASC,step_id"
-            ))
-            .map_err(database_error)?;
-        let rows = statement
-            .query_map([plan_id], step_from_row)
-            .map_err(database_error)?;
-        rows.map(|row| row.map_err(database_error))
-            .collect::<PlannerResult<Vec<_>>>()
+        steps_for_in_conn(&self.database.connection, plan_id)
     }
 
     /// Étape en cours du plan d'un projet, sans resynchroniser ni rien écrire.
@@ -353,128 +403,11 @@ impl ActivePlannerStore {
     }
 
     pub(crate) fn save_plan(&self, plan: &ActivePlanRecord) -> PlannerResult<()> {
-        self.database
-            .connection
-            .execute(
-                "UPDATE active_plans SET run_id=?1,template_id=?2,template_version=?3,
-                     style_profile_version=?4,title=?5,status=?6,current_step_id=?7,
-                     total_steps=?8,completed_steps=?9,last_agent_id=?10,last_note=?11,
-                     updated_at_ms=?12
-                 WHERE plan_id=?13",
-                params![
-                    plan.run_id,
-                    plan.template_id,
-                    i64::from(plan.template_version),
-                    i64::from(plan.style_profile_version),
-                    plan.title,
-                    plan.status,
-                    plan.current_step_id,
-                    i64::from(plan.total_steps),
-                    i64::from(plan.completed_steps),
-                    plan.last_agent_id,
-                    plan.last_note,
-                    plan.updated_at_ms,
-                    plan.plan_id
-                ],
-            )
-            .map_err(database_error)
-            .map(|_| ())
+        save_plan_in_conn(&self.database.connection, plan)
     }
 
     pub(crate) fn save_step(&self, step: &ActivePlanStepRecord) -> PlannerResult<()> {
-        let allowed = serde_json::to_string(&step.allowed_commands).map_err(serialization_error)?;
-        let checks = serde_json::to_string(&step.auto_checks).map_err(serialization_error)?;
-        let results =
-            serde_json::to_string(&step.last_check_results).map_err(serialization_error)?;
-        let paths = serde_json::to_string(&step.artifact_paths).map_err(serialization_error)?;
-        let preview = serde_json::to_string(&step.preview_meta).map_err(serialization_error)?;
-        self.database
-            .connection
-            .execute(
-                "UPDATE active_plan_steps SET step_key=?1,order_index=?2,phase=?3,title=?4,
-                     objective=?5,status=?6,requires_human_gate=?7,decision_kind=?8,
-                     linked_decision_id=?9,skill_slug=?10,allowed_commands_json=?11,
-                     auto_checks_json=?12,attempt_count=?13,max_attempts=?14,
-                     last_check_results_json=?15,last_error=?16,artifact_summary=?17,
-                     artifact_paths_json=?18,preview_meta_json=?19,started_at_ms=?20,
-                     completed_at_ms=?21,updated_at_ms=?22
-                 WHERE step_id=?23",
-                params![
-                    step.step_key,
-                    i64::from(step.order_index),
-                    step.phase,
-                    step.title,
-                    step.objective,
-                    step.status,
-                    flag(step.requires_human_gate),
-                    step.decision_kind,
-                    step.linked_decision_id,
-                    step.skill_slug,
-                    allowed,
-                    checks,
-                    i64::from(step.attempt_count),
-                    i64::from(step.max_attempts),
-                    results,
-                    step.last_error,
-                    step.artifact_summary,
-                    paths,
-                    preview,
-                    step.started_at_ms,
-                    step.completed_at_ms,
-                    step.updated_at_ms,
-                    step.step_id
-                ],
-            )
-            .map_err(database_error)
-            .map(|_| ())
-    }
-
-    pub(crate) fn insert_receipt(&self, receipt: &StepReceiptRecord) -> PlannerResult<()> {
-        let metrics = serde_json::to_string(&receipt.metrics).map_err(serialization_error)?;
-        let results = serde_json::to_string(&receipt.check_results).map_err(serialization_error)?;
-        let artifacts = serde_json::to_string(&receipt.artifacts).map_err(serialization_error)?;
-        self.database
-            .connection
-            .execute(
-                "INSERT INTO active_plan_receipts
-                 (receipt_id,plan_id,step_id,account_id,channel_id,project_id,attempt_number,
-                  agent_id,outcome,summary,metrics_json,check_results_json,artifacts_json,
-                  created_at_ms)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-                params![
-                    receipt.receipt_id,
-                    receipt.plan_id,
-                    receipt.step_id,
-                    receipt.account_id,
-                    receipt.channel_id,
-                    receipt.project_id,
-                    i64::from(receipt.attempt_number),
-                    receipt.agent_id,
-                    receipt.outcome,
-                    receipt.summary,
-                    metrics,
-                    results,
-                    artifacts,
-                    receipt.created_at_ms
-                ],
-            )
-            .map_err(database_error)
-            .map(|_| ())
-    }
-
-    pub(crate) fn recount_completed_steps(&self, plan: &mut ActivePlanRecord) -> PlannerResult<()> {
-        let completed: i64 = self
-            .database
-            .connection
-            .query_row(
-                "SELECT COUNT(*) FROM active_plan_steps
-                 WHERE plan_id=?1 AND status IN ('done','skipped')",
-                [&plan.plan_id],
-                |row| row.get(0),
-            )
-            .map_err(database_error)?;
-        plan.completed_steps = u32::try_from(completed).unwrap_or(u32::MAX);
-        Ok(())
+        save_step_in_conn(&self.database.connection, step)
     }
 
     /// Plan actif ou en attente humaine du projet, sinon le plus récent de la niche.
@@ -510,7 +443,7 @@ impl ActivePlannerStore {
 
     pub fn status(&self, project_id: Option<&str>) -> PlannerResult<ActivePlannerSummary> {
         let context = self.active_context()?;
-        let plans = self.list_plans(None, None)?;
+        let plans = self.list_plans(Some(&context.channel_id), None)?;
         let active_plan = match project_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(id) => {
                 let id = valid_project_id(id)?;
@@ -550,21 +483,34 @@ impl ActivePlannerStore {
         channel_id: Option<&str>,
         status: Option<&str>,
     ) -> PlannerResult<Vec<ActivePlanRecord>> {
-        let summary = self.hub.bootstrap_summary().map_err(from_hub)?;
-        let channel_id = match channel_id.map(str::trim).filter(|id| !id.is_empty()) {
-            Some(id) => summary
-                .channels
-                .iter()
-                .find(|channel| channel.channel_id == id)
-                .map(|channel| channel.channel_id.clone())
-                .ok_or_else(|| {
-                    PlannerError::new(
-                        "channel_not_found",
-                        "Cette niche n'appartient pas au compte actif.",
-                    )
-                })?,
-            None => summary.active_channel.channel_id,
-        };
+        let (account_id, resolved_channel_id) =
+            if let Some(scope) = crate::execution_scope::ExecutionScope::autonomous_from_env()
+                .map_err(PlannerError::invalid)?
+            {
+                let target_ch = channel_id
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or(&scope.channel_id)
+                    .to_owned();
+                (scope.account_id, target_ch)
+            } else {
+                let summary = self.hub.bootstrap_summary().map_err(from_hub)?;
+                let ch = match channel_id.map(str::trim).filter(|id| !id.is_empty()) {
+                    Some(id) => summary
+                        .channels
+                        .iter()
+                        .find(|channel| channel.channel_id == id)
+                        .map(|channel| channel.channel_id.clone())
+                        .ok_or_else(|| {
+                            PlannerError::new(
+                                "channel_not_found",
+                                "Cette niche n'appartient pas au compte actif.",
+                            )
+                        })?,
+                    None => summary.active_channel.channel_id,
+                };
+                (summary.active_account.account_id, ch)
+            };
         if let Some(status) = status
             && !super::PLAN_STATUSES.contains(&status)
         {
@@ -584,7 +530,7 @@ impl ActivePlannerStore {
             .map_err(database_error)?;
         let rows = statement
             .query_map(
-                params![summary.active_account.account_id, channel_id, status],
+                params![account_id, resolved_channel_id, status],
                 plan_from_row,
             )
             .map_err(database_error)?;
@@ -720,6 +666,149 @@ impl ActivePlannerStore {
         }
         Ok(true)
     }
+}
+
+pub(crate) fn steps_for_in_conn(
+    conn: &Connection,
+    plan_id: &str,
+) -> PlannerResult<Vec<ActivePlanStepRecord>> {
+    let mut statement = conn
+        .prepare(&format!(
+            "SELECT {STEP_COLUMNS} FROM active_plan_steps
+             WHERE plan_id=?1 ORDER BY order_index ASC,step_id"
+        ))
+        .map_err(database_error)?;
+    let rows = statement
+        .query_map([plan_id], step_from_row)
+        .map_err(database_error)?;
+    rows.map(|row| row.map_err(database_error))
+        .collect::<PlannerResult<Vec<_>>>()
+}
+
+pub(crate) fn save_plan_in_conn(conn: &Connection, plan: &ActivePlanRecord) -> PlannerResult<()> {
+    conn.execute(
+        "UPDATE active_plans SET run_id=?1,template_id=?2,template_version=?3,
+         style_profile_version=?4,title=?5,status=?6,current_step_id=?7,
+         total_steps=?8,completed_steps=?9,last_agent_id=?10,last_note=?11,
+         updated_at_ms=?12
+         WHERE plan_id=?13",
+        params![
+            plan.run_id,
+            plan.template_id,
+            i64::from(plan.template_version),
+            i64::from(plan.style_profile_version),
+            plan.title,
+            plan.status,
+            plan.current_step_id,
+            i64::from(plan.total_steps),
+            i64::from(plan.completed_steps),
+            plan.last_agent_id,
+            plan.last_note,
+            plan.updated_at_ms,
+            plan.plan_id
+        ],
+    )
+    .map_err(database_error)
+    .map(|_| ())
+}
+
+pub(crate) fn save_step_in_conn(
+    conn: &Connection,
+    step: &ActivePlanStepRecord,
+) -> PlannerResult<()> {
+    let allowed = serde_json::to_string(&step.allowed_commands).map_err(serialization_error)?;
+    let checks = serde_json::to_string(&step.auto_checks).map_err(serialization_error)?;
+    let results =
+        serde_json::to_string(&step.last_check_results).map_err(serialization_error)?;
+    let paths = serde_json::to_string(&step.artifact_paths).map_err(serialization_error)?;
+    let preview = serde_json::to_string(&step.preview_meta).map_err(serialization_error)?;
+    conn.execute(
+        "UPDATE active_plan_steps SET step_key=?1,order_index=?2,phase=?3,title=?4,
+         objective=?5,status=?6,requires_human_gate=?7,decision_kind=?8,
+         linked_decision_id=?9,skill_slug=?10,allowed_commands_json=?11,
+         auto_checks_json=?12,attempt_count=?13,max_attempts=?14,
+         last_check_results_json=?15,last_error=?16,artifact_summary=?17,
+         artifact_paths_json=?18,preview_meta_json=?19,started_at_ms=?20,
+         completed_at_ms=?21,updated_at_ms=?22
+         WHERE step_id=?23",
+        params![
+            step.step_key,
+            i64::from(step.order_index),
+            step.phase,
+            step.title,
+            step.objective,
+            step.status,
+            flag(step.requires_human_gate),
+            step.decision_kind,
+            step.linked_decision_id,
+            step.skill_slug,
+            allowed,
+            checks,
+            i64::from(step.attempt_count),
+            i64::from(step.max_attempts),
+            results,
+            step.last_error,
+            step.artifact_summary,
+            paths,
+            preview,
+            step.started_at_ms,
+            step.completed_at_ms,
+            step.updated_at_ms,
+            step.step_id
+        ],
+    )
+    .map_err(database_error)
+    .map(|_| ())
+}
+
+pub(crate) fn insert_receipt_in_conn(
+    conn: &Connection,
+    receipt: &StepReceiptRecord,
+) -> PlannerResult<()> {
+    let metrics = serde_json::to_string(&receipt.metrics).map_err(serialization_error)?;
+    let results = serde_json::to_string(&receipt.check_results).map_err(serialization_error)?;
+    let artifacts = serde_json::to_string(&receipt.artifacts).map_err(serialization_error)?;
+    conn.execute(
+        "INSERT INTO active_plan_receipts
+         (receipt_id,plan_id,step_id,account_id,channel_id,project_id,attempt_number,
+          agent_id,outcome,summary,metrics_json,check_results_json,artifacts_json,
+          created_at_ms)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            receipt.receipt_id,
+            receipt.plan_id,
+            receipt.step_id,
+            receipt.account_id,
+            receipt.channel_id,
+            receipt.project_id,
+            i64::from(receipt.attempt_number),
+            receipt.agent_id,
+            receipt.outcome,
+            receipt.summary,
+            metrics,
+            results,
+            artifacts,
+            receipt.created_at_ms
+        ],
+    )
+    .map_err(database_error)
+    .map(|_| ())
+}
+
+pub(crate) fn recount_completed_steps_in_conn(
+    conn: &Connection,
+    plan: &mut ActivePlanRecord,
+) -> PlannerResult<()> {
+    let completed: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM active_plan_steps
+             WHERE plan_id=?1 AND status IN ('done','skipped')",
+            [&plan.plan_id],
+            |row| row.get(0),
+        )
+        .map_err(database_error)?;
+    plan.completed_steps = u32::try_from(completed).unwrap_or(u32::MAX);
+    Ok(())
 }
 
 pub(crate) fn plan_from_row(row: &Row<'_>) -> rusqlite::Result<ActivePlanRecord> {

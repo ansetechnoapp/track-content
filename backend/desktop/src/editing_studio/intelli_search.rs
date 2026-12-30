@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-use super::StudioStore;
 use super::catalog::{StudioCatalogQuery, search_studio_catalog};
-use crate::storage::Database;
+use crate::memory_index::query::search_hybrid;
+use crate::memory_index::store::MemoryIndexStore;
+use crate::memory_index::{MemoryCollection, MemorySearchRequest};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -43,26 +44,7 @@ pub struct IntelliSearchDoc {
 }
 
 pub fn normalize_search_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        let mapped = match ch {
-            'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
-            'à' | 'â' | 'ä' | 'À' | 'Â' | 'Ä' => 'a',
-            'î' | 'ï' | 'Î' | 'Ï' => 'i',
-            'ô' | 'ö' | 'Ô' | 'Ö' => 'o',
-            'ù' | 'û' | 'ü' | 'Ù' | 'Û' | 'Ü' => 'u',
-            'ç' | 'Ç' => 'c',
-            other => other,
-        };
-        for lc in mapped.to_lowercase() {
-            if lc.is_alphanumeric() || lc == ':' || lc == '-' || lc == '_' {
-                out.push(lc);
-            } else if !out.ends_with(' ') {
-                out.push(' ');
-            }
-        }
-    }
-    out.trim().to_string()
+    crate::text_normalize::normalize_text(input)
 }
 
 pub fn expand_query_synonyms(tokens: &[String]) -> Vec<String> {
@@ -147,65 +129,74 @@ pub fn search_in_memory_corpus(
     hits
 }
 
+/// Recherche transversale propulsée par `memory_index.db` (FTS5 BM25 sur 100 % des projets,
+/// fin du plafond codé en dur 15 projets × 2 compositions) + fusion catalogue Studio.
 pub fn run_intellisearch(query: &str, limit: usize) -> Result<IntelliSearchResponse, String> {
-    let mut docs = Vec::new();
+    let clamped = limit.clamp(1, 30);
+    let mut hits: Vec<IntelliSearchHit> = Vec::new();
 
-    if let Ok(db) = Database::open()
-        && let Ok(projects) = db.list_projects()
-    {
-        for p in projects.iter().take(15) {
-            docs.push(IntelliSearchDoc {
-                id: format!("proj:{}", p.project_id),
-                source_kind: "project".to_string(),
-                title: p.title.clone(),
-                body: format!("Projet {} {}", p.project_id, p.title),
-                project_id: Some(p.project_id.clone()),
-                composition_id: None,
-                time_us: None,
-                screen: "editing_studio".to_string(),
-                studio_view: Some("montage_video".to_string()),
-            });
+    if let Ok(mut mem_store) = MemoryIndexStore::open() {
+        let is_empty = mem_store
+            .status_report()
+            .map(|r| r.total_docs == 0)
+            .unwrap_or(false);
+        if is_empty {
+            let _ = crate::memory_index::indexer::rebuild_incremental(&mut mem_store);
         }
-        if let Ok(store) = StudioStore::open() {
-            for p in projects.iter().take(15) {
-                if let Ok(comps) = store.list_compositions(&p.project_id) {
-                    for comp in comps.into_iter().take(2) {
-                        for tc in &comp.text_clips {
-                            docs.push(IntelliSearchDoc {
-                                id: format!("cap:{}:{}", comp.composition_id, tc.clip_id),
-                                source_kind: "caption".to_string(),
-                                title: tc.text.chars().take(48).collect(),
-                                body: tc.text.clone(),
-                                project_id: Some(p.project_id.clone()),
-                                composition_id: Some(comp.composition_id.clone()),
-                                time_us: Some(tc.start_us),
-                                screen: "editing_studio".to_string(),
-                                studio_view: Some("montage_video".to_string()),
-                            });
-                        }
-                        for asset in &comp.assets {
-                            let label = asset
-                                .source_path
-                                .as_deref()
-                                .unwrap_or(&asset.path);
-                            docs.push(IntelliSearchDoc {
-                                id: format!("media:{}:{}", comp.composition_id, asset.asset_id),
-                                source_kind: "media".to_string(),
-                                title: if asset.name.trim().is_empty() {
-                                    asset.asset_id.clone()
-                                } else {
-                                    asset.name.clone()
-                                },
-                                body: label.to_string(),
-                                project_id: Some(p.project_id.clone()),
-                                composition_id: Some(comp.composition_id.clone()),
-                                time_us: None,
-                                screen: "editing_studio".to_string(),
-                                studio_view: Some("montage_video".to_string()),
-                            });
-                        }
-                    }
-                }
+        if let Ok(res) = search_hybrid(
+            &mem_store,
+            &MemorySearchRequest {
+                query: query.to_owned(),
+                limit: clamped,
+                ..Default::default()
+            },
+            None,
+        ) {
+            for h in res.hits {
+                let (source_kind, screen, studio_view) = match h.collection {
+                    MemoryCollection::MediaAssets => (
+                        "media".to_owned(),
+                        "editing_studio".to_owned(),
+                        Some("montage_video".to_owned()),
+                    ),
+                    MemoryCollection::EditorialEpisodes => (
+                        "project".to_owned(),
+                        "planner_canvas".to_owned(),
+                        None,
+                    ),
+                    MemoryCollection::LessonsGolden => (
+                        "lesson".to_owned(),
+                        "skills_hub".to_owned(),
+                        None,
+                    ),
+                    MemoryCollection::ReferencePatterns => (
+                        "pattern".to_owned(),
+                        "production".to_owned(),
+                        None,
+                    ),
+                    MemoryCollection::VerifiedFacts => (
+                        "fact".to_owned(),
+                        "editing_studio".to_owned(),
+                        Some("text_audio_workshop".to_owned()),
+                    ),
+                };
+                let comp_id = h
+                    .metadata_json
+                    .get("compositionId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned);
+                hits.push(IntelliSearchHit {
+                    id: h.doc_id,
+                    source_kind,
+                    title: h.title,
+                    snippet: h.snippet,
+                    score: (h.score * 5000.0).round().clamp(1.0, 1000.0) as u32,
+                    project_id: (!h.project_id.is_empty()).then_some(h.project_id),
+                    composition_id: comp_id,
+                    time_us: None,
+                    screen,
+                    studio_view,
+                });
             }
         }
     }
@@ -214,8 +205,11 @@ pub fn run_intellisearch(query: &str, limit: usize) -> Result<IntelliSearchRespo
         query: Some(query.to_string()),
         ..StudioCatalogQuery::default()
     }) {
-        for item in cat.items.into_iter().take(20) {
-            docs.push(IntelliSearchDoc {
+        let cat_docs: Vec<IntelliSearchDoc> = cat
+            .items
+            .into_iter()
+            .take(20)
+            .map(|item| IntelliSearchDoc {
                 id: format!("cat:{}", item.id),
                 source_kind: "catalog".to_string(),
                 title: item.title,
@@ -225,11 +219,14 @@ pub fn run_intellisearch(query: &str, limit: usize) -> Result<IntelliSearchRespo
                 time_us: None,
                 screen: "editing_studio".to_string(),
                 studio_view: Some("montage_video".to_string()),
-            });
-        }
+            })
+            .collect();
+        hits.extend(search_in_memory_corpus(query, &cat_docs, clamped));
     }
 
-    let hits = search_in_memory_corpus(query, &docs, limit);
+    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
+    hits.truncate(clamped);
+
     Ok(IntelliSearchResponse {
         ok: true,
         query: query.to_string(),

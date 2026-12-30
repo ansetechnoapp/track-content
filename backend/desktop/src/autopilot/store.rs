@@ -2,12 +2,13 @@ use super::{
     AUTOPILOT_RUN_STATUSES, AUTOPILOT_STAGES, AutopilotError, AutopilotResult,
     AutopilotRunRecord, AutopilotSummary, StageCheckpoint,
 };
+use crate::sqlite_pragmas::apply_busy_timeout;
 use crate::storage::Database;
 use crate::workspace_hub::{WorkspaceBootstrapSummary, store::WorkspaceHubStore};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 #[path = "store_decisions.rs"]
@@ -17,6 +18,7 @@ pub use store_decisions::DecisionResolution;
 const RUN_COLUMNS: &str = "run_id,account_id,channel_id,project_id,reference_video_id,\
     benchmark_id,autonomy_mode,current_stage,status,goal_summary,stage_checkpoints_json,\
     last_agent_id,last_note,created_at_ms,updated_at_ms";
+
 #[derive(Clone)]
 pub(crate) struct AutopilotContext {
     pub account_id: String,
@@ -63,10 +65,7 @@ impl AutopilotStore {
     }
 
     pub fn build(database: Database, hub: WorkspaceHubStore) -> AutopilotResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
-            .map_err(database_error)?;
+        apply_busy_timeout(&database.connection).map_err(database_error)?;
         let store = Self { database, hub };
         store.initialize()?;
         Ok(store)
@@ -145,6 +144,33 @@ impl AutopilotStore {
         &self,
         channel_id: Option<&str>,
     ) -> AutopilotResult<AutopilotContext> {
+        if channel_id.map(str::trim).filter(|id| !id.is_empty()).is_none()
+            && let Some(scope) = crate::execution_scope::ExecutionScope::autonomous_from_env()
+                .map_err(|msg| AutopilotError::new("invalid_scope", msg))?
+        {
+            let channel_name: Option<String> = self
+                .database
+                .connection
+                .query_row(
+                    "SELECT name FROM workspace_channels
+                     WHERE account_id=?1 AND channel_id=?2 AND archived=0",
+                    params![scope.account_id, scope.channel_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(database_error)?;
+            let channel_name = channel_name.ok_or_else(|| {
+                AutopilotError::new(
+                    "channel_not_found",
+                    "La chaîne du scope autonome est introuvable ou archivée.",
+                )
+            })?;
+            return Ok(AutopilotContext {
+                account_id: scope.account_id,
+                channel_id: scope.channel_id,
+                channel_name,
+            });
+        }
         let summary = self.hub.bootstrap_summary().map_err(from_hub)?;
         let channel = match channel_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(id) => summary

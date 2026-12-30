@@ -1,38 +1,94 @@
-//! Persistance SQLite dédiée `studio_frame_documents` (0 modification dans `src/storage.rs`).
+//! Persistance SQLite unifiée `studio_frame_documents` dans `track-content.db`
+//! avec migration idempotente via `ATTACH DATABASE` depuis l'ancien `track-content.sqlite`.
 
 use super::FrameCanvasDocument;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LEGACY_SQLITE_MIGRATED: AtomicBool = AtomicBool::new(false);
 
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS studio_frame_documents (
-          doc_id TEXT PRIMARY KEY,
-          project_id TEXT NOT NULL,
-          composition_id TEXT NOT NULL,
-          timecode_us INTEGER NOT NULL,
-          title TEXT NOT NULL,
-          parallax_grid_verified INTEGER NOT NULL DEFAULT 0,
-          overscan_safe INTEGER NOT NULL DEFAULT 0,
-          materialized_count INTEGER NOT NULL DEFAULT 0,
-          document_json TEXT NOT NULL,
-          created_at_ms INTEGER NOT NULL,
-          updated_at_ms INTEGER NOT NULL
+            doc_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            composition_id TEXT NOT NULL,
+            timecode_us INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            parallax_grid_verified INTEGER NOT NULL DEFAULT 0,
+            overscan_safe INTEGER NOT NULL DEFAULT 0,
+            materialized_count INTEGER NOT NULL DEFAULT 0,
+            document_json TEXT NOT NULL,
+            created_at_ms INTEGER NOT NULL,
+            updated_at_ms INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_frame_docs_project ON studio_frame_documents(project_id, updated_at_ms DESC);",
     )
     .map_err(|e| format!("Init studio_frame_documents impossible : {e}"))
 }
 
-pub fn open_db() -> Result<Connection, String> {
-    let path = crate::desktop_data::root()?.join("track-content.sqlite");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Création dossier SQLite impossible : {e}"))?;
+/// Migre de manière idempotente toutes les lignes de `legacy_path` (`track-content.sqlite`)
+/// vers `conn` (`track-content.db`) via `ATTACH DATABASE`, sans écraser les lignes déjà présentes.
+pub fn migrate_legacy_frame_sqlite(conn: &Connection, legacy_path: &Path) -> Result<usize, String> {
+    if !legacy_path.is_file() {
+        return Ok(0);
     }
-    let conn = Connection::open(&path)
-        .map_err(|e| format!("Ouverture SQLite frame_studio impossible : {e}"))?;
+    ensure_schema(conn)?;
+    let legacy_str = legacy_path.to_string_lossy().to_string();
+    conn.execute(
+        "ATTACH DATABASE ?1 AS legacy_frame_db",
+        params![legacy_str],
+    )
+    .map_err(|e| format!("ATTACH track-content.sqlite impossible : {e}"))?;
+
+    let copy_result = (|| -> Result<usize, String> {
+        let has_table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM legacy_frame_db.sqlite_master
+                 WHERE type='table' AND name='studio_frame_documents'",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Inspection legacy studio_frame_documents impossible : {e}"))?;
+        if has_table == 0 {
+            return Ok(0);
+        }
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO main.studio_frame_documents (
+                    doc_id, project_id, composition_id, timecode_us, title,
+                    parallax_grid_verified, overscan_safe, materialized_count,
+                    document_json, created_at_ms, updated_at_ms
+                 )
+                 SELECT
+                    doc_id, project_id, composition_id, timecode_us, title,
+                    parallax_grid_verified, overscan_safe, materialized_count,
+                    document_json, created_at_ms, updated_at_ms
+                 FROM legacy_frame_db.studio_frame_documents",
+                [],
+            )
+            .map_err(|e| format!("Migration studio_frame_documents impossible : {e}"))?;
+        Ok(inserted)
+    })();
+
+    let _ = conn.execute("DETACH DATABASE legacy_frame_db", []);
+    copy_result
+}
+
+pub fn open_db() -> Result<Connection, String> {
+    let database = crate::storage::Database::open()?;
+    let conn = database.connection;
     ensure_schema(&conn)?;
+    if !LEGACY_SQLITE_MIGRATED.load(Ordering::Acquire) {
+        if let Ok(root) = crate::desktop_data::root() {
+            let legacy_path = root.join("track-content.sqlite");
+            if legacy_path.is_file() {
+                migrate_legacy_frame_sqlite(&conn, &legacy_path)?;
+            }
+        }
+        LEGACY_SQLITE_MIGRATED.store(true, Ordering::Release);
+    }
     Ok(conn)
 }
 
@@ -65,20 +121,20 @@ pub fn save_document_in_conn(conn: &Connection, doc: &FrameCanvasDocument) -> Re
     let mat_count = doc.materialized_clip_ids.len() as i64;
     conn.execute(
         "INSERT INTO studio_frame_documents (
-          doc_id, project_id, composition_id, timecode_us, title,
-          parallax_grid_verified, overscan_safe, materialized_count,
-          document_json, created_at_ms, updated_at_ms
+            doc_id, project_id, composition_id, timecode_us, title,
+            parallax_grid_verified, overscan_safe, materialized_count,
+            document_json, created_at_ms, updated_at_ms
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
         ON CONFLICT(doc_id) DO UPDATE SET
-          project_id = excluded.project_id,
-          composition_id = excluded.composition_id,
-          timecode_us = excluded.timecode_us,
-          title = excluded.title,
-          parallax_grid_verified = excluded.parallax_grid_verified,
-          overscan_safe = excluded.overscan_safe,
-          materialized_count = excluded.materialized_count,
-          document_json = excluded.document_json,
-          updated_at_ms = excluded.updated_at_ms",
+            project_id = excluded.project_id,
+            composition_id = excluded.composition_id,
+            timecode_us = excluded.timecode_us,
+            title = excluded.title,
+            parallax_grid_verified = excluded.parallax_grid_verified,
+            overscan_safe = excluded.overscan_safe,
+            materialized_count = excluded.materialized_count,
+            document_json = excluded.document_json,
+            updated_at_ms = excluded.updated_at_ms",
         params![
             doc.doc_id,
             doc.project_id,
@@ -163,4 +219,48 @@ pub fn load_document(doc_id: &str) -> Result<FrameCanvasDocument, String> {
 pub fn list_documents(project_id: Option<&str>) -> Result<Vec<FrameCanvasDocument>, String> {
     let conn = open_db()?;
     list_documents_in_conn(&conn, project_id)
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_track_content_sqlite_idempotently() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tc-frame-studio-mig-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+        let legacy_path = tmp.join("track-content.sqlite");
+        let target_path = tmp.join("track-content.db");
+
+        {
+            let legacy = Connection::open(&legacy_path).expect("open legacy");
+            ensure_schema(&legacy).expect("legacy schema");
+            legacy
+                .execute(
+                    "INSERT INTO studio_frame_documents (
+                        doc_id, project_id, composition_id, timecode_us, title,
+                        parallax_grid_verified, overscan_safe, materialized_count,
+                        document_json, created_at_ms, updated_at_ms
+                     ) VALUES ('fdoc_leg_1', 'proj_1', 'comp_1', 1000, 'Legacy', 0, 1, 0, '{}', 10, 20)",
+                    [],
+                )
+                .expect("insert legacy");
+        }
+
+        let target = Connection::open(&target_path).expect("open target");
+        let first = migrate_legacy_frame_sqlite(&target, &legacy_path).expect("migrate 1");
+        assert_eq!(first, 1);
+        let second = migrate_legacy_frame_sqlite(&target, &legacy_path).expect("migrate 2");
+        assert_eq!(second, 0);
+        let count: i64 = target
+            .query_row("SELECT COUNT(*) FROM studio_frame_documents", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(count, 1);
+
+        drop(target);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

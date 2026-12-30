@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { bridge } from '../../../lib/ipc';
   import { app } from '../../../lib/state.svelte';
   import { homeStore } from '../../../lib/home.svelte';
   import { workspaceHub } from '../../../lib/workspaceHub.svelte';
@@ -64,14 +65,33 @@
     });
     if (rootEl) observer.observe(rootEl);
 
-    const interval = setInterval(() => {
-      void app.refreshHomeSummary();
-      void homeStore.refreshSites(app.activeProject.projectId);
-    }, 15000);
+    // Réveil événementiel pur (zéro setInterval 15 s au repos), coalescé à 600 ms.
+    let refreshTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void app.refreshHomeSummary();
+        void homeStore.refreshSites(app.activeProject.projectId);
+      }, 600);
+    };
+
+    const unsub = bridge.onEvent((event) => {
+      if (
+        event === 'dispatch.summary.changed' ||
+        event === 'projects.updated' ||
+        event === 'active_planner.updated' ||
+        event === 'autopilot.updated' ||
+        event === 'workspace.leases.changed'
+      ) {
+        scheduleRefresh();
+      }
+    });
 
     return () => {
       observer.disconnect();
-      clearInterval(interval);
+      unsub();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
   });
 

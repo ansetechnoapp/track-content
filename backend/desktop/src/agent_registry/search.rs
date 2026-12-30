@@ -6,6 +6,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub use crate::text_normalize::{fold_char, normalize_text, tokenize};
+
 const SKILL_STOP_WORDS: &[&str] = &[
     "a", "au", "aux", "avec", "ce", "cette", "dans", "de", "des", "du", "en", "et", "il", "je",
     "la", "le", "les", "ma", "mon", "ne", "ou", "par", "pas", "pour", "que", "sa", "son", "sur",
@@ -34,49 +36,6 @@ pub struct SearchHit {
     pub unblock_with: Vec<String>,
     pub schema_command: Option<String>,
     pub descriptor: CommandDescriptor,
-}
-
-pub fn fold_char(c: char) -> &'static str {
-    match c {
-        'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' | 'À' | 'Á' | 'Â' | 'Ä' | 'Ã' | 'Å' => "a",
-        'ç' | 'Ç' => "c",
-        'è' | 'é' | 'ê' | 'ë' | 'È' | 'É' | 'Ê' | 'Ë' => "e",
-        'ì' | 'í' | 'î' | 'ï' | 'Ì' | 'Í' | 'Î' | 'Ï' => "i",
-        'ñ' | 'Ñ' => "n",
-        'ò' | 'ó' | 'ô' | 'ö' | 'õ' | 'ø' | 'Ò' | 'Ó' | 'Ô' | 'Ö' | 'Õ' | 'Ø' => "o",
-        'ù' | 'ú' | 'û' | 'ü' | 'Ù' | 'Ú' | 'Û' | 'Ü' => "u",
-        'ý' | 'ÿ' | 'Ý' | 'Ÿ' => "y",
-        'œ' | 'Œ' => "oe",
-        'æ' | 'Æ' => "ae",
-        _ => "",
-    }
-}
-
-pub fn normalize_text(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut prev_space = true;
-    for ch in input.chars() {
-        let folded = fold_char(ch);
-        if !folded.is_empty() {
-            out.push_str(folded);
-            prev_space = false;
-        } else if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_space = false;
-        } else if !prev_space {
-            out.push(' ');
-            prev_space = true;
-        }
-    }
-    out.trim().to_owned()
-}
-
-pub fn tokenize(input: &str) -> Vec<String> {
-    normalize_text(input)
-        .split_whitespace()
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 pub fn evaluate_preconditions(
@@ -288,9 +247,6 @@ fn score_descriptor(cmd: &CommandDescriptor, tokens: &[String], raw_norm: &str) 
         total_score += 30;
     }
 
-    // Pénalité contrastive anti-shadowing (Surface::Skill uniquement) :
-    // pénalise un token présent dans `not_when_fr` uniquement s'il est absent du titre,
-    // des alias et de `use_when_fr` + `intent_fr`.
     if is_skill && !not_when_norm.is_empty() {
         for tok in tokens {
             if tok.len() >= 4

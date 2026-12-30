@@ -5,7 +5,9 @@
   import BulkActionBar from './BulkActionBar.svelte';
   import { bridge } from '../../lib/ipc';
   import { createDragEntity, setDragEntity } from '../../lib/dragEntity';
+  import { memoryIndex } from '../../lib/memoryIndex.svelte';
   import { app } from '../../lib/state.svelte';
+  import { workspaceHub } from '../../lib/workspaceHub.svelte';
   import { formatDurationShort, studio, type MediaSortOrder, type MediaTypeFilter } from '../../lib/studio.svelte';
 
   let importMenuOpen = $state(false);
@@ -14,6 +16,7 @@
   let selectedMediaIds = $state<string[]>([]);
   let undoMediaMsg = $state<string | null>(null);
   let undoMediaSec = $state(0);
+  let memoryMediaQuery = $state('');
 
   async function runBulkInsert() {
     const ids = [...selectedMediaIds];
@@ -141,6 +144,17 @@
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko`;
     return `${(n / (1024 * 1024)).toFixed(1)} Mo`;
   }
+
+  function memoryHitPath(meta: Record<string, unknown>): string {
+    return typeof meta?.path === 'string' ? meta.path : '';
+  }
+
+  function memoryHitKind(meta: Record<string, unknown>): string {
+    const raw = typeof meta?.assetKind === 'string' ? meta.assetKind.toLowerCase() : '';
+    if (raw.includes('audio')) return 'audio';
+    if (raw.includes('image')) return 'image';
+    return 'video';
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -202,6 +216,15 @@
         onclick={() => (studio.mediaSubTab = 'stock')}
       >
         Banques
+      </button>
+      <button
+        type="button"
+        class="seg-btn"
+        class:active={(studio.mediaSubTab as string) === 'memory'}
+        title="Médiathèque cross-projets (memory_index.db)"
+        onclick={() => (studio.mediaSubTab = 'memory' as typeof studio.mediaSubTab)}
+      >
+        Mémoire
       </button>
     </div>
 
@@ -267,7 +290,70 @@
     </div>
   </div>
 
-  {#if (studio.mediaSubTab as string) === 'subprojects' || (studio.mediaSubTab as string) === 'generate'}
+  {#if (studio.mediaSubTab as string) === 'memory'}
+    <form
+      class="stock-search-form"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void memoryIndex.searchMedia(
+          memoryMediaQuery,
+          workspaceHub.activeChannel?.channelId,
+          app.activeProject.projectId || undefined,
+        );
+      }}
+    >
+      <input
+        class="text-input"
+        style="flex:1; min-width:0;"
+        placeholder="Chercher un média réutilisable dans tous les projets…"
+        bind:value={memoryMediaQuery}
+      />
+      <button class="btn sm primary" type="submit" disabled={memoryIndex.mediaSearching}>
+        {memoryIndex.mediaSearching ? '…' : 'Chercher'}
+      </button>
+    </form>
+
+    {#if memoryIndex.mediaHits.length === 0}
+      <div class="empty-box">
+        Saisis un mot-clé (ex. <strong>usine</strong>, <strong>drone</strong>, <strong>graphique</strong>) pour retrouver des B-rolls commerciaux déjà sourcés dans tes projets.
+      </div>
+    {:else}
+      <div style="display:flex; flex-direction:column; gap:5px;">
+        {#each memoryIndex.mediaHits as hit (hit.docId)}
+          {@const path = memoryHitPath(hit.metadataJson)}
+          {@const kind = memoryHitKind(hit.metadataJson)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="media-list-row"
+            draggable={Boolean(path)}
+            ondragstart={(e) => {
+              if (path) startDragMedia(e, { sourcePath: path, kind, name: hit.title });
+            }}
+          >
+            <Icon name={kind === 'audio' ? 'mic' : kind === 'video' ? 'play' : 'media'} size={14} />
+            <div style="flex:1; min-width:0;">
+              <div class="media-name">{hit.title}</div>
+              <div class="muted" style="font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                {hit.projectId || 'Global'} · {hit.snippet}
+              </div>
+            </div>
+            {#if hit.usedRecentlyOnChannel}
+              <span class="badge warn" title="Déjà utilisé sur cette chaîne il y a moins de 30 jours">30 j</span>
+            {/if}
+            {#if path}
+              <button
+                type="button"
+                class="btn xs primary"
+                onclick={() => void studio.insertMediaAsset({ sourcePath: path, kind })}
+              >
+                +
+              </button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    {/if}
+  {:else if (studio.mediaSubTab as string) === 'subprojects' || (studio.mediaSubTab as string) === 'generate'}
     <TabMediaSubprojects mode={studio.mediaSubTab as 'subprojects' | 'generate'} />
   {:else if studio.mediaSubTab === 'project'}
     <div class="media-filters-row">
@@ -830,14 +916,14 @@
   .media-subtabs .seg-btn {
     flex: 1 0 auto;
     white-space: nowrap;
-    padding: 0 6px;
-    font-size: 11px;
+    padding: 0 5px;
+    font-size: 10.5px;
     text-align: center;
   }
-  @container (max-width: 248px) {
+  @container (max-width: 280px) {
     .media-subtabs {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
     .media-subtabs .seg-btn {
       padding: 0 4px;

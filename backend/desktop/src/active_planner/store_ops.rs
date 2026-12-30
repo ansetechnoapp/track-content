@@ -1,7 +1,10 @@
-//! Mutations agent du planificateur actif : clôture, blocage, insertion, saut.
+//! Mutations agent atomiques (`TransactionBehavior::Immediate`) du planificateur actif.
 
 use super::plan_init::new_step_record;
-use super::store::{ActivePlannerStore, flag};
+use super::store::{
+    ActivePlannerStore, flag, insert_receipt_in_conn, recount_completed_steps_in_conn,
+    save_plan_in_conn, save_step_in_conn, steps_for_in_conn,
+};
 use super::verifier::{self, CompleteStepRequest};
 use super::{
     ActivePlanRecord, ActivePlanStepRecord, MAX_STEPS_PER_PLAN, PlannerError, PlannerResult,
@@ -9,7 +12,7 @@ use super::{
     parse_payload, serialization_error, valid_project_id,
 };
 use crate::niche_forge::AutoCheckSpec;
-use rusqlite::params;
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -18,11 +21,8 @@ use uuid::Uuid;
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct BlockRequest {
     reason: String,
-
     agent_id: Option<String>,
-
     request_decision: bool,
-
     decision: Option<DecisionPayload>,
 }
 
@@ -30,21 +30,13 @@ struct BlockRequest {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct DecisionPayload {
     kind: Option<String>,
-
     title: Option<String>,
-
     prompt: Option<String>,
-
     options: Vec<DecisionOptionPayload>,
-
     target_screen: Option<String>,
-
     target_studio_view: Option<String>,
-
     target_timecode_sec: Option<f64>,
-
     expected_asset_kind: Option<String>,
-
     blocking: Option<bool>,
 }
 
@@ -52,9 +44,7 @@ struct DecisionPayload {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct DecisionOptionPayload {
     id: String,
-
     label: String,
-
     summary: Option<String>,
 }
 
@@ -62,51 +52,138 @@ struct DecisionOptionPayload {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct InsertStepRequest {
     after_step_key: Option<String>,
-
     step_key: String,
-
     phase: String,
-
     title: String,
-
     objective: Option<String>,
-
     requires_human_gate: bool,
-
     decision_kind: Option<String>,
-
     skill_slug: Option<String>,
-
     allowed_commands: Vec<String>,
-
     auto_checks: Vec<AutoCheckSpec>,
+}
+
+fn build_receipt(
+    plan: &ActivePlanRecord,
+    step: &ActivePlanStepRecord,
+    attempt: u32,
+    outcome: &str,
+    request: &CompleteStepRequest,
+    check_results: &[super::PlanCheckResult],
+    created_at_ms: i64,
+) -> StepReceiptRecord {
+    StepReceiptRecord {
+        receipt_id: format!("receipt_{}", Uuid::new_v4().simple()),
+        plan_id: plan.plan_id.clone(),
+        step_id: step.step_id.clone(),
+        account_id: plan.account_id.clone(),
+        channel_id: plan.channel_id.clone(),
+        project_id: plan.project_id.clone(),
+        attempt_number: attempt,
+        agent_id: clip(&request.agent_id, 120),
+        outcome: outcome.to_owned(),
+        summary: clip(&request.summary, 2000),
+        metrics: request.metrics.clone(),
+        check_results: check_results.to_vec(),
+        artifacts: request.artifacts.iter().take(20).cloned().collect(),
+        created_at_ms,
+    }
+}
+
+fn sync_channel_plan_item_status_in_conn(
+    conn: &Connection,
+    plan: &ActivePlanRecord,
+    from_status: &str,
+    to_status: &str,
+    now: i64,
+) -> PlannerResult<bool> {
+    let table_exists: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type='table' AND name='channel_plan_items'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(database_error)?;
+    if table_exists == 0 {
+        return Ok(false);
+    }
+    let changed = conn
+        .execute(
+            "UPDATE channel_plan_items SET status=?1, updated_at_ms=?2
+             WHERE account_id=?3 AND channel_id=?4 AND linked_project_id=?5 AND status=?6",
+            params![
+                to_status,
+                now,
+                plan.account_id,
+                plan.channel_id,
+                plan.project_id,
+                from_status
+            ],
+        )
+        .map_err(database_error)?;
+    Ok(changed > 0)
+}
+
+fn activate_following_step_in_conn(
+    conn: &Connection,
+    plan: &mut ActivePlanRecord,
+    current: &ActivePlanStepRecord,
+    now: i64,
+) -> PlannerResult<Option<ActivePlanStepRecord>> {
+    let steps = steps_for_in_conn(conn, &plan.plan_id)?;
+    let next = steps
+        .iter()
+        .filter(|step| step.step_id != current.step_id && step.status == "pending")
+        .min_by_key(|step| step.order_index)
+        .cloned();
+
+    match next {
+        Some(mut next) => {
+            next.status = "active".to_owned();
+            next.started_at_ms.get_or_insert(now);
+            next.updated_at_ms = now;
+            save_step_in_conn(conn, &next)?;
+            plan.status = "active".to_owned();
+            plan.current_step_id = Some(next.step_id.clone());
+            plan.updated_at_ms = now;
+            save_plan_in_conn(conn, plan)?;
+            Ok(Some(next))
+        }
+        None => {
+            plan.status = "completed".to_owned();
+            plan.current_step_id = None;
+            plan.last_note = format!("Étape {} terminée; plan complet.", current.step_key);
+            plan.updated_at_ms = now;
+            save_plan_in_conn(conn, plan)?;
+            sync_channel_plan_item_status_in_conn(
+                conn,
+                plan,
+                "in_production",
+                "ready_to_publish",
+                now,
+            )?;
+            Ok(None)
+        }
+    }
 }
 
 impl ActivePlannerStore {
     pub fn complete_step(
         &mut self,
-
         project_id: &str,
-
         step_reference: &str,
-
         payload: Option<&Value>,
     ) -> PlannerResult<StepCompletionReport> {
         self.ensure_unlocked()?;
-
         let project_id = valid_project_id(project_id)?;
-
         self.sync_decisions_for_project(project_id)?;
-
         let context = self.active_context()?;
-
         let mut plan = self.plan_in_scope(project_id, &context)?;
-
         let mut step = self.step_in_plan(&plan.plan_id, step_reference)?;
-
         let request: CompleteStepRequest = parse_payload(payload, "de clôture")?;
-
         validate_complete_request(&request)?;
+
         if plan.current_step_id.as_deref() != Some(step.step_id.as_str()) {
             return Err(PlannerError::new(
                 "step_out_of_order",
@@ -124,41 +201,36 @@ impl ActivePlannerStore {
         let mut evaluated_step = step.clone();
         evaluated_step.auto_checks = effective.auto_checks;
         let mut check_results = verifier::evaluate(self, &plan, &evaluated_step, &request)?;
-
         let all_passed = check_results.iter().all(|check| check.passed);
-
         let diagnostic = verifier::diagnostic(&check_results);
-
         let now = now_ms();
-
         let attempt = step.attempt_count.saturating_add(1);
-
         step.attempt_count = attempt;
-
         step.last_check_results = check_results.clone();
-
         step.updated_at_ms = now;
 
         if all_passed {
             step.status = "done".to_owned();
-
             step.completed_at_ms = Some(now);
-
             step.last_error.clear();
-
             step.artifact_summary = clip(&request.summary, 500);
-
             step.artifact_paths = request.artifacts.iter().take(20).cloned().collect();
-
             step.preview_meta = request.preview_meta.clone();
+            let receipt = build_receipt(&plan, &step, attempt, "passed", &request, &check_results, now);
 
-            self.save_step(&step)?;
-
-            self.record_receipt(&plan, &step, attempt, "passed", &request, &check_results)?;
-
-            self.recount_completed_steps(&mut plan)?;
-
-            let next = self.activate_following_step(&mut plan, &mut step)?;
+            let next = {
+                let tx = self
+                    .database
+                    .connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(database_error)?;
+                save_step_in_conn(&tx, &step)?;
+                insert_receipt_in_conn(&tx, &receipt)?;
+                recount_completed_steps_in_conn(&tx, &mut plan)?;
+                let next = activate_following_step_in_conn(&tx, &mut plan, &step, now)?;
+                tx.commit().map_err(database_error)?;
+                next
+            };
 
             if let Some(ref next_step) = next {
                 let _ = self.autopilot.sync_stage_from_planner(
@@ -176,19 +248,12 @@ impl ActivePlannerStore {
 
             Ok(StepCompletionReport {
                 passed: true,
-
                 escalated: false,
-
                 decision_id: None,
-
                 step,
-
                 next_step: next,
-
                 plan,
-
                 check_results,
-
                 diagnostic: String::new(),
             })
         } else if step.attempt_count >= step.max_attempts {
@@ -196,17 +261,29 @@ impl ActivePlannerStore {
             step.status = "waiting_human".to_owned();
             step.linked_decision_id = Some(decision.decision_id.clone());
             step.last_error = clip(&diagnostic, 2000);
-            self.save_step(&step)?;
             plan.status = "waiting_human".to_owned();
             plan.current_step_id = Some(step.step_id.clone());
             plan.updated_at_ms = now;
-            self.save_plan(&plan)?;
+            let receipt =
+                build_receipt(&plan, &step, attempt, "escalated", &request, &check_results, now);
+
+            {
+                let tx = self
+                    .database
+                    .connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(database_error)?;
+                save_step_in_conn(&tx, &step)?;
+                save_plan_in_conn(&tx, &plan)?;
+                insert_receipt_in_conn(&tx, &receipt)?;
+                tx.commit().map_err(database_error)?;
+            }
+
             let _ = self.autopilot.sync_stage_from_planner(
                 &plan.project_id,
                 &step.phase,
                 Some("waiting_human"),
             );
-            self.record_receipt(&plan, &step, attempt, "escalated", &request, &check_results)?;
             check_results.push(super::PlanCheckResult {
                 kind: "human_decision_requested".to_owned(),
                 operator: "exists".to_owned(),
@@ -224,95 +301,44 @@ impl ActivePlannerStore {
                 step,
                 next_step: None,
                 plan,
-
                 check_results,
-
                 diagnostic,
             })
         } else {
             step.status = "active".to_owned();
-
             step.last_error = clip(&diagnostic, 2000);
+            let receipt =
+                build_receipt(&plan, &step, attempt, "failed", &request, &check_results, now);
 
-            self.save_step(&step)?;
-
-            self.record_receipt(&plan, &step, attempt, "failed", &request, &check_results)?;
+            {
+                let tx = self
+                    .database
+                    .connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(database_error)?;
+                save_step_in_conn(&tx, &step)?;
+                insert_receipt_in_conn(&tx, &receipt)?;
+                tx.commit().map_err(database_error)?;
+            }
 
             Ok(StepCompletionReport {
                 passed: false,
-
                 escalated: false,
-
                 decision_id: None,
-
                 step,
-
                 next_step: None,
-
                 plan,
-
                 check_results,
-
                 diagnostic,
             })
         }
     }
 
-    fn record_receipt(
-        &self,
-
-        plan: &ActivePlanRecord,
-
-        step: &ActivePlanStepRecord,
-
-        attempt: u32,
-
-        outcome: &str,
-
-        request: &CompleteStepRequest,
-
-        check_results: &[super::PlanCheckResult],
-    ) -> PlannerResult<()> {
-        self.insert_receipt(&StepReceiptRecord {
-            receipt_id: format!("receipt_{}", Uuid::new_v4().simple()),
-
-            plan_id: plan.plan_id.clone(),
-
-            step_id: step.step_id.clone(),
-
-            account_id: plan.account_id.clone(),
-
-            channel_id: plan.channel_id.clone(),
-
-            project_id: plan.project_id.clone(),
-
-            attempt_number: attempt,
-
-            agent_id: clip(&request.agent_id, 120),
-
-            outcome: outcome.to_owned(),
-
-            summary: clip(&request.summary, 2000),
-
-            metrics: request.metrics.clone(),
-
-            check_results: check_results.to_vec(),
-
-            artifacts: request.artifacts.iter().take(20).cloned().collect(),
-
-            created_at_ms: now_ms(),
-        })
-    }
-
     fn escalate(
         &mut self,
-
         plan: &ActivePlanRecord,
-
         step: &ActivePlanStepRecord,
-
         request: &CompleteStepRequest,
-
         diagnostic: &str,
     ) -> PlannerResult<crate::autopilot::HumanDecisionCard> {
         let kind = step
@@ -321,28 +347,18 @@ impl ActivePlannerStore {
             .unwrap_or_else(|| "review_segment".to_owned());
 
         let mut body = json!({
-
             "stage": step.phase,
-
             "kind": kind,
-
             "title": format!("Déblocage étape : {}", clip(&step.title, 120)),
-
             "prompt": clip(diagnostic, 4000),
-
             "requestedByAgent": clip(&request.agent_id, 120),
-
             "blocking": true,
-
         });
 
         if kind == "choice" {
             body["options"] = json!([
-
                 { "id": "continue_with_adjustments", "label": "Continuer avec ajustements" },
-
                 { "id": "skip_step", "label": "Sauter cette étape" }
-
             ]);
         }
 
@@ -355,74 +371,10 @@ impl ActivePlannerStore {
             .map_err(from_autopilot)
     }
 
-    fn activate_following_step(
-        &self,
-
-        plan: &mut ActivePlanRecord,
-
-        current: &mut ActivePlanStepRecord,
-    ) -> PlannerResult<Option<ActivePlanStepRecord>> {
-        let steps = self.steps_for(&plan.plan_id)?;
-
-        let now = now_ms();
-
-        let next = steps
-            .iter()
-            .filter(|step| step.step_id != current.step_id && step.status == "pending")
-            .min_by_key(|step| step.order_index)
-            .cloned();
-
-        match next {
-            Some(mut next) => {
-                next.status = "active".to_owned();
-
-                next.started_at_ms.get_or_insert(now);
-
-                next.updated_at_ms = now;
-
-                self.save_step(&next)?;
-
-                plan.status = "active".to_owned();
-
-                plan.current_step_id = Some(next.step_id.clone());
-
-                plan.updated_at_ms = now;
-
-                self.save_plan(plan)?;
-
-                Ok(Some(next))
-            }
-
-            None => {
-                plan.status = "completed".to_owned();
-
-                plan.current_step_id = None;
-
-                plan.last_note = format!("Étape {} terminée; plan complet.", current.step_key);
-
-                plan.updated_at_ms = now;
-
-                self.save_plan(plan)?;
-
-                self.sync_channel_plan_item_status(
-                    plan,
-                    "in_production",
-                    "ready_to_publish",
-                    now,
-                )?;
-
-                Ok(None)
-            }
-        }
-    }
-
     pub fn block_step(
         &mut self,
-
         project_id: &str,
-
         step_reference: &str,
-
         payload: Option<&Value>,
     ) -> PlannerResult<StepCompletionReport> {
         self.ensure_unlocked()?;
@@ -437,9 +389,7 @@ impl ActivePlannerStore {
             ));
         }
         let request: BlockRequest = parse_payload(payload, "de blocage")?;
-
         let reason = request.reason.trim();
-
         if reason.is_empty() || reason.chars().count() > 1000 {
             return Err(PlannerError::invalid(
                 "reason doit compter entre 1 et 1000 caractères.",
@@ -456,34 +406,23 @@ impl ActivePlannerStore {
         }
 
         let now = now_ms();
-
         let mut decision_id = None;
 
         if request.request_decision || request.decision.is_some() {
             let payload = request.decision.unwrap_or_default();
-
             let kind = payload
                 .kind
                 .clone()
                 .or_else(|| step.decision_kind.clone())
                 .unwrap_or_else(|| "review_segment".to_owned());
-
             let mut body = json!({
-
                 "stage": step.phase,
-
                 "kind": kind,
-
                 "title": payload
-
                     .title
-
                     .clone()
-
                     .unwrap_or_else(|| format!("Déblocage étape : {}", clip(&step.title, 120))),
-
                 "prompt": payload.prompt.clone().unwrap_or_else(|| clip(reason, 4000)),
-
                 "requestedByAgent": clip(
                     request.agent_id.as_deref().unwrap_or(&plan.last_agent_id),
                     120
@@ -496,13 +435,9 @@ impl ActivePlannerStore {
                         .options
                         .iter()
                         .map(|option| json!({
-
                             "id": option.id,
-
                             "label": option.label,
-
                             "summary": option.summary,
-
                         }))
                         .collect::<Vec<_>>()
                 );
@@ -551,31 +486,30 @@ impl ActivePlannerStore {
                 .map_err(from_autopilot)?;
 
             step.status = "waiting_human".to_owned();
-
             step.linked_decision_id = Some(decision.decision_id.clone());
-
             step.last_error = clip(reason, 2000);
-
             plan.status = "waiting_human".to_owned();
-
             decision_id = Some(decision.decision_id);
         } else {
             step.status = "blocked".to_owned();
-
             step.last_error = clip(reason, 2000);
-
             plan.status = "paused".to_owned();
         }
 
         step.updated_at_ms = now;
-
         plan.current_step_id = Some(step.step_id.clone());
-
         plan.updated_at_ms = now;
 
-        self.save_step(&step)?;
-
-        self.save_plan(&plan)?;
+        {
+            let tx = self
+                .database
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(database_error)?;
+            save_step_in_conn(&tx, &step)?;
+            save_plan_in_conn(&tx, &plan)?;
+            tx.commit().map_err(database_error)?;
+        }
 
         if step.status == "waiting_human" {
             let _ = self.autopilot.sync_stage_from_planner(
@@ -586,40 +520,28 @@ impl ActivePlannerStore {
         }
 
         let results = step.last_check_results.clone();
-
         Ok(StepCompletionReport {
             passed: false,
-
             escalated: decision_id.is_some(),
-
             decision_id,
-
             step,
-
             next_step: None,
-
             plan,
-
             check_results: results,
-
             diagnostic: clip(reason, 2000),
         })
     }
 
     pub fn insert_step(
         &mut self,
-
         project_id: &str,
-
         payload: Option<&Value>,
     ) -> PlannerResult<super::ActivePlanDetail> {
         self.ensure_unlocked()?;
         let project_id = valid_project_id(project_id)?;
         let context = self.active_context()?;
         let mut plan = self.plan_in_scope(project_id, &context)?;
-
         let request: InsertStepRequest = parse_payload(payload, "d'insertion")?;
-
         let mut steps = self.steps_for(&plan.plan_id)?;
 
         if steps.len() >= MAX_STEPS_PER_PLAN {
@@ -630,13 +552,11 @@ impl ActivePlannerStore {
         }
 
         let step_key = request.step_key.trim().to_owned();
-
         if step_key.is_empty() || step_key.chars().count() > 80 {
             return Err(PlannerError::invalid(
                 "stepKey doit compter entre 1 et 80 caractères.",
             ));
         }
-
         if steps.iter().any(|step| step.step_key == step_key) {
             return Err(PlannerError::new(
                 "duplicate_step_key",
@@ -645,7 +565,6 @@ impl ActivePlannerStore {
         }
 
         let phase = request.phase.trim().to_owned();
-
         if !crate::autopilot::AUTOPILOT_STAGES.contains(&phase.as_str()) {
             return Err(PlannerError::invalid(format!("phase inconnue : {phase}.")));
         }
@@ -696,7 +615,6 @@ impl ActivePlannerStore {
                 .ok_or_else(|| {
                     PlannerError::new("step_not_found", format!("afterStepKey {key} inconnu."))
                 })?,
-
             None => steps
                 .iter()
                 .position(|step| Some(step.step_id.as_str()) == plan.current_step_id.as_deref())
@@ -709,108 +627,85 @@ impl ActivePlannerStore {
         };
 
         let now = now_ms();
-
         let mut new_step =
             new_step_record(&context, &plan.plan_id, &plan.project_id, &step_key, now);
-
         new_step.requires_human_gate = request.requires_human_gate;
-
         new_step.decision_kind = request.decision_kind;
-
         new_step.skill_slug = request.skill_slug;
-
         new_step.phase = phase;
-
         new_step.title = request.title.trim().to_owned();
-
         new_step.objective = clip(request.objective.as_deref().unwrap_or_default(), 300);
-
         new_step.allowed_commands = request.allowed_commands;
-
         new_step.auto_checks = request.auto_checks;
 
         steps.insert(position + 1, new_step);
 
-        let transaction = self
-            .database
-            .connection
-            .unchecked_transaction()
-            .map_err(database_error)?;
-
-        transaction
-            .execute(
-                "INSERT INTO active_plan_steps
-
-                (step_id,plan_id,account_id,channel_id,project_id,step_key,order_index,phase,
-
-                 title,objective,status,requires_human_gate,decision_kind,skill_slug,
-
-                 allowed_commands_json,auto_checks_json,attempt_count,max_attempts,
-
-                 last_check_results_json,last_error,artifact_summary,artifact_paths_json,
-
-                 preview_meta_json,started_at_ms,updated_at_ms)
-
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending',?11,?12,?13,?14,?15,0,?16,
-
-                '[]','','','[]','{}',NULL,?17)",
-                params![
-                    steps[position + 1].step_id,
-                    steps[position + 1].plan_id,
-                    steps[position + 1].account_id,
-                    steps[position + 1].channel_id,
-                    steps[position + 1].project_id,
-                    steps[position + 1].step_key,
-                    0_i64,
-                    steps[position + 1].phase,
-                    steps[position + 1].title,
-                    steps[position + 1].objective,
-                    flag(steps[position + 1].requires_human_gate),
-                    steps[position + 1].decision_kind,
-                    steps[position + 1].skill_slug,
-                    serde_json::to_string(&steps[position + 1].allowed_commands)
-                        .map_err(serialization_error)?,
-                    serde_json::to_string(&steps[position + 1].auto_checks)
-                        .map_err(serialization_error)?,
-                    i64::from(steps[position + 1].max_attempts),
-                    now
-                ],
-            )
-            .map_err(database_error)?;
-
-        for (index, step) in steps.iter_mut().enumerate() {
-            let order = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        {
+            let transaction = self
+                .database
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(database_error)?;
 
             transaction
                 .execute(
-                    "UPDATE active_plan_steps SET order_index=?1 WHERE step_id=?2",
-                    params![i64::from(order), step.step_id],
+                    "INSERT INTO active_plan_steps
+                     (step_id,plan_id,account_id,channel_id,project_id,step_key,order_index,phase,
+                      title,objective,status,requires_human_gate,decision_kind,skill_slug,
+                      allowed_commands_json,auto_checks_json,attempt_count,max_attempts,
+                      last_check_results_json,last_error,artifact_summary,artifact_paths_json,
+                      preview_meta_json,started_at_ms,updated_at_ms)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending',?11,?12,?13,?14,?15,0,?16,
+                      '[]','','','[]','{}',NULL,?17)",
+                    params![
+                        steps[position + 1].step_id,
+                        steps[position + 1].plan_id,
+                        steps[position + 1].account_id,
+                        steps[position + 1].channel_id,
+                        steps[position + 1].project_id,
+                        steps[position + 1].step_key,
+                        0_i64,
+                        steps[position + 1].phase,
+                        steps[position + 1].title,
+                        steps[position + 1].objective,
+                        flag(steps[position + 1].requires_human_gate),
+                        steps[position + 1].decision_kind,
+                        steps[position + 1].skill_slug,
+                        serde_json::to_string(&steps[position + 1].allowed_commands)
+                            .map_err(serialization_error)?,
+                        serde_json::to_string(&steps[position + 1].auto_checks)
+                            .map_err(serialization_error)?,
+                        i64::from(steps[position + 1].max_attempts),
+                        now
+                    ],
                 )
                 .map_err(database_error)?;
 
-            step.order_index = order;
+            for (index, step) in steps.iter_mut().enumerate() {
+                let order = u32::try_from(index + 1).unwrap_or(u32::MAX);
+                transaction
+                    .execute(
+                        "UPDATE active_plan_steps SET order_index=?1 WHERE step_id=?2",
+                        params![i64::from(order), step.step_id],
+                    )
+                    .map_err(database_error)?;
+                step.order_index = order;
+            }
+
+            plan.total_steps = u32::try_from(steps.len()).unwrap_or(u32::MAX);
+            recount_completed_steps_in_conn(&transaction, &mut plan)?;
+            plan.updated_at_ms = now;
+            save_plan_in_conn(&transaction, &plan)?;
+            transaction.commit().map_err(database_error)?;
         }
-
-        transaction.commit().map_err(database_error)?;
-
-        plan.total_steps = u32::try_from(steps.len()).unwrap_or(u32::MAX);
-
-        self.recount_completed_steps(&mut plan)?;
-
-        plan.updated_at_ms = now;
-
-        self.save_plan(&plan)?;
 
         self.show_plan(&plan.project_id)
     }
 
     pub fn skip_step(
         &mut self,
-
         project_id: &str,
-
         step_reference: &str,
-
         reason: Option<&str>,
     ) -> PlannerResult<super::ActivePlanDetail> {
         self.ensure_unlocked()?;
@@ -849,18 +744,11 @@ impl ActivePlannerStore {
         }
 
         let now = now_ms();
-
         let was_current = plan.current_step_id.as_deref() == Some(step.step_id.as_str());
-
         step.status = "skipped".to_owned();
-
         step.completed_at_ms = Some(now);
-
         step.last_error = clip(reason_trimmed, 1000);
-
         step.updated_at_ms = now;
-
-        self.save_step(&step)?;
 
         let receipt = super::StepReceiptRecord {
             receipt_id: uuid::Uuid::new_v4().to_string(),
@@ -878,56 +766,55 @@ impl ActivePlannerStore {
             artifacts: Vec::new(),
             created_at_ms: now,
         };
-        self.insert_receipt(&receipt)?;
 
-        if was_current {
-            let steps = self.steps_for(&plan.plan_id)?;
+        {
+            let tx = self
+                .database
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(database_error)?;
+            save_step_in_conn(&tx, &step)?;
+            insert_receipt_in_conn(&tx, &receipt)?;
 
-            let next = steps
-                .into_iter()
-                .filter(|candidate| {
-                    candidate.step_id != step.step_id && candidate.status == "pending"
-                })
-                .min_by_key(|candidate| candidate.order_index);
-
-            match next {
-                Some(mut next) => {
-                    next.status = "active".to_owned();
-
-                    next.started_at_ms.get_or_insert(now);
-
-                    next.updated_at_ms = now;
-
-                    self.save_step(&next)?;
-
-                    plan.current_step_id = Some(next.step_id.clone());
-
-                    if plan.status != "paused" {
-                        plan.status = "active".to_owned();
+            if was_current {
+                let steps = steps_for_in_conn(&tx, &plan.plan_id)?;
+                let next = steps
+                    .into_iter()
+                    .filter(|candidate| {
+                        candidate.step_id != step.step_id && candidate.status == "pending"
+                    })
+                    .min_by_key(|candidate| candidate.order_index);
+                match next {
+                    Some(mut next) => {
+                        next.status = "active".to_owned();
+                        next.started_at_ms.get_or_insert(now);
+                        next.updated_at_ms = now;
+                        save_step_in_conn(&tx, &next)?;
+                        plan.current_step_id = Some(next.step_id.clone());
+                        if plan.status != "paused" {
+                            plan.status = "active".to_owned();
+                        }
+                    }
+                    None => {
+                        plan.status = "completed".to_owned();
+                        plan.current_step_id = None;
                     }
                 }
-
-                None => {
-                    plan.status = "completed".to_owned();
-
-                    plan.current_step_id = None;
-                }
             }
-        }
 
-        self.recount_completed_steps(&mut plan)?;
-
-        plan.updated_at_ms = now;
-
-        self.save_plan(&plan)?;
-
-        if plan.status == "completed" {
-            self.sync_channel_plan_item_status(
-                &plan,
-                "in_production",
-                "ready_to_publish",
-                now,
-            )?;
+            recount_completed_steps_in_conn(&tx, &mut plan)?;
+            plan.updated_at_ms = now;
+            save_plan_in_conn(&tx, &plan)?;
+            if plan.status == "completed" {
+                sync_channel_plan_item_status_in_conn(
+                    &tx,
+                    &plan,
+                    "in_production",
+                    "ready_to_publish",
+                    now,
+                )?;
+            }
+            tx.commit().map_err(database_error)?;
         }
 
         self.show_plan(&plan.project_id)
@@ -941,36 +828,13 @@ impl ActivePlannerStore {
         to_status: &str,
         now: i64,
     ) -> PlannerResult<bool> {
-        let table_exists: i64 = self
-            .database
-            .connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master
-                 WHERE type='table' AND name='channel_plan_items'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(database_error)?;
-        if table_exists == 0 {
-            return Ok(false);
-        }
-        let changed = self
-            .database
-            .connection
-            .execute(
-                "UPDATE channel_plan_items SET status=?1, updated_at_ms=?2
-                 WHERE account_id=?3 AND channel_id=?4 AND linked_project_id=?5 AND status=?6",
-                params![
-                    to_status,
-                    now,
-                    plan.account_id,
-                    plan.channel_id,
-                    plan.project_id,
-                    from_status
-                ],
-            )
-            .map_err(database_error)?;
-        Ok(changed > 0)
+        sync_channel_plan_item_status_in_conn(
+            &self.database.connection,
+            plan,
+            from_status,
+            to_status,
+            now,
+        )
     }
 
     fn gate_resolved(

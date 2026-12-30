@@ -1,12 +1,111 @@
-use std::fs;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::index_md;
 use crate::storage::Database;
+
+const DOSSIERS_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+const DOSSIERS_LOCK_RETRY_SLEEP: Duration = Duration::from_millis(40);
+const DOSSIERS_LOCK_STALE_MS: i64 = 120_000;
+
+struct DossiersLockGuard {
+    path: PathBuf,
+}
+
+impl DossiersLockGuard {
+    fn acquire(root: &Path) -> Result<Self, String> {
+        let lock_dir = resolve_dossiers_lock_dir(root);
+        fs::create_dir_all(&lock_dir).map_err(|error| {
+            format!(
+                "Création du dossier verrou dossiers impossible ({}) : {error}",
+                lock_dir.display()
+            )
+        })?;
+        let lock_path = lock_dir.join("dossiers.lock");
+        let deadline = Instant::now() + DOSSIERS_LOCK_TIMEOUT;
+        let my_pid = std::process::id();
+
+        loop {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(mut file) => {
+                    let payload = format!("{{\"pid\":{my_pid},\"createdAtMs\":{}}}\n", current_unix_ms());
+                    let _ = file.write_all(payload.as_bytes());
+                    let _ = file.sync_all();
+                    return Ok(Self { path: lock_path });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if is_stale_lock(&lock_path) {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(format!(
+                            "Verrou locks/dossiers occupé après {} s ({}).",
+                            DOSSIERS_LOCK_TIMEOUT.as_secs(),
+                            lock_path.display()
+                        ));
+                    }
+                    std::thread::sleep(DOSSIERS_LOCK_RETRY_SLEEP);
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "Acquisition verrou locks/dossiers impossible ({}) : {error}",
+                        lock_path.display()
+                    ));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for DossiersLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn resolve_dossiers_lock_dir(root: &Path) -> PathBuf {
+    if let Some(parent) = root.parent() {
+        let work_dir = parent.join("work");
+        if work_dir.is_dir() {
+            return work_dir.join("locks");
+        }
+    }
+    root.join(".locks")
+}
+
+fn is_stale_lock(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
+        // Fichier corrompu ou tronqué au-delà de 3 s -> considéré périmé.
+        return fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(3));
+    };
+    if let Some(pid) = parsed.get("pid").and_then(Value::as_u64)
+        && let Ok(pid32) = u32::try_from(pid)
+        && !crate::process_control::is_pid_alive(pid32)
+    {
+        return true;
+    }
+    parsed
+        .get("createdAtMs")
+        .and_then(Value::as_i64)
+        .is_some_and(|ts| current_unix_ms().saturating_sub(ts) > DOSSIERS_LOCK_STALE_MS)
+}
 
 pub(super) fn validate_title(title: &str) -> Result<(), String> {
     if title.is_empty()
@@ -57,6 +156,8 @@ pub(super) fn run_native_at(
     if preview {
         return run_native_at_preview(root, title);
     }
+
+    let _lock = DossiersLockGuard::acquire(root)?;
 
     let folder_id = compute_next_folder_id_and_check_duplicate(root, title)?;
     let project_id = format!("projet-{}", uuid::Uuid::new_v4());
@@ -110,7 +211,7 @@ pub(super) fn run_native_at(
                 "INSERT OR REPLACE INTO project_registry (
                     folder_id, project_id, title, draft_id, archived, link_status,
                     observed_capcut_title, link_issue, source_fingerprint, updated_at_ms
-                ) VALUES (?1, ?2, ?3, NULL, 0, ?4, NULL, NULL, ?5, ?6)",
+                 ) VALUES (?1, ?2, ?3, NULL, 0, ?4, NULL, NULL, ?5, ?6)",
                 rusqlite::params![
                     folder_id,
                     project_id,
@@ -285,4 +386,30 @@ fn current_unix_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn dossiers_lock_recovers_dead_pid_and_cleans_on_drop() {
+        let tmp = std::env::temp_dir().join(format!(
+            "tc-dossiers-lock-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let root = tmp.join("project");
+        fs::create_dir_all(&root).expect("mkdir");
+        let lock_dir = resolve_dossiers_lock_dir(&root);
+        fs::create_dir_all(&lock_dir).expect("mkdir locks");
+        let lock_path = lock_dir.join("dossiers.lock");
+        fs::write(&lock_path, r#"{"pid":0,"createdAtMs":1}"#).expect("seed stale lock");
+
+        {
+            let _guard = DossiersLockGuard::acquire(&root).expect("recover stale lock");
+            assert!(lock_path.is_file());
+        }
+        assert!(!lock_path.exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Icon from './Icon.svelte';
   import AsyncView from './AsyncView.svelte';
+  import TitlebarFactoryPill from './TitlebarFactoryPill.svelte';
   import { bridge } from '../lib/ipc';
   import { app } from '../lib/state.svelte';
   import { studio } from '../lib/studio.svelte';
@@ -50,7 +51,6 @@
 
   $effect(() => {
     const view = app.studioView;
-    // recordStudioView lit puis réécrit lastPillarView : sans untrack, l'effet boucle.
     untrack(() => workspaceLayout.recordStudioView(view));
   });
 
@@ -411,6 +411,8 @@
         <div class="tb-vdiv subtle"></div>
       </div>
     {/if}
+
+    <TitlebarFactoryPill />
 
     <button
       type="button"

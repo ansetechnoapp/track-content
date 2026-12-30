@@ -24,13 +24,8 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Fullscreen, Window, WindowBuilder};
 
 const HOST_SNAPSHOT_SYNC_INTERVAL: Duration = Duration::from_millis(250);
-/// Filet de secours en régime permanent (`visible`) : les changements CEF et UI
-/// poussent à 0 ms via `HostWakeup` + `browser_state_dirty`, tandis que la lecture
-/// disque des favoris (`READ_INTERVAL = 3 s`) reste couverte sans coût 4 Hz.
 const HOST_SNAPSHOT_STEADY_FALLBACK_INTERVAL: Duration = Duration::from_secs(3);
 
-/// Réglage enregistré, transmis tel quel à la page : elle résout « auto » avec le
-/// même thème Windows que la fenêtre.
 #[cfg(windows)]
 fn stored_appearance() -> &'static str {
     let preference = crate::storage::Database::open()
@@ -55,9 +50,6 @@ pub(crate) fn should_refresh_host_snapshot(
     force || last_refresh.is_none_or(|previous| now.saturating_duration_since(previous) >= interval)
 }
 
-/// Filtre les raccourcis relayés par CEF avant de transférer le focus à WebView2 :
-/// en mode dock (`active_screen != "browser"`), `toggle_rail` et `toggle_sessions`
-/// sont ignorés par `shellShortcuts.ts` et ne doivent donc jamais voler le focus.
 pub(crate) fn should_relay_shell_shortcut_for_screen(
     shortcut: &str,
     active_screen: &str,
@@ -70,16 +62,12 @@ pub(crate) fn should_relay_shell_shortcut_for_screen(
 }
 
 fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
-    // La Toile de planification est un écran plein cadre : le navigateur CEF
-    // reste masqué, même en mode dock, pour ne jamais recouvrir la toile.
     (mode == "screen" && active_screen == "browser")
         || (mode == "dock"
             && active_screen != "browser"
             && active_screen != "planner_canvas")
 }
 
-/// Un Navigateur seulement masqué garde ses onglets : l’utilisateur peut y
-/// revenir aussitôt, et la mise en veille complète a son propre délai.
 fn live_tabs_are_constrained(viewport_mode: &str, playing: bool, exporting: bool) -> bool {
     viewport_mode == "dock" || playing || exporting
 }
@@ -130,12 +118,6 @@ fn current_host_metrics(window: &Window) -> (HostRect, f32) {
     )
 }
 
-/// Calcule la cadence de secours de la boucle hôte `tao`.
-///
-/// Depuis la séparation lecture/écriture + `HostWakeup` du transport IPC CEF
-/// (`flow_browser/transport.rs`), chaque événement CEF, commande RPC ou resize
-/// réveille `tao` à 0 ms : le navigateur en régime permanent `visible` n’a plus
-/// besoin de forcer 62,5 Hz (16 ms) et descend au rythme de garde (250 / 500 ms).
 pub(crate) fn compute_host_repaint_ms(
     cef_preparing: bool,
     audio_playing: bool,
@@ -156,6 +138,7 @@ pub(crate) fn compute_host_repaint_ms(
 }
 
 pub fn run(dev_url: Option<String>) -> Result<(), String> {
+    crate::factory_orchestrator::install_factory_executor();
     let bridge = UiBridgeServer::start()
         .map_err(|error| format!("Démarrage du serveur UI v2 impossible : {error}"))?;
     let entry_url = bridge.entry_url(dev_url.as_deref());
@@ -170,7 +153,6 @@ pub fn run(dev_url: Option<String>) -> Result<(), String> {
         .with_min_inner_size(tao::dpi::LogicalSize::new(980.0_f64, 680.0_f64));
     #[cfg(windows)]
     {
-        // Masquée jusqu'à l'attachement de WebView2 thématisé pour éviter l'écran blanc au boot.
         builder = builder.with_decorations(false).with_visible(false);
     }
     let window = builder
@@ -256,7 +238,6 @@ struct UiV2HostApp {
     cef_compositor: cef_compositor::CefWebViewCompositor,
     #[cfg(windows)]
     sites_slot: host_cef_slot::HostCefSlot,
-    /// Réglage au lancement, puis thème natif réellement appliqué.
     #[cfg(windows)]
     boot_appearance: &'static str,
     #[cfg(windows)]
@@ -311,8 +292,6 @@ impl UiV2HostApp {
         }
     }
 
-    /// Fenêtre, cadre CEF et pages prennent la même couleur, y compris quand
-    /// Windows change de thème pendant que le réglage est sur « auto ».
     #[cfg(windows)]
     fn sync_native_theme(&mut self, window: &Window) {
         let theme = appearance::NativeTheme::current(window.theme());
@@ -327,9 +306,6 @@ impl UiV2HostApp {
         }
     }
 
-    /// Raccourcis frappés dans une page : le clavier revient à l’interface
-    /// uniquement si le raccourci est actif sur l’écran courant (aucun vol de
-    /// focus en mode dock sur `toggle_rail` / `toggle_sessions`).
     #[cfg(windows)]
     fn relay_shell_shortcuts(&mut self, active_screen: &str) {
         for shortcut in self.sites_workspace.take_shell_shortcuts() {
@@ -562,8 +538,6 @@ impl UiV2HostApp {
                 rect.height as f32,
             )
         });
-        // Création paresseuse du conteneur Win32 `HostCefSlot` : 0 HWND créé au boot
-        // tant que le Navigateur n'est ni ouvert, ni sollicité par un agent/RPC.
         #[cfg(windows)]
         let need_sites_slot = browser_surface_active
             || active_screen == "browser"
@@ -586,8 +560,6 @@ impl UiV2HostApp {
         let sites_slot_handle = self.sites_slot.window_handle();
         #[cfg(windows)]
         let sites_parent = host_cef_slot::handle_or_parent(&sites_slot_handle, window);
-        // Les menus flottants découpent la page; seuls une fenêtre modale ou un
-        // recouvrement quasi total masquent le navigateur entier.
         #[cfg(windows)]
         let sites_cutout = host_rect_to_cutout(viewport_rect, pixels_per_point);
         #[cfg(windows)]
@@ -635,7 +607,9 @@ impl UiV2HostApp {
             || self
                 .webview_host
                 .has_view(crate::webview_host::Surface::Sites);
-        let sites_busy = self.sites_workspace.is_busy_for_idle_reaper();
+        // Lot 1/2 : protège les jobs CEF actifs du superviseur contre CefIdleReaper (30s/180s).
+        let sites_busy = self.sites_workspace.is_busy_for_idle_reaper()
+            || crate::dispatch_supervisor::has_active_cef_jobs();
         let idle_timeout_override = self
             .cef_idle_reaper
             .timeout_during_export(self.sites_workspace.idle_timeout_override(), exporting);
@@ -758,7 +732,11 @@ impl UiV2HostApp {
         let parent_exposed = host_cef_slot::parent_is_exposed(window);
         #[cfg(not(windows))]
         let parent_exposed = true;
-        let mem_busy = audio_playing || self.agent_live.needs_fast_tick() || browser_surface_active;
+        // Lot 1/2 : protège les jobs UI/CanvasRenderer actifs contre WebViewMemoryGuard (30 s).
+        let mem_busy = audio_playing
+            || self.agent_live.needs_fast_tick()
+            || browser_surface_active
+            || crate::dispatch_supervisor::has_active_ui_jobs();
         let mem_action = self.webview_memory_guard.evaluate(
             now,
             self.window_focused,

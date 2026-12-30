@@ -69,8 +69,7 @@ fn open_connection(db_path: Option<&Path>) -> LeaseResult<Connection> {
         let _ = std::fs::create_dir_all(parent);
     }
     let connection = Connection::open(&path).map_err(LeaseError::store_error)?;
-    connection
-        .busy_timeout(std::time::Duration::from_millis(2_000))
+    crate::sqlite_pragmas::configure_sqlite_connection(&connection)
         .map_err(LeaseError::store_error)?;
     connection
         .execute_batch(SCHEMA)

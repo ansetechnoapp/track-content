@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import { factorySupervisor, type SupervisorMode } from '../../lib/factorySupervisor.svelte';
   import { app } from '../../lib/state.svelte';
   import { studio } from '../../lib/studio.svelte';
   import { voiceStudio } from '../../lib/voiceStudio.svelte';
@@ -15,6 +16,21 @@
   );
   const openCheckpoints = $derived(workspaceLeases.checkpoints.filter((cp) => !cp.rolledBack));
   const activeProjectId = $derived(app.activeProject.projectId);
+  const supervisorJobs = $derived(
+    factorySupervisor.jobs.filter((job) =>
+      [
+        'running',
+        'queued',
+        'waiting_resources',
+        'waiting_zone_lease',
+        'waiting_human',
+        'waiting_quota',
+        'waiting_account_unlock',
+        'effect_indeterminate',
+        'failed',
+      ].includes(job.status),
+    ),
+  );
 
   let forcingLeaseId = $state<string | null>(null);
   let rollingBackId = $state<string | null>(null);
@@ -62,7 +78,15 @@
     return Math.min(100, Math.round(((lease.progressCurrent ?? 0) / total) * 100));
   }
 
+  function modeLabel(m: SupervisorMode): string {
+    if (m === 'active') return 'Actif';
+    if (m === 'drain') return 'Drain';
+    return 'Pause';
+  }
+
   function refreshAll(): void {
+    void factorySupervisor.refresh();
+    void factorySupervisor.loadJobs(undefined, undefined, 40);
     void workspaceLeases.refresh();
     void workspaceLeases.loadCheckpoints(activeProjectId || undefined);
     void voiceStudio.loadSessions();
@@ -99,7 +123,10 @@
 
   $effect(() => {
     if (!workspaceLeases.jobsTrayOpen) return;
+    factorySupervisor.init();
     nowMs = Date.now();
+    void factorySupervisor.refresh();
+    void factorySupervisor.loadJobs(undefined, undefined, 40);
     void workspaceLeases.refresh();
     void workspaceLeases.loadCheckpoints(activeProjectId || undefined);
     void voiceStudio.loadSessions();
@@ -124,7 +151,7 @@
       <header class="tray-head">
         <div class="tray-title">
           <Icon name="layers" size={14} />
-          <span>Centre de tâches & Agents</span>
+          <span>Centre de tâches &amp; Agents</span>
         </div>
         <div class="tray-head-actions">
           <button type="button" class="tray-btn" onclick={refreshAll}>Actualiser</button>
@@ -141,7 +168,77 @@
 
       <div class="tray-body">
         <section class="tray-section">
-          <h3>Zones & agents actifs</h3>
+          <h3>Usine autonome &amp; Superviseur</h3>
+          <article class="lease-card">
+            <div class="lease-meta">
+              <span class="lease-owner">Mode : {modeLabel(factorySupervisor.mode)}</span>
+              {#if factorySupervisor.summary}
+                <span class="lease-scope">
+                  WIP {factorySupervisor.summary.activeWipProjects}/{factorySupervisor.summary.maxWipProjects}
+                </span>
+                <span class="lease-age">
+                  {factorySupervisor.summary.diskGuard.freeGib.toFixed(0)} Gio libres
+                </span>
+              {/if}
+            </div>
+            {#if factorySupervisor.diskBlocked}
+              <p class="lease-task tray-err">
+                {factorySupervisor.summary?.diskGuard.messageFr || 'Espace disque < 25 Gio : pause sécurité.'}
+              </p>
+            {/if}
+            <div class="lease-actions">
+              {#each (['active', 'drain', 'paused'] as const) as m (m)}
+                <button
+                  type="button"
+                  class="tray-btn"
+                  class:warn={m === 'drain' && factorySupervisor.mode === 'drain'}
+                  disabled={factorySupervisor.busy || factorySupervisor.mode === m}
+                  onclick={() => void factorySupervisor.setMode(m)}
+                >
+                  {modeLabel(m)}
+                </button>
+              {/each}
+              <button
+                type="button"
+                class="tray-btn ghost"
+                onclick={() => {
+                  workspaceLeases.closeJobsTray();
+                  app.openScreen('governance');
+                }}
+              >
+                Ouvrir Mission Control ›
+              </button>
+            </div>
+          </article>
+
+          {#each supervisorJobs.slice(0, 6) as job (job.jobId)}
+            <article class="lease-card">
+              <div class="lease-meta">
+                <span class="lease-owner">{job.stepKey || job.kind}</span>
+                <span class="lease-scope">{job.status}</span>
+                {#if job.projectId}
+                  <span class="lease-age">{job.projectId}</span>
+                {/if}
+              </div>
+              {#if job.waitReasonFr || job.errorMessage}
+                <p class="lease-task">{job.waitReasonFr || job.errorMessage}</p>
+              {/if}
+              <div class="lease-actions">
+                {#if job.status === 'effect_indeterminate' || job.status === 'failed'}
+                  <button type="button" class="tray-btn" onclick={() => void factorySupervisor.retryJob(job.jobId)}>
+                    Relancer
+                  </button>
+                {/if}
+                <button type="button" class="tray-btn danger" onclick={() => void factorySupervisor.cancelJob(job.jobId)}>
+                  Annuler
+                </button>
+              </div>
+            </article>
+          {/each}
+        </section>
+
+        <section class="tray-section">
+          <h3>Zones &amp; agents actifs</h3>
           {#if activeLeases.length === 0}
             <p class="tray-empty">Aucun agent ni tâche de fond en cours.</p>
           {:else}
@@ -292,7 +389,7 @@
     position: fixed;
     top: calc(var(--titlebar-h) + 6px);
     right: var(--outer-pad-x);
-    width: 380px;
+    width: 396px;
     max-height: calc(100vh - var(--titlebar-h) - 24px);
     display: flex;
     flex-direction: column;
@@ -349,6 +446,9 @@
     border-radius: var(--radius-sm);
     color: var(--text-muted);
     font-size: 11px;
+  }
+  .tray-err {
+    color: var(--error);
   }
   .lease-card {
     display: flex;

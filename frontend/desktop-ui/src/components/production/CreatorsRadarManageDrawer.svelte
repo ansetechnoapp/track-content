@@ -121,7 +121,7 @@
 </script>
 
 <div class="cr-drawer-backdrop" role="presentation" onclick={onClose}>
-  <aside
+  <div
     class="cr-drawer"
     role="dialog"
     aria-modal="true"
@@ -320,5 +320,5 @@
         </div>
       {/if}
     </div>
-  </aside>
+  </div>
 </div>

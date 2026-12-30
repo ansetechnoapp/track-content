@@ -2,9 +2,9 @@
 //!
 //! Les handlers métiers sont organisés par domaine dans les sous-modules dédiés :
 //! - `handlers/browser_dispatch.rs` : commandes navigateur intégré (`browser.*`)
-//! - `handlers/shell_handlers.rs`   : bootstrap, fenêtre, navigation, layout, réglages
+//! - `handlers/shell_handlers.rs` : bootstrap, fenêtre, navigation, layout, réglages
 //! - `handlers/projects_handlers.rs`: registre projets Desktop (`projects.*`)
-//! - `handlers/studio_dispatch.rs`  : Studio de montage, timeline, ateliers & artefacts
+//! - `handlers/studio_dispatch.rs` : Studio de montage, timeline, ateliers & artefacts
 
 mod browser_dispatch;
 mod projects_handlers;
@@ -48,23 +48,15 @@ pub struct BridgeContext {
     pub bridge_port: u16,
     pub render_controller: RenderController,
     pub silence_jobs: SilenceJobManager,
-    /// État de monitoring audio de l'UI v2, par projet (session locale).
     pub(crate) native_audio: crate::ui_v2::native_audio_host::SharedNativeAudioHost,
     pub agent_live_status: Arc<Mutex<Value>>,
     pub ui_live_state: Arc<Mutex<Value>>,
-    /// Mode Motion courant; les brouillons eux-mêmes restent dans SQLite par projet.
     pub motion_state: Arc<Mutex<motion::MotionUiState>>,
-    /// État de l'atelier Nouvelle production (`Screen::Production`).
     pub production_state: Arc<Mutex<production::ProductionUiState>>,
-    /// Pont JSON-lines vers le registre de scripts agents (headless, sans egui).
-    /// Partagé et sérialisé : le processus Node porte un unique pipe.
     pub script_bridge: Mutex<Option<Arc<Mutex<crate::script_bridge::ScriptBridge>>>>,
     pub script_router: Mutex<Option<Arc<super::scripts::ScriptBridgeRouter>>>,
-    /// Hub de diffusion, pour les jobs longs (Audacity) qui publient en tâche de fond.
     pub hub: Option<Arc<EventHub>>,
-    /// Liste sécurisée des médias explicitement choisis via `rfd` (max 64 entrées).
     pub picked_media_paths: Mutex<std::collections::VecDeque<std::path::PathBuf>>,
-    /// Acquittements des commandes live UI v2 (`agent.live.ack`).
     pub ui_live_acks: Mutex<std::collections::HashMap<String, Result<Value, String>>>,
     pub(crate) host_wakeup: Mutex<Option<crate::host_window::HostWakeup>>,
     pub screenshot_tx: Sender<ScreenshotRequest>,
@@ -82,13 +74,7 @@ impl BridgeContext {
             snapshot: super::browser::initial_snapshot(),
             ..Default::default()
         }));
-        Self::build(
-            window_tx,
-            browser_tx,
-            bridge_port,
-            None,
-            browser_state,
-        )
+        Self::build(window_tx, browser_tx, bridge_port, None, browser_state)
     }
 
     pub fn with_hub(
@@ -98,13 +84,7 @@ impl BridgeContext {
         hub: Arc<EventHub>,
         browser_state: SharedBrowserHostState,
     ) -> Self {
-        Self::build(
-            window_tx,
-            browser_tx,
-            bridge_port,
-            Some(hub),
-            browser_state,
-        )
+        Self::build(window_tx, browser_tx, bridge_port, Some(hub), browser_state)
     }
 
     fn build(
@@ -188,9 +168,6 @@ impl BridgeContext {
         guard.iter().any(|existing| existing == &canonical)
     }
 
-    /// Pont vers le registre de scripts agents, démarré à la première demande.
-    /// Aucune partie de ce chemin ne dépend d'egui : il réutilise le runtime
-    /// existant (`script-bridge.mjs` + `tools/agent-script-registry.mjs`).
     pub(super) fn script_bridge(
         &self,
     ) -> Result<Arc<Mutex<crate::script_bridge::ScriptBridge>>, (&'static str, String)> {
@@ -400,6 +377,14 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                 let pid = resolve_pid(&request.params);
                 workspace_data::handle_project_media_gallery(&pid)
             }
+            m if m.starts_with("dispatch.") => {
+                super::dispatch::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| Err(("unknown_method", format!("Méthode dispatch inconnue : {m}"))))
+            }
+            m if m.starts_with("memory.") => {
+                super::memory::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| Err(("unknown_method", format!("Méthode mémoire inconnue : {m}"))))
+            }
             m if m.starts_with("analytics.") => {
                 super::analytics::dispatch(m, &request.params, context, &mut events)
                     .unwrap_or_else(|| Err(("unknown_method", format!("Méthode inconnue : {m}"))))
@@ -478,22 +463,26 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                     })
             }
             m if m.starts_with("vision.") => {
-                super::vision::dispatch(m, &request.params, context, &mut events)
+                let res = super::vision::dispatch(m, &request.params, context, &mut events)
                     .unwrap_or_else(|| {
                         Err((
                             "unknown_method",
                             format!("Méthode Vision inconnue : {m}"),
                         ))
-                    })
+                    });
+                super::notify_inbox_watchers();
+                res
             }
             m if m.starts_with("assisted.") => {
-                super::assisted::dispatch(m, &request.params, context, &mut events)
+                let res = super::assisted::dispatch(m, &request.params, context, &mut events)
                     .unwrap_or_else(|| {
                         Err((
                             "unknown_method",
                             format!("Méthode assisted inconnue : {m}"),
                         ))
-                    })
+                    });
+                super::notify_inbox_watchers();
+                res
             }
             m if m.starts_with("drive.") => {
                 match super::drive::dispatch_drive(m, &request.params, context, &mut events) {
@@ -501,7 +490,6 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                     None => Err(("unknown_method", format!("Méthode Drive inconnue : {m}"))),
                 }
             }
-            // Home / Copilote & Sites
             "home.summary" => {
                 let pid = resolve_pid(&request.params);
                 workspace_data::handle_home_summary(&pid)
@@ -533,7 +521,6 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                 home::handle_sites_bookmarks_add(&request.params, context)
             }
             "home.sites.bookmarks_retry" => home::handle_sites_bookmarks_retry(context),
-            // Dossiers projets
             "dossier.list" => workspace_data::handle_dossier_list(),
             "dossier.load" => {
                 let fid = request
@@ -551,7 +538,6 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                     .unwrap_or(&active_folder_id);
                 workspace_data::handle_dossier_save_users(fid, &request.params)
             }
-            // Domaines dédiés avec préfixe
             m if m.starts_with("connections.") => {
                 super::connections::dispatch(m, &request.params)
             }
@@ -581,8 +567,6 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
         }
     };
 
-    // Une lecture (`*.state`) renvoie aussi `composition` : la diffuser ferait relire la vue qui
-    // l'écoute, qui rediffuserait, sans fin.
     let already_pushed_comp = events
         .iter()
         .any(|event| event.event == "studio.composition.updated");

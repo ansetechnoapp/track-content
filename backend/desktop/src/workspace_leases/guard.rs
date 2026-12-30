@@ -1,4 +1,4 @@
-//! Détection native des processus morts (sans sous-processus) et garde d'écriture UI v2.
+//! Détection native des processus morts (via `tc_core::process_control`) et garde d'écriture UI v2.
 
 use super::{
     HUMAN_UI_OWNER_ID, LeaseError, LeaseMode, LeaseOwnerKind, LeaseScopeKind,
@@ -6,42 +6,7 @@ use super::{
 };
 use serde_json::Value;
 
-const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-const ERROR_ACCESS_DENIED: u32 = 5;
-const STILL_ACTIVE: u32 = 259;
-
-#[cfg(windows)]
-pub fn is_pid_alive(pid: u32) -> bool {
-    use std::ffi::{c_int, c_void};
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit: c_int, pid: u32) -> *mut c_void;
-        fn GetExitCodeProcess(handle: *mut c_void, exit_code: *mut u32) -> c_int;
-        fn CloseHandle(handle: *mut c_void) -> c_int;
-        fn GetLastError() -> u32;
-    }
-
-    if pid == 0 {
-        return false;
-    }
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return GetLastError() == ERROR_ACCESS_DENIED;
-        }
-        let mut exit_code: u32 = 0;
-        let queried = GetExitCodeProcess(handle, &mut exit_code);
-        CloseHandle(handle);
-        queried != 0 && exit_code == STILL_ACTIVE
-    }
-}
-
-#[cfg(not(windows))]
-pub fn is_pid_alive(pid: u32) -> bool {
-    let _ = pid;
-    true
-}
+pub use crate::process_control::is_pid_alive;
 
 fn is_read_only(method: &str) -> bool {
     const READ_SUFFIXES: &[&str] = &[

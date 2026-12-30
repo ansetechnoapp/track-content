@@ -1,9 +1,10 @@
 #![recursion_limit = "256"]
 
 pub use tc_core::{
-    artifact_access, catalog, desktop_data, domain, events, media,
-    offscreen_renderer_contract, project_media_paths, project_root, runtime_paths, storage,
-    system_command, worktree_runtime, workspace_hub, workspace_root,
+    artifact_access, catalog, desktop_data, dispatch_supervisor, domain, events, execution_scope,
+    media, offscreen_renderer_contract, process_control, project_media_paths, project_root,
+    runtime_paths, sqlite_pragmas, storage, system_command, text_normalize, worktree_runtime,
+    workspace_hub, workspace_root,
 };
 pub use tc_core::runtime_paths as script_bridge;
 pub use tc_core::{host_wakeup as host_window, worker};
@@ -30,10 +31,14 @@ mod cross_crate;
 pub mod dossiers;
 #[path = "../../../src/editing_studio/mod.rs"]
 pub mod editing_studio;
+#[path = "../../../src/factory_orchestrator/mod.rs"]
+pub mod factory_orchestrator;
 #[path = "../../../src/google_drive/mod.rs"]
 pub mod google_drive;
 #[path = "../../../src/local_chat/mod.rs"]
 pub mod local_chat;
+#[path = "../../../src/memory_index/mod.rs"]
+pub mod memory_index;
 #[path = "../../../src/motion.rs"]
 pub mod motion;
 #[path = "../../../src/motion_templates.rs"]

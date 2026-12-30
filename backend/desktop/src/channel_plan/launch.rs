@@ -1,10 +1,14 @@
 //! Transaction atomique `channel-plan launch` : projet, plan contextualisé et skill initial.
+//!
+//! En mode `ExecutionScope::AutonomousWorker`, la chaîne cible est validée sans exiger
+//! qu'elle soit la chaîne active UI et `active_project_id` n'est JAMAIS muté.
 
 use super::{
     ChannelPlanItemRecord, LaunchItemReport, PlanError, PlanResult, clip, from_hub, from_planner,
     now_ms, parse_payload,
 };
 use crate::active_planner::ActivePlanStepRecord;
+use crate::execution_scope::ExecutionScope;
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -27,9 +31,32 @@ impl super::store::ChannelPlanStore {
         payload: Option<&Value>,
     ) -> PlanResult<LaunchItemReport> {
         let request: LaunchItemRequest = parse_payload(payload, "de lancement")?;
-        self.launch_item_inner(channel_id, item_id, request, |title| {
-            crate::project_coordinator::run(title, false)
-        })
+        let autonomous = ExecutionScope::autonomous_from_env().map_err(PlanError::invalid)?;
+        self.launch_item_inner(
+            channel_id,
+            item_id,
+            request,
+            autonomous.as_ref(),
+            |title| crate::project_coordinator::run(title, false),
+        )
+    }
+
+    /// Lancement autonome multi-chaînes sans mutation du curseur UI (`active_project_id`).
+    pub fn launch_item_for_scope(
+        &mut self,
+        scope: &ExecutionScope,
+        item_id: &str,
+        payload: Option<&Value>,
+    ) -> PlanResult<LaunchItemReport> {
+        scope.validate().map_err(PlanError::invalid)?;
+        let request: LaunchItemRequest = parse_payload(payload, "de lancement")?;
+        self.launch_item_inner(
+            Some(&scope.channel_id),
+            item_id,
+            request,
+            Some(scope),
+            |title| crate::project_coordinator::run(title, false),
+        )
     }
 
     #[cfg(test)]
@@ -44,7 +71,7 @@ impl super::store::ChannelPlanStore {
         F: FnOnce(&str) -> Result<Value, String>,
     {
         let request: LaunchItemRequest = parse_payload(payload, "de lancement")?;
-        self.launch_item_inner(channel_id, item_id, request, creator)
+        self.launch_item_inner(channel_id, item_id, request, None, creator)
     }
 
     /// Le style du sujet, sinon celui de son pilier ; vide, les styles tournent.
@@ -72,24 +99,32 @@ impl super::store::ChannelPlanStore {
         channel_id: Option<&str>,
         item_id: &str,
         request: LaunchItemRequest,
+        explicit_scope: Option<&ExecutionScope>,
         creator: F,
     ) -> PlanResult<LaunchItemReport>
     where
         F: FnOnce(&str) -> Result<Value, String>,
     {
         self.ensure_unlocked()?;
-        let context = self.active_context(channel_id)?;
-        let active_channel_id = self
-            .hub
-            .bootstrap_summary()
-            .map_err(from_hub)?
-            .active_channel
-            .channel_id;
-        if context.channel_id != active_channel_id {
-            return Err(PlanError::new(
-                "channel_not_active",
-                "Activez cette chaîne avant de lancer un sujet en production.",
-            ));
+        let is_autonomous = explicit_scope.is_some_and(ExecutionScope::is_autonomous);
+        let effective_channel = explicit_scope
+            .map(|s| s.channel_id.as_str())
+            .or(channel_id);
+        let context = self.active_context(effective_channel)?;
+
+        if !is_autonomous {
+            let active_channel_id = self
+                .hub
+                .bootstrap_summary()
+                .map_err(from_hub)?
+                .active_channel
+                .channel_id;
+            if context.channel_id != active_channel_id {
+                return Err(PlanError::new(
+                    "channel_not_active",
+                    "Activez cette chaîne avant de lancer un sujet en production.",
+                ));
+            }
         }
         let item = self.get_item(Some(&context.channel_id), item_id)?;
         if item.linked_project_id.is_some()
@@ -190,9 +225,12 @@ impl super::store::ChannelPlanStore {
                     (project_id, folder_id, true)
                 }
             };
-        self.database
-            .set_setting_text("active_project_id", &project_id)
-            .map_err(super::database_error)?;
+        // En mode autonome multi-chaînes, ne jamais faire sauter le projet ouvert dans le Studio humain.
+        if !is_autonomous {
+            self.database
+                .set_setting_text("active_project_id", &project_id)
+                .map_err(super::database_error)?;
+        }
         let goal_summary = clip(
             &format!(
                 "{} — angle : {} — promesse : {} — accroche : {} — durée cible : {} s",
@@ -392,7 +430,10 @@ impl super::store::ChannelPlanStore {
                             item.monetization_plan.disclosure_text
                         ));
                     }
-                    allowed_commands_add.push("editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot".to_owned());
+                    allowed_commands_add.push(
+                        "editing-studio skills show workflow_delivery organic_affiliate_sponsor_slot"
+                            .to_owned(),
+                    );
                 }
                 let skill = self
                     .planner

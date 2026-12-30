@@ -9,6 +9,11 @@ use std::time::Duration;
 const COMMAND_CAPACITY: usize = 16;
 const REPLY_CAPACITY: usize = 16;
 const COMMANDS_PER_POLL: usize = 8;
+/// Cadence de maintien de session au repos : 2 s (bien sous SESSION_TTL_MS = 5 s,
+/// divise par 8 les écritures SQLite à vide par rapport à 250 ms).
+#[cfg(not(test))]
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
+#[cfg(test)]
 const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
@@ -144,8 +149,6 @@ impl RuntimeActor {
 impl Drop for RuntimeActor {
     fn drop(&mut self) {
         let _ = self.commands.try_send(RuntimeActorCommand::Shutdown);
-        // Dropping the handle detaches it. Session::drop and its SQLite close
-        // therefore run on the actor thread instead of blocking the UI.
     }
 }
 
@@ -266,7 +269,6 @@ fn run_actor(
             RuntimeActorCommand::Decision(decision) => state.handle_decision(decision),
         }
     }
-    // The owned Session is dropped here, on this worker thread.
 }
 
 impl ActorState {
@@ -355,9 +357,6 @@ impl ActorState {
             return;
         }
         if self.pending_completion.is_some() {
-            // The UI keeps the front completion until an explicit persisted
-            // reply. Ignore a duplicate/newer poll payload without replacing
-            // the completion already being retried.
             return;
         }
         let unblocks_deferred = self.blocked_request_id.as_deref() == Some(&request.request_id);
@@ -377,7 +376,8 @@ impl ActorState {
         };
         if !pending.event_recorded {
             if let Some((kind, payload)) = &pending.event
-                && let Err(error) = self.session.store.event(&self.session.id, kind, payload) {
+                && let Err(error) = self.session.store.event(&self.session.id, kind, payload)
+            {
                 let request_id = pending.request.request_id.clone();
                 let _ = self.send(RuntimeActorReply::CompletionRetrying {
                     generation: self.generation,
@@ -479,8 +479,6 @@ impl ActorState {
         outcome: Result<Value, String>,
         event: Option<(String, Value)>,
     ) {
-        // The actor has only one active UI request, so this lookup is bounded
-        // and avoids trusting a stale response to choose another request.
         let Some(request) = self
             .active_request_id
             .as_ref()

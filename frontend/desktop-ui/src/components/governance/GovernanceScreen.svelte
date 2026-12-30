@@ -4,6 +4,7 @@
   import { autopilot, type AutopilotStage } from '../../lib/autopilot.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
   import { assistedGeneration } from '../../lib/assistedGeneration.svelte';
+  import { factorySupervisor } from '../../lib/factorySupervisor.svelte';
   import { app } from '../../lib/state.svelte';
   import { visionMissions } from '../../lib/visionMissions.svelte';
   import { workspaceHub } from '../../lib/workspaceHub.svelte';
@@ -11,10 +12,11 @@
   import GovernanceDecisionInbox from './GovernanceDecisionInbox.svelte';
   import GovernanceRulesPanel from './GovernanceRulesPanel.svelte';
   import GovernanceHistoryPanel from './GovernanceHistoryPanel.svelte';
+  import GovernanceFactoryAndMemoryPanel from './GovernanceFactoryAndMemoryPanel.svelte';
   import AssistedGenerationQueuePanel from './AssistedGenerationQueuePanel.svelte';
   import VisionMissionQueuePanel from '../vision/VisionMissionQueuePanel.svelte';
 
-  type GovTab = 'inbox' | 'vision' | 'assisted' | 'rules' | 'history';
+  type GovTab = 'inbox' | 'factory' | 'vision' | 'assisted' | 'rules' | 'history';
 
   const STAGES: { id: AutopilotStage; num: number; label: string }[] = [
     { id: 'ideation', num: 1, label: 'Idéation' },
@@ -50,6 +52,10 @@
     workspaceLeases.leases.filter((l) => l.ownerKind !== 'human_ui').length,
   );
 
+  const factoryAlertCount = $derived(
+    factorySupervisor.indeterminateCount + (factorySupervisor.diskBlocked ? 1 : 0),
+  );
+
   const runActionLabel = $derived.by(() => {
     const st = autopilot.activeRun?.status ?? 'idle';
     if (st === 'running' || st === 'waiting_human') return 'Pause';
@@ -61,6 +67,7 @@
     const pid = app.activeProject.projectId;
     void workspaceHub.activeChannel?.channelId;
     untrack(() => {
+      factorySupervisor.init();
       void autopilot.loadForProject(pid || undefined).catch(() => undefined);
       void activePlanner.loadForContext(pid || undefined).catch(() => undefined);
       void workspaceLeases.refresh().catch(() => undefined);
@@ -89,6 +96,7 @@
     void workspaceLeases.refresh().catch(() => undefined);
     void visionMissions.refresh().catch(() => undefined);
     void assistedGeneration.refresh().catch(() => undefined);
+    void factorySupervisor.refresh().catch(() => undefined);
   }
 </script>
 
@@ -188,6 +196,22 @@
     <button
       type="button"
       role="tab"
+      aria-selected={activeTab === 'factory'}
+      class="gov-tab"
+      class:active={activeTab === 'factory'}
+      onclick={() => (activeTab = 'factory')}
+    >
+      <span>Usine &amp; Mémoire</span>
+      {#if factoryAlertCount > 0}
+        <span class="gov-badge warn">{factoryAlertCount}</span>
+      {:else if factorySupervisor.runningCount > 0}
+        <span class="gov-badge accent">{factorySupervisor.runningCount}</span>
+      {/if}
+    </button>
+
+    <button
+      type="button"
+      role="tab"
       aria-selected={activeTab === 'vision'}
       class="gov-tab"
       class:active={activeTab === 'vision'}
@@ -251,6 +275,8 @@
 
   {#if activeTab === 'inbox'}
     <GovernanceDecisionInbox onOpenRules={() => (activeTab = 'rules')} />
+  {:else if activeTab === 'factory'}
+    <GovernanceFactoryAndMemoryPanel />
   {:else if activeTab === 'vision'}
     <VisionMissionQueuePanel scope="all" />
   {:else if activeTab === 'assisted'}

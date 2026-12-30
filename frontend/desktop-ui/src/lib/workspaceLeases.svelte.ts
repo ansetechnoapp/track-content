@@ -47,7 +47,7 @@ export interface LeaseRollbackCheckpointSummary {
 }
 
 const ACTIVE_POLL_MS = 2_000;
-const IDLE_POLL_MS = 10_000;
+const OFFLINE_FALLBACK_POLL_MS = 10_000;
 const HUMAN_TOUCH_THROTTLE_MS = 2_000;
 const HUMAN_UI_TTL_MS = 5_000;
 
@@ -110,7 +110,7 @@ class WorkspaceLeasesStore {
 
   private initialized = false;
   private activeTimer: number | null = null;
-  private idleTimer: number | null = null;
+  private offlineFallbackTimer: number | null = null;
   private lastHumanTouch = new Map<string, number>();
 
   init(): void {
@@ -120,10 +120,14 @@ class WorkspaceLeasesStore {
       if (event === 'workspace.leases.changed') void this.refresh();
     });
     void this.refresh();
+    // Zéro polling au repos quand le WebSocket est connecté : seul le rafraîchissement
+    // des baux actifs (progress bar) ou un repli hors-WS tourne.
     this.activeTimer = window.setInterval(() => {
       if (this.leases.length > 0) void this.refresh();
     }, ACTIVE_POLL_MS);
-    this.idleTimer = window.setInterval(() => void this.refresh(), IDLE_POLL_MS);
+    this.offlineFallbackTimer = window.setInterval(() => {
+      if (bridge.connection !== 'online') void this.refresh();
+    }, OFFLINE_FALLBACK_POLL_MS);
   }
 
   async refresh(): Promise<void> {
@@ -237,9 +241,9 @@ class WorkspaceLeasesStore {
   /** Coupe le polling (démontage de la fenêtre). */
   stop(): void {
     if (this.activeTimer !== null) window.clearInterval(this.activeTimer);
-    if (this.idleTimer !== null) window.clearInterval(this.idleTimer);
+    if (this.offlineFallbackTimer !== null) window.clearInterval(this.offlineFallbackTimer);
     this.activeTimer = null;
-    this.idleTimer = null;
+    this.offlineFallbackTimer = null;
   }
 }
 
