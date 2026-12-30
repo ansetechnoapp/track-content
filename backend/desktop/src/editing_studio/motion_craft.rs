@@ -21,6 +21,10 @@ use super::composition::{
     AudioClip, Composition, CompositionAssetKind, CompositionTrack, VideoClip,
     import_composition_asset_with_id_from_store,
 };
+use super::motion_craft_audit::{
+    build_renderer_audit_job_fields, validate_custom_html_static_blocking,
+};
+use super::motion_craft_presets::{compile_preset_if_requested, presets_catalog_json};
 use super::motion_craft_recipes::{
     MotionCraftClipRecipe, MotionCraftRecipeStore, SceneWindow, is_motion_craft_asset_path, now_ms,
     resolve_recipe_in_composition, scene_window, write_companion_recipe,
@@ -201,6 +205,10 @@ pub struct BuiltMotionCraftScene {
     pub has_human_overrides: bool,
     /// Scène livrée par un agent : une scène libre sans éléments éditables est refusée.
     pub strict_editability: bool,
+    pub from_studio_ui: bool,
+    pub overridden_element_ids: Vec<String>,
+    pub full_bleed: bool,
+    pub use_three: bool,
 }
 
 pub fn motion_craft_catalog_json() -> Value {
@@ -219,6 +227,7 @@ pub fn motion_craft_catalog_json() -> Value {
             "speakerOverlay": "params.speakerOverlay = { enabled?, name, role?, avatarPath?, position?: 'bottom_left'|'bottom_right', accentColorHex?, showWaveform? }",
             "handDrawn": "slides[].highlightStyle = 'hand_drawn'|'box', slides[].handNote, params.organicMotion"
         },
+        "presets": presets_catalog_json(),
         "components": [
             {
                 "id": "kinetic_stat_hero",
@@ -625,6 +634,7 @@ fn build_sfx_cues(
     req: &MotionCraftRenderRequest,
     require_media_exists: bool,
     media_url_template: Option<&str>,
+    tokens: &DesignTokens,
 ) -> Result<(Value, Vec<MotionCraftSfxCue>, Vec<String>), String> {
     let mut cues = Vec::new();
     let mut image_hashes = Vec::new();
@@ -926,6 +936,10 @@ fn build_sfx_cues(
             Ok((params, cues, image_hashes))
         }
         MotionCraftComponentId::CustomHtml => {
+            compile_preset_if_requested(&mut params, dur, tokens)?;
+            if let Some(script_str) = params.get("script").and_then(Value::as_str) {
+                validate_custom_html_static_blocking(script_str)?;
+            }
             let html_str = params
                 .get("html")
                 .and_then(Value::as_str)
@@ -1094,7 +1108,7 @@ fn build_motion_craft_scene_with_mode(
         ..req.clone()
     };
     let (normalized_params, mut sfx_cues, mut image_hashes) =
-        build_sfx_cues(&scene_req, require_media_exists, None)?;
+        build_sfx_cues(&scene_req, require_media_exists, None, &normalized_tokens)?;
     if is_partial {
         let start_ms = (source_in_sec * 1000.0).round() as u64;
         let end_ms = (window_end_sec * 1000.0).round() as u64;
@@ -1149,6 +1163,35 @@ fn build_motion_craft_scene_with_mode(
         source_in_sec,
     )?;
 
+    let full_bleed = normalized_params
+        .get("fullBleed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let use_three = req.component == MotionCraftComponentId::CustomHtml
+        && normalized_params
+            .get("useThree")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let mut overridden_element_ids = edited_element_ids(req.scene_overrides.as_ref());
+    if let Some(added) = req
+        .scene_overrides
+        .as_ref()
+        .and_then(|raw| raw.get("added"))
+        .and_then(Value::as_array)
+    {
+        for item in added {
+            if let Some(id) = item
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && !overridden_element_ids.iter().any(|existing| existing == id)
+            {
+                overridden_element_ids.push(id.to_owned());
+            }
+        }
+    }
+
     Ok(BuiltMotionCraftScene {
         component: req.component,
         width,
@@ -1163,6 +1206,10 @@ fn build_motion_craft_scene_with_mode(
         html,
         has_human_overrides: has_human_scene_overrides(req.scene_overrides.as_ref()),
         strict_editability: false,
+        from_studio_ui: req.from_studio_ui,
+        overridden_element_ids,
+        full_bleed,
+        use_three,
     })
 }
 
@@ -1501,7 +1548,7 @@ fn run_scene_engine(
     let job_path = job_dir.0.join("job.json");
     fs::write(&html_path, built.html.as_bytes())
         .map_err(|e| format!("Écriture scene.html impossible : {e}"))?;
-    let job = json!({
+    let mut job = json!({
         "component": built.component,
         "htmlPath": html_path.to_string_lossy().to_string(),
         "outputMp4Path": output_mp4.to_string_lossy().to_string(),
@@ -1510,11 +1557,21 @@ fn run_scene_engine(
         "fps": built.fps,
         "durationSec": built.duration_sec,
         "sourceInSec": built.source_in_sec,
-        "bottomSafeZonePx": built.design_tokens.bottom_safe_zone_px,
         "ffmpegPath": ffmpeg_exe.to_string_lossy().to_string(),
-        "allowHumanOverrideWarnings": built.has_human_overrides,
-        "strictEditability": built.strict_editability && !built.has_human_overrides,
     });
+    let audit_fields = build_renderer_audit_job_fields(
+        &built.design_tokens,
+        built.from_studio_ui,
+        &built.overridden_element_ids,
+        built.strict_editability,
+        built.full_bleed,
+        built.use_three,
+    );
+    if let (Some(dst), Some(src)) = (job.as_object_mut(), audit_fields.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
     fs::write(&job_path, serde_json::to_vec_pretty(&job).map_err(|e| e.to_string())?)
         .map_err(|e| format!("Écriture job.json impossible : {e}"))?;
 
@@ -1647,6 +1704,7 @@ pub fn render_motion_craft_clip(
 ) -> Result<Value, String> {
     let tokens = resolve_design_tokens(req.channel_id.as_deref(), req.design_tokens_override.as_ref())?;
     let mut built = build_motion_craft_scene_with_mode(req, &tokens, !dry_run)?;
+    built.from_studio_ui = req.from_studio_ui;
     built.strict_editability = !req.from_studio_ui;
     let output_mp4 = resolve_output_mp4_path(req, &built.cache_key)?;
 
@@ -1838,6 +1896,7 @@ pub fn update_motion_craft_clip_on_timeline(
         _ => OverrideReconciliation::default(),
     };
     let mut built = build_motion_craft_scene_with_mode(&render_req, &tokens, true)?;
+    built.from_studio_ui = req.from_studio_ui;
     built.strict_editability = !req.from_studio_ui;
     let output_mp4 = resolve_output_mp4_path(&render_req, &built.cache_key)?;
     let (cache_hit, render_report) =
@@ -2207,6 +2266,7 @@ pub fn build_motion_craft_preview_html(
         &synthetic_req,
         false,
         req.media_url_template.as_deref(),
+        &tokens,
     )?;
     let normalized_overrides = enrich_scene_overrides_media(
         scene_overrides.as_ref(),
@@ -3247,5 +3307,46 @@ mod tests {
         clip.duration_us = 2_100_000;
         assert!(live_scene_mp4_is_stale(&comp, &clip, &recipe), "scène étirée (>= 50 ms)");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overridden_element_ids_includes_edited_and_added_elements() {
+        let tokens = DesignTokens::default();
+        let req = MotionCraftRenderRequest {
+            component: MotionCraftComponentId::CleanTypoPunch,
+            duration_sec: 3.0,
+            fps: 30,
+            aspect_ratio: Some("16:9".to_owned()),
+            width: None,
+            height: None,
+            channel_id: None,
+            project_id: None,
+            composition_id: None,
+            track_id: None,
+            start_us: None,
+            insert_on_timeline: false,
+            auto_place_sfx: false,
+            force_rerender: false,
+            output_path: None,
+            params: json!({ "lines": ["Test"] }),
+            scene_overrides: Some(json!({
+                "elements": {
+                    "line_0": { "dx": 12 },
+                    "empty_patch": {}
+                },
+                "added": [
+                    { "id": "added_badge_1", "kind": "badge", "text": "NOUVEAU" },
+                    { "id": "line_0", "kind": "text", "text": "Doublon" },
+                    { "id": "   ", "kind": "text", "text": "Vide" }
+                ]
+            })),
+            design_tokens_override: None,
+            source_in_sec: None,
+            scene_duration_sec: None,
+            from_studio_ui: true,
+        };
+        let built = build_motion_craft_scene(&req, &tokens).expect("build scene");
+        assert!(built.from_studio_ui);
+        assert_eq!(built.overridden_element_ids, vec!["line_0", "added_badge_1"]);
     }
 }

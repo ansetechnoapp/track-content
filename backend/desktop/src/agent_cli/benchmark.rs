@@ -1,3 +1,4 @@
+use crate::agent_runtime::store::Store as AgentRuntimeStore;
 use crate::capability_lab::{LabError, store::CapabilityLabStore};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -186,8 +187,75 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             }
             _ => Err("Usage : benchmark tech-watch list|check|status|promote".to_owned()),
         },
+        [section, action, rest @ ..] if section == "skill-proposals" => match action.as_str() {
+            "list" => {
+                let parsed = parse(rest, &["--status", "--channel-id"])?;
+                require_positionals(&parsed, 0)?;
+                let proposals = store
+                    .list_skill_proposals(
+                        parsed.values.get("--channel-id").map(String::as_str),
+                        parsed.values.get("--status").map(String::as_str),
+                    )
+                    .map_err(display_error)?;
+                print(&json!({ "proposals": proposals }))
+            }
+            "create" => {
+                let parsed = parse(rest, &["--channel-id"])?;
+                require_positionals(&parsed, 1)?;
+                let request = read_request(&parsed.positional[0])?;
+                let proposal = store
+                    .create_skill_proposal(
+                        parsed.values.get("--channel-id").map(String::as_str),
+                        &request,
+                    )
+                    .map_err(display_error)?;
+                notify_updated(&store)?;
+                print(&proposal)
+            }
+            "decide" => {
+                let parsed = parse(rest, &["--channel-id"])?;
+                require_positionals(&parsed, 2)?;
+                let request = read_request(&parsed.positional[1])?;
+                let status = request
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "Champ requis : status.".to_owned())?;
+                let note = request
+                    .get("reviewerNote")
+                    .or_else(|| request.get("reviewer_note"))
+                    .and_then(Value::as_str);
+                let proposal = store
+                    .decide_skill_proposal(
+                        parsed.values.get("--channel-id").map(String::as_str),
+                        &parsed.positional[0],
+                        status,
+                        note,
+                    )
+                    .map_err(display_error)?;
+                notify_updated(&store)?;
+                print(&proposal)
+            }
+            _ => Err("Usage : benchmark skill-proposals list|create|decide".to_owned()),
+        },
+        [action, rest @ ..] if action == "skill-telemetry" => {
+            let parsed = parse(rest, &["--limit"])?;
+            require_positionals(&parsed, 0)?;
+            let limit = parsed
+                .values
+                .get("--limit")
+                .map(|value| {
+                    value
+                        .parse::<usize>()
+                        .map_err(|_| "--limit doit être un entier positif.".to_owned())
+                })
+                .transpose()?
+                .unwrap_or(100);
+            let runtime_store = AgentRuntimeStore::open()?;
+            let summary = runtime_store.skill_telemetry_summary(limit)?;
+            print(&summary)
+        }
         _ => Err(
-            "Commande benchmark invalide. Consultez `benchmark summary`, `benchmark list`, `benchmark gaps` ou `benchmark tech-watch`."
+            "Commande benchmark invalide. Consultez `benchmark summary`, `benchmark list`, `benchmark gaps`, `benchmark tech-watch`, `benchmark skill-proposals` ou `benchmark skill-telemetry`."
                 .to_owned(),
         ),
     }

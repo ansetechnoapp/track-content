@@ -231,6 +231,12 @@ pub const GOVERNED_TOOLS: &[GovernedToolEntry] = &[
         rationale: "Session Edge isolee partagee par les rendus LiveScene et export",
     },
     GovernedToolEntry {
+        rel_path: "backend/desktop/resources/motion-runtimes/dom-pre-render-audit.mjs",
+        class: ToolGovernanceClass::EncapsulatedWorker,
+        parent_command_id: Some("cli.editing_studio.timeline.preview"),
+        rationale: "Module d audit DOM/APCA/determinisme pre-rendu appele par studio-motion-craft-render.mjs",
+    },
+    GovernedToolEntry {
         rel_path: "backend/desktop/resources/motion-runtimes/studio-motion-craft-render.mjs",
         class: ToolGovernanceClass::EncapsulatedWorker,
         parent_command_id: Some("cli.editing_studio.timeline.preview"),

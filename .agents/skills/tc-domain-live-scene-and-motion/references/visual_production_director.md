@@ -10,7 +10,7 @@ Faire du Storyboard le contrat visuel unique avant tout rendu lourd tout en comb
 
 ## Quand utiliser
 
-Obligatoire aux étapes 09 (Porte A Storyboard d'intention) et 11 (Porte B Storyboard illustré, planches-contacts PNG, animatique et audit-mark) avant tout montage.
+Obligatoire aux étapes 09 (Porte A Storyboard d'intention) et 11 (Porte B Storyboard illustré, planches-contacts PNG, animatique et audit-mark) : pilote les 2 portes et le contrôle drift avant tout montage.
 
 ## Quand ne pas utiliser
 

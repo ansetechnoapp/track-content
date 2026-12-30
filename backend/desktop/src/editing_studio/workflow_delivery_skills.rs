@@ -117,7 +117,8 @@ pub(crate) fn workflow_delivery_skills_catalog() -> Vec<MotionSkillItem> {
                     continue;
                 }
                 if let Ok(content) = std::fs::read_to_string(&path)
-                    && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
+                    && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content)
+                {
                     let md_path = path.with_extension("md");
                     let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
                     skills.push(MotionSkillItem {
@@ -171,6 +172,6 @@ mod tests {
             + crate::editing_studio::audio_skills_catalog().len()
             + crate::editing_studio::visual_research_skills_catalog().len()
             + workflow_skills.len();
-        assert_eq!(total, 41);
+        assert_eq!(total, 42);
     }
 }

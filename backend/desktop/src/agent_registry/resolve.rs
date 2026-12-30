@@ -213,19 +213,73 @@ fn scripts(words: &[String], context: &RuntimeContext) -> Vec<Value> {
         .collect()
 }
 
+fn phase_matches_section(phase: &str, section: &str) -> bool {
+    match phase {
+        "script" => section == "text_motion",
+        "audio" => section == "audio",
+        "visuals" => matches!(section, "visual_research" | "text_motion"),
+        "assembly" | "montage" => matches!(section, "video_montage" | "text_motion"),
+        "benchmark_audit" | "delivery" | "ideation" => section == "workflow_delivery",
+        _ => false,
+    }
+}
+
+fn is_priority_skill_for_step(step_key: Option<&str>, phase: Option<&str>, skill_id: &str) -> bool {
+    match step_key {
+        Some("voice_generation_or_import") => {
+            matches!(skill_id, "human_voice_direction" | "gemini_tts_voice")
+        }
+        Some("visual_shot_list") => matches!(
+            skill_id,
+            "visual_production_director" | "script_to_video_pipeline" | "motion_craft_grammar"
+        ),
+        Some("visual_coverage_check") => matches!(
+            skill_id,
+            "visual_production_director" | "ypp_retention_anti_slop_audit"
+        ),
+        _ => matches!(phase, Some("assembly" | "montage")) && skill_id == "motion_craft_grammar",
+    }
+}
+
+fn boost_skill_score_for_step(
+    base_score: u32,
+    section: &str,
+    skill_id: &str,
+    phase: Option<&str>,
+    step_key: Option<&str>,
+) -> u32 {
+    let mut score = base_score;
+    if let Some(active_phase) = phase
+        && phase_matches_section(active_phase, section)
+    {
+        score = score.saturating_add(base_score / 4);
+    }
+    if is_priority_skill_for_step(step_key, phase, skill_id) {
+        score = score.saturating_add((base_score.saturating_mul(2)) / 5);
+    }
+    score
+}
+
 fn skill_references(words: &[String], resolution: &Resolution<'_>) -> Vec<String> {
-    search(words, resolution.context, vec![Surface::Skill], 8)
+    let phase = resolution.step.as_ref().map(|step| step.phase.as_str());
+    let step_key = resolution.step.as_ref().map(|step| step.step_key.as_str());
+    let mut ranked: Vec<(u32, usize, String)> = search(words, resolution.context, vec![Surface::Skill], 12)
         .iter()
-        .filter_map(|hit| {
+        .enumerate()
+        .filter_map(|(rank_idx, hit)| {
             let id = hit["descriptor"]["id"].as_str()?;
             let (section, skill_id) = id.strip_prefix("skill.")?.split_once('.')?;
             if !(resolution.skill_available)(section, skill_id) {
                 return None;
             }
-            Some(skill_reference_path(parse_section(section).ok()?, skill_id))
+            let base_score = hit["score"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
+            let boosted = boost_skill_score_for_step(base_score, section, skill_id, phase, step_key);
+            let path = skill_reference_path(parse_section(section).ok()?, skill_id);
+            Some((boosted, rank_idx, path))
         })
-        .take(2)
-        .collect()
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    ranked.into_iter().take(2).map(|(_, _, path)| path).collect()
 }
 
 fn compose(resolution: &Resolution<'_>) -> Value {
@@ -343,10 +397,10 @@ mod tests {
         })
     }
 
-    fn step(allowed_commands: Vec<String>) -> ActivePlanStepRecord {
+    fn step_with_phase(step_key: &str, phase: &str, allowed_commands: Vec<String>) -> ActivePlanStepRecord {
         serde_json::from_value(json!({
             "stepId": "s", "planId": "p", "accountId": "a", "channelId": "c",
-            "projectId": "projet-1", "stepKey": "montage", "orderIndex": 1, "phase": "montage",
+            "projectId": "projet-1", "stepKey": step_key, "orderIndex": 1, "phase": phase,
             "title": "Monter l'acte 1", "objective": "Assembler ".repeat(80), "status": "active",
             "requiresHumanGate": false, "decisionKind": null, "linkedDecisionId": null,
             "skillSlug": null, "allowedCommands": allowed_commands, "autoChecks": [],
@@ -355,6 +409,10 @@ mod tests {
             "startedAtMs": null, "completedAtMs": null, "updatedAtMs": 1
         }))
         .expect("étape")
+    }
+
+    fn step(allowed_commands: Vec<String>) -> ActivePlanStepRecord {
+        step_with_phase("montage", "montage", allowed_commands)
     }
 
     #[test]
@@ -371,6 +429,26 @@ mod tests {
             assert!(path.contains("/references/"), "{path}");
         }
         assert!(answer.get("active_plan_step").is_none());
+    }
+
+    #[test]
+    fn active_step_phase_boosts_motion_craft_grammar_under_4kb() {
+        let answer = compose_task(
+            "courbes gsap 30 fps contraste apca living hold scene livescene",
+            Some(step_with_phase("assembly_motion", "assembly", vec![])),
+        );
+        assert!(size(&answer) <= MAX_RESPONSE_BYTES, "{} o", size(&answer));
+        let references: Vec<&str> = answer["skill_references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            references.first().copied(),
+            Some(".agents/skills/tc-domain-live-scene-and-motion/references/motion_craft_grammar.md"),
+            "got {references:?}"
+        );
     }
 
     #[test]

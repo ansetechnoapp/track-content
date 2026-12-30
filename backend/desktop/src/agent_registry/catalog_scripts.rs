@@ -125,6 +125,8 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
                 example_invocation: format!(
                     "track-content-desktop --compact scripts run request_{script_id}.json"
                 ),
+                use_when_text: String::new(),
+                not_when_text: String::new(),
             });
         }
     }
@@ -212,6 +214,8 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
             unblock_with: vec!["cli.browser.cdp".to_owned()],
             typical_next: Vec::new(),
             example_invocation: command_template,
+            use_when_text: String::new(),
+            not_when_text: String::new(),
         });
     }
 
@@ -339,6 +343,8 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
             unblock_with: Vec::new(),
             typical_next: vec!["cli.editing_studio.script_visuals.check".to_owned()],
             example_invocation: (*cmd_tpl).to_owned(),
+            use_when_text: String::new(),
+            not_when_text: String::new(),
         });
     }
 
@@ -367,6 +373,7 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
                     skill.id.clone(),
                     skill.category_fr.clone(),
                 ];
+                let use_when_text = format!("{} {}", skill.use_when_fr, skill.intent_fr);
                 out.push(CommandDescriptor {
                     id: format!("skill.{section_slug}.{}", skill.id),
                     surface: Surface::Skill,
@@ -397,6 +404,8 @@ pub fn script_and_skill_commands() -> Vec<CommandDescriptor> {
                         "track-content-desktop --compact editing-studio skills show {section_slug} {}",
                         skill.id
                     ),
+                    use_when_text,
+                    not_when_text: skill.not_when_fr.clone(),
                 });
             }
         }

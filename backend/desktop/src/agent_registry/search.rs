@@ -6,6 +6,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+const SKILL_STOP_WORDS: &[&str] = &[
+    "a", "au", "aux", "avec", "ce", "cette", "dans", "de", "des", "du", "en", "et", "il", "je",
+    "la", "le", "les", "ma", "mon", "ne", "ou", "par", "pas", "pour", "que", "sa", "son", "sur",
+    "un", "une", "utiliser", "quand",
+];
+
 #[derive(Clone, Debug, Default)]
 pub struct SearchQuery {
     pub query: String,
@@ -188,6 +194,17 @@ fn score_descriptor(cmd: &CommandDescriptor, tokens: &[String], raw_norm: &str) 
     let category_norm = enum_label(&cmd.category).replace('_', " ");
     let aliases_norm: Vec<String> = cmd.aliases.iter().map(|a| normalize_text(a)).collect();
     let keywords_norm: Vec<String> = cmd.keywords.iter().map(|k| normalize_text(k)).collect();
+    let is_skill = cmd.surface == Surface::Skill;
+    let use_when_norm = if is_skill && !cmd.use_when_text.is_empty() {
+        normalize_text(&cmd.use_when_text)
+    } else {
+        String::new()
+    };
+    let not_when_norm = if is_skill && !cmd.not_when_text.is_empty() {
+        normalize_text(&cmd.not_when_text)
+    } else {
+        String::new()
+    };
 
     let mut total_score = 0u32;
     let mut matched_fields: Vec<String> = Vec::new();
@@ -248,6 +265,16 @@ fn score_descriptor(cmd: &CommandDescriptor, tokens: &[String], raw_norm: &str) 
             push_field("summary");
             token_hit = true;
         }
+        if is_skill
+            && tok.len() >= 3
+            && !SKILL_STOP_WORDS.contains(&tok.as_str())
+            && !use_when_norm.is_empty()
+            && use_when_norm.contains(tok.as_str())
+        {
+            total_score += 25;
+            push_field("keywords");
+            token_hit = true;
+        }
 
         if token_hit {
             matched_tokens += 1;
@@ -259,6 +286,26 @@ fn score_descriptor(cmd: &CommandDescriptor, tokens: &[String], raw_norm: &str) 
     }
     if matched_tokens == tokens.len() && tokens.len() > 1 {
         total_score += 30;
+    }
+
+    // Pénalité contrastive anti-shadowing (Surface::Skill uniquement) :
+    // pénalise un token présent dans `not_when_fr` uniquement s'il est absent du titre,
+    // des alias et de `use_when_fr` + `intent_fr`.
+    if is_skill && !not_when_norm.is_empty() {
+        for tok in tokens {
+            if tok.len() >= 4
+                && !SKILL_STOP_WORDS.contains(&tok.as_str())
+                && not_when_norm.contains(tok.as_str())
+                && !title_norm.contains(tok.as_str())
+                && !use_when_norm.contains(tok.as_str())
+                && !aliases_norm.iter().any(|a| a.contains(tok.as_str()))
+            {
+                total_score = total_score.saturating_sub(35);
+            }
+        }
+        if total_score == 0 {
+            return (0, Vec::new());
+        }
     }
 
     (total_score, matched_fields)

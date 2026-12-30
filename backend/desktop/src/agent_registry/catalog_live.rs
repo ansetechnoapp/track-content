@@ -49,6 +49,8 @@ fn live(
         example_invocation: format!(
             "track-content-desktop --compact desktop command request_{action}.json"
         ),
+        use_when_text: String::new(),
+        not_when_text: String::new(),
     }
 }
 

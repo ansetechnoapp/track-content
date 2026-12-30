@@ -290,8 +290,8 @@ fn registry_aggregates_real_studio_skills_across_five_sections() {
         .filter(|c| c.surface == Surface::Skill)
         .collect();
     assert!(
-        skills.len() >= 39,
-        "expected >= 39 real Studio skills, got {}",
+        skills.len() >= 40,
+        "expected >= 40 real Studio skills, got {}",
         skills.len()
     );
     assert!(
@@ -341,7 +341,7 @@ fn all_builtin_studio_skills_have_complete_metadata_and_valid_entry_commands() {
         crate::editing_studio::workflow_delivery_skills_catalog(),
     ];
     let total: usize = all_catalogs.iter().map(|c| c.len()).sum();
-    assert_eq!(total, 41, "expected 41 built-in Studio skills, got {total}");
+    assert_eq!(total, 42, "expected 42 built-in Studio skills, got {total}");
 
     for catalog in all_catalogs {
         for skill in catalog {
@@ -375,6 +375,41 @@ fn all_builtin_studio_skills_have_complete_metadata_and_valid_entry_commands() {
             );
         }
     }
+}
+
+#[test]
+fn skill_search_uses_use_when_and_contrastive_not_when_without_leaking_index_fields() {
+    let index_str = build_index_payload().to_string();
+    assert!(!index_str.contains("use_when_text"));
+    assert!(!index_str.contains("not_when_text"));
+
+    let ctx = RuntimeContext::default();
+    let (q_grammar, _) = parse_cli_search_args(&[
+        "--surface".to_owned(),
+        "skill".to_owned(),
+        "easings gsap apca living hold".to_owned(),
+    ])
+    .unwrap();
+    let res_grammar = execute_search(&q_grammar, &ctx);
+    let top_grammar = res_grammar["results"][0]["descriptor"]["id"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(top_grammar, "skill.text_motion.motion_craft_grammar");
+
+    let (q_storyboard, _) = parse_cli_search_args(&[
+        "--surface".to_owned(),
+        "skill".to_owned(),
+        "portes storyboard drift planches".to_owned(),
+    ])
+    .unwrap();
+    let res_storyboard = execute_search(&q_storyboard, &ctx);
+    let top_storyboard = res_storyboard["results"][0]["descriptor"]["id"]
+        .as_str()
+        .unwrap_or_default();
+    assert_eq!(
+        top_storyboard,
+        "skill.visual_research.visual_production_director"
+    );
 }
 
 #[test]

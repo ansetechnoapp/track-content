@@ -1,6 +1,6 @@
 use super::{
     CapabilityLabSummary, LabError, LabResult, ReferenceBlueprintRecord, database_error,
-    serialization_error,
+    serialization_error, skill_proposals::ensure_skill_proposals_table,
 };
 use crate::storage::Database;
 use crate::workspace_hub::{HubError, store::WorkspaceHubStore};
@@ -161,7 +161,8 @@ impl CapabilityLabStore {
                 CREATE INDEX IF NOT EXISTS idx_capability_tech_watch_status
                     ON capability_tech_watch(status, updated_at_ms DESC);",
             )
-            .map_err(database_error)
+            .map_err(database_error)?;
+        ensure_skill_proposals_table(&self.database.connection)
     }
 
     pub(crate) fn active_context(&self, channel_id: Option<&str>) -> LabResult<LabContext> {
@@ -239,7 +240,7 @@ impl CapabilityLabStore {
             .execute(
                 "UPDATE radar_videos SET status='benchmarked', updated_at_ms=?1
                  WHERE account_id=?2 AND channel_id=?3 AND video_id=?4
-                   AND status IN ('inbox','to_study')",
+                 AND status IN ('inbox','to_study')",
                 params![
                     super::now_ms(),
                     context.account_id,
@@ -274,8 +275,8 @@ impl CapabilityLabStore {
         Ok(CapabilityLabSummary {
             account_id: context.account_id.clone(),
             channel_id: context.channel_id.clone(),
-            channel_name: context.channel_name,
-            niche_topic: context.niche_topic,
+            channel_name: context.channel_name.clone(),
+            niche_topic: context.niche_topic.clone(),
             blueprint_count: count(
                 "SELECT COUNT(*) FROM capability_blueprints WHERE account_id=?1 AND channel_id=?2",
             )?,
@@ -298,6 +299,7 @@ impl CapabilityLabStore {
                 "SELECT COUNT(*) FROM capability_software_gaps WHERE account_id=?1 AND channel_id=?2 AND status='open' AND severity='critical'",
             )?,
             new_tech_watch_count: self.count_new_tech_watch()?,
+            pending_skill_proposal_count: self.count_pending_skill_proposals(&context)?,
             recent_benchmarks: self.list_benchmarks(Some(&context.channel_id), None, None, 8)?,
         })
     }
@@ -312,7 +314,7 @@ impl CapabilityLabStore {
             .connection
             .prepare(&format!(
                 "SELECT {BLUEPRINT_COLUMNS} FROM capability_blueprints
-             WHERE account_id=?1 AND channel_id=?2 ORDER BY updated_at_ms DESC, blueprint_id"
+                 WHERE account_id=?1 AND channel_id=?2 ORDER BY updated_at_ms DESC, blueprint_id"
             ))
             .map_err(database_error)?;
         statement

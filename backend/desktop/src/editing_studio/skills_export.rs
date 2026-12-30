@@ -41,10 +41,11 @@ const ROUTERS: [SkillRouter; 6] = [
     SkillRouter {
         dir_name: "tc-domain-live-scene-and-motion",
         title: "LiveScene & motion",
-        description: "Scènes LiveScene, titres animés, mondes 2.5D, transitions et étalonnage.",
+        description: "Scènes LiveScene, grammaire motion 30 fps, titres animés, mondes 2.5D, transitions et étalonnage.",
         default_for: Some(SkillSection::TextMotion),
         skill_ids: &[
             "visual_production_director",
+            "motion_craft_grammar",
             "webgl2_transitions_luts_grade",
             "frame_design_parallax_studio",
             "stage_director_25d_worlds",
@@ -450,10 +451,10 @@ mod tests {
         .unwrap();
 
         assert!(report.dry_run);
-        assert_eq!(report.total_exported, 41);
+        assert_eq!(report.total_exported, 42);
         assert_eq!(report.router_count, 6);
         assert_eq!(report.reference_files, report.total_exported);
-        assert_eq!(report.written, 47);
+        assert_eq!(report.written, 48);
         assert_eq!(report.unchanged, 0);
         assert!(!out_dir.exists());
     }
@@ -467,7 +468,7 @@ mod tests {
                 .unwrap()
         };
         let first = sync();
-        assert_eq!((first.written, first.unchanged), (47, 0));
+        assert_eq!((first.written, first.unchanged), (48, 0));
 
         let mut linked = 0;
         for router in &ROUTERS {
@@ -484,7 +485,7 @@ mod tests {
                 linked += 1;
             }
         }
-        assert_eq!(linked, 41, "chaque skill du catalogue est rangé explicitement");
+        assert_eq!(linked, 42, "chaque skill du catalogue est rangé explicitement");
 
         let card = std::fs::read_to_string(
             out_dir.join("tc-domain-pipeline-and-audit/references/ypp_retention_anti_slop_audit.md"),
@@ -501,7 +502,7 @@ mod tests {
         }
 
         let second = sync();
-        assert_eq!((second.written, second.unchanged), (0, 47));
+        assert_eq!((second.written, second.unchanged), (0, 48));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }

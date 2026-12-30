@@ -1,3 +1,10 @@
+//! STATUT (Lot M3-v1) : helper OSR isolé, NON branché sur le moteur de production `craft-render`.
+//! Le véritable audit DOM bloquant en production tourne dans :
+//! - `backend/desktop/src/editing_studio/motion_craft_audit.rs` (pré-filtre statique Rust < 1 ms)
+//! - `backend/desktop/resources/motion-runtimes/dom-pre-render-audit.mjs` (audit CDP pré-encodage)
+//!
+//! Ne pas ajouter ici de nouvelles règles en pensant qu'elles bloqueront `editing-studio motion craft-render`.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -157,11 +164,7 @@ impl Rect2D {
     }
 }
 
-/// Validates a DOM snapshot JSON before OSR encoding:
-/// - 0 critical text element off-screen
-/// - 0 major collision between text boxes
-/// - sufficient contrast ratio (>= 3.0 when provided)
-/// - 0 dead zone > 1.0s without motion
+/// Helper OSR isolé (tests unitaires uniquement, non appelé par `craft-render`).
 pub fn audit_dom_snapshot_json(report: &Value) -> DomPreRenderAudit {
     let mut issues = Vec::new();
     let viewport_w = report
@@ -187,27 +190,27 @@ pub fn audit_dom_snapshot_json(report: &Value) -> DomPreRenderAudit {
             if let Some(rect) = Rect2D::from_value(el)
                 && is_text
             {
-                    if rect.x < 0.0
-                        || rect.y < 0.0
-                        || rect.x + rect.w > viewport_w
-                        || rect.y + rect.h > viewport_h
-                    {
-                        issues.push(DomAuditIssue {
-                            code: "offscreen_text".to_string(),
-                            message: "Text element extends outside the viewport bounds.".to_string(),
-                            element_id: id.clone(),
-                        });
-                    }
-                    text_boxes.push((id.clone(), rect));
+                if rect.x < 0.0
+                    || rect.y < 0.0
+                    || rect.x + rect.w > viewport_w
+                    || rect.y + rect.h > viewport_h
+                {
+                    issues.push(DomAuditIssue {
+                        code: "offscreen_text".to_string(),
+                        message: "Text element extends outside the viewport bounds.".to_string(),
+                        element_id: id.clone(),
+                    });
                 }
+                text_boxes.push((id.clone(), rect));
+            }
             if let Some(contrast) = el.get("contrastRatio").and_then(Value::as_f64)
                 && contrast < 3.0
             {
-                    issues.push(DomAuditIssue {
-                        code: "low_contrast".to_string(),
-                        message: format!("Contrast ratio {contrast:.2} is below 3.0 minimum."),
-                        element_id: id,
-                    });
+                issues.push(DomAuditIssue {
+                    code: "low_contrast".to_string(),
+                    message: format!("Contrast ratio {contrast:.2} is below 3.0 minimum."),
+                    element_id: id,
+                });
             }
         }
     }

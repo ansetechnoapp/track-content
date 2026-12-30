@@ -1,3 +1,4 @@
+pub mod skill_proposals;
 pub mod store;
 mod store_ops;
 pub mod tech_watch;
@@ -100,6 +101,8 @@ pub struct CapabilityLabSummary {
     pub open_gap_count: usize,
     pub critical_gap_count: usize,
     pub new_tech_watch_count: usize,
+    #[serde(default)]
+    pub pending_skill_proposal_count: usize,
     pub recent_benchmarks: Vec<CapabilityBenchmarkRecord>,
 }
 

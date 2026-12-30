@@ -459,7 +459,8 @@ fn compose_turn_prompt_with_brief(
          Protocole obligatoire : (1) Avant toute action non évidente, lance `agent resolve --task \"<intention>\" --project-id <id>` (<= 4 Ko) au lieu de lire des docs longues ; \
          (2) Vérifie `active-planner next <id>` pour l'étape courante ; \
          (3) Utilise strictement les 9 Tops natifs 0 € (`video:scene-media`, `media-archive-search.mjs`, `openverse-image-search.mjs`, `web_research_py.py`, `capture-web-proof`, `frame-studio` Flux/Cloudinary/Poof/ImageKit, `cloud_stt`, `voice_studio`, `ai-video pool-status/plan-batch` <= 20 % / 8 clips, `vault`) — zéro script jetable, zéro navigateur externe, zéro délégation de recherche à l'humain ; \
-         (4) Si une capacité moteur manque vraiment, logue un ticket `software_gap` dans Capability Lab et utilise le meilleur repli natif. Cite timecodes (MM:SS.cc) et IDs de clips."
+         (4) Si une capacité moteur manque vraiment, logue un ticket `software_gap` dans Capability Lab et utilise le meilleur repli natif. \
+         (5) Règle 90/10 : consacre 90 % du budget à exécuter avec les outils/skills actifs et 10 % max à proposer des améliorations durables via `benchmark skill-proposals create` ou `benchmark gaps create` — ne modifie jamais un skill global sans validation humaine. Cite timecodes (MM:SS.cc) et IDs de clips."
     } else {
         "Mode Conseil (lecture seule stricte) : analyse, conseille et réponds sans modifier aucun fichier ni la base SQLite. Cite les timecodes exacts (MM:SS.cc) et clips pertinents."
     };

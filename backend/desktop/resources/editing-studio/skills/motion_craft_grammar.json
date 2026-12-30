@@ -1,0 +1,15 @@
+{
+  "id": "motion_craft_grammar",
+  "name_fr": "Grammaire Motion Design 30 fps (LiveScene & GSAP)",
+  "category_fr": "Grammaire cinétique",
+  "summary_fr": "Règles cinétiques universelles 30 fps (courbes GSAP, déterminisme __tcSeek, APCA, zones sûres, continuité N->N+1 et synchro SFX) pour scènes LiveScene et custom_html.",
+  "intent_fr": "Garantir une qualité éditoriale niveau Vox/Apple/ByteByteGo sur chaque scène LiveScene 30 fps sans effet PowerPoint ni AI slop, tout en préservant l'éditabilité souris.",
+  "use_when_fr": "Rédiger ou affiner une scène LiveScene (composants mc.*, presets mcp.*, custom_html GSAP 3.14 ou Three.js 0.180) : choix des easings, timings 30 fps, contraste APCA, Living Hold et synchro SFX.",
+  "not_when_fr": "Ne pas utiliser pour planifier les portes Storyboard A/B ou le drift (utiliser visual_production_director), ni pour un titre transparent simple sur B-roll (utiliser TextClip natif + Ctrl+G), ni pour monter des coupes B-roll (utiliser broll_insert).",
+  "entry_command": "editing-studio motion",
+  "files": {
+    "json": "motion_craft_grammar.json",
+    "md": "motion_craft_grammar.md"
+  },
+  "prompt_template_fr": "Applique la Grammaire Motion Design 30 fps sur la scène LiveScene du projet {{project_id}} : 1) Un seul ADN de chaîne, point focal unique, 35-45 % d'espace négatif, 1 accent actif (2 en duel), maxNestedBoxes=1, allowNeonGlow=false. 2) Courbes GSAP 3.14 quantifiées sur 33,3 ms (power2/3/4.out, expo.out, back.out(1.2) max, power2/3.inOut, power2.in), zéro linear sur entrées/sorties, zéro elastic. 3) Déterminisme strict __tcSeek(t) : unique gsap.timeline({ paused: true }) dans window.__timelines, immediateRender:false sur fromTo/sorties tardives, zéro rAF/Date.now/setTimeout/Math.random nu/repeat:-1, Living Hold continu (+3-6 % scale). 4) Lisibilité mobile/TV : APCA calibré, polices custom_html lisibles, tabular-nums, marges 5 % + zone basse 110 px, 12-14 CPS max. 5) Synchro AV (clic -15..0 ms, whoosh onset -100..-167 ms / peak 0 ms) et éditabilité granulaire [data-tc-id] hors wrapper caméra."
+}

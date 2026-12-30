@@ -145,6 +145,12 @@ pub struct CommandDescriptor {
     pub unblock_with: Vec<String>,
     pub typical_next: Vec<String>,
     pub example_invocation: String,
+    /// Déclencheurs positifs (`use_when_fr` + `intent_fr`) des skills, non sérialisés dans `agent index`.
+    #[serde(skip)]
+    pub use_when_text: String,
+    /// Contre-indications (`not_when_fr`) des skills pour pénalité contrastive, non sérialisées.
+    #[serde(skip)]
+    pub not_when_text: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

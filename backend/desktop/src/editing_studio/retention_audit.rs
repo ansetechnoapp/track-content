@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::composition::{AudioClipKind, ClipVisualVariations, Composition};
 use super::copyright_audit::audit_composition_copyright;
+use super::motion_craft_audit::detect_livescene_format_monotony;
 
 pub const DEFAULT_RETENTION_MAX_STATIC_SPAN_SEC: f64 = 4.5;
 pub const DEFAULT_RETENTION_HOOK_WINDOW_SEC: f64 = 30.0;
@@ -17,6 +18,7 @@ const SLIDESHOW_HOOK_PENALTY: u8 = 25;
 const CAPTIONS_OCCLUDED_PENALTY: u8 = 20;
 const MIN_VISUAL_GAP_US: i64 = 500_000;
 const VISUAL_GAP_PENALTY: u8 = 15;
+const LIVESCENE_MONOTONY_PENALTY: u8 = 15;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -439,6 +441,21 @@ pub fn audit_composition_retention_with_config(
     }
     let mut pacing_score = (100usize.saturating_sub(static_count * 25)).max(20) as u8;
 
+    if let Some(mono) = detect_livescene_format_monotony(comp, &visible_tracks) {
+        hotspots.push(RetentionHotspot {
+            code: "LIVESCENE_FORMAT_MONOTONY".to_string(),
+            severity: "warning".to_string(),
+            start_us: mono.start_us,
+            duration_us: mono.duration_us,
+            message: format!(
+                "{} scènes LiveScene consécutives utilisent le même format '{}' (S_max <= 2 recommandé) : alterner avec un autre archétype ou un B-roll.",
+                mono.count, mono.signature
+            ),
+            suggested_command: "editing-studio motion craft-catalog".to_string(),
+        });
+        pacing_score = pacing_score.saturating_sub(LIVESCENE_MONOTONY_PENALTY).max(20);
+    }
+
     let max_audio_end_us = comp
         .audio_clips
         .iter()
@@ -750,6 +767,56 @@ mod tests {
         let rep = audit_composition_retention(&comp);
         assert!(!rep.hotspots.iter().any(|h| h.code == "STATIC_HOLD_TOO_LONG"));
         assert!(!rep.hotspots.iter().any(|h| h.code == "SLOW_OPENING_HOOK"));
+    }
+
+    #[test]
+    fn retention_audit_flags_livescene_format_monotony_at_three_consecutive_clips() {
+        use crate::editing_studio::motion_craft::MotionCraftComponentId;
+        use crate::editing_studio::motion_craft_recipes::MotionCraftClipRecipe;
+
+        let mut comp = Composition::blank("proj_mono_ret", "MonoRet");
+        let track_id = comp.tracks[0].track_id.clone();
+        for i in 0..3 {
+            let cid = format!("mc_{i}");
+            comp.video_clips.push(VideoClip {
+                clip_id: cid.clone(),
+                asset_id: format!("a_{i}"),
+                track_id: track_id.clone(),
+                start_us: i * 3_000_000,
+                duration_us: 3_000_000,
+                source_in_us: 0,
+            });
+            comp.motion_craft_recipes.insert(
+                cid,
+                MotionCraftClipRecipe {
+                    component: MotionCraftComponentId::StackedUiCards,
+                    duration_sec: 3.0,
+                    fps: 30,
+                    aspect_ratio: "16:9".to_owned(),
+                    width: 1920,
+                    height: 1080,
+                    channel_id: None,
+                    params: serde_json::json!({ "cards": [] }),
+                    scene_overrides: None,
+                    design_tokens_override: None,
+                    linked_sfx_clip_ids: Vec::new(),
+                    output_mp4_path: String::new(),
+                    cache_key: String::new(),
+                    updated_at_ms: 0,
+                    source_in_sec: 0.0,
+                    scene_duration_sec: None,
+                    mp4_dirty: false,
+                },
+            );
+        }
+        let rep = audit_composition_retention(&comp);
+        assert!(
+            rep.hotspots
+                .iter()
+                .any(|h| h.code == "LIVESCENE_FORMAT_MONOTONY"),
+            "{:?}",
+            rep.hotspots
+        );
     }
 
     #[test]

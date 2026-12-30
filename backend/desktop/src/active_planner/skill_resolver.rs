@@ -119,7 +119,11 @@ impl ActivePlannerStore {
             "visual_shot_list" => {
                 inject_priority_global_hints(
                     &mut global_hints,
-                    &["visual_production_director", "script_to_video_pipeline"],
+                    &[
+                        "visual_production_director",
+                        "script_to_video_pipeline",
+                        "motion_craft_grammar",
+                    ],
                 );
             }
             "visual_coverage_check" => {

@@ -1,5 +1,6 @@
 pub(crate) mod actor;
 pub mod contract;
+pub mod skill_telemetry;
 pub mod store;
 pub use actor::{RuntimeActor, UiDecision};
 #[cfg(test)]

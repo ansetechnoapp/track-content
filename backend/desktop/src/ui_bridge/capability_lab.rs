@@ -1,5 +1,6 @@
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
+use crate::agent_runtime::store::Store as AgentRuntimeStore;
 use crate::capability_lab::{LabError, store::CapabilityLabStore};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -218,6 +219,62 @@ pub fn dispatch(
                 })
             })
         }
+        "capability_lab.skill_proposals.list" => {
+            optional_string(params, &["channelId", "channel_id"]).and_then(|channel| {
+                optional_string(params, &["status"]).and_then(|status| {
+                    store
+                        .list_skill_proposals(channel.as_deref(), status.as_deref())
+                        .map_err(rpc_error)
+                        .and_then(to_json)
+                        .map(|proposals| json!({ "proposals": proposals }))
+                })
+            })
+        }
+        "capability_lab.skill_proposals.create" => {
+            optional_string(params, &["channelId", "channel_id"]).and_then(|channel| {
+                store
+                    .create_skill_proposal(channel.as_deref(), &request_payload(params))
+                    .map_err(rpc_error)
+                    .and_then(to_json)
+                    .and_then(|proposal| {
+                        emit_updated(&store, events)?;
+                        Ok(proposal)
+                    })
+            })
+        }
+        "capability_lab.skill_proposals.decide" => {
+            optional_string(params, &["channelId", "channel_id"]).and_then(|channel| {
+                required_string(params, &["proposalId", "proposal_id"]).and_then(|proposal_id| {
+                    required_string(params, &["status"]).and_then(|status| {
+                        optional_string(params, &["reviewerNote", "reviewer_note"]).and_then(
+                            |note| {
+                                store
+                                    .decide_skill_proposal(
+                                        channel.as_deref(),
+                                        &proposal_id,
+                                        &status,
+                                        note.as_deref(),
+                                    )
+                                    .map_err(rpc_error)
+                                    .and_then(to_json)
+                                    .and_then(|proposal| {
+                                        emit_updated(&store, events)?;
+                                        Ok(proposal)
+                                    })
+                            },
+                        )
+                    })
+                })
+            })
+        }
+        "capability_lab.skill_telemetry" => optional_usize(params, &["limit"]).and_then(|limit| {
+            let runtime_store =
+                AgentRuntimeStore::open().map_err(|err| ("database_error", err))?;
+            runtime_store
+                .skill_telemetry_summary(limit.unwrap_or(100))
+                .map_err(|err| ("database_error", err))
+                .and_then(to_json)
+        }),
         _ => Err((
             "unknown_method",
             format!("Méthode Capability Lab inconnue : {method}"),
@@ -241,6 +298,8 @@ fn request_payload(params: &Value) -> Value {
             "benchmark_id",
             "gapId",
             "gap_id",
+            "proposalId",
+            "proposal_id",
         ] {
             object.remove(key);
         }
@@ -326,6 +385,7 @@ mod tests {
                 "benchmark_id": "bm_2",
                 "gapId": "gap_1",
                 "gap_id": "gap_2",
+                "proposalId": "sp_1",
                 "verdict": "mastered"
             })),
             json!({ "verdict": "mastered" })

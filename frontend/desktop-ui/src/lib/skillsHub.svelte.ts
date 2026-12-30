@@ -33,7 +33,7 @@ export interface SkillsSyncReport {
 
 class SkillsHubStore {
   sections = $state<Partial<Record<SkillSectionId, VideoMontageSkillsPayload>>>({});
-  activeTab = $state<'global' | 'channel' | 'project' | 'cascade'>('global');
+  activeTab = $state<'global' | 'channel' | 'project' | 'cascade' | 'proposals'>('global');
   sectionFilter = $state<'all' | SkillSectionId>('all');
   searchQuery = $state('');
   selectedGlobalKey = $state<{ section: SkillSectionId; id: string } | null>(null);

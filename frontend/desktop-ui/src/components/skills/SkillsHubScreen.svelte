@@ -4,6 +4,7 @@
   import StudioSkillModals from '../studio/StudioSkillModals.svelte';
   import SkillsHubDetailPanel from './SkillsHubDetailPanel.svelte';
   import SkillsCascadeSimulator from './SkillsCascadeSimulator.svelte';
+  import SkillsProposalsTab from './SkillsProposalsTab.svelte';
   import { activePlanner } from '../../lib/activePlanner.svelte';
   import { SKILL_SECTIONS, skillsHub } from '../../lib/skillsHub.svelte';
   import { app } from '../../lib/state.svelte';
@@ -135,6 +136,14 @@
       onclick={() => (skillsHub.activeTab = 'cascade')}
     >
       Cascade &amp; Budget (≤ 6 Ko)
+    </button>
+    <button
+      type="button"
+      class="sh-tab"
+      class:active={skillsHub.activeTab === 'proposals'}
+      onclick={() => (skillsHub.activeTab = 'proposals')}
+    >
+      Propositions IA
     </button>
   </nav>
 
@@ -308,8 +317,10 @@
           {/each}
         {/if}
       </div>
-    {:else}
+    {:else if skillsHub.activeTab === 'cascade'}
       <SkillsCascadeSimulator />
+    {:else}
+      <SkillsProposalsTab />
     {/if}
   </div>
 

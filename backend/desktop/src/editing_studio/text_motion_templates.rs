@@ -55,6 +55,11 @@ const SKILL_DUO_DIALOGUE_SCRIPT_JSON: &str =
 const SKILL_DUO_DIALOGUE_SCRIPT_MD: &str =
     include_str!("../../resources/editing-studio/skills/duo_dialogue_script.md");
 
+const SKILL_MOTION_CRAFT_GRAMMAR_JSON: &str =
+    include_str!("../../resources/editing-studio/skills/motion_craft_grammar.json");
+const SKILL_MOTION_CRAFT_GRAMMAR_MD: &str =
+    include_str!("../../resources/editing-studio/skills/motion_craft_grammar.md");
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MotionSkillItem {
     pub id: String,
@@ -140,6 +145,12 @@ pub fn motion_skills_catalog() -> Vec<MotionSkillItem> {
             "duo_dialogue_script.json",
             "duo_dialogue_script.md",
         ),
+        (
+            SKILL_MOTION_CRAFT_GRAMMAR_JSON,
+            SKILL_MOTION_CRAFT_GRAMMAR_MD,
+            "motion_craft_grammar.json",
+            "motion_craft_grammar.md",
+        ),
     ];
     let mut skills = Vec::new();
     for (json_str, md_str, json_name, md_name) in embedded {
@@ -172,25 +183,26 @@ pub fn motion_skills_catalog() -> Vec<MotionSkillItem> {
                     continue;
                 }
                 if let Ok(content) = std::fs::read_to_string(&path)
-                    && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content) {
-                        let md_path = path.with_extension("md");
-                        let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
-                        skills.push(MotionSkillItem {
-                            id: raw.id,
-                            name_fr: raw.name_fr,
-                            category_fr: raw.category_fr,
-                            summary_fr: raw.summary_fr,
-                            intent_fr: raw.intent_fr,
-                            use_when_fr: raw.use_when_fr,
-                            not_when_fr: raw.not_when_fr,
-                            entry_command: raw.entry_command,
-                            prompt_template_fr: raw.prompt_template_fr,
-                            markdown_guide: md_content,
-                            json_filename: format!("{stem}.json"),
-                            md_filename: format!("{stem}.md"),
-                            is_user_managed: false,
-                        });
-                    }
+                    && let Ok(raw) = serde_json::from_str::<RawSkillJson>(&content)
+                {
+                    let md_path = path.with_extension("md");
+                    let md_content = std::fs::read_to_string(&md_path).unwrap_or_default();
+                    skills.push(MotionSkillItem {
+                        id: raw.id,
+                        name_fr: raw.name_fr,
+                        category_fr: raw.category_fr,
+                        summary_fr: raw.summary_fr,
+                        intent_fr: raw.intent_fr,
+                        use_when_fr: raw.use_when_fr,
+                        not_when_fr: raw.not_when_fr,
+                        entry_command: raw.entry_command,
+                        prompt_template_fr: raw.prompt_template_fr,
+                        markdown_guide: md_content,
+                        json_filename: format!("{stem}.json"),
+                        md_filename: format!("{stem}.md"),
+                        is_user_managed: false,
+                    });
+                }
             }
         }
     }
@@ -715,10 +727,9 @@ fn resolve_target(
         .unwrap_or_default()
         .trim()
         .to_owned();
-    if text.is_empty()
-        && text_required {
-            return Err("Sélectionne un passage ou fournis un texte pour ce modèle.".into());
-        }
+    if text.is_empty() && text_required {
+        return Err("Sélectionne un passage ou fournis un texte pour ce modèle.".into());
+    }
     if text.chars().count() > 20_000 {
         return Err("Le texte du modèle dépasse 20 000 caractères.".into());
     }
@@ -1064,7 +1075,7 @@ mod motion_skills_catalog_tests {
     #[test]
     fn motion_skills_catalog_loads_all_skills_with_md_and_json() {
         let skills = motion_skills_catalog();
-        assert_eq!(skills.len(), 8);
+        assert_eq!(skills.len(), 9);
 
         let kinetic = skills
             .iter()
@@ -1126,6 +1137,21 @@ mod motion_skills_catalog_tests {
             "timingCues",
         ] {
             assert!(duo.markdown_guide.contains(needle), "missing `{needle}`");
+        }
+
+        let grammar = skills
+            .iter()
+            .find(|s| s.id == "motion_craft_grammar")
+            .expect("motion_craft_grammar skill missing");
+        assert_eq!(grammar.entry_command, "editing-studio motion");
+        assert!(!grammar.not_when_fr.trim().is_empty());
+        assert!(
+            (2_500..=4_800).contains(&grammar.markdown_guide.len()),
+            "grammar guide length out of [2500, 4800]: {} bytes",
+            grammar.markdown_guide.len()
+        );
+        for needle in ["__tcSeek", "APCA", "Living Hold", "immediateRender", "data-tc-id"] {
+            assert!(grammar.markdown_guide.contains(needle), "missing `{needle}`");
         }
     }
 }

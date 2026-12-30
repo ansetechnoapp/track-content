@@ -1,5 +1,7 @@
 #[path = "../../../src/agent_runtime/contract.rs"]
 pub mod contract;
+#[path = "../../../src/agent_runtime/skill_telemetry.rs"]
+pub mod skill_telemetry;
 #[path = "../../../src/agent_runtime/store.rs"]
 pub mod store;
 #[path = "../../../src/agent_runtime/actor.rs"]

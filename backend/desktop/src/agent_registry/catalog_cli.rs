@@ -44,6 +44,8 @@ pub(super) fn cli(
         unblock_with: unblock_with.iter().map(|s| (*s).to_owned()).collect(),
         typical_next: typical_next.iter().map(|s| (*s).to_owned()).collect(),
         example_invocation: example_invocation.to_owned(),
+        use_when_text: String::new(),
+        not_when_text: String::new(),
     }
 }
 
