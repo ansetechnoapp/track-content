@@ -130,3 +130,30 @@ Commande : `agent resolve --task "animer une courbe de revenus 30 fps gsap apca"
 - Tous les fichiers modifiés/créés (dont les assets `frontend/desktop-ui/dist/assets/*` reconstruits par `pnpm build` et `schemas/ui-rpc-methods.v1.json`) sont laissés en working tree pour l'audit final Cloud.
 - Les fichiers temporaires utilisés pour l'ingestion des 7 tickets R&D GPU ont été placés hors dépôt (dans `<appDataDir>/brain/<conversation-id>/scratch/`).
 - **Note pour revue humaine / Cloud :** le test `studio-motion-craft-render.mjs` + `dom-pre-render-audit.mjs` n'a pas encore fait l'objet d'un smoke-render MP4 headless Edge complet sur un preset `mcp.*` dans cette passe (hors périmètre du runbook, qui demandait `node`/Cargo/Gate/sync/seed) ; recommandé en contrôle complémentaire post-audit si souhaité.
+
+---
+
+## 6. Clôture post-audit Cloud
+
+- **Date :** 2026-12-30
+- **Branche :** `main` (commit de clôture créé après ces vérifications ; 5 fichiers protégés intacts : `Cargo.toml`, `Cargo.lock`, `storage/mod.rs`, `studio.svelte.ts`, `state.svelte.ts`).
+
+### 6.1 Correctifs de clôture appliqués
+1. **`backend/desktop/src/editing_studio/motion_craft.rs`** : ajout des `id` non vides et dédupliqués issus de `sceneOverrides.added` dans `overridden_element_ids` (en plus de `edited_element_ids(req.scene_overrides.as_ref())`), afin qu'un élément ajouté à la souris dans le Studio UI reste exempté de collision/marge lors de l'auto-bake. Couvert par le nouveau test unitaire `overridden_element_ids_includes_edited_and_added_elements`.
+2. **`frontend/desktop-ui/src/components/skills/SkillsProposalsTab.svelte`** : remplacement de `onMount` par un `$effect` avec `untrack` réagissant à `workspaceHub.activeChannel?.channelId` pour recharger proprement les propositions lors d'un changement de niche active.
+
+### 6.2 Smoke-render headless Edge réel (`mcp.data_curve_storyteller`)
+Commande : `track-content-desktop.exe --compact editing-studio motion craft-render <request.json>` (`component: "custom_html"`, `presetId: "mcp.data_curve_storyteller"`, `durationSec: 3.0`, `fps: 30`, `aspectRatio: "16:9"`, `insertOnTimeline: false`, sortie MP4 en dossier temporaire hors dépôt supprimé ensuite).
+
+- **Résultat :** `ok: true`, `cacheHit: false`, `mp4Exists: true` (`85 139` o), `framesRendered: 90`, `codec: "h264_qsv"`, dossier temporaire supprimé (`Cleaned temp dir: true`).
+- **Audit DOM/optique (`dom-pre-render-audit.mjs`) :** **`auditPassed: true`**, **`auditIssues: []`**, `strictEditability: true`, `overriddenElementIds: []`.
+- **Warnings non bloquants observés (aucun faux positif bloquant) :**
+  - `FONT_WARN_MOBILE` sur `chart_canvas` et `chart_source` (`28px < 36px` recommandé).
+  - `DEAD_HOLD_WARNING` (`2.5s > 1.5s`) : note de polish pour une itération future — `mcp.data_curve_storyteller` anime bien `.dc-camera` en `scale: 1.035`, mais la sonde temporelle de `dom-pre-render-audit.mjs` inspecte `#stage > *` sans cibler `.dc-camera` imbriqué sous un wrapper.
+
+### 6.3 Vérifications finales relancées
+- `pnpm --dir frontend/desktop-ui check` : **PASS** (`0` erreur `svelte-check`, 3 warnings préexistants hors périmètre).
+- `pnpm --dir frontend/desktop-ui build` : **PASS** (`38,41 s`, `148` fichiers dans `dist/assets/`, `SkillsHubScreen-B1nuMkrU.js` `25,93 kB`, `tc-scene-engine.js` `96 510` o).
+- `cargo clippy --manifest-path backend/desktop/Cargo.toml --bins --tests -- -D warnings` : **PASS** (`2m 08s`, `0` erreur, `0` warning).
+- `cargo test --manifest-path backend/desktop/Cargo.toml -p tc-studio --lib -- motion_craft --test-threads=1` : **PASS** (**`23 passed; 0 failed; 0 ignored`** en `7,49 s`, incluant `overridden_element_ids_includes_edited_and_added_elements`, `motion_craft_presets` et `motion_craft_audit`).
+
