@@ -391,7 +391,7 @@ mod tests {
     /// windowless et un autre profil. CEF sortait en code 2 avant tout export.
     #[test]
     fn canvas_renderer_host_page_is_accepted_by_the_cef_router() {
-        let router = include_str!("../../browser-runtime/src/host.rs");
+        let router = include_str!("../../browser-runtime/src/host/downloads_host.rs");
         assert_eq!(CANVAS_RENDERER_HOST_URL, "about:blank");
         assert!(router.contains("if url == \"about:blank\" {\n        return true;") || router.contains("if url == \"about:blank\" {\r\n        return true;"));
         let target = include_str!("../../browser-runtime/src/offscreen_renderer.rs");

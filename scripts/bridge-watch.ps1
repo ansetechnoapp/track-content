@@ -110,9 +110,9 @@ $ExcludedDirNames = @(
     "node_modules", ".git", ".bridge-backups", ".bridge-state", "out", "build"
 )
 $ExcludedLogDirNames = @(
-    "ui-v2-webview", "EBWebView", "CEF", "leveldb", "Local Storage",
-    "Session Storage", "IndexedDB", "Cache", "Code Cache", "GPUCache",
-    "Service Worker"
+    "ui-v2-webview", "EBWebView", "CEF", "cef-browser", "cef-canvas-renderer",
+    "leveldb", "Local Storage", "Session Storage", "IndexedDB", "Cache",
+    "Code Cache", "GPUCache", "Service Worker"
 )
 
 $script:InternalErrors = New-Object System.Collections.Generic.List[string]
@@ -982,7 +982,7 @@ function Test-ExcludedLogPath {
 
 function Test-TextLogFile {
     param([string]$Path)
-    $stream = [System.IO.File]::OpenRead($Path)
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
     try {
         $buffer = New-Object byte[] 512
         $read = $stream.Read($buffer, 0, $buffer.Length)
@@ -1066,7 +1066,7 @@ function Start-LogSourceScan {
                     $stream = $null
                     $hasNullByte = $false
                     try {
-                        $stream = [System.IO.File]::OpenRead($file.FullName)
+                        $stream = [System.IO.File]::Open($file.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
                         $buffer = New-Object byte[] 512
                         $read = $stream.Read($buffer, 0, $buffer.Length)
                         for ($i = 0; $i -lt $read; $i++) {

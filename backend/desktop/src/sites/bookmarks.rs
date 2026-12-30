@@ -12,7 +12,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{
     fs,
     path::Path,
-    sync::{Arc, OnceLock, RwLock, mpsc},
+    sync::{
+        Arc, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
 };
 
 const LEGACY_KEY: &str = "sites_favorites_v1";
@@ -97,35 +101,47 @@ enum WorkerCommand {
 /// Reads Chromium's delayed-on-disk bookmark model off the UI thread.
 pub struct SyncController {
     shared: Arc<RwLock<SyncSnapshot>>,
+    revision: Arc<AtomicU64>,
     commands: mpsc::Sender<WorkerCommand>,
 }
 
 impl Default for SyncController {
     fn default() -> Self {
         let shared = shared_snapshot();
+        let revision = Arc::new(AtomicU64::new(0));
         let (commands, receiver) = mpsc::channel();
 
         #[cfg(not(test))]
         {
             let state = Arc::clone(&shared);
+            let rev = Arc::clone(&revision);
             if let Err(error) = thread::Builder::new()
                 .name("sites-bookmarks-sync".to_owned())
-                .spawn(move || bookmark_reader(state, receiver))
+                .spawn(move || bookmark_reader(state, rev, receiver))
                 && let Ok(mut snapshot) = shared.write() {
                     snapshot.last_error = Some(format!(
                         "Le lecteur des favoris du navigateur n’a pas démarré : {error}"
                     ));
+                    revision.fetch_add(1, Ordering::Release);
                 }
         }
 
         #[cfg(test)]
         drop(receiver);
 
-        Self { shared, commands }
+        Self {
+            shared,
+            revision,
+            commands,
+        }
     }
 }
 
 impl SyncController {
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
     pub fn snapshot(&self) -> SyncSnapshot {
         self.shared
             .read()
@@ -220,7 +236,11 @@ fn read_diagnostic_setting(connection: &Connection, key: &str) -> Result<Option<
 }
 
 #[cfg(not(test))]
-fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<WorkerCommand>) {
+fn bookmark_reader(
+    shared: Arc<RwLock<SyncSnapshot>>,
+    revision: Arc<AtomicU64>,
+    commands: mpsc::Receiver<WorkerCommand>,
+) {
     let profile = crate::desktop_data::root().map(|root| root.join("cef-browser/profile"));
     let mut previous_tree: Option<Value> = match restore_cache() {
         Ok(Some(cache)) => {
@@ -232,6 +252,7 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                 state.last_error = Some(
                     "Le cache local est conservé pendant la nouvelle lecture du profil CEF.".into(),
                 );
+                revision.fetch_add(1, Ordering::Release);
             }
             Some(cache.tree)
         }
@@ -239,6 +260,7 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
         Err(error) => {
             if let Ok(mut state) = shared.write() {
                 state.last_error = Some(error);
+                revision.fetch_add(1, Ordering::Release);
             }
             None
         }
@@ -250,9 +272,13 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
 
     while !stopped {
         let mut requested = first;
+        let mut explicit_trigger = first;
         if !first {
             match commands.recv_timeout(READ_INTERVAL) {
-                Ok(WorkerCommand::Retry) => requested = true,
+                Ok(WorkerCommand::Retry) => {
+                    requested = true;
+                    explicit_trigger = true;
+                }
                 Ok(WorkerCommand::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                     stopped = true;
                     continue;
@@ -265,11 +291,13 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
             continue;
         }
 
-        if let Ok(mut state) = shared.write()
+        if explicit_trigger
+            && let Ok(mut state) = shared.write()
             && state.tree.is_none()
         {
             state.state = "reading";
             state.last_error = None;
+            revision.fetch_add(1, Ordering::Release);
         }
 
         let result = profile
@@ -290,22 +318,31 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                                 "unavailable"
                             };
                             state.last_error = Some(error);
+                            revision.fetch_add(1, Ordering::Release);
                         }
                         continue;
                     }
                 previous_tree = Some(tree.clone());
                 if let Ok(mut state) = shared.write() {
+                    let next_count = bookmark_node_count(&tree);
+                    let content_changed = changed
+                        || state.state != "synchronized"
+                        || state.node_count != next_count
+                        || state.last_error.is_some();
                     state.state = "synchronized";
-                    state.node_count = bookmark_node_count(&tree);
+                    state.node_count = next_count;
                     state.tree = Some(tree);
                     state.last_success_ms = Some(now);
                     state.last_error = None;
+                    if content_changed {
+                        revision.fetch_add(1, Ordering::Release);
+                    }
                 }
             }
             Err(error) => {
                 if let Ok(mut state) = shared.write() {
                     let has_valid_snapshot = state.tree.is_some();
-                    state.state = if has_valid_snapshot {
+                    let next_state = if has_valid_snapshot {
                         "stale"
                     } else {
                         "unavailable"
@@ -316,7 +353,13 @@ fn bookmark_reader(shared: Arc<RwLock<SyncSnapshot>>, commands: mpsc::Receiver<W
                         }
                         BookmarkReadError::Recoverable(message) => message,
                     };
+                    let content_changed = state.state != next_state
+                        || state.last_error.as_deref() != Some(message.as_str());
+                    state.state = next_state;
                     state.last_error = Some(message);
+                    if content_changed {
+                        revision.fetch_add(1, Ordering::Release);
+                    }
                 }
             }
         }
@@ -591,6 +634,7 @@ struct LegacyMigrationView {
 
 pub struct LegacyMigrationController {
     shared: Arc<RwLock<LegacyMigrationView>>,
+    revision: Arc<AtomicU64>,
     commands: Option<mpsc::SyncSender<LegacyMigrationCommand>>,
     import_results: mpsc::Receiver<Result<Option<ImportRequest>, String>>,
     accept_acks: mpsc::Receiver<(u64, Result<(), String>)>,
@@ -615,6 +659,7 @@ impl Default for LegacyMigrationController {
                 }),
                 last_error: None,
             })),
+            revision: Arc::new(AtomicU64::new(0)),
             commands: None,
             import_results,
             accept_acks,
@@ -626,6 +671,10 @@ impl Default for LegacyMigrationController {
 }
 
 impl LegacyMigrationController {
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
     pub fn ensure_started(&mut self) -> Result<(), String> {
         if let Some(worker) = self.worker.as_ref()
             && !worker.is_finished()
@@ -645,9 +694,12 @@ impl LegacyMigrationController {
         let (result_sender, import_results) = mpsc::sync_channel(1);
         let (ack_sender, accept_acks) = mpsc::sync_channel(1);
         let shared = Arc::clone(&self.shared);
+        let revision = Arc::clone(&self.revision);
         let worker = std::thread::Builder::new()
             .name("sites-bookmark-migration".to_owned())
-            .spawn(move || legacy_migration_worker(shared, receiver, result_sender, ack_sender));
+            .spawn(move || {
+                legacy_migration_worker(shared, revision, receiver, result_sender, ack_sender)
+            });
         match worker {
             Ok(handle) => {
                 self.commands = Some(commands);
@@ -746,6 +798,7 @@ impl LegacyMigrationController {
             view.last_error = Some(error.clone());
             view.summary["error"] = Value::String(error);
             view.summary["state"] = Value::String("needs_attention".to_owned());
+            self.revision.fetch_add(1, Ordering::Release);
         }
     }
 }
@@ -760,6 +813,7 @@ impl Drop for LegacyMigrationController {
 
 fn publish_legacy_migration_view(
     shared: &RwLock<LegacyMigrationView>,
+    revision: &AtomicU64,
     migration: &LegacyMigration,
     last_error: Option<String>,
 ) {
@@ -769,18 +823,20 @@ fn publish_legacy_migration_view(
             view.summary["error"] = Value::String(error.clone());
         }
         view.last_error = last_error;
+        revision.fetch_add(1, Ordering::Release);
     }
 }
 
 fn legacy_migration_worker(
     shared: Arc<RwLock<LegacyMigrationView>>,
+    revision: Arc<AtomicU64>,
     commands: mpsc::Receiver<LegacyMigrationCommand>,
     import_results: mpsc::SyncSender<Result<Option<ImportRequest>, String>>,
     accept_acks: mpsc::SyncSender<(u64, Result<(), String>)>,
 ) {
     let mut migration = LegacyMigration::default();
     migration.ensure_loaded();
-    publish_legacy_migration_view(&shared, &migration, None);
+    publish_legacy_migration_view(&shared, &revision, &migration, None);
 
     while let Ok(command) = commands.recv() {
         let mut last_error = None;
@@ -790,12 +846,12 @@ fn legacy_migration_worker(
                 if let Err(error) = migration.retry_checked() {
                     last_error = Some(error);
                 }
-                publish_legacy_migration_view(&shared, &migration, last_error);
+                publish_legacy_migration_view(&shared, &revision, &migration, last_error);
             }
             LegacyMigrationCommand::NextImport => {
                 let result = migration.next_import();
                 last_error = result.as_ref().err().cloned();
-                publish_legacy_migration_view(&shared, &migration, last_error);
+                publish_legacy_migration_view(&shared, &revision, &migration, last_error);
                 if let Err(error) = import_results.try_send(result) {
                     let error = match error {
                         mpsc::TrySendError::Full(_) => {
@@ -805,7 +861,7 @@ fn legacy_migration_worker(
                             "Le canal de résultat de migration est fermé.".to_owned()
                         }
                     };
-                    publish_legacy_migration_view(&shared, &migration, Some(error));
+                    publish_legacy_migration_view(&shared, &revision, &migration, Some(error));
                 }
             }
             LegacyMigrationCommand::AcceptResult {
@@ -820,14 +876,14 @@ fn legacy_migration_worker(
                     error.as_deref(),
                 );
                 last_error = result.as_ref().err().cloned();
-                publish_legacy_migration_view(&shared, &migration, last_error);
+                publish_legacy_migration_view(&shared, &revision, &migration, last_error);
                 let _ = accept_acks.send((command_id, result));
             }
             LegacyMigrationCommand::VerifyTree(tree) => {
                 if let Err(error) = migration.verify_persisted_tree_checked(&tree) {
                     last_error = Some(error);
                 }
-                publish_legacy_migration_view(&shared, &migration, last_error);
+                publish_legacy_migration_view(&shared, &revision, &migration, last_error);
             }
             LegacyMigrationCommand::Stop => break,
         }

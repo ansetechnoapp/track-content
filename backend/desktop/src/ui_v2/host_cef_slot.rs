@@ -1,5 +1,5 @@
 //! Conteneur Win32 léger appartenant au thread UI hôte (`tao`) pour isoler
-//! et masquer/afficher HyperFrames CEF de manière 100 % synchrone (< 0,1 ms).
+//! et masquer/afficher le Navigateur CEF intégré de manière 100 % synchrone (< 0,1 ms).
 
 #[cfg(windows)]
 use std::num::NonZeroIsize;
@@ -57,6 +57,11 @@ const HWND_BOTTOM: HWND = 1isize as HWND;
 #[cfg(windows)]
 fn was_masked(last_clip: Option<PixelRect>) -> bool {
     last_clip.is_none_or(|clip| !clip.is_non_empty())
+}
+
+#[cfg(windows)]
+fn should_apply_mask_behind_webview(already_masked: bool, window_visible: bool) -> bool {
+    !already_masked || !window_visible
 }
 
 #[cfg(windows)]
@@ -225,6 +230,7 @@ pub(crate) fn handle_or_parent<'a>(
 pub(crate) struct HostCefSlot {
     hwnd: usize,
     visible: bool,
+    masked_behind_webview: bool,
     last_client_size: (i32, i32),
     last_clip: Option<PixelRect>,
     last_occlusions: Vec<PixelRect>,
@@ -232,6 +238,10 @@ pub(crate) struct HostCefSlot {
 
 #[cfg(windows)]
 impl HostCefSlot {
+    pub(crate) fn is_created(&self) -> bool {
+        self.hwnd != 0
+    }
+
     pub(crate) fn ensure_created(&mut self, parent: &dyn HasWindowHandle) -> Option<usize> {
         if self.hwnd != 0 {
             let hwnd = self.hwnd as HWND;
@@ -240,6 +250,7 @@ impl HostCefSlot {
             }
             self.hwnd = 0;
             self.visible = false;
+            self.masked_behind_webview = false;
             self.last_client_size = (0, 0);
             self.last_clip = None;
         }
@@ -283,6 +294,7 @@ impl HostCefSlot {
 
         self.hwnd = hwnd as usize;
         self.visible = false;
+        self.masked_behind_webview = false;
         self.last_client_size = (w, h);
         self.last_clip = None;
         Some(self.hwnd)
@@ -350,6 +362,7 @@ impl HostCefSlot {
     pub(crate) fn hide_sync(&mut self) {
         if self.hwnd == 0 {
             self.visible = false;
+            self.masked_behind_webview = false;
             return;
         }
         let hwnd = self.hwnd as HWND;
@@ -359,11 +372,13 @@ impl HostCefSlot {
             }
         }
         self.visible = false;
+        self.masked_behind_webview = false;
     }
 
     /// Keeps the slot WS_VISIBLE so CEF's `IsWindowVisible(parent)` stays true
     /// during `Preparing` or transient UI menus, while clipping its surface to
-    /// an empty 0x0 region behind WebView2.
+    /// an empty 0x0 region behind WebView2. Memoized to avoid redundant Win32
+    /// `SetWindowPos(..., HWND_BOTTOM)` calls on steady ticks.
     pub(crate) fn mask_behind_webview_sync(&mut self) {
         if self.hwnd == 0 {
             return;
@@ -388,19 +403,23 @@ impl HostCefSlot {
                 }
             }
         }
-        unsafe {
-            if IsWindowVisible(hwnd) == 0 {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let window_visible = unsafe { IsWindowVisible(hwnd) != 0 };
+        if should_apply_mask_behind_webview(self.masked_behind_webview, window_visible) {
+            unsafe {
+                if !window_visible {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
             }
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_BOTTOM,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
+            self.masked_behind_webview = true;
         }
         self.visible = true;
     }
@@ -435,13 +454,14 @@ impl HostCefSlot {
                 );
             }
         }
+        self.masked_behind_webview = false;
         self.visible = true;
     }
 }
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::was_masked;
+    use super::{should_apply_mask_behind_webview, was_masked};
     use crate::ui_v2::cef_compositor::PixelRect;
 
     #[test]
@@ -459,6 +479,14 @@ mod tests {
             right: 1,
             bottom: 1,
         })));
+    }
+
+    #[test]
+    fn mask_behind_webview_is_memoized_when_already_masked_and_visible() {
+        assert!(should_apply_mask_behind_webview(false, false));
+        assert!(should_apply_mask_behind_webview(false, true));
+        assert!(should_apply_mask_behind_webview(true, false));
+        assert!(!should_apply_mask_behind_webview(true, true));
     }
 }
 

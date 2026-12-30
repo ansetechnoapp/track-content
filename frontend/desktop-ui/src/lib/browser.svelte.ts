@@ -34,6 +34,7 @@ export class BrowserStore {
   wakingPageIds = $state<number[]>([]);
 
   private started = false;
+  private snapshotVersion = 0;
   private followUpTimer: number | null = null;
   private pendingSessionTimer: number | null = null;
   private wakingTimers = new Map<number, number>();
@@ -58,6 +59,7 @@ export class BrowserStore {
   }
 
   private applySnapshot(next: BrowserSnapshot): void {
+    this.snapshotVersion += 1;
     this.snapshot = next;
     this.dockOverlayOpen = next.dockOverlayOpen;
     if (this.pendingSessionId !== null) {
@@ -263,14 +265,18 @@ export class BrowserStore {
   }
 
   call(method: string, params: Record<string, unknown> = {}): void {
+    const versionAtCall = this.snapshotVersion;
     void bridge
       .call(method, params)
       .then(() => {
+        if (this.snapshotVersion !== versionAtCall) return;
         if (this.followUpTimer !== null) window.clearTimeout(this.followUpTimer);
         this.followUpTimer = window.setTimeout(() => {
           this.followUpTimer = null;
-          void this.refresh();
-        }, 80);
+          if (this.snapshotVersion === versionAtCall) {
+            void this.refresh();
+          }
+        }, 200);
       })
       .catch((error: unknown) =>
         app.notify(

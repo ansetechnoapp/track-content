@@ -1,13 +1,42 @@
 //! CEF owns creation, focus, editing, popup lifetime and its Chrome BrowserView.
+
+#[path = "host/downloads_host.rs"]
+mod downloads_host;
+#[path = "host/offscreen_host.rs"]
+mod offscreen_host;
+#[path = "host/restore_plan.rs"]
+mod restore_plan;
+#[path = "host/lifetime_handler.rs"]
+mod lifetime_handler;
+#[path = "host/surface_handlers.rs"]
+mod surface_handlers;
+
+use self::{
+    downloads_host::{
+        navigation_allowed, page_creation_allowed, sanitize_load_extension_dirs,
+        valid_navigation_url, valid_url, validate_surface_policy,
+    },
+    offscreen_host::{
+        PendingOffscreenRendererReset, begin_offscreen_renderer_reset,
+        create_offscreen_renderer_browser, emit_offscreen_renderer_authorization_result,
+        update_offscreen_renderer_authorization, valid_offscreen_renderer_run_id,
+        valid_request_id, wake_offscreen_renderer,
+    },
+    restore_plan::{
+        BeginRestoreOutcome, RestoreProgress, assign_restore_slot, begin_restore,
+    },
+    lifetime_handler::BrowserClient,
+    surface_handlers::{bookmark_operation_script, valid_bookmark_import},
+};
 use crate::{
     ipc,
-    keyboard_relay::{BrowserAppearance, ShellKeyboardRelay, ShellShortcut},
+    keyboard_relay::{BrowserAppearance, ShellShortcut},
     page_lifecycle::{
         self, DiscardedPage, WakeDecision, WakeIntent, dormant_restore_page_id,
     },
     protocol::{
         Bounds, Command, Config, DEFAULT_HOME_URL, Event, MAX_MESSAGE, MAX_PAGES,
-        PresentationPhase, SurfacePolicy, parse_offscreen_renderer_url, valid_session_id,
+        PresentationPhase, SurfacePolicy, valid_session_id,
     },
 };
 use cef::*;
@@ -17,12 +46,13 @@ use std::{
     cell::RefCell,
     fs::File,
     io::Read,
-    sync::{RwLock, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow,
 };
+
 static PEER_CLOSED: AtomicBool = AtomicBool::new(false);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -33,172 +63,58 @@ static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// reveal Chrome's native toolbar and loading state instead of deadlocking.
 const FIRST_LOAD_PRESENTATION_GRACE: Duration = Duration::from_millis(1_200);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ActiveOffscreenRendererAuthorization {
-    lease_id: String,
-    owner_run_id: String,
-    url: String,
-}
-
-static OFFSCREEN_RENDERER_AUTHORIZATION: RwLock<Option<ActiveOffscreenRendererAuthorization>> =
-    RwLock::new(None);
-
-struct State {
-    config: Config,
-    events: mpsc::Sender<Event>,
-    browsers: Vec<Browser>,
+pub(super) struct State {
+    pub(super) config: Config,
+    pub(super) events: mpsc::Sender<Event>,
+    pub(super) browsers: Vec<Browser>,
     // CEF shutdown must also await rejected/restored browsers that never join
     // the shell's admitted pages or session catalogue.
-    live_browsers: HashMap<i32, Browser>,
-    offscreen_context: Option<RequestContext>,
-    offscreen_browser_id: Option<i32>,
-    pending_offscreen_renderer_reset: Option<PendingOffscreenRendererReset>,
-    unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst,
-    page_order: Vec<i32>,
-    page_sessions: HashMap<i32, String>,
-    browser_page_ids: HashMap<i32, i32>,
-    page_browsers: HashMap<i32, i32>,
-    page_metadata: HashMap<i32, (String, String)>,
-    discarded_pages: HashMap<i32, DiscardedPage>,
-    waking_pages: HashMap<i32, WakeIntent>,
-    discarding_pages: HashSet<i32>,
-    pending_replacements: HashMap<i32, PendingPageReplacement>,
-    pending_activation_pages: HashSet<i32>,
-    detached_pages: HashSet<i32>,
+    pub(super) live_browsers: HashMap<i32, Browser>,
+    pub(super) offscreen_context: Option<RequestContext>,
+    pub(super) offscreen_browser_id: Option<i32>,
+    pub(super) pending_offscreen_renderer_reset: Option<PendingOffscreenRendererReset>,
+    pub(super) unexpected_creations: crate::creation_guard::UnexpectedBrowserBurst,
+    pub(super) page_order: Vec<i32>,
+    pub(super) page_sessions: HashMap<i32, String>,
+    pub(super) browser_page_ids: HashMap<i32, i32>,
+    pub(super) page_browsers: HashMap<i32, i32>,
+    pub(super) page_metadata: HashMap<i32, (String, String)>,
+    pub(super) discarded_pages: HashMap<i32, DiscardedPage>,
+    pub(super) waking_pages: HashMap<i32, WakeIntent>,
+    pub(super) discarding_pages: HashSet<i32>,
+    pub(super) pending_replacements: HashMap<i32, PendingPageReplacement>,
+    pub(super) pending_activation_pages: HashSet<i32>,
+    pub(super) detached_pages: HashSet<i32>,
     /// Pages ouvertes en arrière-plan, jusqu’à leur activation demandée.
-    background_pages: HashSet<i32>,
-    closing_pages: HashSet<i32>,
-    first_load_completed: HashSet<i32>,
-    page_created_at: HashMap<i32, Instant>,
-    contexts: crate::session_contexts::SessionContexts,
-    appearance: Option<BrowserAppearance>,
-    active_page_id: Option<i32>,
-    restore_target: Option<(usize, usize)>,
-    restore_plan: Option<(usize, usize)>,
-    restore_slots: Option<Vec<Option<i32>>>,
-    visible: bool,
-    presentation_revision: u64,
-    presentation_phase: PresentationPhase,
-    presentation_failed_revision: Option<u64>,
-    last_presentation_event: Option<(u64, PresentationPhase)>,
-    last_created_active: Option<i32>,
-    favicons: crate::favicons::FaviconEpochs,
-    managed_downloads: HashSet<u32>,
-    capture_locked: bool,
-    closing: bool,
-}
+    pub(super) background_pages: HashSet<i32>,
+    pub(super) closing_pages: HashSet<i32>,
+    pub(super) first_load_completed: HashSet<i32>,
+    pub(super) page_created_at: HashMap<i32, Instant>,
+    pub(super) contexts: crate::session_contexts::SessionContexts,
+    pub(super) appearance: Option<BrowserAppearance>,
+    pub(super) active_page_id: Option<i32>,
+    pub(super) restore_target: Option<(usize, usize)>,
+    pub(super) restore_plan: Option<(usize, usize)>,
+    pub(super) restore_slots: Option<Vec<Option<i32>>>,
+    pub(super) visible: bool,
+    pub(super) presentation_revision: u64,
+    pub(super) presentation_phase: PresentationPhase,
+    pub(super) presentation_failed_revision: Option<u64>,
+    pub(super) last_presentation_event: Option<(u64, PresentationPhase)>,
+    pub(super) last_created_active: Option<i32>,
+    pub(super) favicons: crate::favicons::FaviconEpochs,
+    pub(super) managed_downloads: HashSet<u32>,
+    pub(super) capture_locked: bool,
+    pub(super) closing: bool,}
 
 #[derive(Clone, Debug)]
-struct PendingOffscreenRendererReset {
-    request_id: String,
-    lease_id: String,
-    owner_run_id: String,
+pub(super) struct PendingPageReplacement {
+    pub(super) session_id: String,
+    pub(super) url: String,
+    pub(super) detached: bool,
 }
 
-#[derive(Clone, Debug)]
-struct PendingPageReplacement {
-    session_id: String,
-    url: String,
-    detached: bool,
-}
-thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BeginRestoreOutcome {
-    Started,
-    Duplicate,
-    Rejected,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BrowserAdmission {
-    RestoreSlot(usize),
-    NewPage,
-    PageReplacement(i32),
-    IgnoreUnrequested,
-    Reject,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RestoreProgress {
-    Pending,
-    Complete,
-}
-
-fn begin_restore(
-    restore_plan: &mut Option<(usize, usize)>,
-    restore_target: &mut Option<(usize, usize)>,
-    restore_slots: &mut Option<Vec<Option<i32>>>,
-    page_order: &[i32],
-    browser_count: usize,
-    plan: (usize, usize),
-) -> BeginRestoreOutcome {
-    let (active_index, page_count) = plan;
-    if !(2..=MAX_PAGES).contains(&page_count) || active_index >= page_count {
-        return BeginRestoreOutcome::Rejected;
-    }
-    if *restore_plan == Some(plan) {
-        return BeginRestoreOutcome::Duplicate;
-    }
-    if restore_plan.is_some() || restore_target.is_some() || browser_count != 1 {
-        return BeginRestoreOutcome::Rejected;
-    }
-    *restore_plan = Some(plan);
-    *restore_target = Some(plan);
-    let mut slots = vec![None; page_count];
-    if let Some(first) = page_order.first().copied() {
-        slots[active_index] = Some(first);
-    }
-    *restore_slots = Some(slots);
-    BeginRestoreOutcome::Started
-}
-
-fn assign_restore_slot(
-    restore_target: &mut Option<(usize, usize)>,
-    restore_slots: &mut Option<Vec<Option<i32>>>,
-    page_order: &mut Vec<i32>,
-    active_page_id: &mut Option<i32>,
-    index: usize,
-    page_id: i32,
-) -> Option<RestoreProgress> {
-    let (active_index, expected) = (*restore_target)?;
-    let slots = restore_slots.as_mut()?;
-    if index >= expected || index >= slots.len() || slots[index].is_some() {
-        return None;
-    }
-    slots[index] = Some(page_id);
-    if index == active_index && active_page_id.is_none() {
-        *active_page_id = Some(page_id);
-    }
-    if !slots.iter().all(Option::is_some) {
-        return Some(RestoreProgress::Pending);
-    }
-    *page_order = slots
-        .iter()
-        .map(|id| id.expect("checked filled restore slot"))
-        .collect();
-    *active_page_id = page_order.get(active_index).copied();
-    *restore_target = None;
-    Some(RestoreProgress::Complete)
-}
-
-fn classify_browser_creation(
-    explicit_creation: bool,
-    restore_index: Option<usize>,
-    restore_target: Option<(usize, usize)>,
-    restore_slot_available: bool,
-) -> BrowserAdmission {
-    if !explicit_creation && restore_index.is_none() {
-        return BrowserAdmission::IgnoreUnrequested;
-    }
-    match (restore_target, restore_index) {
-        (Some((_, expected)), Some(index)) if index < expected && restore_slot_available => {
-            BrowserAdmission::RestoreSlot(index)
-        }
-        (Some(_), _) | (None, Some(_)) => BrowserAdmission::Reject,
-        (None, None) => BrowserAdmission::NewPage,
-    }
-}
+thread_local! { pub(super) static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
 pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, String> {
     // CEF's supplied bootstrap creates the sandbox in the executable, then calls us.
@@ -375,7 +291,7 @@ pub fn run(instance: sys::HINSTANCE, sandbox_info: *mut u8) -> Result<i32, Strin
     Ok(0)
 }
 
-fn parent_alive(config: &Config) -> bool {
+pub(super) fn parent_alive(config: &Config) -> bool {
     let hwnd = config.parent_window as windows_sys::Win32::Foundation::HWND;
     let mut pid = 0;
     // SAFETY: Queries tolerate stale handles and only write to the local PID.
@@ -386,226 +302,11 @@ fn parent_alive(config: &Config) -> bool {
     }
 }
 
-fn valid_url(url: &str) -> bool {
-    url.len() <= 8192
-        && (url == "about:blank"
-            || url.starts_with("https://")
-            || url.starts_with("http://")
-            || matches!(
-                url,
-                "chrome://extensions/"
-                    | "chrome://extensions"
-                    | "chrome://bookmarks/"
-                    | "chrome://bookmarks"
-            ))
-}
-
-fn valid_navigation_url(url: &str) -> bool {
-    url != "about:blank" && valid_url(url)
-}
-
-/// Une page vierge n’est pas une destination, mais « + » et Ctrl+T doivent pouvoir
-/// en ouvrir une, y compris pendant une session de capture (sans politique).
-fn page_creation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
-    url == crate::native_commands::NEW_PAGE_URL || navigation_allowed(url, policy)
-}
-
-fn navigation_allowed(url: &str, policy: Option<&SurfacePolicy>) -> bool {
-    let Some(policy) = policy else {
-        return valid_navigation_url(url);
-    };
-    // Local surfaces use an inert blank document while their isolated page is
-    // prepared. It has no network origin and must remain available even when
-    // the surface policy intentionally allows no navigation origins.
-    if url == "about:blank" {
-        return true;
-    }
-    // Flow's manual browser uses an unrestricted HTTP(S) policy so the CEF
-    // download handler can be installed. Preserve the safe browser pages that
-    // were available before a policy was present; origin-scoped surfaces keep
-    // their stricter HTTP(S)-only behavior.
-    if policy.navigation_origins.is_none()
-        && matches!(
-            url,
-            "chrome://extensions/"
-                | "chrome://extensions"
-                | "chrome://bookmarks/"
-                | "chrome://bookmarks"
-        )
-    {
-        return true;
-    }
-    let Ok(parsed) = url::Url::parse(url) else {
-        return false;
-    };
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-    {
-        return false;
-    }
-    let origin = parsed.origin().ascii_serialization();
-    policy
-        .navigation_origins
-        .as_ref()
-        .is_none_or(|origins| origins.iter().any(|allowed| allowed == &origin))
-}
-
-fn download_allowed(url: &str, policy: &SurfacePolicy) -> bool {
-    if url.starts_with("data:") {
-        return policy.allow_data_downloads;
-    }
-    if url.starts_with("blob:") {
-        if !policy.allow_blob_downloads {
-            return false;
-        }
-        let Ok(parsed) = url::Url::parse(url) else {
-            return false;
-        };
-        let origin = parsed.origin().ascii_serialization();
-        return policy
-            .download_origins
-            .as_ref()
-            .is_none_or(|origins| origins.iter().any(|allowed| allowed == &origin));
-    }
-    let Ok(parsed) = url::Url::parse(url) else {
-        return false;
-    };
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-    {
-        return false;
-    }
-    let origin = parsed.origin().ascii_serialization();
-    policy
-        .download_origins
-        .as_ref()
-        .is_none_or(|origins| origins.iter().any(|allowed| allowed == &origin))
-}
-
-fn download_rejection_filename(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|parsed| parsed.path_segments()?.next_back().map(str::to_owned))
-        .filter(|filename| !filename.is_empty())
-        .map(|filename| filename.chars().take(160).collect())
-        .unwrap_or_else(|| "export".to_owned())
-}
-
-fn download_blocked_event(url: &str, policy: &SurfacePolicy) -> Option<Event> {
-    (!surface_can_download(url, policy)).then(|| Event::DownloadRejected {
-        filename: download_rejection_filename(url),
-    })
-}
-
-fn surface_can_download(url: &str, policy: &SurfacePolicy) -> bool {
-    !policy.allowed_download_extensions.is_empty() && download_allowed(url, policy)
-}
-
-fn validate_surface_policy(policy: &SurfacePolicy) -> Result<(), String> {
-    if policy.filename_prefix.is_empty()
-        || policy.filename_prefix.len() > 24
-        || !policy
-            .filename_prefix
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        || policy.allowed_download_extensions.len() > 64
-    {
-        return Err("Politique CEF locale invalide.".into());
-    }
-    for origin in policy
-        .navigation_origins
-        .iter()
-        .flatten()
-        .chain(policy.download_origins.iter().flatten())
-    {
-        let Ok(parsed) = url::Url::parse(origin) else {
-            return Err("Origine autorisée CEF invalide.".into());
-        };
-        if !matches!(parsed.scheme(), "http" | "https")
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.path() != "/"
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-            || parsed.origin().ascii_serialization() != *origin
-        {
-            return Err("Origine autorisée CEF invalide.".into());
-        }
-    }
-    std::fs::create_dir_all(&policy.download_directory)
-        .map_err(|error| format!("Dossier d’exports CEF local indisponible : {error}"))
-}
-
-fn surface_download_path(suggested: &str, policy: &SurfacePolicy) -> Option<std::path::PathBuf> {
-    let filename = std::path::Path::new(suggested).file_name()?.to_str()?;
-    let extension = std::path::Path::new(filename)
-        .extension()?
-        .to_str()?
-        .to_ascii_lowercase();
-    if !policy
-        .allowed_download_extensions
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(&extension))
-    {
-        return None;
-    }
-    let stem = std::path::Path::new(filename)
-        .file_stem()?
-        .to_string_lossy();
-    let safe_stem: String = stem
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                character
-            } else {
-                '-'
-            }
-        })
-        .take(72)
-        .collect();
-    Some(policy.download_directory.join(format!(
-        "{}-{}-{}.{}",
-        policy.filename_prefix,
-        uuid::Uuid::new_v4().simple(),
-        if safe_stem.is_empty() {
-            "export"
-        } else {
-            &safe_stem
-        },
-        extension
-    )))
-}
-
-struct BeforeDownloadDecision {
-    return_value: i32,
-    path: Option<std::path::PathBuf>,
-}
-
-fn before_download_decision(
-    url: &str,
-    suggested_name: &str,
-    policy: &SurfacePolicy,
-) -> BeforeDownloadDecision {
-    let path = if surface_can_download(url, policy) {
-        surface_download_path(suggested_name, policy)
-    } else {
-        None
-    };
-    BeforeDownloadDecision {
-        // Consume rejected downloads. Returning false delegates to Chrome's
-        // default handling and can expose its download shelf.
-        return_value: 1,
-        path,
-    }
-}
-
-fn current_surface_policy() -> Option<SurfacePolicy> {
+pub(super) fn current_surface_policy() -> Option<SurfacePolicy> {
     STATE.with(|state| state.borrow().as_ref()?.config.surface_policy.clone())
 }
 
-fn rect(bounds: Bounds) -> Rect {
+pub(super) fn rect(bounds: Bounds) -> Rect {
     Rect {
         x: bounds.x,
         y: bounds.y,
@@ -614,7 +315,7 @@ fn rect(bounds: Bounds) -> Rect {
     }
 }
 
-fn emit(event: Event) {
+pub(super) fn emit(event: Event) {
     // A title or URL can come from page content. Keep an oversized metadata
     // event from terminating the bounded IPC stream for the whole browser.
     let Ok(bytes) = serde_json::to_vec(&event) else {
@@ -629,6 +330,7 @@ fn emit(event: Event) {
         }
     });
 }
+
 pub(crate) fn page_target(page_id: i32, target_id: String) {
     let page_id = logical_page_id(page_id);
     if page(page_id).is_some()
@@ -664,11 +366,12 @@ fn apply_appearance(appearance: BrowserAppearance) {
     crate::native_viewport::set_background(appearance.win32_colorref());
 }
 
-fn active() -> Option<Browser> {
+pub(super) fn active() -> Option<Browser> {
     let id = STATE.with(|s| s.borrow().as_ref()?.active_page_id)?;
     page(id)
 }
-fn logical_page_id(browser_id: i32) -> i32 {
+
+pub(super) fn logical_page_id(browser_id: i32) -> i32 {
     STATE.with(|state| {
         state
             .borrow()
@@ -752,7 +455,7 @@ fn discard_page(page_id: i32) {
     }
 }
 
-fn total_page_count() -> usize {
+pub(super) fn total_page_count() -> usize {
     STATE.with(|s| s.borrow().as_ref().map_or(0, |s| s.page_order.len()))
 }
 
@@ -1010,7 +713,7 @@ fn set_page_detached(page_id: i32, detached: bool) {
     }
 }
 
-fn active_id() -> Option<i32> {
+pub(super) fn active_id() -> Option<i32> {
     STATE.with(|s| s.borrow().as_ref()?.active_page_id)
 }
 
@@ -1024,13 +727,14 @@ fn holds_in_background(
     active_page_id != Some(page_id) && background_pages.contains(&page_id)
 }
 
-fn is_background_page(page_id: i32) -> bool {
+pub(super) fn is_background_page(page_id: i32) -> bool {
     STATE.with(|state| {
         state.borrow().as_ref().is_some_and(|state| {
             holds_in_background(state.active_page_id, &state.background_pages, page_id)
         })
     })
 }
+
 fn browsers() -> Vec<Browser> {
     STATE.with(|s| {
         s.borrow()
@@ -1050,7 +754,7 @@ fn live_browsers() -> Vec<Browser> {
     })
 }
 
-fn close_runtime(force: bool) {
+pub(super) fn close_runtime(force: bool) {
     STATE.with(|state| {
         if let Some(state) = state.borrow_mut().as_mut() {
             state.closing = true;
@@ -1083,7 +787,7 @@ fn ensure_request_context(session_id: &str) -> Result<(), String> {
     })
 }
 
-fn request_context_session_id(context: &mut RequestContext) -> Option<String> {
+pub(super) fn request_context_session_id(context: &mut RequestContext) -> Option<String> {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let state = state.as_mut()?;
@@ -1091,7 +795,7 @@ fn request_context_session_id(context: &mut RequestContext) -> Option<String> {
     })
 }
 
-fn page_session_id(page_id: i32) -> Option<String> {
+pub(super) fn page_session_id(page_id: i32) -> Option<String> {
     STATE.with(|state| {
         let state = state.borrow();
         let state = state.as_ref()?;
@@ -1133,7 +837,7 @@ fn emit_restore_complete() {
     }
 }
 
-fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> bool {
+pub(super) fn create_browser(url: &str, session_id: &str, restore_index: Option<usize>) -> bool {
     create_browser_with_focus(url, session_id, restore_index, false)
 }
 
@@ -1142,7 +846,7 @@ fn create_background_browser(url: &str, session_id: &str) -> bool {
     create_browser_internal(url, session_id, None, false, None, false, false)
 }
 
-fn create_browser_for_page(
+pub(super) fn create_browser_for_page(
     url: &str,
     session_id: &str,
     page_id: i32,
@@ -1253,29 +957,6 @@ fn create_browser_internal(
         return false;
     }
     true
-}
-
-fn create_offscreen_renderer_browser() -> bool {
-    let context = STATE.with(|state| {
-        state
-            .borrow()
-            .as_ref()
-            .and_then(|state| state.offscreen_context.clone())
-    });
-    let Some(mut context) = context else {
-        return false;
-    };
-    let window = crate::offscreen_renderer::window_info();
-    let settings = crate::offscreen_renderer::browser_settings();
-    let mut client = OffscreenClient::new();
-    browser_host_create_browser(
-        Some(&window),
-        Some(&mut client),
-        Some(&CefString::from(crate::offscreen_renderer::TARGET_URL)),
-        Some(&settings),
-        None,
-        Some(&mut context),
-    ) == 1
 }
 
 /// Explique un refus sans interrompre la session de navigation.
@@ -1398,7 +1079,7 @@ fn first_load_grace_expired(created_at: Option<Instant>, now: Instant) -> bool {
     })
 }
 
-fn is_meaningful_page_ready_title(title: &str, url: &str) -> bool {
+pub(super) fn is_meaningful_page_ready_title(title: &str, url: &str) -> bool {
     let title = title.trim();
     let url = url.trim();
     !title.is_empty()
@@ -1409,7 +1090,7 @@ fn is_meaningful_page_ready_title(title: &str, url: &str) -> bool {
         && !title.eq_ignore_ascii_case(url)
 }
 
-fn mark_page_ready(browser: &Browser, invalidate_metrics: bool) {
+pub(super) fn mark_page_ready(browser: &Browser, invalidate_metrics: bool) {
     let page_id = logical_page_id(browser.identifier());
     let newly_ready = STATE.with(|state| {
         state.borrow_mut().as_mut().is_some_and(|state| {
@@ -1444,7 +1125,7 @@ fn mark_page_ready(browser: &Browser, invalidate_metrics: bool) {
     }
 }
 
-fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
+pub(super) fn show_active(bounds: Bounds, visible: bool) -> Option<PresentationPhase> {
     let (revision, failed_revision) = STATE.with(|state| {
         state
             .borrow()
@@ -1775,7 +1456,7 @@ fn request_close() {
     }
 }
 
-fn emit_page_metadata(browser: &Browser, title: Option<String>) {
+pub(super) fn emit_page_metadata(browser: &Browser, title: Option<String>) {
     let Some(frame) = browser.main_frame() else {
         return;
     };
@@ -1822,7 +1503,7 @@ fn emit_page_metadata(browser: &Browser, title: Option<String>) {
     });
 }
 
-fn activate_page(identifier: i32) {
+pub(super) fn activate_page(identifier: i32) {
     let (discarding, wake_decision) = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let Some(state) = state.as_mut() else {
@@ -1936,7 +1617,7 @@ fn activate_page(identifier: i32) {
 }
 
 wrap_task! {
-    struct WindowReady { identifier: i32, focus_address: bool }
+    pub struct WindowReady { identifier: i32, focus_address: bool }
     impl Task {
         fn execute(&self) {
             if STATE.with(|state| {
@@ -1957,7 +1638,7 @@ wrap_task! {
                 let _ = post_delayed_task(ThreadId::UI, Some(&mut WindowReady::new(self.identifier, self.focus_address)), 10);
                 return;
             }
-            if browser.is_popup()!=0 {crate::native_metrics::register_popup(window as _);}
+            if browser.is_popup() != 0 { crate::native_metrics::register_popup(window as _); }
             let is_active = active().is_some_and(|active| {
                 logical_page_id(active.identifier()) == self.identifier
             });
@@ -2271,7 +1952,8 @@ wrap_task! {
                     }
                 }
                 Command::EnsureSiteContentFolder { page_id, request_id }
-                    if valid_request_id(request_id) => {
+                    if valid_request_id(request_id) =>
+                {
                     if let Some(browser) = page(*page_id) {
                         let frame = browser.main_frame();
                         let manager_open = frame.as_ref().is_some_and(|frame| {
@@ -2300,7 +1982,8 @@ wrap_task! {
                     }
                 }
                 Command::ImportBookmark { page_id, request_id, title, url, occurrence, folder_title }
-                    if valid_bookmark_import(request_id, title, url, folder_title) => {
+                    if valid_bookmark_import(request_id, title, url, folder_title) =>
+                {
                     if let Some(browser) = page(*page_id) {
                         let frame = browser.main_frame();
                         let manager_open = frame.as_ref().is_some_and(|frame| {
@@ -2400,7 +2083,7 @@ wrap_task! {
 }
 
 wrap_task! {
-    struct DetachedWindowReady { page_id: i32, session_id: String }
+    pub struct DetachedWindowReady { page_id: i32, session_id: String }
     impl Task {
         fn execute(&self) {
             let Some(browser) = page(self.page_id) else { return; };
@@ -2496,121 +2179,6 @@ wrap_task! {
     }
 }
 
-const MAX_SHARED_EXTENSIONS: usize = 32;
-
-fn strip_windows_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
-    let raw = path.to_string_lossy();
-    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
-        std::path::PathBuf::from(format!(r"\\{stripped}"))
-    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-        std::path::PathBuf::from(stripped)
-    } else {
-        path.to_path_buf()
-    }
-}
-
-fn sanitize_load_extension_dirs(dirs: &[std::path::PathBuf]) -> Option<String> {
-    let mut seen = HashSet::new();
-    let mut valid = Vec::new();
-    for dir in dirs {
-        if valid.len() >= MAX_SHARED_EXTENSIONS {
-            break;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(dir) else {
-            continue;
-        };
-        if !meta.file_type().is_dir() {
-            continue;
-        }
-        let Ok(canonical) = std::fs::canonicalize(dir) else {
-            continue;
-        };
-        let manifest = canonical.join("manifest.json");
-        let Ok(manifest_meta) = std::fs::symlink_metadata(&manifest) else {
-            continue;
-        };
-        if !manifest_meta.file_type().is_file() {
-            continue;
-        }
-        let display = strip_windows_verbatim_prefix(&canonical);
-        let text = display.to_string_lossy();
-        if text.is_empty() || text.contains(',') {
-            eprintln!("[cef-extensions] skipping extension directory (invalid or contains comma): {text}");
-            continue;
-        }
-        let key = text.to_ascii_lowercase();
-        if seen.insert(key) {
-            valid.push(text.into_owned());
-        }
-    }
-    (!valid.is_empty()).then(|| valid.join(","))
-}
-
-fn is_chrome_extension_download(
-    url: &str,
-    suggested_name: &str,
-    mime_type: &str,
-    policy: &SurfacePolicy,
-) -> bool {
-    if policy.navigation_origins.is_some() {
-        return false;
-    }
-    if mime_type
-        .trim()
-        .eq_ignore_ascii_case("application/x-chrome-extension")
-    {
-        return true;
-    }
-    if suggested_name
-        .trim()
-        .to_ascii_lowercase()
-        .ends_with(".crx")
-    {
-        return true;
-    }
-    if let Ok(parsed) = url::Url::parse(url)
-        && parsed.scheme() == "https"
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && matches!(
-            parsed.host_str(),
-            Some("clients2.googleusercontent.com" | "clients2.google.com" | "chromewebstore.google.com")
-        )
-    {
-        let path = parsed.path().to_ascii_lowercase();
-        if path.contains("/crx") || path.ends_with(".crx") {
-            return true;
-        }
-    }
-    false
-}
-
-fn mark_managed_download(id: u32) {
-    STATE.with(|state| {
-        if let Some(state) = state.borrow_mut().as_mut() {
-            state.managed_downloads.insert(id);
-        }
-    });
-}
-
-fn is_managed_download(id: u32) -> bool {
-    STATE.with(|state| {
-        state
-            .borrow()
-            .as_ref()
-            .is_some_and(|state| state.managed_downloads.contains(&id))
-    })
-}
-
-fn take_managed_download(id: u32) -> bool {
-    STATE.with(|state| {
-        state
-            .borrow_mut()
-            .as_mut()
-            .is_some_and(|state| state.managed_downloads.remove(&id))
-    })
-}
-
 wrap_app! {
     struct BrowserApp {
         controlled: bool,
@@ -2695,1298 +2263,15 @@ wrap_browser_process_handler! {
     }
 }
 
-wrap_client! {
-    struct BrowserClient { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool, page_id: Option<i32>, detached: bool }
-    impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(Lifetime::new(self.select_new, self.explicit_creation, self.restore_index, self.focus_address, self.page_id, self.detached)) }
-        fn display_handler(&self) -> Option<DisplayHandler> { Some(Display::new()) }
-        fn load_handler(&self) -> Option<LoadHandler> { Some(PageLoading::new()) }
-        fn focus_handler(&self) -> Option<FocusHandler> { Some(PageFocus::new()) }
-        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(ShellKeyboardRelay::new()) }
-        fn command_handler(&self) -> Option<CommandHandler> { Some(crate::native_commands::Commands::new()) }
-        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(crate::native_commands::ContextCommands::new()) }
-        fn request_handler(&self) -> Option<RequestHandler> {
-            current_surface_policy().map(|_| SurfaceRequest::new())
-        }
-        fn download_handler(&self) -> Option<DownloadHandler> {
-            current_surface_policy().map(|_| SurfaceDownloads::new())
-        }
-    }
-}
-
-wrap_client! {
-    struct OffscreenClient;
-    impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(OffscreenLifetime::new()) }
-        fn render_handler(&self) -> Option<RenderHandler> { Some(crate::offscreen_renderer::handler()) }
-        fn request_handler(&self) -> Option<RequestHandler> { Some(OffscreenRequest::new()) }
-        fn load_handler(&self) -> Option<LoadHandler> { Some(OffscreenVisibility::new()) }
-    }
-}
-
-wrap_life_span_handler! {
-    struct OffscreenLifetime;
-    impl LifeSpanHandler {
-        fn on_before_popup(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _popup_id: i32,
-            _target_url: Option<&CefString>,
-            _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
-            _user_gesture: i32,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
-            _settings: Option<&mut BrowserSettings>,
-            _extra_info: Option<&mut Option<DictionaryValue>>,
-            _no_javascript_access: Option<&mut i32>,
-        ) -> i32 {
-            1
-        }
-
-        fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else { return; };
-            let closing = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let Some(state) = state.as_mut() else { return true; };
-                state.live_browsers.insert(browser.identifier(), browser.clone());
-                state.offscreen_browser_id = Some(browser.identifier());
-                state.closing
-            });
-            if let Some(host) = browser.host() {
-                if closing {
-                    host.close_browser(1);
-                } else {
-                    host.was_hidden(1);
-                    host.set_windowless_frame_rate(1);
-                }
-            }
-        }
-
-        fn on_before_close(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else { return; };
-            let identifier = browser.identifier();
-            let runtime_closed = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let Some(state) = state.as_mut() else { return false; };
-                state.live_browsers.remove(&identifier);
-                if state.offscreen_browser_id == Some(identifier) {
-                    state.offscreen_browser_id = None;
-                }
-                if !parent_alive(&state.config) { state.closing = true; }
-                state.closing && state.live_browsers.is_empty()
-            });
-            if runtime_closed {
-                emit(Event::Closed);
-                quit_message_loop();
-            }
-        }
-    }
-}
-
-wrap_request_handler! {
-    struct OffscreenRequest;
-    impl RequestHandler {
-        fn on_before_browse(
-            &self,
-            _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            _user_gesture: i32,
-            _is_redirect: i32,
-        ) -> i32 {
-            let is_main_frame = frame.is_some_and(|frame| frame.is_main() != 0);
-            let Some(request) = request else { return 1; };
-            let target = CefString::from(&request.url()).to_string();
-            let authorization = active_offscreen_renderer_authorization();
-            if offscreen_navigation_allowed(is_main_frame, &target, authorization.as_ref()) {
-                0
-            } else {
-                1
-            }
-        }
-    }
-}
-
-fn update_offscreen_renderer_authorization(
-    lease_id: &str,
-    owner_run_id: &str,
-    url: Option<&str>,
-) -> Result<(), String> {
-    if !valid_request_id(lease_id) || !valid_offscreen_renderer_run_id(owner_run_id) {
-        return Err("Identité de bail ou de run OSR invalide.".into());
-    }
-    let claims = url.map(parse_offscreen_renderer_url).transpose()?;
-    if claims
-        .as_ref()
-        .is_some_and(|claims| claims.run_id != owner_run_id)
-    {
-        return Err("L’URL autorisée désigne un autre run.".into());
-    }
-
-    let mut active = OFFSCREEN_RENDERER_AUTHORIZATION
-        .write()
-        .map_err(|_| "État d’autorisation OSR indisponible.".to_owned())?;
-    match (active.as_ref(), claims) {
-        (None, Some(claims)) => {
-            *active = Some(ActiveOffscreenRendererAuthorization {
-                lease_id: lease_id.to_owned(),
-                owner_run_id: owner_run_id.to_owned(),
-                url: claims.canonical_url,
-            });
-            Ok(())
-        }
-        (Some(current), Some(claims))
-            if current.lease_id == lease_id
-                && current.owner_run_id == owner_run_id
-                && current.url == claims.canonical_url =>
-        {
-            Ok(())
-        }
-        (Some(current), Some(_))
-            if current.lease_id == lease_id && current.owner_run_id == owner_run_id =>
-        {
-            Err("L’URL autorisée pour ce bail est déjà fixée et ne peut pas être remplacée.".into())
-        }
-        (Some(_), Some(_)) => Err("Une autre autorisation OSR est déjà active.".into()),
-        (Some(current), None)
-            if current.lease_id == lease_id && current.owner_run_id == owner_run_id =>
-        {
-            *active = None;
-            Ok(())
-        }
-        (None, None) => Ok(()),
-        (Some(_), None) => {
-            Err("Le bail et le run ne correspondent pas à l’autorisation OSR.".into())
-        }
-    }
-}
-
-fn active_offscreen_renderer_authorization() -> Option<ActiveOffscreenRendererAuthorization> {
-    OFFSCREEN_RENDERER_AUTHORIZATION
-        .read()
-        .ok()
-        .and_then(|authorization| authorization.clone())
-}
-
-fn offscreen_render_url_allowed(
-    target: &str,
-    authorization: Option<&ActiveOffscreenRendererAuthorization>,
-) -> bool {
-    target == crate::offscreen_renderer::TARGET_URL
-        || authorization.is_some_and(|active| target == active.url)
-}
-
-fn offscreen_render_url_active(
-    target: &str,
-    authorization: Option<&ActiveOffscreenRendererAuthorization>,
-) -> bool {
-    authorization.is_some_and(|active| target == active.url)
-}
-
-fn offscreen_navigation_allowed(
-    is_main_frame: bool,
-    target: &str,
-    authorization: Option<&ActiveOffscreenRendererAuthorization>,
-) -> bool {
-    is_main_frame && offscreen_render_url_allowed(target, authorization)
-}
-
-fn emit_offscreen_renderer_authorization_result(
-    request_id: String,
-    lease_id: String,
-    owner_run_id: String,
-    error: Option<String>,
-) {
-    emit(Event::OffscreenRendererAuthorizationResult {
-        request_id,
-        lease_id,
-        owner_run_id,
-        accepted: error.is_none(),
-        error,
-    });
-}
-
-// `None` means the blank-slot navigation is pending. The release ACK is sent
-// only by `on_load_end`, after CEF confirms that the main frame reached it.
-fn begin_offscreen_renderer_reset(
-    request_id: String,
-    lease_id: String,
-    owner_run_id: String,
-) -> Option<Result<(), String>> {
-    let browser = STATE.with(|state| {
-        let state = state.borrow();
-        let state = state.as_ref()?;
-        state
-            .offscreen_browser_id
-            .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
-    });
-    let Some(browser) = browser else {
-        return Some(Err(
-            "Cible windowless non prête pour sa remise au repos.".into()
-        ));
-    };
-    let Some(frame) = browser.main_frame() else {
-        return Some(Err("Frame principale windowless indisponible.".into()));
-    };
-    let current_url = CefString::from(&frame.url()).to_string();
-    if current_url == crate::offscreen_renderer::TARGET_URL {
-        hide_offscreen_renderer();
-        return Some(Ok(()));
-    }
-    let accepted = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let Some(state) = state.as_mut() else {
-            return false;
-        };
-        if state.pending_offscreen_renderer_reset.is_some() {
-            return false;
-        }
-        state.pending_offscreen_renderer_reset = Some(PendingOffscreenRendererReset {
-            request_id,
-            lease_id,
-            owner_run_id,
-        });
-        true
-    });
-    if !accepted {
-        return Some(Err("Une remise au repos OSR est déjà en cours.".into()));
-    }
-    frame.load_url(Some(&CefString::from(
-        crate::offscreen_renderer::TARGET_URL,
-    )));
-    None
-}
-
-fn hide_offscreen_renderer() {
-    let browser = STATE.with(|state| {
-        let state = state.borrow();
-        let state = state.as_ref()?;
-        state
-            .offscreen_browser_id
-            .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
-    });
-    if let Some(browser) = browser
-        && let Some(host) = browser.host()
-    {
-        host.set_windowless_frame_rate(1);
-        host.was_hidden(1);
-    }
-}
-
-fn wake_offscreen_renderer() {
-    let browser = STATE.with(|state| {
-        let state = state.borrow();
-        let state = state.as_ref()?;
-        state
-            .offscreen_browser_id
-            .and_then(|identifier| state.live_browsers.get(&identifier).cloned())
-    });
-    if let Some(browser) = browser
-        && let Some(host) = browser.host()
-    {
-        // A hidden windowless renderer may stop servicing DevTools commands.
-        // Wake it before the controller navigates or evaluates the render page.
-        host.set_windowless_frame_rate(60);
-        host.was_hidden(0);
-    }
-}
-
-wrap_load_handler! {
-    struct OffscreenVisibility;
-    impl LoadHandler {
-        fn on_load_start(
-            &self,
-            browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            _transition_type: TransitionType,
-        ) {
-            let (Some(browser), Some(frame)) = (browser, frame) else { return; };
-            if frame.is_main() == 0 { return; }
-            let authorization = active_offscreen_renderer_authorization();
-            let active = offscreen_render_url_active(
-                &CefString::from(&frame.url()).to_string(),
-                authorization.as_ref(),
-            );
-            if let Some(host) = browser.host() {
-                host.set_windowless_frame_rate(if active { 60 } else { 1 });
-                host.was_hidden(if active { 0 } else { 1 });
-            }
-        }
-
-        fn on_load_end(
-            &self,
-            browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            _http_status_code: i32,
-        ) {
-            let (Some(browser), Some(frame)) = (browser, frame) else { return; };
-            if frame.is_main() == 0
-                || CefString::from(&frame.url()).to_string()
-                    != crate::offscreen_renderer::TARGET_URL
-            {
-                return;
-            }
-            let pending = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let state = state.as_mut()?;
-                if state.offscreen_browser_id != Some(browser.identifier()) { return None; }
-                state.pending_offscreen_renderer_reset.take()
-            });
-            if let Some(pending) = pending {
-                hide_offscreen_renderer();
-                emit_offscreen_renderer_authorization_result(
-                    pending.request_id,
-                    pending.lease_id,
-                    pending.owner_run_id,
-                    None,
-                );
-            }
-        }
-    }
-}
-
-wrap_load_handler! {
-    struct PageLoading;
-    impl LoadHandler {
-        fn on_load_end(
-            &self,
-            browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            _http_status_code: i32,
-        ) {
-            let (Some(browser), Some(frame)) = (browser, frame) else { return; };
-            if frame.is_main() == 0 { return; }
-            mark_page_ready(browser, true);
-        }
-
-        fn on_loading_state_change(
-            &self,
-            browser: Option<&mut Browser>,
-            is_loading: i32,
-            can_go_back: i32,
-            can_go_forward: i32,
-        ) {
-            if let Some(browser) = browser {
-                emit(Event::NavigationState {
-                    page_id: logical_page_id(browser.identifier()),
-                    is_loading: is_loading != 0,
-                    can_go_back: can_go_back != 0,
-                    can_go_forward: can_go_forward != 0,
-                });
-                if is_loading == 0
-                    && browser.main_frame().is_some_and(|frame| {
-                        let url = CefString::from(&frame.url()).to_string();
-                        !url.is_empty() && url != "about:blank"
-                    })
-                {
-                    mark_page_ready(browser, false);
-                }
-            }
-        }
-    }
-}
-
-wrap_request_handler! {
-    struct SurfaceRequest;
-    impl RequestHandler {
-        fn on_before_browse(
-            &self,
-            _browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
-            request: Option<&mut Request>,
-            _user_gesture: i32,
-            _is_redirect: i32,
-        ) -> i32 {
-            let Some(frame) = frame else { return 0; };
-            if frame.is_main() == 0 { return 0; }
-            let Some(request) = request else { return 1; };
-            let target = CefString::from(&request.url()).to_string();
-            if current_surface_policy().as_ref().is_some_and(|policy| {
-                !navigation_allowed(&target, Some(policy))
-            }) {
-                emit(Event::NavigationBlocked { target });
-                1
-            } else {
-                0
-            }
-        }
-    }
-}
-
-wrap_download_handler! {
-    struct SurfaceDownloads;
-    impl DownloadHandler {
-        fn can_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            url: Option<&CefString>,
-            _request_method: Option<&CefString>,
-        ) -> i32 {
-            let Some(policy) = current_surface_policy() else { return 0; };
-            let Some(url) = url else { return 0; };
-            let url_str = url.to_string();
-            if is_chrome_extension_download(&url_str, "", "", &policy) {
-                return 1;
-            }
-            if let Some(event) = download_blocked_event(&url_str, &policy) {
-                emit(event);
-                0
-            } else {
-                1
-            }
-        }
-
-        fn on_before_download(
-            &self,
-            browser: Option<&mut Browser>,
-            download_item: Option<&mut DownloadItem>,
-            suggested_name: Option<&CefString>,
-            callback: Option<&mut BeforeDownloadCallback>,
-        ) -> i32 {
-            let Some(policy) = current_surface_policy() else { return 1; };
-            let (Some(item), Some(suggested_name), Some(callback)) =
-                (download_item, suggested_name, callback) else { return 1; };
-            let target = CefString::from(&item.url()).to_string();
-            let suggested = suggested_name.to_string();
-            let mime = CefString::from(&item.mime_type()).to_string();
-            if is_chrome_extension_download(&target, &suggested, &mime, &policy) {
-                // Delegate .crx / Chrome Web Store packages natively to Chromium Chrome Runtime.
-                return 0;
-            }
-            let decision = before_download_decision(&target, &suggested, &policy);
-            let Some(path) = decision.path else {
-                emit(Event::DownloadRejected { filename: suggested });
-                // Do not call Continue for a rejected suggestion. Returning 1
-                // absorbs it; returning 0 would invoke Chrome's default shelf.
-                return decision.return_value;
-            };
-            let Some(parent) = path.parent() else {
-                emit(Event::DownloadRejected { filename: suggested });
-                return decision.return_value;
-            };
-            if std::fs::create_dir_all(parent).is_err() {
-                emit(Event::DownloadRejected { filename: suggested });
-                return decision.return_value;
-            }
-            let filename = path.file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let (page_id, page_url) = browser
-                .and_then(|browser| {
-                    let page_id = logical_page_id(browser.identifier());
-                    browser.main_frame().map(|frame| {
-                        (page_id, CefString::from(&frame.url()).to_string())
-                    })
-                })
-                .unwrap_or_default();
-            let started_at_us = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_micros().min(i64::MAX as u128) as i64)
-                .unwrap_or(0);
-            let download_id = item.id();
-            callback.cont(Some(&CefString::from(path.to_string_lossy().as_ref())), 0);
-            mark_managed_download(download_id);
-            emit(Event::DownloadStarted {
-                filename,
-                page_id,
-                page_url,
-                started_at_us,
-            });
-            decision.return_value
-        }
-
-        fn on_download_updated(
-            &self,
-            _browser: Option<&mut Browser>,
-            download_item: Option<&mut DownloadItem>,
-            _callback: Option<&mut DownloadItemCallback>,
-        ) {
-            let Some(item) = download_item else { return; };
-            let download_id = item.id();
-            if !is_managed_download(download_id) {
-                return;
-            }
-            if item.is_complete() == 0 && item.is_interrupted() == 0 && item.is_canceled() == 0 {
-                return;
-            }
-            if !take_managed_download(download_id) {
-                return;
-            }
-            let filename = CefString::from(&item.full_path()).to_string();
-            let filename = std::path::Path::new(&filename)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if filename.is_empty() {
-                return;
-            }
-            emit(Event::DownloadCompleted {
-                filename,
-                success: item.is_complete() != 0,
-            });
-        }
-    }
-}
-
-wrap_focus_handler! {
-    struct PageFocus;
-    impl FocusHandler {
-        fn on_set_focus(&self, browser: Option<&mut Browser>, _source: FocusSource) -> i32 {
-            i32::from(browser.is_some_and(|browser| {
-                is_background_page(logical_page_id(browser.identifier()))
-            }))
-        }
-        fn on_got_focus(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else { return; };
-            let page_id = logical_page_id(browser.identifier());
-            if active_id() != Some(page_id) && !is_background_page(page_id) {
-                activate_page(page_id);
-            }
-        }
-    }
-}
-
-/// Une page peut déclarer de nombreuses tailles; Chromium les ordonne déjà.
-const MAX_FAVICON_CANDIDATES: usize = 3;
-
-/// Télécharge la première icône, les suivantes servant de repli.
-fn request_favicon(browser: &Browser, page_id: i32, generation: u64, mut candidates: Vec<String>) {
-    if candidates.is_empty() {
-        return;
-    }
-    let url = candidates.remove(0);
-    if let Some(host) = browser.host() {
-        host.download_image(
-            Some(&CefString::from(url.as_str())),
-            1,
-            crate::favicons::REQUESTED_DIP,
-            0,
-            Some(&mut FaviconDownload::new(browser.clone(), page_id, generation, candidates)),
-        );
-    }
-}
-
-wrap_download_image_callback! {
-    struct FaviconDownload { browser: Browser, page_id: i32, generation: u64, fallbacks: Vec<String> }
-    impl DownloadImageCallback {
-        fn on_download_image_finished(&self, _image_url: Option<&CefString>, _http_status_code: i32, image: Option<&mut Image>) {
-            let png = image
-                .filter(|image| image.is_empty() == 0)
-                .and_then(|image| {
-                    // CEF refuse des dimensions nulles; `favicons` relit l’en-tête PNG.
-                    let (mut width, mut height) = (0, 0);
-                    image.as_png(1.0, 1, Some(&mut width), Some(&mut height))
-                })
-                .map(|value| {
-                    let mut bytes = vec![0; value.size()];
-                    let read = value.data(Some(&mut bytes), 0);
-                    bytes.truncate(read);
-                    bytes
-                });
-            let accepted = png.map_or(Err("image absente"), |png| {
-                STATE.with(|state| {
-                    state.borrow_mut().as_mut().map_or(Ok(None), |state| {
-                        state.favicons.accept(self.page_id, self.generation, &png)
-                    })
-                })
-            });
-            match accepted {
-                Ok(Some(favicon)) => emit(Event::FaviconUpdated {
-                    page_id: self.page_id,
-                    favicon_key: Some(favicon.key),
-                    png_base64: Some(favicon.png_base64),
-                }),
-                Ok(None) => {}
-                // Le badge à lettre reste affiché si aucun candidat n’est utilisable.
-                Err(_) => request_favicon(&self.browser, self.page_id, self.generation, self.fallbacks.clone()),
-            }
-        }
-    }
-}
-
-wrap_display_handler! {
-    struct Display;
-    impl DisplayHandler {
-        fn on_fullscreen_mode_change(&self, browser:Option<&mut Browser>,fullscreen:i32) {
-            if let Some(host)=browser.and_then(|browser|browser.host()) {
-                crate::native_metrics::fullscreen(host.window_handle().0 as _,false);
-                if fullscreen != 0 {
-                    // Page fullscreen stays inside Desktop's child hierarchy.
-                    // Exit it rather than let Chrome replace the shell frame.
-                    host.exit_fullscreen(1);
-                }
-            }
-        }
-        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _url: Option<&CefString>) {
-            if frame.is_some_and(|f| f.is_main() != 0)
-                && let Some(browser) = browser {
-                emit_page_metadata(browser, None);
-            }
-        }
-        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
-            let (Some(browser), Some(icon_urls)) = (browser, icon_urls) else { return; };
-            // `clone()` rendrait une liste vide : la liaison ne sait lire que
-            // l’original, qu’il faut donc prendre.
-            let candidates = std::mem::take(icon_urls)
-                .into_iter()
-                .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
-                .take(MAX_FAVICON_CANDIDATES)
-                .collect::<Vec<_>>();
-            let page_id = logical_page_id(browser.identifier());
-            let generation = STATE.with(|state| {
-                state.borrow().as_ref()?.favicons.generation(page_id)
-            });
-            if let Some(generation) = generation {
-                request_favicon(browser, page_id, generation, candidates);
-            }
-        }
-        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let Some(title) = title.map(ToString::to_string) else { return; };
-            let Some(browser) = browser else { return; };
-            if active().is_some_and(|current| {
-                logical_page_id(current.identifier()) == logical_page_id(browser.identifier())
-            })
-                && let Some(frame) = browser.main_frame()
-                && matches!(CefString::from(&frame.url()).to_string().as_str(), "chrome://bookmarks/" | "chrome://bookmarks")
-                && let Some(receipt) = title.strip_prefix("__TRACK_CONTENT_BOOKMARK_RESULT__:")
-            {
-                let mut fields = receipt.splitn(3, ':');
-                if let (Some(request_id), Some(status), Some(value)) = (fields.next(), fields.next(), fields.next())
-                    && !request_id.is_empty()
-                    && request_id.len() <= 80
-                    && request_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-                {
-                    match status {
-                        "ok" if !value.is_empty() && value.len() <= 80 => emit(Event::BookmarkOperationResult {
-                            request_id: request_id.to_owned(),
-                            item_id: Some(value.to_owned()),
-                            error: None,
-                        }),
-                        "err" if value.len() <= 64 => emit(Event::BookmarkOperationResult {
-                            request_id: request_id.to_owned(),
-                            item_id: None,
-                            error: Some(value.to_owned()),
-                        }),
-                        _ => {}
-                    }
-                }
-            }
-            let main_url = browser
-                .main_frame()
-                .map(|frame| CefString::from(&frame.url()).to_string())
-                .unwrap_or_default();
-            let title_ready = is_meaningful_page_ready_title(&title, &main_url);
-            emit_page_metadata(browser, Some(title));
-            if title_ready {
-                mark_page_ready(browser, false);
-            }
-        }
-    }
-}
-
-fn valid_request_id(request_id: &str) -> bool {
-    !request_id.is_empty()
-        && request_id.len() <= 80
-        && request_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-}
-
-fn valid_offscreen_renderer_run_id(run_id: &str) -> bool {
-    !run_id.is_empty()
-        && run_id.len() <= 128
-        && run_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
-}
-
-fn valid_bookmark_import(request_id: &str, title: &str, url: &str, folder_title: &str) -> bool {
-    let authority = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .and_then(|rest| rest.split(['/', '?', '#']).next());
-    valid_request_id(request_id)
-        && !title.trim().is_empty()
-        && title.len() <= 512
-        && !title.chars().any(char::is_control)
-        && folder_title == "site content"
-        && url.len() <= 4096
-        && !url.chars().any(char::is_control)
-        && authority.is_some_and(|host| {
-            !host.is_empty() && !host.contains('@') && !host.chars().any(char::is_whitespace)
-        })
-}
-
-fn bookmark_operation_script(
-    request_id: &str,
-    title: Option<&str>,
-    url: Option<&str>,
-    occurrence: usize,
-) -> Result<String, String> {
-    let request_id = serde_json::to_string(request_id).map_err(|error| error.to_string())?;
-    let operation = if title.is_some() && url.is_some() {
-        "\"add\""
-    } else {
-        "\"ensure\""
-    };
-    let title =
-        serde_json::to_string(title.unwrap_or_default()).map_err(|error| error.to_string())?;
-    let url = serde_json::to_string(url.unwrap_or_default()).map_err(|error| error.to_string())?;
-    let folder_title = serde_json::to_string("site content").map_err(|error| error.to_string())?;
-    let script = r#"((rid,operation,folderTitle,title,url,occurrence)=>{
-const finish=(status,value)=>{document.title=`__TRACK_CONTENT_BOOKMARK_RESULT__:${rid}:${status}:${value}`;};
-const callApi=(method,...args)=>new Promise((resolve,reject)=>{
-chrome.bookmarks[method](...args,value=>{
-const error=chrome.runtime?.lastError;
-error?reject(error):resolve(value);
-});
-});
-const ensureFolder=async()=>{
-const roots=await callApi("getTree");
-const topChildren=roots?.[0]?.children||[];
-const other=topChildren.find(node=>node.id==="2"||node.title==="Other bookmarks"||node.title==="Autres favoris");
-if(!other)throw Error("other_root_missing");
-let folder=(other.children||[]).find(node=>node.type==="folder"&&node.title?.trim().toLocaleLowerCase()===folderTitle.toLocaleLowerCase());
-const bookmarkBar=topChildren.find(node=>node.id==="1"||node.title==="Bookmarks bar"||node.title==="Barre de favoris");
-const legacyFolders=[
-...(other.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content"),
-...(bookmarkBar?.children||[]).filter(node=>node.type==="folder"&&node.title==="Track Content")
-];
-const mergeLegacyFolder=async(legacy,target)=>{
-const children=await callApi("getChildren",legacy.id);
-for(const child of children||[]){
-const targetChildren=await callApi("getChildren",target.id);
-await callApi("move",child.id,{parentId:target.id,index:targetChildren.length});
-}
-await callApi("remove",legacy.id);
-};
-if(folder){
-if(folder.title!==folderTitle)folder=await callApi("update",folder.id,{title:folderTitle});
-for(const legacy of legacyFolders){
-if(legacy.id!==folder.id)await mergeLegacyFolder(legacy,folder);
-}
-return folder;
-}
-if(legacyFolders.length){
-const [legacy,...remaining]=legacyFolders;
-const alreadyInOther=(other.children||[]).some(node=>node.id===legacy.id);
-if(!alreadyInOther)await callApi("move",legacy.id,{parentId:other.id,index:(other.children||[]).length});
-folder=await callApi("update",legacy.id,{title:folderTitle});
-for(const extra of remaining)await mergeLegacyFolder(extra,folder);
-return folder;
-}
-return await callApi("create",{parentId:other.id,title:folderTitle});
-};
-const run=async()=>{
-try{
-if(location.href!=="chrome://bookmarks/"&&location.href!=="chrome://bookmarks")throw Error("manager_not_open");
-if(!globalThis.chrome?.bookmarks)throw Error("bookmark_api_unavailable");
-const folder=await ensureFolder();
-if(operation==="ensure"){finish("ok",folder.id);return;}
-const children=await callApi("getChildren",folder.id);
-const duplicates=(children||[]).filter(node=>node.title===title&&node.url===url);
-if(duplicates[occurrence]){finish("ok",duplicates[occurrence].id);return;}
-const created=await callApi("create",{parentId:folder.id,index:(children||[]).length,title,url});
-finish("ok",created.id);
-}catch(error){
-const code=["manager_not_open","bookmark_api_unavailable","other_root_missing"].includes(error?.message)?error.message:"api_error";
-finish("err",code);
-}
-};
-globalThis.__trackContentBookmarkQueue=(globalThis.__trackContentBookmarkQueue||Promise.resolve()).then(run).catch(()=>finish("err","api_error"));
-})(__REQUEST_ID__,__OPERATION__,__FOLDER_TITLE__,__TITLE__,__URL__,__OCCURRENCE__);"#;
-    Ok(script
-        .replace("__REQUEST_ID__", &request_id)
-        .replace("__OPERATION__", operation)
-        .replace("__FOLDER_TITLE__", &folder_title)
-        .replace("__TITLE__", &title)
-        .replace("__URL__", &url)
-        .replace("__OCCURRENCE__", &occurrence.to_string()))
-}
-
-wrap_life_span_handler! {
-    struct Lifetime { select_new: bool, explicit_creation: bool, restore_index: Option<usize>, focus_address: bool, page_id: Option<i32>, detached: bool }
-    impl LifeSpanHandler {
-        fn on_before_popup(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32,
-            target_url: Option<&CefString>, _target_frame_name: Option<&CefString>, _target_disposition: WindowOpenDisposition,
-            _user_gesture: i32, _popup_features: Option<&PopupFeatures>, window_info: Option<&mut WindowInfo>,
-            client: Option<&mut Option<Client>>, _settings: Option<&mut BrowserSettings>,
-            _extra_info: Option<&mut Option<DictionaryValue>>, _no_javascript_access: Option<&mut i32>) -> i32 {
-            if current_surface_policy().is_some() {
-                if let Some(target) = target_url {
-                    emit(Event::PopupBlocked {
-                        target: target.to_string(),
-                    });
-                }
-                return 1;
-            }
-            if !page_lifecycle::has_room_for_new_page(total_page_count(), MAX_PAGES)
-                || STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.restore_target.is_some()))
-                || target_url.is_some_and(|target| {
-                    let target = target.to_string();
-                    !target.is_empty() && !valid_url(&target)
-                }) {
-                return 1;
-            }
-            if let Some(client) = client {
-                // A popup is a new top-level page, not the restore slot of its opener.
-                // Celle d’une page d’arrière-plan reste elle aussi en arrière-plan.
-                let select_new = !browser.is_some_and(|browser| {
-                    is_background_page(logical_page_id(browser.identifier()))
-                });
-                *client = Some(BrowserClient::new(select_new, true, None, false, None, false));
-            }
-            // Preserve real popup/opener semantics, but create its page inside the same viewport.
-            if let (Some(info), Some(config)) = (window_info, STATE.with(|s| s.borrow().as_ref().map(|s| s.config.clone()))) {
-                let native = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() };
-                *info = if crate::native_chrome::enabled() {
-                    crate::native_chrome::window_info(config.bounds)
-                } else { native.set_as_child(sys::HWND(config.parent_window as *mut _), &rect(config.bounds)) };
-            }
-            0
-        }
-        fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else { return; };
-            let closing = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let Some(state) = state.as_mut() else { return true; };
-                state.live_browsers.insert(browser.identifier(), browser.clone());
-                state.closing
-            });
-            if closing {
-                if let Some(host) = browser.host() { host.close_browser(1); }
-                return;
-            }
-            if self.page_id.is_none()
-                && self.restore_index.is_none()
-                && !page_lifecycle::has_room_for_new_page(total_page_count(), MAX_PAGES)
-            {
-                if let Some(host) = browser.host() { host.close_browser(1); }
-                return;
-            }
-            let identifier = browser.identifier();
-            let page_id = self.page_id.unwrap_or(identifier);
-            let admission = if let Some(page_id) = self.page_id {
-                BrowserAdmission::PageReplacement(page_id)
-            } else {
-                STATE.with(|state| {
-                    let state = state.borrow();
-                    let Some(state) = state.as_ref() else {
-                        return BrowserAdmission::Reject;
-                    };
-                    let slot_available = self.restore_index.is_some_and(|index| {
-                        state
-                            .restore_slots
-                            .as_ref()
-                            .and_then(|slots| slots.get(index))
-                            .is_some_and(Option::is_none)
-                    });
-                    classify_browser_creation(
-                        self.explicit_creation,
-                        self.restore_index,
-                        state.restore_target,
-                        slot_available,
-                    )
-                })
-            };
-            if admission == BrowserAdmission::IgnoreUnrequested {
-                // The shell owns tab restoration. Do not expose Chromium's
-                // independent profile restore as an extra browser tab.
-                let within_budget = STATE.with(|state| {
-                    state.borrow_mut().as_mut().is_some_and(|state| {
-                        state.unexpected_creations.accept(Instant::now())
-                    })
-                });
-                if within_budget {
-                    if let Some(host) = browser.host() { host.close_browser(1); }
-                } else {
-                    emit(Event::Error { message: "Créations Chromium non sollicitées répétées : le composant a été arrêté pour empêcher une multiplication de fenêtres.".into() });
-                    close_runtime(true);
-                }
-                return;
-            }
-            let mut request_context = browser.host().and_then(|host| host.request_context());
-            let session_id = request_context
-                .as_mut()
-                .and_then(request_context_session_id);
-            let Some(session_id) = session_id else {
-                if let Some(replace_id) = self.page_id {
-                    let restored = STATE.with(|state| {
-                        let mut state = state.borrow_mut();
-                        let state = state.as_mut()?;
-                        page_lifecycle::fail_wake(
-                            &mut state.waking_pages,
-                            &mut state.discarded_pages,
-                            replace_id,
-                        )
-                    });
-                    if let Some(restored) = restored {
-                        emit(Event::PageDiscarded {
-                            page_id: replace_id,
-                            session_id: restored.session_id,
-                            url: restored.url,
-                            title: restored.title,
-                        });
-                    }
-                }
-                emit(Event::Error { message: "La page Chromium a un contexte de session inconnu; aucune session par défaut ne sera supposée.".into() });
-                if let Some(host) = browser.host() { host.close_browser(1); }
-                return;
-            };
-            let (selected, restore_complete, bounds, visible, accepted, reject_silently, restore_order, promote_detach, failed_restore) = STATE.with(|s| {
-                let mut s = s.borrow_mut(); let s = s.as_mut().expect("CEF initialized state");
-                let mut restore_complete = false;
-                let mut accepted = true;
-                let mut reject_silently = false;
-                let mut promote_detach = false;
-                match (admission, s.restore_target) {
-                    (BrowserAdmission::RestoreSlot(index), Some(_)) => {
-                        match assign_restore_slot(
-                            &mut s.restore_target,
-                            &mut s.restore_slots,
-                            &mut s.page_order,
-                            &mut s.active_page_id,
-                            index,
-                            identifier,
-                        ) {
-                            Some(RestoreProgress::Pending) => {}
-                            Some(RestoreProgress::Complete) => restore_complete = true,
-                            None => accepted = false,
-                        }
-                    }
-                    (BrowserAdmission::NewPage, None) => {
-                        s.page_order.push(page_id);
-                        if self.select_new || s.active_page_id.is_none() {
-                            s.active_page_id = Some(page_id);
-                        } else {
-                            s.background_pages.insert(page_id);
-                        }
-                    }
-                    (BrowserAdmission::PageReplacement(replacement_id), _)
-                        if replacement_id == page_id
-                            && s.page_order.contains(&replacement_id)
-                            && s.page_sessions.get(&replacement_id) == Some(&session_id) =>
-                    {
-                        s.discarded_pages.remove(&replacement_id);
-                        let wake_intent = page_lifecycle::complete_wake(&mut s.waking_pages, replacement_id);
-                        promote_detach = wake_intent.is_some_and(|w| w.detached && !self.detached);
-                    }
-                    (BrowserAdmission::IgnoreUnrequested, _) => {
-                        accepted = false;
-                        reject_silently = true;
-                    }
-                    _ => accepted = false,
-                }
-                let failed_restore = if !accepted && self.page_id.is_some() {
-                    page_lifecycle::fail_wake(&mut s.waking_pages, &mut s.discarded_pages, page_id)
-                } else {
-                    None
-                };
-                if accepted {
-                    s.browsers.push(browser.clone());
-                    s.browser_page_ids.insert(identifier, page_id);
-                    s.page_browsers.insert(page_id, identifier);
-                    s.page_sessions.insert(page_id, session_id.clone());
-                    s.page_created_at.insert(page_id, Instant::now());
-                    s.page_metadata
-                        .entry(page_id)
-                        .or_insert_with(|| (String::new(), String::new()));
-                    if self.detached {
-                        s.detached_pages.insert(page_id);
-                    } else {
-                        s.detached_pages.remove(&page_id);
-                    }
-                }
-                let restore_order = if restore_complete {
-                    s.page_order.iter().filter_map(|id| s.page_sessions.get(id).map(|session_id| (*id, session_id.clone()))).collect()
-                } else { Vec::new() };
-                (s.active_page_id, restore_complete, s.config.bounds, s.visible, accepted, reject_silently, restore_order, promote_detach, failed_restore)
-            });
-            if !accepted {
-                if let Some(restored) = failed_restore {
-                    emit(Event::PageDiscarded {
-                        page_id,
-                        session_id: restored.session_id,
-                        url: restored.url,
-                        title: restored.title,
-                    });
-                }
-                if !reject_silently {
-                    emit(Event::Error { message: "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.".into() });
-                }
-                if let Some(host) = browser.host() { host.close_browser(1); }
-                return;
-            }
-            if promote_detach {
-                post(Command::DetachPage { page_id });
-                return;
-            }
-            if self.detached {
-                let _ = post_task(
-                    ThreadId::UI,
-                    Some(&mut DetachedWindowReady::new(page_id, session_id.clone())),
-                );
-            } else {
-                let _ = post_task(
-                    ThreadId::UI,
-                    Some(&mut WindowReady::new(page_id, self.focus_address)),
-                );
-                if self.page_id.is_some() {
-                    emit(Event::PageDetached {
-                        page_id,
-                        session_id: session_id.clone(),
-                        detached: false,
-                    });
-                }
-            }
-            if let Some(selected) = selected {
-                if selected != page_id || restore_complete {
-                    show_active(bounds, visible);
-                    if !self.detached {
-                        let _ = post_task(
-                            ThreadId::UI,
-                            Some(&mut WindowReady::new(selected, false)),
-                        );
-                    }
-                }
-                if let Some(session_id) = page_session_id(selected) {
-                    emit(Event::Activated { page_id: selected, session_id });
-                }
-            }
-            if restore_complete {
-                STATE.with(|state| {
-                    if let Some(state) = state.borrow_mut().as_mut() {
-                        state.restore_slots = None;
-                    }
-                });
-                emit(Event::RestoreComplete { page_order: restore_order, active_page_id: selected });
-            }
-        }
-        fn on_before_close(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else { return; };
-            let identifier = browser.identifier();
-            let page_id = logical_page_id(identifier);
-            crate::page_targets::remove(identifier);
-            let runtime_closed = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let Some(state) = state.as_mut() else { return false; };
-                state.live_browsers.remove(&identifier);
-                if !parent_alive(&state.config) { state.closing = true; }
-                state.closing && state.live_browsers.is_empty()
-            });
-            let Some(closed_session) = page_session_id(page_id) else {
-                // A rejected/unknown browser must not perturb the accepted page set.
-                if runtime_closed { emit(Event::Closed); quit_message_loop(); }
-                return;
-            };
-            let frame_url = browser
-                .main_frame()
-                .map(|frame| CefString::from(&frame.url()).to_string())
-                .unwrap_or_default();
-            let (
-                next,
-                bounds,
-                visible,
-                closing,
-                discarded,
-                replacement,
-                activate_after_discard,
-                wake_active,
-                need_home,
-            ) = STATE.with(|s| {
-                let mut s = s.borrow_mut(); let s = s.as_mut().expect("CEF initialized state");
-                if !parent_alive(&s.config) {s.closing=true;}
-                s.browsers.retain(|b| b.identifier() != identifier);
-                s.browser_page_ids.remove(&identifier);
-                s.page_browsers.remove(&page_id);
-                s.first_load_completed.remove(&page_id);
-                s.page_created_at.remove(&page_id);
-                let was_discarded = s.discarding_pages.remove(&page_id);
-                let activate_after_discard = s.pending_activation_pages.remove(&page_id);
-                let explicit_close = s.closing_pages.remove(&page_id);
-                let pending_replacement = s.pending_replacements.remove(&page_id);
-                let mut replacement = if explicit_close {
-                    None
-                } else {
-                    pending_replacement
-                };
-                let was_detached = s.detached_pages.remove(&page_id);
-                if (was_discarded || was_detached || replacement.is_some())
-                    && s.last_created_active == Some(page_id)
-                {
-                    s.last_created_active = None;
-                }
-                if replacement.is_none() && was_detached && !explicit_close && !s.closing {
-                    let (_, cached_url) = s
-                        .page_metadata
-                        .get(&page_id)
-                        .cloned()
-                        .unwrap_or_default();
-                    let url = page_lifecycle::merge_non_empty_url(&cached_url, &frame_url);
-                    if valid_url(&url) {
-                        replacement = Some(PendingPageReplacement {
-                            session_id: closed_session.clone(),
-                            url,
-                            detached: false,
-                        });
-                    }
-                }
-                let discard_completed =
-                    was_discarded && !explicit_close && replacement.is_none();
-                let preserve_slot = discard_completed || replacement.is_some();
-                if was_discarded
-                    && let Some(discarded) = s.discarded_pages.get_mut(&page_id)
-                    && !frame_url.is_empty()
-                    && frame_url != "about:blank"
-                {
-                    discarded.url = frame_url.clone();
-                }
-                if !preserve_slot {
-                    let old_index = s.page_order.iter().position(|id| *id == page_id).unwrap_or(0);
-                    let next_in_session = page_lifecycle::next_page_in_session_on_close(
-                        &s.page_order,
-                        &s.page_sessions,
-                        page_id,
-                    );
-                    s.page_order.retain(|id| *id != page_id);
-                    s.page_sessions.remove(&page_id);
-                    s.page_metadata.remove(&page_id);
-                    s.favicons.closed(page_id);
-                    s.discarded_pages.remove(&page_id);
-                    s.waking_pages.remove(&page_id);
-                    s.background_pages.remove(&page_id);
-                    if s.active_page_id == Some(page_id) {
-                        s.active_page_id = next_in_session.or_else(|| {
-                            if old_index > 0 {
-                                s.page_order.get(old_index - 1).copied()
-                            } else {
-                                s.page_order.first().copied()
-                            }
-                        });
-                    }
-                }
-                let wake_active = s.active_page_id.filter(|id| {
-                    s.discarded_pages.contains_key(id) && !s.waking_pages.contains_key(id)
-                });
-                let next = s.active_page_id.and_then(|id| {
-                    let browser_id = s.page_browsers.get(&id).copied()?;
-                    s.browsers.iter().find(|b| b.identifier() == browser_id).cloned()
-                });
-                let need_home = replacement.is_none()
-                    && s.page_order.is_empty()
-                    && s.waking_pages.is_empty();
-                (
-                    next,
-                    s.config.bounds,
-                    s.visible,
-                    s.closing,
-                    discard_completed.then(|| s.discarded_pages.get(&page_id).cloned()).flatten(),
-                    replacement,
-                    activate_after_discard,
-                    wake_active,
-                    need_home,
-                )
-            });
-            let has_replacement = replacement.is_some();
-            if let Some(discarded) = discarded {
-                emit(Event::PageDiscarded {
-                    page_id,
-                    session_id: discarded.session_id,
-                    url: discarded.url,
-                    title: discarded.title,
-                });
-                if activate_after_discard && !closing {
-                    activate_page(page_id);
-                }
-            } else if let Some(replacement) = replacement {
-                if !closing
-                    && !create_browser_for_page(
-                        &replacement.url,
-                        &replacement.session_id,
-                        page_id,
-                        replacement.detached,
-                    )
-                {
-                    emit(Event::Error {
-                        message: "Impossible de recréer l’onglet Chromium après son remplacement.".into(),
-                    });
-                }
-            } else {
-                emit(Event::PageClosed { page_id, session_id: closed_session.clone() });
-            }
-            if closing {
-                if runtime_closed {emit(Event::Closed);quit_message_loop();}
-            } else if let Some(next) = next {
-                show_active(bounds, visible);
-                let next_page_id = logical_page_id(next.identifier());
-                if !STATE.with(|state| {
-                    state
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|state| state.detached_pages.contains(&next_page_id))
-                }) {
-                    let _ = post_task(ThreadId::UI, Some(&mut WindowReady::new(next_page_id, false)));
-                }
-                if let Some(session_id) = page_session_id(next_page_id) {
-                    emit(Event::Activated { page_id: next_page_id, session_id });
-                }
-                emit_page_metadata(&next, None);
-            } else if let Some(wake_id) = wake_active {
-                activate_page(wake_id);
-            } else if has_replacement || !need_home {
-                // Keep the surviving sleeping, waking, or replacement tab slot without opening a stray home page.
-            } else if !create_browser(DEFAULT_HOME_URL, &closed_session, None) {
-                emit(Event::Error { message: "Impossible de conserver une page d’accueil active.".into() });
-                close_runtime(true);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        ActiveOffscreenRendererAuthorization, BeginRestoreOutcome, BrowserAdmission,
-        ChildVisibilitySync, Event, FIRST_LOAD_PRESENTATION_GRACE, RestoreProgress, SurfacePolicy,
-        assign_restore_slot, before_download_decision, begin_restore, classify_browser_creation,
-        download_blocked_event, first_load_grace_expired, holds_in_background,
-        is_chrome_extension_download, is_managed_download, is_meaningful_page_ready_title,
-        navigation_allowed, page_creation_allowed, offscreen_navigation_allowed, offscreen_render_url_active,
-        offscreen_render_url_allowed, phase_for_unready_native_window,
+        ChildVisibilitySync, FIRST_LOAD_PRESENTATION_GRACE, first_load_grace_expired,
+        holds_in_background, is_meaningful_page_ready_title, phase_for_unready_native_window,
         presentation_phase_for_page, reconcile_native_child_visibility,
-        sanitize_load_extension_dirs, surface_can_download, surface_download_path,
-        take_managed_download, validate_surface_policy,
     };
     use std::collections::HashSet;
     use std::time::{Duration, Instant};
-
-    const VALID_OFFSCREEN_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&compositionId=123e4567-e89b-12d3-a456-426614174000&revision=1&runId=123e4567-e89b-12d3-a456-426614174001&renderMode=cef_osr&tcRenderer=1";
-    const VALID_CANVAS_RENDER_ROUTE: &str = "http://127.0.0.1:17384/?token=0123456789abcdef0123456789abcdef0123456789abcdef&projectId=00000001&runId=agent-run-123e4567-e89b-12d3-a456-426614174000&renderer=canvas-webcodecs&action=render&renderMode=cef_osr&tcRenderer=1";
-
-    fn authorization_for(url: &str, lease_id: &str) -> ActiveOffscreenRendererAuthorization {
-        let claims = super::parse_offscreen_renderer_url(url)
-            .expect("the test route must satisfy the shared OSR URL contract");
-        ActiveOffscreenRendererAuthorization {
-            lease_id: lease_id.to_owned(),
-            owner_run_id: claims.run_id,
-            url: claims.canonical_url,
-        }
-    }
-
-    fn hyperframes_download_policy() -> SurfacePolicy {
-        SurfacePolicy {
-            navigation_origins: Some(vec!["http://localhost:13002".to_owned()]),
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: vec!["mp4".to_owned()],
-            filename_prefix: "hyperframes".to_owned(),
-            allow_data_downloads: true,
-            allow_blob_downloads: true,
-            download_origins: Some(vec!["http://localhost:13002".to_owned()]),
-        }
-    }
 
     #[test]
     fn a_background_page_stays_out_of_the_way_until_it_becomes_active() {
@@ -4000,20 +2285,6 @@ mod tests {
             !holds_in_background(Some(1), &background, 2),
             "une page ordinaire s’active au clic"
         );
-    }
-
-    #[test]
-    fn denied_download_emits_feedback_before_cef_cancels_it() {
-        let event = download_blocked_event(
-            "http://localhost:55555/export.mp4",
-            &hyperframes_download_policy(),
-        )
-        .expect("off-project download must produce a rejection event");
-
-        assert!(matches!(
-            event,
-            Event::DownloadRejected { ref filename } if filename == "export.mp4"
-        ));
     }
 
     #[test]
@@ -4130,520 +2401,5 @@ mod tests {
             "__TRACK_CONTENT_BOOKMARK_RESULT__:req-1:ok:42",
             "chrome://bookmarks/"
         ));
-    }
-
-    #[test]
-    fn allowed_surface_download_does_not_produce_a_rejection_event() {
-        assert!(
-            download_blocked_event(
-                "http://localhost:13002/export.mp4",
-                &hyperframes_download_policy(),
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn empty_surface_policy_allows_blank_but_rejects_network_and_file_navigation() {
-        let policy = SurfacePolicy {
-            navigation_origins: Some(Vec::new()),
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: Vec::new(),
-            filename_prefix: "canvas-render".to_owned(),
-            allow_data_downloads: false,
-            allow_blob_downloads: false,
-            download_origins: Some(Vec::new()),
-        };
-
-        validate_surface_policy(&policy)
-            .expect("an empty extension allow-list is a valid deny-all download policy");
-        assert!(surface_download_path("capture.mp4", &policy).is_none());
-        assert!(download_blocked_event("http://127.0.0.1:17384/capture.mp4", &policy).is_some());
-        assert!(navigation_allowed("about:blank", Some(&policy)));
-        assert!(!navigation_allowed("about:blank", None));
-        assert!(page_creation_allowed("about:blank", None));
-        assert!(!page_creation_allowed("file:///C:/", None));
-        assert!(!navigation_allowed(
-            "http://127.0.0.1:17384/?tcRenderer=1",
-            Some(&policy)
-        ));
-        assert!(!navigation_allowed("https://example.com/", Some(&policy)));
-        assert!(!navigation_allowed("file:///C:/secret.txt", Some(&policy)));
-    }
-
-    #[test]
-    fn empty_download_allow_list_fails_closed_for_an_allowed_origin() {
-        let policy = SurfacePolicy {
-            navigation_origins: Some(Vec::new()),
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: Vec::new(),
-            filename_prefix: "canvas-render".to_owned(),
-            allow_data_downloads: false,
-            allow_blob_downloads: false,
-            download_origins: Some(vec!["http://127.0.0.1:17384".to_owned()]),
-        };
-        validate_surface_policy(&policy).expect("an empty allow-list means deny all downloads");
-
-        let url = "http://127.0.0.1:17384/capture.mp4";
-        assert!(!surface_can_download(url, &policy));
-        assert!(download_blocked_event(url, &policy).is_some());
-        let decision = before_download_decision(url, "capture.mp4", &policy);
-        assert_eq!(
-            decision.return_value, 1,
-            "rejection is consumed instead of using Chrome default handling"
-        );
-        assert!(decision.path.is_none());
-        assert!(surface_download_path("capture.mp4", &policy).is_none());
-    }
-
-    #[test]
-    fn unrestricted_manual_browser_policy_keeps_safe_chrome_pages_and_http_navigation() {
-        let policy = SurfacePolicy {
-            navigation_origins: None,
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: vec!["png".to_owned()],
-            filename_prefix: "flow".to_owned(),
-            allow_data_downloads: true,
-            allow_blob_downloads: true,
-            download_origins: None,
-        };
-        assert!(navigation_allowed(
-            "https://flow.google.com/",
-            Some(&policy)
-        ));
-        assert!(navigation_allowed(
-            "http://example.test/path",
-            Some(&policy)
-        ));
-        assert!(navigation_allowed("chrome://bookmarks/", Some(&policy)));
-        assert!(navigation_allowed("chrome://extensions/", Some(&policy)));
-        assert!(!navigation_allowed("file:///C:/secret.txt", Some(&policy)));
-        assert!(!navigation_allowed(
-            "https://user:pass@example.test/",
-            Some(&policy)
-        ));
-    }
-
-    #[test]
-    fn offscreen_renderer_allows_only_its_local_root_route() {
-        let studio_authorization = authorization_for(VALID_OFFSCREEN_RENDER_ROUTE, "lease-studio");
-        let canvas_authorization = authorization_for(VALID_CANVAS_RENDER_ROUTE, "lease-canvas");
-        let export_frame_route =
-            VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=export-frame");
-        let export_frame_authorization =
-            authorization_for(&export_frame_route, "lease-export-frame");
-
-        assert!(offscreen_render_url_allowed(
-            "about:blank#track-content-offscreen-renderer-v1",
-            None
-        ));
-        assert!(!offscreen_render_url_allowed(
-            VALID_OFFSCREEN_RENDER_ROUTE,
-            None
-        ));
-        assert!(offscreen_render_url_allowed(
-            VALID_OFFSCREEN_RENDER_ROUTE,
-            Some(&studio_authorization)
-        ));
-        assert!(offscreen_render_url_allowed(
-            VALID_CANVAS_RENDER_ROUTE,
-            Some(&canvas_authorization)
-        ));
-        assert!(offscreen_render_url_allowed(
-            &export_frame_route,
-            Some(&export_frame_authorization)
-        ));
-        assert!(offscreen_render_url_active(
-            VALID_OFFSCREEN_RENDER_ROUTE,
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_active(
-            "about:blank#track-content-offscreen-renderer-v1",
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            VALID_CANVAS_RENDER_ROUTE,
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("http://", "https://"),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("127.0.0.1", "localhost"),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("/?token=", "/composition.js?token="),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &format!("{VALID_OFFSCREEN_RENDER_ROUTE}&other=1"),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &format!("{VALID_OFFSCREEN_RENDER_ROUTE}&tcRenderer=1"),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("&tcRenderer=1", ""),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_OFFSCREEN_RENDER_ROUTE.replace("renderMode=cef_osr", "renderMode=tools_iframe"),
-            Some(&studio_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("renderer=canvas-webcodecs", "renderer=other"),
-            Some(&canvas_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("action=render", "action=navigate"),
-            Some(&canvas_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("&tcRenderer=1", "&tcRenderer=1&other=1"),
-            Some(&canvas_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            &VALID_CANVAS_RENDER_ROUTE.replace("127.0.0.1:17384", "127.0.0.1"),
-            Some(&canvas_authorization)
-        ));
-        assert!(!offscreen_render_url_allowed(
-            "http://127.0.0.1:17384/",
-            Some(&canvas_authorization)
-        ));
-    }
-
-    #[test]
-    fn offscreen_renderer_blocks_subframe_navigation() {
-        let authorization = authorization_for(VALID_OFFSCREEN_RENDER_ROUTE, "lease-navigation");
-        assert!(offscreen_navigation_allowed(
-            true,
-            VALID_OFFSCREEN_RENDER_ROUTE,
-            Some(&authorization)
-        ));
-        assert!(!offscreen_navigation_allowed(
-            false,
-            VALID_OFFSCREEN_RENDER_ROUTE,
-            Some(&authorization)
-        ));
-        assert!(!offscreen_navigation_allowed(
-            true,
-            VALID_OFFSCREEN_RENDER_ROUTE,
-            None
-        ));
-        assert!(!offscreen_navigation_allowed(
-            false,
-            "https://example.com/frame.html",
-            Some(&authorization)
-        ));
-    }
-
-    #[test]
-    fn prearmed_restore_ignores_cef_profile_pages_before_the_shell_snapshot() {
-        assert_eq!(
-            classify_browser_creation(false, None, Some((1, 3)), false),
-            BrowserAdmission::IgnoreUnrequested,
-        );
-    }
-
-    #[test]
-    fn restore_accepts_only_explicit_pages_with_open_slots() {
-        assert_eq!(
-            classify_browser_creation(true, Some(0), Some((1, 3)), true),
-            BrowserAdmission::RestoreSlot(0),
-        );
-        assert_eq!(
-            classify_browser_creation(true, None, Some((1, 3)), false),
-            BrowserAdmission::Reject,
-        );
-        assert_eq!(
-            classify_browser_creation(true, Some(3), Some((1, 3)), true),
-            BrowserAdmission::Reject,
-        );
-    }
-
-    #[test]
-    fn normal_explicit_tabs_remain_available_after_restore() {
-        assert_eq!(
-            classify_browser_creation(true, None, None, false),
-            BrowserAdmission::NewPage,
-        );
-        assert_eq!(
-            classify_browser_creation(false, None, None, false),
-            BrowserAdmission::IgnoreUnrequested,
-        );
-    }
-
-    #[test]
-    fn prearmed_restore_rejects_an_unindexed_popup_then_finishes_in_snapshot_order() {
-        let plan = (1, 2);
-        let mut restore_plan = Some(plan);
-        let mut restore_target = Some(plan);
-        let mut restore_slots = Some(vec![None, None]);
-        let mut page_order = Vec::new();
-        let mut active_page_id = None;
-
-        // Protocol 14: initial browser fills `active_index` (slot 1).
-        assert_eq!(
-            classify_browser_creation(true, Some(1), restore_target, true),
-            BrowserAdmission::RestoreSlot(1),
-        );
-        assert_eq!(
-            assign_restore_slot(
-                &mut restore_target,
-                &mut restore_slots,
-                &mut page_order,
-                &mut active_page_id,
-                1,
-                202,
-            ),
-            Some(RestoreProgress::Pending),
-        );
-        assert_eq!(active_page_id, Some(202));
-
-        let before_unindexed = (
-            restore_plan,
-            restore_target,
-            restore_slots.clone(),
-            page_order.clone(),
-            active_page_id,
-        );
-        assert_eq!(
-            classify_browser_creation(true, None, restore_target, false),
-            BrowserAdmission::Reject,
-        );
-        assert_eq!(
-            (
-                restore_plan,
-                restore_target,
-                restore_slots.clone(),
-                page_order.clone(),
-                active_page_id,
-            ),
-            before_unindexed,
-        );
-
-        assert_eq!(
-            begin_restore(
-                &mut restore_plan,
-                &mut restore_target,
-                &mut restore_slots,
-                &page_order,
-                2,
-                plan,
-            ),
-            BeginRestoreOutcome::Duplicate,
-        );
-        assert_eq!(restore_slots, Some(vec![None, Some(202)]));
-
-        assert_eq!(
-            classify_browser_creation(true, Some(0), restore_target, true),
-            BrowserAdmission::RestoreSlot(0),
-        );
-        assert_eq!(
-            assign_restore_slot(
-                &mut restore_target,
-                &mut restore_slots,
-                &mut page_order,
-                &mut active_page_id,
-                0,
-                101,
-            ),
-            Some(RestoreProgress::Complete),
-        );
-        assert_eq!(page_order, vec![101, 202]);
-        assert_eq!(active_page_id, Some(202));
-        assert_eq!(restore_target, None);
-    }
-
-    #[test]
-    fn lazy_restore_with_active_index_3_of_7_loads_only_slot_3_and_keeps_exact_order() {
-        let plan = (3, 7);
-        let mut restore_plan = None;
-        let mut restore_target = None;
-        let mut restore_slots = None;
-        let mut page_order = vec![1];
-        let mut active_page_id = None;
-
-        assert_eq!(
-            begin_restore(
-                &mut restore_plan,
-                &mut restore_target,
-                &mut restore_slots,
-                &page_order,
-                1,
-                plan,
-            ),
-            BeginRestoreOutcome::Started,
-        );
-        assert_eq!(
-            restore_slots,
-            Some(vec![None, None, None, Some(1), None, None, None])
-        );
-
-        for idx in [0, 1, 2, 4, 5] {
-            let dormant_id = super::dormant_restore_page_id(idx);
-            assert_eq!(
-                assign_restore_slot(
-                    &mut restore_target,
-                    &mut restore_slots,
-                    &mut page_order,
-                    &mut active_page_id,
-                    idx,
-                    dormant_id,
-                ),
-                Some(RestoreProgress::Pending),
-            );
-        }
-        let last_dormant_id = super::dormant_restore_page_id(6);
-        assert_eq!(
-            assign_restore_slot(
-                &mut restore_target,
-                &mut restore_slots,
-                &mut page_order,
-                &mut active_page_id,
-                6,
-                last_dormant_id,
-            ),
-            Some(RestoreProgress::Complete),
-        );
-
-        let expected_order = vec![
-            super::dormant_restore_page_id(0),
-            super::dormant_restore_page_id(1),
-            super::dormant_restore_page_id(2),
-            1,
-            super::dormant_restore_page_id(4),
-            super::dormant_restore_page_id(5),
-            super::dormant_restore_page_id(6),
-        ];
-        assert_eq!(page_order, expected_order);
-        assert_eq!(active_page_id, Some(1));
-        assert_eq!(restore_target, None);
-        let unique: HashSet<i32> = page_order.iter().copied().collect();
-        assert_eq!(unique.len(), 7);
-    }
-
-    #[test]
-    fn extension_download_is_delegated_on_navigator_surface() {
-        let policy = SurfacePolicy {
-            navigation_origins: None,
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: vec!["png".to_owned(), "mp4".to_owned()],
-            filename_prefix: "flow".to_owned(),
-            allow_data_downloads: true,
-            allow_blob_downloads: true,
-            download_origins: None,
-        };
-        assert!(is_chrome_extension_download(
-            "https://clients2.googleusercontent.com/crx/blobs/abc123",
-            "download",
-            "application/octet-stream",
-            &policy
-        ));
-        assert!(is_chrome_extension_download(
-            "https://clients2.google.com/service/update2/crx?response=redirect",
-            "",
-            "",
-            &policy
-        ));
-        assert!(is_chrome_extension_download(
-            "https://chromewebstore.google.com/detail/foo/bar.crx",
-            "",
-            "",
-            &policy
-        ));
-        assert!(is_chrome_extension_download(
-            "https://example.org/ext",
-            "ublock-lite.CRX",
-            "",
-            &policy
-        ));
-        assert!(is_chrome_extension_download(
-            "https://example.org/ext",
-            "bundle.bin",
-            "application/x-chrome-extension",
-            &policy
-        ));
-        assert!(!is_chrome_extension_download(
-            "https://evil.example/clients2.googleusercontent.com/crx/fake",
-            "image.png",
-            "image/png",
-            &policy
-        ));
-        assert!(!is_chrome_extension_download(
-            "https://user:pass@clients2.googleusercontent.com/crx/abc",
-            "",
-            "",
-            &policy
-        ));
-    }
-
-    #[test]
-    fn extension_download_stays_blocked_on_restricted_local_surface() {
-        let policy = SurfacePolicy {
-            navigation_origins: Some(vec!["http://127.0.0.1:3100".to_owned()]),
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: vec!["png".to_owned()],
-            filename_prefix: "tools".to_owned(),
-            allow_data_downloads: false,
-            allow_blob_downloads: false,
-            download_origins: Some(vec!["http://127.0.0.1:3100".to_owned()]),
-        };
-        assert!(!is_chrome_extension_download(
-            "https://clients2.googleusercontent.com/crx/blobs/abc123",
-            "ext.crx",
-            "application/x-chrome-extension",
-            &policy
-        ));
-    }
-
-    #[test]
-    fn non_extension_rejected_download_is_never_marked_managed() {
-        let policy = SurfacePolicy {
-            navigation_origins: None,
-            download_directory: std::env::temp_dir(),
-            allowed_download_extensions: vec!["png".to_owned()],
-            filename_prefix: "flow".to_owned(),
-            allow_data_downloads: true,
-            allow_blob_downloads: true,
-            download_origins: None,
-        };
-        let decision = before_download_decision("https://example.org/app.exe", "app.exe", &policy);
-        assert!(decision.path.is_none());
-        assert_eq!(decision.return_value, 1);
-        assert!(!is_managed_download(999_999));
-        assert!(!take_managed_download(999_999));
-    }
-
-    #[test]
-    fn sanitize_load_extension_dirs_filters_deduplicates_and_strips_verbatim_prefix() {
-        let base = std::env::temp_dir().join(format!("tc-ext-dirs-{}", uuid::Uuid::new_v4()));
-        let valid_a = base.join("ext-a");
-        let valid_b = base.join("ext-b");
-        let with_comma = base.join("ext,bad");
-        let no_manifest = base.join("no-manifest");
-        for d in [&valid_a, &valid_b, &with_comma, &no_manifest] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        std::fs::write(valid_a.join("manifest.json"), "{}").unwrap();
-        std::fs::write(valid_b.join("manifest.json"), "{}").unwrap();
-        std::fs::write(with_comma.join("manifest.json"), "{}").unwrap();
-
-        let result = sanitize_load_extension_dirs(&[
-            valid_a.clone(),
-            valid_a.clone(),
-            with_comma,
-            no_manifest,
-            valid_b.clone(),
-        ])
-        .expect("at least two valid extension dirs");
-        let parts: Vec<&str> = result.split(',').collect();
-        assert_eq!(parts.len(), 2);
-        assert!(!result.starts_with(r"\\?\"));
-        assert!(!result.contains("ext,bad"));
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -1,13 +1,11 @@
-// Capture propre 1920x1080 d'une page officielle via CEF intégré (Lot B — BenchLab / preuves web).
+// Capture propre 1920x1080 d'une page officielle via la CLI Rust native (`browser open --screenshot`).
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { connectPage, targets } from './cdp.mjs';
-import { submit } from './core.mjs';
+import { native } from './core.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function validatePublicHttpsUrl(rawUrl) {
   let parsed;
@@ -51,78 +49,63 @@ export async function captureWebProof(executable, options = {}) {
   if (!/^\d{8,}$/u.test(folderId)) {
     throw new Error('--folder-id numérique (>= 8 chiffres) requis pour capture-web-proof.');
   }
-  const timeoutMs = Math.min(15_000, Math.max(2_000, Number(options.timeoutMs || 8_000)));
-  const width = 1920;
-  const height = 1080;
+  const timeoutMs = Math.min(180_000, Math.max(15_000, Number(options.timeoutMs || 30_000)));
+  const waitMs = Math.min(10_000, Math.max(400, Number(options.waitMs || 600)));
+  const outDir = path.join(REPO_ROOT, 'medias', folderId, '01_sources', 'references');
+  await mkdir(outDir, { recursive: true });
+  const tempPath = path.join(outDir, `.webproof-${process.pid}-${Date.now()}.tmp.png`);
 
-  await submit(executable, { command: { action: 'browser_navigate', url: url.href } }, options);
-  const deadline = Date.now() + timeoutMs;
-  let target = null;
-  while (Date.now() < deadline) {
-    const inv = await targets(executable, 'chrome_sites');
-    target = inv.targets.find((t) => {
-      try {
-        return new URL(t.url).hostname === url.hostname;
-      } catch {
-        return false;
-      }
-    });
-    if (target) break;
-    await delay(350);
-  }
-  if (!target) {
-    throw new Error(`Onglet CEF introuvable pour ${url.hostname} après ${timeoutMs} ms.`);
+  const args = [
+    'browser',
+    'open',
+    url.href,
+    '--screenshot',
+    tempPath,
+    '--wait-ms',
+    String(waitMs),
+    '--timeout-ms',
+    String(timeoutMs),
+  ];
+  if (options.browserProfile) {
+    args.push('--session', String(options.browserProfile));
   }
 
-  const page = await connectPage(executable, 'chrome_sites', target.id);
+  let result;
   try {
-    await page.send('Emulation.setDeviceMetricsOverride', {
-      width,
-      height,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    while (Date.now() < deadline) {
-      const st = await page.send('Runtime.evaluate', {
-        expression: 'document.readyState',
-        returnByValue: true,
-      });
-      if (st?.result?.value === 'complete') break;
-      await delay(300);
+    result = await native(executable, args);
+    if (!result?.ok) {
+      await unlink(tempPath).catch(() => {});
+      throw new Error(
+        result?.message ||
+          `Capture web-proof refusée par CEF (${result?.status || 'inconnu'}).`,
+      );
     }
-    await delay(400);
-    const shot = await page.send('Page.captureScreenshot', { format: 'png' });
-    const bytes = Buffer.from(shot.data || '', 'base64');
+    const bytes = await readFile(tempPath);
     if (!bytes.length) {
+      await unlink(tempPath).catch(() => {});
       throw new Error('Capture PNG vide retournée par CEF.');
     }
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const outDir = path.join(REPO_ROOT, 'medias', folderId, '01_sources', 'references');
-    await mkdir(outDir, { recursive: true });
     const slug = safeSlug(`${url.hostname}-${url.pathname.split('/').filter(Boolean).slice(0, 2).join('-')}`);
     const fileName = `webproof_${slug}_${sha256.slice(0, 8)}.png`;
     const absPath = path.join(outDir, fileName);
-    await writeFile(absPath, bytes);
+    await rename(tempPath, absPath);
 
     return {
       schema_version: 1,
       ok: true,
       folder_id: folderId,
-      source_url: url.href,
+      source_url: result.url || url.href,
       media_path: absPath,
       relative_media_path: `01_sources/references/${fileName}`,
       sha256,
       bytes: bytes.length,
-      width,
-      height,
+      width: 1920,
+      height: 1080,
       provenance: 'official_web_proof_capture',
     };
-  } finally {
-    try {
-      await page.send('Emulation.clearDeviceMetricsOverride', {});
-    } catch {
-      // ignore cleanup error
-    }
-    page.close();
+  } catch (error) {
+    await unlink(tempPath).catch(() => {});
+    throw error;
   }
 }

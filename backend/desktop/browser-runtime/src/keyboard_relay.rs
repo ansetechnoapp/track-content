@@ -1,7 +1,12 @@
-//! Relais clavier Win32/CEF (protocole v13) : transmet une liste
-//! blanche stricte de raccourcis globaux du Shell vers l'hôte Rust/WebView2
-//! avant que Chromium ne les consomme, tout en préservant AZERTY/AltGr et la
-//! saisie dans les champs éditables.
+//! Relais clavier Win32/CEF : transmet une liste blanche stricte de raccourcis
+//! globaux du Shell vers l'hôte Rust/WebView2 avant que Chromium ne les consomme,
+//! tout en préservant AZERTY/AltGr et la saisie dans les champs éditables.
+//!
+//! Contrat partagé avec `frontend/desktop-ui/src/App.svelte` et `shellShortcuts.ts` :
+//! - `Ctrl+Maj+E` (`toggle_browser`) : global partout, y compris en champ éditable.
+//! - `Ctrl+K` (`command_palette`) : uniquement hors champ éditable.
+//! - `Ctrl+Maj+B` (`toggle_rail`) : uniquement hors champ éditable.
+//! - `Ctrl+Maj+S` (`toggle_sessions`) : uniquement hors champ éditable.
 
 use cef::*;
 
@@ -94,8 +99,9 @@ impl BrowserAppearance {
 /// - **AZERTY / AltGr** : sous Windows, AltGr envoie `Ctrl+Alt`. Toute frappe
 ///   combinant `Ctrl` et `Alt` est immédiatement ignorée pour préserver
 ///   `{ [ | @ ] } ~ #`.
-/// - **Champs éditables** : `Ctrl+K` n'est relayé que hors champ éditable afin
-///   de préserver l'insertion de lien dans YouTube Studio / Google Docs.
+/// - **Champs éditables** : seul `Ctrl+Maj+E` (bascule Studio <-> Navigateur)
+///   reste actif dans un champ éditable ; `Ctrl+K`, `Ctrl+Maj+B` et `Ctrl+Maj+S`
+///   exigent `!focus_on_editable_field` (parité stricte avec `App.svelte`).
 /// - **Raccourcis locaux** : `Ctrl+C/V/X/Z/Y/A/F/L/R` et `Ctrl+T/W/Tab/1..9`
 ///   restent intégralement gérés par Chromium / `native_commands.rs`.
 pub fn classify_shell_shortcut(
@@ -116,10 +122,10 @@ pub fn classify_shell_shortcut(
     }
 
     match (windows_key_code, shift) {
-        (VK_K, false) if !focus_on_editable_field => Some(ShellShortcut::CommandPalette),
         (VK_E, true) => Some(ShellShortcut::ToggleBrowser),
-        (VK_B, true) => Some(ShellShortcut::ToggleRail),
-        (VK_S, true) => Some(ShellShortcut::ToggleSessions),
+        (VK_K, false) if !focus_on_editable_field => Some(ShellShortcut::CommandPalette),
+        (VK_B, true) if !focus_on_editable_field => Some(ShellShortcut::ToggleRail),
+        (VK_S, true) if !focus_on_editable_field => Some(ShellShortcut::ToggleSessions),
         _ => None,
     }
 }
@@ -165,6 +171,7 @@ wrap_keyboard_handler! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!("../../crates/tc-core/src/ui_root.rs");
 
     #[test]
     fn relays_whitelisted_shortcuts_and_protects_azerty_altgr() {
@@ -172,22 +179,30 @@ mod tests {
             classify_shell_shortcut(VK_K, FLAG_CONTROL_DOWN, false),
             Some(ShellShortcut::CommandPalette)
         );
-        // Dans un champ texte (YouTube Studio / Docs), Ctrl+K reste à la page.
+        // Dans un champ texte (YouTube Studio / Docs), Ctrl+K / Ctrl+Maj+B / Ctrl+Maj+S restent à la page.
         assert_eq!(
             classify_shell_shortcut(VK_K, FLAG_CONTROL_DOWN, true),
             None
         );
-        // Ctrl+Maj+E bascule Studio <-> Navigateur partout.
+        assert_eq!(
+            classify_shell_shortcut(VK_B, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, true),
+            None
+        );
+        assert_eq!(
+            classify_shell_shortcut(VK_S, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, true),
+            None
+        );
+        // Ctrl+Maj+E bascule Studio <-> Navigateur partout, y compris en champ éditable.
         assert_eq!(
             classify_shell_shortcut(VK_E, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, true),
             Some(ShellShortcut::ToggleBrowser)
         );
-        // Ctrl+Maj+B replie/déplie le rail Navigateur.
+        // Ctrl+Maj+B replie/déplie le rail Navigateur hors champ éditable.
         assert_eq!(
             classify_shell_shortcut(VK_B, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, false),
             Some(ShellShortcut::ToggleRail)
         );
-        // Ctrl+Maj+S bascule le panneau Sessions du Navigateur.
+        // Ctrl+Maj+S bascule le panneau Sessions du Navigateur hors champ éditable.
         assert_eq!(
             classify_shell_shortcut(VK_S, FLAG_CONTROL_DOWN | FLAG_SHIFT_DOWN, false),
             Some(ShellShortcut::ToggleSessions)
@@ -252,6 +267,25 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_tokens_stay_in_parity_with_frontend_shell_shortcuts() {
+        let desktop_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let ts = std::fs::read_to_string(ui_root(desktop_root).join("src/lib/shellShortcuts.ts"))
+            .expect("shellShortcuts.ts de l'interface");
+        for shortcut in [
+            ShellShortcut::CommandPalette,
+            ShellShortcut::ToggleBrowser,
+            ShellShortcut::ToggleRail,
+            ShellShortcut::ToggleSessions,
+        ] {
+            let quoted = format!("'{}'", shortcut.token());
+            assert!(
+                ts.contains(&quoted),
+                "jeton {quoted} absent de shellShortcuts.ts"
+            );
+        }
+    }
+
+    #[test]
     fn appearance_maps_tokens_and_win32_colorref() {
         assert_eq!(BrowserAppearance::from_token("dark"), Some(BrowserAppearance::Dark));
         assert_eq!(BrowserAppearance::from_token("LIGHT"), Some(BrowserAppearance::Light));
@@ -266,7 +300,6 @@ mod tests {
 
     #[test]
     fn backgrounds_are_the_shell_design_tokens() {
-        include!("../../crates/tc-core/src/ui_root.rs");
         let desktop_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let tokens = std::fs::read_to_string(ui_root(desktop_root).join("src/styles/tokens.css"))
             .expect("tokens.css de l'interface");

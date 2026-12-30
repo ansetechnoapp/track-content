@@ -497,19 +497,35 @@
           .catch(() => undefined);
         return;
       }
+      // Parité stricte avec `browser-runtime/src/keyboard_relay.rs` :
+      // `Ctrl+Maj+E` bascule Studio <-> Navigateur partout, y compris en champ éditable.
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        !altGr &&
+        event.key.toLowerCase() === 'e'
+      ) {
+        event.preventDefault();
+        runShellShortcut('toggle_browser');
+        return;
+      }
+
+      const isEditable = isEditableKeyboardTarget(event.target);
+
+      // `Ctrl+K` uniquement hors champ éditable (parité stricte avec `keyboard_relay.rs`).
       if (
         (event.ctrlKey || event.metaKey) &&
         !event.shiftKey &&
         !event.altKey &&
         !altGr &&
+        !isEditable &&
         event.key.toLowerCase() === 'k'
       ) {
         event.preventDefault();
         runShellShortcut('command_palette');
         return;
       }
-
-      const isEditable = isEditableKeyboardTarget(event.target);
 
       // Lot B3: Browser tab shortcuts when focus is in WebView2 UI.
       if (
@@ -540,9 +556,9 @@
           }
         }
         const shifted = event.key.toLowerCase();
-        if (shifted === 'b' || shifted === 'e') {
+        if (shifted === 'b') {
           event.preventDefault();
-          runShellShortcut(shifted === 'b' ? 'toggle_rail' : 'toggle_browser');
+          runShellShortcut('toggle_rail');
           return;
         }
         if (shifted === 's' && app.isBrowser) {

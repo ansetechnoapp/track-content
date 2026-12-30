@@ -157,15 +157,6 @@
     window.visualViewport?.addEventListener('resize', syncViewport);
     window.addEventListener('blur', onWindowBlur);
     void browser.refresh();
-    const timer = window.setInterval(() => {
-      nowMs = Date.now();
-      const phase = browser.snapshot?.flow.presentationPhase ?? 'hidden';
-      if (phase !== lastObservedPhase) {
-        lastObservedPhase = phase;
-        phaseSinceMs = nowMs;
-      }
-      void browser.refresh();
-    }, 500);
     syncViewport();
     return () => {
       observer?.disconnect();
@@ -173,9 +164,34 @@
       window.visualViewport?.removeEventListener('resize', syncViewport);
       window.removeEventListener('blur', onWindowBlur);
       stopWatching();
-      window.clearInterval(timer);
       browser.releaseViewport(mode);
     };
+  });
+
+  // Suivi réactif de la phase de présentation (alimenté par le push `browser.state.updated`).
+  $effect(() => {
+    const phase = presentationPhase;
+    if (phase !== lastObservedPhase) {
+      lastObservedPhase = phase;
+      const now = Date.now();
+      phaseSinceMs = now;
+      nowMs = now;
+    }
+  });
+
+  // Minuterie active uniquement hors phase `visible` : 0 timer et 0 polling RPC en régime permanent.
+  $effect(() => {
+    if (presentationPhase === 'visible') return;
+    nowMs = Date.now();
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      nowMs = Date.now();
+      ticks += 1;
+      if (ticks % 3 === 0 && !overlayHidden) {
+        void browser.refresh();
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
   });
 
   $effect(() => {

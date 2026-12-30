@@ -1,4 +1,5 @@
 // Build the public CEF component inside the existing repository and shared lease.
+import {execFileSync} from 'node:child_process';
 import {access, copyFile, link, mkdir, readdir, readFile, rename, stat, unlink, writeFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash, randomUUID} from 'node:crypto';
@@ -20,14 +21,32 @@ const protocolVersion = Number(protocolMatch[1]);
 // MSVC cannot emit a few long CEF wrapper object names in a deeply nested target.
 // This is only a generated Cargo cache inside the existing repository.
 let cargoTarget = path.join(workspace, '.tmp/cef');
-const temporaryCodecBuild = path.resolve(workspace, '.tmp/cef-codecs-20261021') + path.sep;
+const workspaceTmpRoot = path.resolve(workspace, '.tmp');
 const durableCodecSdk = path.join(desktop, 'runtime/cef-codecs-sdk');
-const codecSdkRoots = [temporaryCodecBuild, path.resolve('T:/build') + path.sep, durableCodecSdk + path.sep].map(value => value.toLowerCase());
-const temporaryCodecRoots = [path.resolve(workspace, '.tmp/cef-codecs-20261021'), path.resolve('T:/')];
+const codecSdkRoots = [workspaceTmpRoot + path.sep, path.resolve('T:/build') + path.sep, durableCodecSdk + path.sep].map(value => value.toLowerCase());
+const temporaryCargoRoots = [workspaceTmpRoot, path.resolve('T:/')];
 const isInside = (candidate, roots) => roots.some(root => {
   const relative = path.relative(root, candidate);
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 });
+
+// Garde-fou préventif Windows MAX_PATH (260 car.) pour éviter les échecs C1083 de cef-dll-sys.
+const MAX_SAFE_CARGO_TARGET_LEN = 95;
+const MAX_SAFE_CEF_SDK_LEN = 155;
+function detectWindowsLongPathsEnabled() {
+  if (process.platform !== 'win32') return true;
+  try {
+    const out = execFileSync(
+      'reg',
+      ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', '/v', 'LongPathsEnabled'],
+      {encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+    return /LongPathsEnabled\s+REG_DWORD\s+0x1\b/i.test(out);
+  } catch {
+    return false;
+  }
+}
+
 const args = process.argv.slice(2);
 const incremental = args.includes('--incremental');
 let customCefPath;
@@ -56,18 +75,33 @@ for (let index = 0; index < args.length; index += 1) {
     index += 1;
     continue;
   }
-  throw new Error('Options : --incremental, --output-dir <dossier sous target/agent-updates>, --cef-sdk-dir <SDK CEF codecs conserve>, --cargo-target-dir <cache sous .tmp>.');
+  throw new Error('Options : --incremental, --output-dir <dossier sous target/agent-updates>, --cef-sdk-dir <SDK CEF codecs conserve>, --cargo-target-dir <cache sous .tmp ou T:/>.');
 }
 const agentUpdates = path.resolve(desktop, 'target/agent-updates') + path.sep;
 if (output !== defaultOutput && !output.startsWith(agentUpdates)) {
   throw new Error('--output-dir doit rester sous target/agent-updates/.');
 }
-if (customCargoTarget && !isInside(cargoTarget, temporaryCodecRoots)) {
-  throw new Error('--cargo-target-dir doit rester dans .tmp/cef-codecs-20261021/.');
+if (customCargoTarget && !isInside(cargoTarget, temporaryCargoRoots)) {
+  throw new Error('--cargo-target-dir doit rester sous .tmp/ ou T:/.');
 }
 if (!customCefPath) customCefPath = path.join(durableCodecSdk, 'cef_binary_154.0.34+g14c5a08+chromium-154.0.8037.98_windows64_minimal');
 if (process.platform !== 'win32') throw new Error('Ce composant cible Windows x64.');
 if (process.arch !== 'x64') throw new Error('Runtime CEF x64 requis.');
+
+const longPathsEnabled = detectWindowsLongPathsEnabled();
+if (!longPathsEnabled) {
+  if (cargoTarget.length > MAX_SAFE_CARGO_TARGET_LEN) {
+    throw new Error(
+      `Garde-fou MAX_PATH : --cargo-target-dir (${cargoTarget.length} car. > ${MAX_SAFE_CARGO_TARGET_LEN}) risque fatal error C1083 dans cef-dll-sys sans LongPathsEnabled. Utilise un chemin court sous .tmp/ ou T:/, ou active LongPathsEnabled.`,
+    );
+  }
+  if (customCefPath && customCefPath.length > MAX_SAFE_CEF_SDK_LEN) {
+    console.warn(
+      `[MAX_PATH] Chemin SDK CEF long (${customCefPath.length} car., LongPathsEnabled=0) : ${customCefPath}. En cas d'erreur MSVC C1083, passe --cef-sdk-dir vers un chemin plus court ou active LongPathsEnabled.`,
+    );
+  }
+}
+
 const cmakeRoot = 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake';
 await Promise.all([
   access(path.join(cmakeRoot,'CMake/bin/cmake.exe')),
@@ -75,7 +109,7 @@ await Promise.all([
   access(path.join(workspace, 'tools/resource-scheduler.mjs')),
 ]);
 const startedAt = new Date().toISOString();
-console.log(`Compilation CEF démarrée ${startedAt}`);
+console.log(`Compilation CEF démarrée ${startedAt} (LongPathsEnabled=${longPathsEnabled ? 1 : 0}, targetLen=${cargoTarget.length})`);
 let cefPath;
 try {
   for (const item of await readdir(path.join(runtime,'build/release/build'),{withFileTypes:true})) {
@@ -87,7 +121,7 @@ try {
 let codecArchiveName;
 if (customCefPath) {
   if (!codecSdkRoots.some(root => customCefPath.toLowerCase().startsWith(root))) {
-    throw new Error('--cef-sdk-dir doit rester dans le SDK codecs conserve ou dans .tmp/cef-codecs-20261021/build/.');
+    throw new Error('--cef-sdk-dir doit rester dans le SDK codecs conservé, sous .tmp/ ou sous T:/build/.');
   }
   const archive = JSON.parse(await readFile(path.join(customCefPath, 'archive.json'), 'utf8'));
   codecArchiveName = archive.name;
@@ -160,7 +194,7 @@ if (result.code !== 0) { process.exitCode=result.code; } else {
     const destinationMatches = async () => {
       try {
         return (await stat(source)).size === (await stat(destination)).size
-            && await digest(source) === await digest(destination);
+          && await digest(source) === await digest(destination);
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       return false;
     };

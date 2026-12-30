@@ -540,7 +540,8 @@ impl FlowBrowser {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FlowBrowser, PageInfo, SessionStartTask, browser_sessions};
+    use super::super::{FlowBrowser, PageInfo, SessionStartTask};
+    use crate::sites::browser_sessions;
     use super::{
         MAX_PAGES, Presentation, is_active_creation_or_upload_url, is_extension_management_url,
     };

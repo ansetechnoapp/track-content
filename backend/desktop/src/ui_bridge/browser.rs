@@ -128,7 +128,6 @@ pub enum BrowserUiCommand {
     BookmarksRetry,
     BookmarksRetryMigration,
     ExtensionsSync,
-    ExtensionsPickLocal(String),
     ExtensionsInstallLocal(String),
     ExtensionsSetEnabled(String, bool),
     ExtensionsRemove(String),

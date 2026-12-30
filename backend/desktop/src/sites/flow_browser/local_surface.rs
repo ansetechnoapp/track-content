@@ -1,7 +1,6 @@
 //! Isolated CEF child for local application pages; never borrows a user browser session.
 use super::embed::{self, Component};
 use crate::host_window::{HostRect, HostWakeup};
-use wry::raw_window_handle::HasWindowHandle;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::path::PathBuf;
 use std::sync::{
@@ -11,6 +10,7 @@ use std::sync::{
 };
 use std::thread;
 use std::time::{Duration, Instant};
+use wry::raw_window_handle::HasWindowHandle;
 
 const PROFILE_LOCK_WAIT: Duration = Duration::from_secs(5);
 const PROFILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
@@ -201,6 +201,7 @@ impl CefLocalSurface {
         let worker_profile = profile.clone();
         let worker_policy = policy.clone();
         let worker_offscreen_renderer_enabled = offscreen_renderer_enabled;
+        let worker_wakeup = ctx.clone();
         let worker_name = profile
             .file_name()
             .and_then(|name| name.to_str())
@@ -244,9 +245,11 @@ impl CefLocalSurface {
                             url,
                             worker_policy,
                             worker_offscreen_renderer_enabled,
+                            worker_wakeup.clone(),
                         )?;
                     let alive = Arc::clone(&component.alive);
                     let sent = started.send(Ok(component)).is_ok();
+                    worker_wakeup.request_repaint();
                     if !sent {
                         // Dropping the receiver also drops the component and queues Close.
                     }
@@ -276,11 +279,13 @@ impl CefLocalSurface {
                     drop(config_file);
                     alive.store(false, Ordering::Release);
                     let _ = exited.send(exit_detail);
+                    worker_wakeup.request_repaint();
                     Ok(())
                 })();
                 if let Err(error) = result {
                     let _ = started.send(Err(error));
                     let _ = exited.send("échec pendant le démarrage CEF".into());
+                    worker_wakeup.request_repaint();
                 }
             });
         if let Err(error) = spawn {
@@ -518,8 +523,8 @@ impl Drop for CefLocalSurface {
 mod lifecycle_tests {
     use super::{CefLocalSurface, acquire_profile_lock_with_timeout};
     use std::fs::OpenOptions;
-    use std::sync::mpsc;
     use std::sync::atomic::AtomicBool;
+    use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 

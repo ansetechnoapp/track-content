@@ -5,6 +5,7 @@ use crate::agent_runtime::{
     store::Store,
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -33,7 +34,7 @@ pub fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, rest @ ..] if action == "capture-target" => cmd_capture_target(rest),
         [action, rest @ ..] if action == "eval" => cmd_eval(rest),
         _ => Err(
-            "Sous-commande browser inconnue. Attendu : browser cdp | extensions <status|sync|apply|install|enable|disable|remove|update> | session <list|select|create|rename|detach|delete> | ensure [--url <url>] [--session <profil> [--background]] [--reveal] [--force] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--session <profil>] [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--session <profil> [--background]] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--session <profil> [--background]] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--session <profil> [--background]] [--target-id <id>]"
+            "Sous-commande browser inconnue. Attendu : browser cdp | extensions <status|sync|apply|install|enable|disable|remove|update> | session <list|select|create|rename|detach|delete> | ensure [--url <url>] [--session <profil> [--background]] [--reveal] [--force] [--restart] [--timeout-ms <ms>] | targets [--surface <id>] [--no-ensure] | open <url> [--session <profil>] [--screenshot <out.png>] [--wait-ms <ms>] [--reveal] [--allow-gate-screenshot] | screenshot <out.png> [--url <url>] [--session <profil> [--background]] [--target-id <id>] [--wait-ms <ms>] | capture-target <out.png> [--url <url>] [--session <profil> [--background]] [--selector <css> | --text <texte>] [--exact] [--index <n>] [--label <libellé>] [--pad-px <n>] [--no-scroll] [--wait-ms <ms>] | eval <js> [--url <url>] [--session <profil> [--background]] [--target-id <id>]"
                 .to_owned(),
         ),
     }
@@ -79,6 +80,7 @@ struct EnsureOpts {
     background: bool,
     reveal: bool,
     force: bool,
+    restart: bool,
     timeout_ms: u64,
 }
 
@@ -107,6 +109,224 @@ struct CdpActionSpec<'a> {
     eval_expr: Option<&'a str>,
     measure_target_js: Option<&'a str>,
     allow_gate_screenshot: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TrackContentProcess {
+    pid: u32,
+    name: String,
+    executable_path: String,
+}
+
+fn is_track_content_executable_path(executable_path: &str, expected_exe: Option<&Path>) -> bool {
+    let trimmed = executable_path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let normalized = trimmed.replace('/', "\\").to_ascii_lowercase();
+    if let Some(expected) = expected_exe {
+        let expected_norm = expected
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        if normalized == expected_norm {
+            return true;
+        }
+    }
+    let parent_dir = normalized
+        .rsplit_once('\\')
+        .map(|(dir, _)| dir)
+        .unwrap_or_default();
+    parent_dir.contains("track_content")
+        || parent_dir.contains("track-content")
+        || parent_dir.contains("trackcontent")
+}
+
+fn filter_restartable_processes(
+    rows: &[Value],
+    current_pid: u32,
+    expected_exe: Option<&Path>,
+) -> Vec<TrackContentProcess> {
+    rows.iter()
+        .filter_map(|row| {
+            let pid = row
+                .get("ProcessId")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())?;
+            if pid == 0 || pid == current_pid {
+                return None;
+            }
+            let name = row
+                .get("Name")
+                .and_then(Value::as_str)?
+                .trim()
+                .to_ascii_lowercase();
+            if name != "track-content-desktop.exe" && name != "track-content-browser.exe" {
+                return None;
+            }
+            let executable_path = row
+                .get("ExecutablePath")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if !is_track_content_executable_path(&executable_path, expected_exe) {
+                return None;
+            }
+            Some(TrackContentProcess {
+                pid,
+                name,
+                executable_path,
+            })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn list_track_content_processes(expected_exe: Option<&Path>) -> Result<Vec<TrackContentProcess>, String> {
+    let script = "Get-CimInstance Win32_Process -Filter \"Name='track-content-desktop.exe' OR Name='track-content-browser.exe'\" | Select-Object ProcessId,Name,ExecutablePath | ConvertTo-Json -Compress";
+    let output = crate::system_command::background_command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("Énumération des processus Track Content impossible : {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if stderr.is_empty() {
+            format!("Énumération PowerShell échouée ({}).", output.status)
+        } else {
+            stderr
+        });
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed: Value = serde_json::from_str(&raw)
+        .map_err(|error| format!("Réponse processus Windows illisible : {error}"))?;
+    let rows = match parsed {
+        Value::Array(items) => items,
+        single @ Value::Object(_) => vec![single],
+        _ => Vec::new(),
+    };
+    Ok(filter_restartable_processes(
+        &rows,
+        std::process::id(),
+        expected_exe,
+    ))
+}
+
+#[cfg(windows)]
+fn force_restart_track_content_processes(store: &Store) -> Result<Value, String> {
+    let expected_exe = std::env::current_exe().ok();
+    let initial = list_track_content_processes(expected_exe.as_deref())?;
+    if initial.is_empty() {
+        return Ok(json!({ "closed_pids": [], "forced_pids": [] }));
+    }
+    let verified_pids: HashSet<u32> = initial.iter().map(|p| p.pid).collect();
+    let desktop_pids: Vec<u32> = initial
+        .iter()
+        .filter(|p| p.name == "track-content-desktop.exe")
+        .map(|p| p.pid)
+        .collect();
+    if !desktop_pids.is_empty() {
+        let pid_list = desktop_pids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let close_script = format!(
+            "Get-Process -Id {pid_list} -ErrorAction SilentlyContinue | ForEach-Object {{ if ($_.MainWindowHandle -ne 0) {{ $_.CloseMainWindow() | Out-Null }} }}"
+        );
+        let _ = crate::system_command::background_command("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &close_script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    let graceful_deadline = Instant::now() + Duration::from_millis(3_500);
+    let mut remaining = initial;
+    let mut closed_pids = Vec::new();
+    while Instant::now() < graceful_deadline {
+        std::thread::sleep(Duration::from_millis(250));
+        remaining = list_track_content_processes(expected_exe.as_deref())?
+            .into_iter()
+            .filter(|p| verified_pids.contains(&p.pid))
+            .collect();
+        if remaining.is_empty() {
+            closed_pids = desktop_pids;
+            break;
+        }
+    }
+
+    let mut forced_pids = Vec::new();
+    if !remaining.is_empty() {
+        for proc in &remaining {
+            let _ = crate::system_command::background_command("taskkill.exe")
+                .args(["/PID", &proc.pid.to_string(), "/T", "/F"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            forced_pids.push(proc.pid);
+        }
+        let kill_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < kill_deadline {
+            std::thread::sleep(Duration::from_millis(250));
+            let still_alive: Vec<u32> = list_track_content_processes(expected_exe.as_deref())?
+                .into_iter()
+                .filter(|p| verified_pids.contains(&p.pid))
+                .map(|p| p.pid)
+                .collect();
+            if still_alive.is_empty() {
+                remaining.clear();
+                break;
+            }
+        }
+        if !remaining.is_empty() {
+            let pids = remaining
+                .iter()
+                .map(|p| p.pid.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "Impossible d’arrêter proprement certains processus Track Content ({pids})."
+            ));
+        }
+    }
+
+    // Wait for stale SQLite desktop session heartbeats belonging to stopped PIDs to clear.
+    let purge_deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < purge_deadline {
+        let still_ghost = store
+            .status()
+            .ok()
+            .and_then(|st| st.get("sessions").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .any(|s| {
+                s.get("process_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .is_none_or(|pid| verified_pids.contains(&pid))
+            });
+        if !still_ghost {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(350));
+    }
+
+    Ok(json!({
+        "closed_pids": closed_pids,
+        "forced_pids": forced_pids,
+    }))
+}
+
+#[cfg(not(windows))]
+fn force_restart_track_content_processes(_store: &Store) -> Result<Value, String> {
+    Ok(json!({ "closed_pids": [], "forced_pids": [] }))
 }
 
 fn validate_http_url(raw: &str) -> Result<String, String> {
@@ -271,6 +491,10 @@ fn parse_ensure_opts(args: &[String]) -> Result<EnsureOpts, String> {
             }
             "--force" => {
                 opts.force = true;
+                i += 1;
+            }
+            "--restart" => {
+                opts.restart = true;
                 i += 1;
             }
             "--timeout-ms" => {
@@ -619,13 +843,20 @@ fn target_matches_host(target: &Value, requested_url: &str) -> bool {
 fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
     let deadline = Instant::now() + Duration::from_millis(opts.timeout_ms);
     let mut store = Store::open()?;
+    let forced_recovery = if opts.restart {
+        Some(force_restart_track_content_processes(&store)?)
+    } else {
+        None
+    };
     let started_desktop = start_desktop_if_needed(&store, deadline)?;
     let mut session = pick_live_session(&store, opts.window_session_id.as_deref())?;
     let session_id = session["session_id"]
         .as_str()
         .ok_or("Session Desktop sans identifiant.")?
         .to_owned();
-    let mut action_taken = if started_desktop {
+    let mut action_taken = if opts.restart {
+        "forced_restart"
+    } else if started_desktop {
         "started_desktop_and_browser"
     } else {
         "reused"
@@ -810,6 +1041,7 @@ fn run_ensure(opts: &EnsureOpts) -> Result<Value, String> {
                 "ok": true,
                 "status": "ready",
                 "action_taken": action_taken,
+                "forced_recovery": forced_recovery,
                 "session_id": session_id,
                 "browser_session_id": profile_id,
                 "endpoint": endpoint,
@@ -1444,13 +1676,15 @@ mod tests {
     }
 
     #[test]
-    fn browser_cli_parses_ensure_options_and_rejects_bad_timeout() {
+    fn browser_cli_parses_ensure_options_including_restart_and_rejects_bad_timeout() {
         let args = vec![
             "--url".into(),
             "https://n8n.io/pricing".into(),
             "--session".into(),
             "Personnel".into(),
             "--reveal".into(),
+            "--force".into(),
+            "--restart".into(),
             "--timeout-ms".into(),
             "45000".into(),
         ];
@@ -1458,10 +1692,42 @@ mod tests {
         assert_eq!(parsed.url.as_deref(), Some("https://n8n.io/pricing"));
         assert_eq!(parsed.session.as_deref(), Some("Personnel"));
         assert!(parsed.reveal);
+        assert!(parsed.force);
+        assert!(parsed.restart);
         assert_eq!(parsed.timeout_ms, 45_000);
 
         let bad = vec!["--timeout-ms".into(), "500".into()];
         assert!(parse_ensure_opts(&bad).is_err());
+    }
+
+    #[test]
+    fn force_restart_filter_excludes_current_pid_and_unrelated_paths() {
+        let rows = vec![
+            json!({
+                "ProcessId": 1000,
+                "Name": "track-content-desktop.exe",
+                "ExecutablePath": "C:\\Users\\kevin\\Allproject\\track_content\\backend\\desktop\\target\\debug\\track-content-desktop.exe"
+            }),
+            json!({
+                "ProcessId": 2000,
+                "Name": "track-content-browser.exe",
+                "ExecutablePath": "C:\\Users\\kevin\\Allproject\\track_content\\backend\\desktop\\runtime\\cef\\154.0.34\\track-content-browser.exe"
+            }),
+            json!({
+                "ProcessId": 3000,
+                "Name": "track-content-desktop.exe",
+                "ExecutablePath": "C:\\Program Files\\OtherApp\\track-content-desktop.exe"
+            }),
+            json!({
+                "ProcessId": 4000,
+                "Name": "chrome.exe",
+                "ExecutablePath": "C:\\Users\\kevin\\Allproject\\track_content\\chrome.exe"
+            }),
+        ];
+        let filtered = filter_restartable_processes(&rows, 1000, None);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].pid, 2000);
+        assert_eq!(filtered[0].name, "track-content-browser.exe");
     }
 
     #[test]

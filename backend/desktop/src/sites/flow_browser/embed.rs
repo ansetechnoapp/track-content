@@ -3,14 +3,15 @@
 mod browser_job;
 #[path = "../../../browser-runtime/src/protocol.rs"]
 pub(crate) mod protocol;
+#[path = "transport.rs"]
+mod transport;
 use super::page_recovery::StartupPage;
 use super::windows;
-use crate::host_window::HostRect;
+use crate::host_window::{HostRect, HostWakeup};
 use protocol::{
-    Bounds, Command, Config, DipRect, Event, MAX_MESSAGE, MAX_PAGES, PageId, StartupRestore,
-    SurfacePolicy,
+    Bounds, Command, Config, DipRect, Event, MAX_PAGES, PROTOCOL_VERSION, PageId,
+    PresentationPhase, StartupRestore, SurfacePolicy,
 };
-use protocol::{PROTOCOL_VERSION, PresentationPhase};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,8 +19,8 @@ use std::{
     cell::Cell,
     collections::{HashMap, VecDeque},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
+    io::Read,
+    net::TcpListener,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -27,7 +28,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, RECT},
@@ -75,6 +76,29 @@ fn classify_non_fatal_page_rejection(message: &str) -> Option<NonFatalPageReject
     }
 }
 
+/// Applique un refus non fatal sans casser le verrou `restore_pending` sur les
+/// rejets silencieux (ex. popup ou onglet d'extension reçu avant `RestoreComplete`).
+fn apply_non_fatal_page_rejection(
+    message: String,
+    notice: &mut Option<String>,
+    restore_pending: &mut bool,
+) -> Result<(), String> {
+    if let Some(kind) = classify_non_fatal_page_rejection(&message) {
+        if kind == NonFatalPageRejection::Notice {
+            eprintln!("[cef-non-fatal-error] {message}");
+            if message
+                .trim()
+                .starts_with("Adresse refusée dans la restauration des pages CEF")
+            {
+                *restore_pending = false;
+            }
+            *notice = Some(message);
+        }
+        return Ok(());
+    }
+    Err(message)
+}
+
 fn preserve_surface_event(event: &Event) -> bool {
     matches!(
         event,
@@ -104,19 +128,6 @@ pub(super) fn queue_surface_event(events: &mut VecDeque<Event>, event: Event) {
         }
     }
     events.push_back(event);
-}
-const STARTUP_IPC_TIMEOUT: Duration = Duration::from_secs(90);
-
-fn authenticated_hello_matches(
-    schema_version: u32,
-    received_token: &str,
-    process_id: u32,
-    expected_token: &str,
-    expected_pid: u32,
-) -> bool {
-    schema_version == PROTOCOL_VERSION
-        && received_token == expected_token
-        && process_id == expected_pid
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -768,6 +779,7 @@ impl Component {
         surface_policy: Option<SurfacePolicy>,
         appearance: &'static str,
         shared_extension_dirs: Vec<PathBuf>,
+        wakeup: HostWakeup,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         Self::start_with_options(
             parent_window,
@@ -783,6 +795,7 @@ impl Component {
             false,
             appearance,
             shared_extension_dirs,
+            wakeup,
         )
     }
 
@@ -793,6 +806,7 @@ impl Component {
         url: String,
         surface_policy: SurfacePolicy,
         offscreen_renderer_enabled: bool,
+        wakeup: HostWakeup,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         Self::start_with_options(
             parent_window,
@@ -809,6 +823,7 @@ impl Component {
             // Le thème du Shell ne doit jamais changer les images rendues.
             "",
             Vec::new(),
+            wakeup,
         )
     }
 
@@ -827,6 +842,7 @@ impl Component {
         offscreen_renderer_enabled: bool,
         appearance: &'static str,
         shared_extension_dirs: Vec<PathBuf>,
+        wakeup: HostWakeup,
     ) -> Result<(Self, std::process::Child, PathBuf, ConfigFile), String> {
         let executable = executable()?;
         let attempt_log_directory = new_attempt_log_directory(&profile)?;
@@ -892,10 +908,11 @@ impl Component {
         let worker_ipc_connected = Arc::clone(&ipc_connected);
         let worker_token = token.clone();
         let worker_notify = notify.clone();
+        let worker_wakeup = wakeup;
         std::thread::Builder::new()
             .name("flow-cef-transport".into())
             .spawn(move || {
-                if let Err(message) = communicate(
+                if let Err(message) = transport::communicate(
                     listener,
                     worker_token,
                     worker_pid,
@@ -903,8 +920,10 @@ impl Component {
                     worker_ipc_connected,
                     commands,
                     &worker_notify,
+                    &worker_wakeup,
                 ) {
                     let _ = worker_notify.send(Event::Error { message });
+                    worker_wakeup.request_repaint();
                 }
             })
             .map_err(|error| format!("Impossible de démarrer le transport CEF : {error}"))?;
@@ -1432,15 +1451,11 @@ impl Component {
                     }
                 }
                 Event::Error { message } => {
-                    if let Some(kind) = classify_non_fatal_page_rejection(&message) {
-                        eprintln!("[cef-non-fatal-error] {message}");
-                        if kind == NonFatalPageRejection::Notice {
-                            self.notice = Some(message);
-                        }
-                        self.restore_pending = false;
-                        continue;
-                    }
-                    return Err(message);
+                    apply_non_fatal_page_rejection(
+                        message,
+                        &mut self.notice,
+                        &mut self.restore_pending,
+                    )?;
                 }
                 event @ Event::OffscreenRendererAuthorizationResult { .. } => {
                     queue_surface_event(&mut self.surface_events, event);
@@ -1632,231 +1647,15 @@ impl Drop for Component {
     }
 }
 
-fn configure_ipc_socket(
-    socket: &TcpStream,
-    read_timeout: Duration,
-    write_timeout: Duration,
-) -> Result<(), String> {
-    // On Windows, accepted sockets can inherit non-blocking mode from their listener.
-    // Reset it so socket timeouts work instead of making reads spin on WouldBlock.
-    socket
-        .set_nonblocking(false)
-        .map_err(|error| error.to_string())?;
-    socket
-        .set_read_timeout(Some(read_timeout))
-        .map_err(|error| error.to_string())?;
-    socket
-        .set_write_timeout(Some(write_timeout))
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-fn communicate(
-    listener: TcpListener,
-    token: String,
-    expected_pid: Arc<AtomicU32>,
-    alive: Arc<AtomicBool>,
-    ipc_connected: Arc<AtomicBool>,
-    commands: mpsc::Receiver<Command>,
-    events: &mpsc::SyncSender<Event>,
-) -> Result<(), String> {
-    let mut started = None;
-    let mut pending = Vec::new();
-    let mut close_requested = false;
-    let mut commands_disconnected = false;
-    let mut socket = loop {
-        if !alive.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        if !commands_disconnected {
-            match commands.try_recv() {
-                Ok(Command::Close) => {
-                    close_requested = true;
-                    pending.clear();
-                }
-                Ok(command) if !close_requested => {
-                    if pending.len() >= 16 {
-                        return Err("Trop de commandes au démarrage CEF.".into());
-                    }
-                    pending.push(command);
-                }
-                Ok(_) => {}
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    commands_disconnected = true;
-                    close_requested = true;
-                    pending.clear();
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        let pid = expected_pid.load(Ordering::Acquire);
-        if pid == 0 {
-            if close_requested {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(30));
-            continue;
-        }
-        let started = started.get_or_insert_with(Instant::now);
-        match listener.accept() {
-            Ok((mut candidate, _)) => {
-                configure_ipc_socket(
-                    &candidate,
-                    Duration::from_secs(2),
-                    Duration::from_secs(2),
-                )?;
-                let mut hello = Vec::new();
-                let mut byte = [0];
-                while hello.len() <= MAX_MESSAGE {
-                    if !matches!(candidate.read(&mut byte), Ok(1)) {
-                        break;
-                    }
-                    if byte[0] == b'\n' {
-                        break;
-                    }
-                    hello.push(byte[0]);
-                }
-                let candidate_addr = candidate.peer_addr().ok();
-                match serde_json::from_slice::<Event>(&hello) {
-                    Ok(Event::Hello {
-                        schema_version,
-                        token: proof,
-                        process_id,
-                    }) => {
-                        let schema_matches = schema_version == PROTOCOL_VERSION;
-                        let token_matches = proof == token;
-                        let pid_matches = process_id == pid;
-                        if authenticated_hello_matches(
-                            schema_version,
-                            &proof,
-                            process_id,
-                            &token,
-                            pid,
-                        ) {
-                            eprintln!(
-                                "Browser IPC: authenticated Hello accepted from {candidate_addr:?} (pid={process_id}, schema={schema_version})."
-                            );
-                            ipc_connected.store(true, Ordering::Release);
-                            if close_requested {
-                                pending.clear();
-                                pending.push(Command::Close);
-                            }
-                            break candidate;
-                        }
-                        eprintln!(
-                            "Browser IPC: rejected Hello from {candidate_addr:?} (schema={schema_version}, schema_matches={schema_matches}, pid={process_id}, expected_pid={pid}, pid_matches={pid_matches}, token_matches={token_matches})."
-                        );
-                    }
-                    Ok(_) => eprintln!(
-                        "Browser IPC: rejected non-Hello message from {candidate_addr:?} during handshake."
-                    ),
-                    Err(error) => eprintln!(
-                        "Browser IPC: rejected malformed Hello from {candidate_addr:?}: {error}"
-                    ),
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => return Err(e.to_string()),
-        }
-        if started.elapsed() > STARTUP_IPC_TIMEOUT {
-            return Err(
-                "Le composant Chromium n’a pas établi le canal IPC avec le logiciel dans les 90 secondes."
-                    .into(),
-            );
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    };
-    configure_ipc_socket(
-        &socket,
-        Duration::from_millis(30),
-        Duration::from_secs(2),
-    )?;
-    for command in pending {
-        write_command(&mut socket, &command)?;
-    }
-    let mut buffer = Vec::new();
-    let mut bytes = [0; 4096];
-    loop {
-        if !commands_disconnected {
-            loop {
-                match commands.try_recv() {
-                    Ok(Command::Close) if !close_requested => {
-                        close_requested = true;
-                        write_command(&mut socket, &Command::Close)?;
-                    }
-                    Ok(Command::Close) => {}
-                    Ok(command) if !close_requested => write_command(&mut socket, &command)?,
-                    Ok(_) => {}
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        commands_disconnected = true;
-                        if !close_requested {
-                            close_requested = true;
-                            write_command(&mut socket, &Command::Close)?;
-                        }
-                        break;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => break,
-                }
-            }
-        }
-        match socket.read(&mut bytes) {
-            Ok(0) => {
-                let _ = events.send(Event::Closed);
-                return Ok(());
-            }
-            Ok(size) => {
-                buffer.extend_from_slice(&bytes[..size]);
-                while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
-                    if end > MAX_MESSAGE {
-                        return Err("Événement CEF trop grand.".into());
-                    }
-                    let event =
-                        serde_json::from_slice(&buffer[..end]).map_err(|e| e.to_string())?;
-                    buffer.drain(..=end);
-                    events.send(event).map_err(|e| e.to_string())?;
-                }
-                if buffer.len() > MAX_MESSAGE {
-                    return Err("Événement CEF trop grand.".into());
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(e) => return Err(format!("Connexion CEF interrompue : {e}")),
-        }
-    }
-}
-
-fn write_command(socket: &mut TcpStream, command: &Command) -> Result<(), String> {
-    let mut bytes = serde_json::to_vec(command).map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_MESSAGE {
-        return Err("Commande CEF trop grande.".into());
-    }
-    bytes.push(b'\n');
-    socket.write_all(&bytes).map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::protocol::PROTOCOL_VERSION;
     use super::{
-        Command, Event, PageInfo, authenticated_hello_matches, communicate, configure_ipc_socket,
-        NonFatalPageRejection, classify_non_fatal_page_rejection, hash_file,
-        new_attempt_log_directory, validate_runtime,
+        Command, Event, NonFatalPageRejection, PageInfo, apply_non_fatal_page_rejection,
+        classify_non_fatal_page_rejection, hash_file, new_attempt_log_directory, validate_runtime,
     };
     use std::{
         collections::{HashMap, VecDeque},
         fs,
-        io::{BufRead, BufReader, Read, Write},
-        net::{TcpListener, TcpStream},
-        sync::{
-            Arc,
-            atomic::{AtomicBool, AtomicU32, Ordering},
-            mpsc,
-        },
-        thread,
-        time::{Duration, Instant},
     };
 
     #[test]
@@ -2032,44 +1831,34 @@ mod tests {
     }
 
     #[test]
-    fn accepted_ipc_socket_is_blocking_and_respects_read_timeout() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
-        listener
-            .set_nonblocking(true)
-            .expect("set listener nonblocking");
-        let client =
-            TcpStream::connect(listener.local_addr().expect("listener address")).expect("connect");
-        let (mut candidate, _) = loop {
-            match listener.accept() {
-                Ok(connection) => break connection,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(1));
-                }
-                Err(error) => panic!("accept client: {error}"),
-            }
-        };
-        configure_ipc_socket(
-            &candidate,
-            Duration::from_millis(45),
-            Duration::from_secs(2),
+    fn silent_page_rejection_preserves_restore_pending_and_notice() {
+        let mut notice = None;
+        let mut restore_pending = true;
+        apply_non_fatal_page_rejection(
+            "Index de restauration CEF dupliqué ou inattendu; cette page est refusée.".into(),
+            &mut notice,
+            &mut restore_pending,
         )
-        .expect("configure accepted socket");
+        .expect("silent rejection must not fail session");
+        assert!(restore_pending, "silent rejection must not clear restore_pending early");
+        assert!(notice.is_none(), "silent rejection must not surface a user notice");
 
-        let mut buffer = [0; 1];
-        let started = Instant::now();
-        let error = candidate
-            .read(&mut buffer)
-            .expect_err("read should time out while the client is idle");
+        apply_non_fatal_page_rejection(
+            "Adresse refusée dans la restauration des pages CEF.".into(),
+            &mut notice,
+            &mut restore_pending,
+        )
+        .expect("notice rejection must not fail session");
+        assert!(!restore_pending);
+        assert!(notice.is_some());
 
-        assert!(
-            matches!(
-                error.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ),
-            "unexpected read error: {error}"
-        );
-        assert!(started.elapsed() >= Duration::from_millis(25));
-        drop(client);
+        let err = apply_non_fatal_page_rejection(
+            "Connexion CEF interrompue : broken pipe".into(),
+            &mut notice,
+            &mut restore_pending,
+        )
+        .expect_err("fatal error must propagate");
+        assert!(err.contains("broken pipe"));
     }
 
     #[test]
@@ -2151,40 +1940,6 @@ mod tests {
         assert!(started.is_some());
         assert!(completed.is_some());
         assert!(started.unwrap() < completed.unwrap());
-    }
-
-    #[test]
-    fn authenticated_hello_requires_matching_schema_token_and_pid() {
-        let token = "private-test-token";
-        let pid = 42;
-        assert!(authenticated_hello_matches(
-            PROTOCOL_VERSION,
-            token,
-            pid,
-            token,
-            pid
-        ));
-        assert!(!authenticated_hello_matches(
-            PROTOCOL_VERSION + 1,
-            token,
-            pid,
-            token,
-            pid
-        ));
-        assert!(!authenticated_hello_matches(
-            PROTOCOL_VERSION,
-            "wrong-token",
-            pid,
-            token,
-            pid
-        ));
-        assert!(!authenticated_hello_matches(
-            PROTOCOL_VERSION,
-            token,
-            pid + 1,
-            token,
-            pid
-        ));
     }
 
     #[test]
@@ -2291,71 +2046,5 @@ mod tests {
                 .contains("Runtime CEF incompatible")
         );
         fs::remove_dir_all(root).expect("remove synthetic runtime");
-    }
-
-    #[test]
-    fn close_before_authenticated_hello_waits_for_handshake() {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind listener");
-        listener
-            .set_nonblocking(true)
-            .expect("set listener nonblocking");
-        let address = listener.local_addr().expect("listener address");
-        let token = "test-auth-token".to_owned();
-        let expected_pid = Arc::new(AtomicU32::new(42));
-        let alive = Arc::new(AtomicBool::new(true));
-        let ipc_connected = Arc::new(AtomicBool::new(false));
-        let finished = Arc::new(AtomicBool::new(false));
-        let worker_finished = Arc::clone(&finished);
-        let (commands, command_receiver) = mpsc::sync_channel(8);
-        let (events, _event_receiver) = mpsc::sync_channel(8);
-        let worker = thread::spawn(move || {
-            let result = communicate(
-                listener,
-                token.clone(),
-                expected_pid,
-                alive,
-                ipc_connected,
-                command_receiver,
-                &events,
-            );
-            worker_finished.store(true, Ordering::Release);
-            result
-        });
-
-        commands
-            .send(Command::Navigate {
-                page_id: 1,
-                url: "https://example.com/".to_owned(),
-            })
-            .expect("queue navigation");
-        commands.send(Command::Close).expect("queue close");
-        thread::sleep(Duration::from_millis(120));
-        assert!(
-            !finished.load(Ordering::Acquire),
-            "transport must keep listening until the authenticated hello arrives"
-        );
-
-        let mut socket = TcpStream::connect(address).expect("connect child socket");
-        socket
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .expect("set socket read timeout");
-        let hello = serde_json::to_vec(&Event::Hello {
-            schema_version: PROTOCOL_VERSION,
-            token: "test-auth-token".to_owned(),
-            process_id: 42,
-        })
-        .expect("encode hello");
-        socket.write_all(&hello).expect("write hello");
-        socket.write_all(b"\n").expect("terminate hello");
-
-        let mut response = Vec::new();
-        BufReader::new(socket)
-            .read_until(b'\n', &mut response)
-            .expect("read deferred close");
-        assert!(matches!(
-            serde_json::from_slice::<Command>(&response[..response.len() - 1]),
-            Ok(Command::Close)
-        ));
-        assert!(worker.join().expect("join transport").is_ok());
     }
 }

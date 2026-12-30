@@ -24,6 +24,10 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::{Fullscreen, Window, WindowBuilder};
 
 const HOST_SNAPSHOT_SYNC_INTERVAL: Duration = Duration::from_millis(250);
+/// Filet de secours en régime permanent (`visible`) : les changements CEF et UI
+/// poussent à 0 ms via `HostWakeup` + `browser_state_dirty`, tandis que la lecture
+/// disque des favoris (`READ_INTERVAL = 3 s`) reste couverte sans coût 4 Hz.
+const HOST_SNAPSHOT_STEADY_FALLBACK_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Réglage enregistré, transmis tel quel à la page : elle résout « auto » avec le
 /// même thème Windows que la fenêtre.
@@ -49,6 +53,20 @@ pub(crate) fn should_refresh_host_snapshot(
     interval: Duration,
 ) -> bool {
     force || last_refresh.is_none_or(|previous| now.saturating_duration_since(previous) >= interval)
+}
+
+/// Filtre les raccourcis relayés par CEF avant de transférer le focus à WebView2 :
+/// en mode dock (`active_screen != "browser"`), `toggle_rail` et `toggle_sessions`
+/// sont ignorés par `shellShortcuts.ts` et ne doivent donc jamais voler le focus.
+pub(crate) fn should_relay_shell_shortcut_for_screen(
+    shortcut: &str,
+    active_screen: &str,
+) -> bool {
+    match shortcut {
+        "command_palette" | "toggle_browser" => true,
+        "toggle_rail" | "toggle_sessions" => active_screen == "browser",
+        _ => false,
+    }
 }
 
 fn browser_screen_allows_mode(active_screen: &str, mode: &str) -> bool {
@@ -112,16 +130,24 @@ fn current_host_metrics(window: &Window) -> (HostRect, f32) {
     )
 }
 
+/// Calcule la cadence de secours de la boucle hôte `tao`.
+///
+/// Depuis la séparation lecture/écriture + `HostWakeup` du transport IPC CEF
+/// (`flow_browser/transport.rs`), chaque événement CEF, commande RPC ou resize
+/// réveille `tao` à 0 ms : le navigateur en régime permanent `visible` n’a plus
+/// besoin de forcer 62,5 Hz (16 ms) et descend au rythme de garde (250 / 500 ms).
 pub(crate) fn compute_host_repaint_ms(
-    viewport_visible: bool,
+    cef_preparing: bool,
     audio_playing: bool,
     agent_fast_tick: bool,
     window_focused: bool,
 ) -> u64 {
-    if viewport_visible || audio_playing {
+    if audio_playing {
         16
     } else if agent_fast_tick {
         32
+    } else if cef_preparing {
+        100
     } else if window_focused {
         250
     } else {
@@ -301,11 +327,15 @@ impl UiV2HostApp {
         }
     }
 
-    /// Raccourcis frappés dans une page : le clavier revient d’abord à l’interface,
-    /// sinon la palette s’ouvrirait sans recevoir la saisie.
+    /// Raccourcis frappés dans une page : le clavier revient à l’interface
+    /// uniquement si le raccourci est actif sur l’écran courant (aucun vol de
+    /// focus en mode dock sur `toggle_rail` / `toggle_sessions`).
     #[cfg(windows)]
-    fn relay_shell_shortcuts(&mut self) {
+    fn relay_shell_shortcuts(&mut self, active_screen: &str) {
         for shortcut in self.sites_workspace.take_shell_shortcuts() {
+            if !should_relay_shell_shortcut_for_screen(shortcut, active_screen) {
+                continue;
+            }
             if let Some(view) = self.webview.as_ref()
                 && let Err(error) = view.focus()
             {
@@ -524,7 +554,6 @@ impl UiV2HostApp {
             self.sites_slot.hide_sync();
         }
         let browser_surface_active = browser_screen_allows && viewport_request.visible;
-        let viewport_visible = browser_surface_active && !viewport_request.overlay_occluding;
         let viewport_rect = viewport_request.rect.as_ref().map(|rect| {
             HostRect::from_min_size(
                 rect.x as f32,
@@ -533,11 +562,25 @@ impl UiV2HostApp {
                 rect.height as f32,
             )
         });
+        // Création paresseuse du conteneur Win32 `HostCefSlot` : 0 HWND créé au boot
+        // tant que le Navigateur n'est ni ouvert, ni sollicité par un agent/RPC.
         #[cfg(windows)]
-        let sites_slot_hwnd = {
+        let need_sites_slot = browser_surface_active
+            || active_screen == "browser"
+            || had_browser_commands
+            || self.sites_workspace.is_cef_running()
+            || self.sites_workspace.is_busy_for_idle_reaper()
+            || self
+                .webview_host
+                .has_view(crate::webview_host::Surface::Sites)
+            || self.sites_slot.is_created();
+        #[cfg(windows)]
+        let sites_slot_hwnd = if need_sites_slot {
             let hwnd = self.sites_slot.ensure_created(window);
             self.sites_slot.sync_host_client_size(window);
             hwnd
+        } else {
+            None
         };
         #[cfg(windows)]
         let sites_slot_handle = self.sites_slot.window_handle();
@@ -581,9 +624,9 @@ impl UiV2HostApp {
             &mut self.webview_host,
         );
         #[cfg(windows)]
-        self.relay_shell_shortcuts();
+        self.relay_shell_shortcuts(&active_screen);
         #[cfg(not(windows))]
-        let _ = (&viewport_rect, viewport_visible, pixels_per_point);
+        let _ = (&viewport_rect, pixels_per_point);
         let sites_phase = self.sites_workspace.browser_presentation_phase();
         let sites_phase_changed = sites_phase != self.last_browser_presentation_phase;
         self.last_browser_presentation_phase = sites_phase;
@@ -620,27 +663,29 @@ impl UiV2HostApp {
         }
 
         let browser_state_dirty = self.sites_workspace.take_browser_state_push_pending();
-        if (browser_surface_active
-            || active_screen == "browser"
-            || sites_running
-            || had_browser_commands
-            || sites_phase_changed
-            || browser_state_dirty)
-            && should_refresh_host_snapshot(
-                self.last_browser_snapshot_at,
-                screen_changed
-                    || project_changed
-                    || had_browser_commands
-                    || sites_phase_changed
-                    || browser_state_dirty,
-                now,
-                HOST_SNAPSHOT_SYNC_INTERVAL,
-            )
+        let browser_surface_in_view = browser_surface_active || active_screen == "browser";
+        let browser_push_needed = had_browser_commands || sites_phase_changed || browser_state_dirty;
+        let browser_force_refresh = browser_push_needed
+            || self.last_browser_snapshot_at.is_none()
+            || (browser_surface_in_view && (screen_changed || project_changed));
+        let browser_fallback_interval = if sites_phase == "preparing" {
+            HOST_SNAPSHOT_SYNC_INTERVAL
+        } else {
+            HOST_SNAPSHOT_STEADY_FALLBACK_INTERVAL
+        };
+        if browser_force_refresh
+            || (browser_surface_in_view
+                && should_refresh_host_snapshot(
+                    self.last_browser_snapshot_at,
+                    false,
+                    now,
+                    browser_fallback_interval,
+                ))
         {
             let snapshot = self.sites_workspace.browser_snapshot();
             self.bridge
                 .update_browser_snapshot(snapshot.clone(), self.sites_workspace.browser_favicons());
-            if sites_phase_changed || had_browser_commands || browser_state_dirty {
+            if browser_push_needed {
                 self.bridge
                     .hub()
                     .broadcast(&PushEvent::new("browser.state.updated", snapshot));
@@ -673,7 +718,7 @@ impl UiV2HostApp {
                             cutout_in_parent: cutout,
                         }
                     } else if sites_slot_hwnd.is_none() {
-                        CefCompositorTarget::SitesViewport { exclude_pid: None }
+                        CefCompositorTarget::SitesViewport
                     } else {
                         self.sites_slot.hide_sync();
                         CefCompositorTarget::None
@@ -729,7 +774,7 @@ impl UiV2HostApp {
 
         let effectively_focused = self.window_focused && parent_exposed;
         let repaint_ms = compute_host_repaint_ms(
-            viewport_visible || (browser_surface_active && sites_phase == "preparing"),
+            browser_surface_active && sites_phase == "preparing",
             audio_playing,
             self.agent_live.needs_fast_tick(),
             effectively_focused,
@@ -743,7 +788,7 @@ mod tests {
     use super::{
         HOST_SNAPSHOT_SYNC_INTERVAL, SitesSlotMode, browser_screen_allows_mode,
         compute_host_repaint_ms, live_tabs_are_constrained, resolve_sites_slot_mode,
-        should_refresh_host_snapshot,
+        should_refresh_host_snapshot, should_relay_shell_shortcut_for_screen,
     };
     use crate::host_window::HostWakeup;
     use crate::ui_bridge::{handlers, protocol::RpcRequest};
@@ -775,6 +820,17 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn shell_shortcut_relay_does_not_steal_focus_in_dock_mode() {
+        assert!(should_relay_shell_shortcut_for_screen("command_palette", "editing_studio"));
+        assert!(should_relay_shell_shortcut_for_screen("toggle_browser", "editing_studio"));
+        assert!(!should_relay_shell_shortcut_for_screen("toggle_rail", "editing_studio"));
+        assert!(!should_relay_shell_shortcut_for_screen("toggle_sessions", "editing_studio"));
+        assert!(should_relay_shell_shortcut_for_screen("toggle_rail", "browser"));
+        assert!(should_relay_shell_shortcut_for_screen("toggle_sessions", "browser"));
+        assert!(!should_relay_shell_shortcut_for_screen("unknown_shortcut", "browser"));
     }
 
     #[test]
@@ -823,9 +879,10 @@ mod tests {
     }
 
     #[test]
-    fn host_repaint_interval_stays_60hz_when_cef_or_audio_active() {
-        assert_eq!(compute_host_repaint_ms(true, false, false, false), 16);
+    fn host_repaint_interval_uses_60hz_for_audio_and_100ms_for_cef_preparing() {
         assert_eq!(compute_host_repaint_ms(false, true, false, false), 16);
+        assert_eq!(compute_host_repaint_ms(true, false, false, false), 100);
+        assert_eq!(compute_host_repaint_ms(true, false, true, true), 32);
     }
 
     #[test]

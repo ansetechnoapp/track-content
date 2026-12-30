@@ -78,6 +78,7 @@ fn wait_for_profile_lock_with(
         sleep((timeout - elapsed).min(Duration::from_millis(100)));
     }
 }
+
 fn send_start_result(
     sender: &SyncSender<Result<SessionStartResult, String>>,
     ctx: &HostWakeup,
@@ -374,6 +375,7 @@ pub(super) fn run_session_worker(
         surface_policy,
         request.appearance,
         shared_extension_dirs,
+        ctx.clone(),
     ) {
         Ok(started) => started,
         Err(error) => {

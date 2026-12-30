@@ -1,10 +1,10 @@
-//! Win32 sibling compositor between the UI v2 WebView2 host child and CEF viewports.
+//! Win32 sibling compositor between the UI v2 WebView2 host child and the embedded CEF browser.
 //!
 //! In UI v2, WebView2 (`wry`) covers 100% of the main `tao` HWND as a child window,
-//! while CEF (`track-content-browser.exe`) attaches either a `TrackContent.CefNativeViewport`
-//! (for the Sites navigator) or a child hosted inside `TrackContent.HostCefSlot` (for
-//! HyperFrames Studio) to the same parent HWND. Without a surface-aware GDI cutout region
-//! on the WebView2 host HWND, non-blocking cross-process Win32 Z-order coordination
+//! while CEF (`track-content-browser.exe`) attaches either inside the host-owned
+//! `TrackContent.HostCefSlot` container or directly as a `TrackContent.CefNativeViewport`
+//! fallback on the same parent HWND. Without a surface-aware GDI cutout region on the
+//! WebView2 host HWND, non-blocking cross-process Win32 Z-order coordination
 //! (`SWP_ASYNCWINDOWPOS`), and throttled asynchronous hiding of foreign CEF children,
 //! WebView2 either paints over CEF, stalls `UiV2HostApp::tick()` during screen transitions,
 //! or lets a visible cross-process DirectComposition surface punch through another screen.
@@ -61,9 +61,9 @@ impl PixelRect {
 pub(crate) enum CefCompositorTarget {
     /// No CEF surface may be exposed above WebView2.
     None,
-    /// The Sites integrated navigator (`TrackContent.CefNativeViewport`).
-    SitesViewport { exclude_pid: Option<u32> },
-    /// A synchronous host-owned Win32 container (`TrackContent.HostCefSlot`).
+    /// Direct fallback for the integrated navigator (`TrackContent.CefNativeViewport`).
+    SitesViewport,
+    /// Synchronous host-owned Win32 container (`TrackContent.HostCefSlot`).
     HostSlot { slot_hwnd: usize, cutout_in_parent: PixelRect },
 }
 
@@ -72,7 +72,6 @@ pub(crate) enum CefCompositorTarget {
 pub(crate) enum UnauthorizedCefHideMode {
     None,
     AllForeign,
-    OnlyPid(u32),
 }
 
 #[cfg(any(windows, test))]
@@ -81,10 +80,7 @@ pub(crate) fn hide_mode_for_target(target: CefCompositorTarget) -> UnauthorizedC
         CefCompositorTarget::None | CefCompositorTarget::HostSlot { .. } => {
             UnauthorizedCefHideMode::AllForeign
         }
-        CefCompositorTarget::SitesViewport {
-            exclude_pid: Some(pid),
-        } => UnauthorizedCefHideMode::OnlyPid(pid),
-        CefCompositorTarget::SitesViewport { exclude_pid: None } => UnauthorizedCefHideMode::None,
+        CefCompositorTarget::SitesViewport => UnauthorizedCefHideMode::None,
     }
 }
 
@@ -142,16 +138,11 @@ pub(crate) fn should_hide_unauthorized_cef_sibling(
     is_target_cef: bool,
     belongs_to_host_pid: bool,
     is_visible: bool,
-    matches_excluded_pid: bool,
 ) -> bool {
     if !is_visible || belongs_to_host_pid || is_target_cef {
         return false;
     }
-    match hide_mode {
-        UnauthorizedCefHideMode::None => false,
-        UnauthorizedCefHideMode::AllForeign => true,
-        UnauthorizedCefHideMode::OnlyPid(_) => matches_excluded_pid,
-    }
+    matches!(hide_mode, UnauthorizedCefHideMode::AllForeign)
 }
 
 #[cfg(windows)]
@@ -256,9 +247,9 @@ impl CefWebViewCompositor {
 
     /// Synchronizes the WebView2 GDI cutout region and Win32 Z-order strictly
     /// for the single authorized `CefCompositorTarget`. Any unauthorized visible
-    /// foreign CEF sibling (e.g. Sites while switching to HyperFrames Studio,
-    /// Settings, or Editing Studio) is asynchronously hidden and demoted below
-    /// WebView2 without blocking the host UI thread.
+    /// foreign CEF sibling (e.g. when switching to Settings or Editing Studio)
+    /// is asynchronously hidden and demoted below WebView2 without blocking the
+    /// host UI thread.
     ///
     /// `occlusions` are floating WebView2 surfaces (parent pixels) that must stay
     /// visible above the `HostSlot` page.
@@ -335,9 +326,7 @@ impl CefWebViewCompositor {
         let visible_cef = if parent_exposed {
             match target {
                 CefCompositorTarget::None | CefCompositorTarget::HostSlot { .. } => None,
-                CefCompositorTarget::SitesViewport { exclude_pid } => {
-                    find_visible_sites_cef_viewport(parent, exclude_pid)
-                }
+                CefCompositorTarget::SitesViewport => find_visible_sites_cef_viewport(parent),
             }
         } else {
             None
@@ -517,19 +506,11 @@ fn map_child_rect_in_parent(parent: HWND, child: HWND) -> Option<PixelRect> {
 }
 
 #[cfg(windows)]
-fn find_visible_sites_cef_viewport(
-    parent: HWND,
-    exclude_pid: Option<u32>,
-) -> Option<(HWND, PixelRect)> {
+fn find_visible_sites_cef_viewport(parent: HWND) -> Option<(HWND, PixelRect)> {
     let current_pid = std::process::id();
     for raw in direct_children(parent) {
         let child = raw as HWND;
         if !is_cef_viewport_hwnd(child) || child_belongs_to_pid(child, current_pid) {
-            continue;
-        }
-        if let Some(excluded) = exclude_pid
-            && child_belongs_to_pid(child, excluded)
-        {
             continue;
         }
         // SAFETY: Read-only visibility query on the verified CEF child viewport.
@@ -574,16 +555,11 @@ fn demote_other_cef_siblings(
         let is_visible = unsafe { IsWindowVisible(child) != 0 };
         let belongs_to_host = child_belongs_to_pid(child, current_pid);
         let is_target_cef = active_raw == Some(raw);
-        let matches_excluded_pid = match hide_mode {
-            UnauthorizedCefHideMode::OnlyPid(pid) => child_belongs_to_pid(child, pid),
-            UnauthorizedCefHideMode::None | UnauthorizedCefHideMode::AllForeign => false,
-        };
         let hide_child = should_hide_unauthorized_cef_sibling(
             hide_mode,
             is_target_cef,
             belongs_to_host,
             is_visible,
-            matches_excluded_pid,
         );
         let demote_child = hide_child
             || should_demote_sibling_above_webview(
@@ -814,23 +790,16 @@ mod tests {
             UnauthorizedCefHideMode::AllForeign
         );
         assert_eq!(
-            hide_mode_for_target(CefCompositorTarget::SitesViewport {
-                exclude_pid: Some(42),
-            }),
-            UnauthorizedCefHideMode::OnlyPid(42)
-        );
-        assert_eq!(
-            hide_mode_for_target(CefCompositorTarget::SitesViewport { exclude_pid: None }),
+            hide_mode_for_target(CefCompositorTarget::SitesViewport),
             UnauthorizedCefHideMode::None
         );
 
-        // Switching to HyperFrames or any non-browser screen hides any stray Sites CEF child.
+        // Switching to any non-browser screen hides any stray foreign CEF child.
         assert!(should_hide_unauthorized_cef_sibling(
             UnauthorizedCefHideMode::AllForeign,
             false,
             false,
             true,
-            false
         ));
         // Never hide the active target or the host's own WebView2 child.
         assert!(!should_hide_unauthorized_cef_sibling(
@@ -838,29 +807,18 @@ mod tests {
             true,
             false,
             true,
-            false
         ));
         assert!(!should_hide_unauthorized_cef_sibling(
             UnauthorizedCefHideMode::AllForeign,
             false,
             true,
             true,
-            false
-        ));
-        // In Sites mode, hide only the excluded HyperFrames PID, never Sites viewports.
-        assert!(should_hide_unauthorized_cef_sibling(
-            UnauthorizedCefHideMode::OnlyPid(42),
-            false,
-            false,
-            true,
-            true
         ));
         assert!(!should_hide_unauthorized_cef_sibling(
-            UnauthorizedCefHideMode::OnlyPid(42),
+            UnauthorizedCefHideMode::None,
             false,
             false,
             true,
-            false
         ));
     }
 

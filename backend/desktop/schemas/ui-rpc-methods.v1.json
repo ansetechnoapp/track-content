@@ -73,7 +73,6 @@
     {"method":"browser.errors.retry","params":[],"gate":null},
     {"method":"browser.extensions.apply_restart","params":[],"gate":null},
     {"method":"browser.extensions.install_local","params":["path"],"gate":null},
-    {"method":"browser.extensions.pick_local","params":["kind"],"gate":null},
     {"method":"browser.extensions.remove","params":["id"],"gate":null},
     {"method":"browser.extensions.set_enabled","params":["enabled","id"],"gate":null},
     {"method":"browser.extensions.sync","params":[],"gate":null},

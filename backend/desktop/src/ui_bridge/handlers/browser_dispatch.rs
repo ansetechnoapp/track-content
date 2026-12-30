@@ -290,24 +290,6 @@ pub(super) fn dispatch(
             let _ = context.browser_tx.send(BrowserUiCommand::ExtensionsSync);
             Ok(json!({"ok": true}))
         }
-        "browser.extensions.pick_local" => {
-            let kind = params
-                .get("kind")
-                .and_then(Value::as_str)
-                .unwrap_or("folder")
-                .trim()
-                .to_ascii_lowercase();
-            if !matches!(kind.as_str(), "folder" | "crx") {
-                return Some(Err((
-                    "invalid_params",
-                    "Le paramètre kind doit valoir folder ou crx.".to_owned(),
-                )));
-            }
-            let _ = context
-                .browser_tx
-                .send(BrowserUiCommand::ExtensionsPickLocal(kind));
-            Ok(json!({"ok": true}))
-        }
         "browser.extensions.install_local" => {
             let path = params
                 .get("path")

@@ -327,7 +327,8 @@ impl FlowBrowser {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FlowBrowser, PageInfo, SnapshotIoResult, browser_sessions};
+    use super::super::{FlowBrowser, PageInfo, SnapshotIoResult};
+    use crate::sites::browser_sessions;
     use super::{
         BROWSER_HOME_URL, PageState, Snapshot, SnapshotIoRequest, StartupPage, TABS_BUSY,
         build_page_states_from_live,

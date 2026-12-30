@@ -981,6 +981,9 @@ pub struct Workspace {
     last_error: Option<String>,
     database_error_message: Option<String>,
     rail_preference: rail_preference::RailPreference,
+    workspace_browser_dirty: bool,
+    last_bookmarks_sync_revision: u64,
+    last_bookmarks_migration_revision: u64,
     #[cfg(windows)]
     browser: EmbeddedBrowser,
     #[cfg(windows)]
@@ -1046,6 +1049,9 @@ impl Default for Workspace {
             last_error: None,
             database_error_message: None,
             rail_preference: rail_preference::RailPreference::default(),
+            workspace_browser_dirty: false,
+            last_bookmarks_sync_revision: 0,
+            last_bookmarks_migration_revision: 0,
             #[cfg(windows)]
             browser: EmbeddedBrowser::default(),
             #[cfg(windows)]
@@ -1484,10 +1490,15 @@ impl Workspace {
                 self.last_error = Some(error);
             }
         }
+        let rail_before = self.rail_preference.collapsed();
         if let Some(error) = self.rail_preference.poll(ctx, Database::open) {
             #[cfg(windows)]
             self.flow_browser.set_error_feedback(error.clone());
+            self.workspace_browser_dirty = true;
             self.last_error = Some(error);
+        }
+        if self.rail_preference.collapsed() != rail_before {
+            self.workspace_browser_dirty = true;
         }
         #[cfg(windows)]
         self.poll_legacy_bookmark_migration();
@@ -1917,14 +1928,18 @@ impl Workspace {
     }
 
     pub fn take_browser_state_push_pending(&mut self) -> bool {
+        let bookmarks_rev = self.bookmarks_sync.revision();
+        let bookmarks_changed = bookmarks_rev != self.last_bookmarks_sync_revision;
+        self.last_bookmarks_sync_revision = bookmarks_rev;
+        let migration_rev = self.legacy_bookmarks_migration.revision();
+        let migration_changed = migration_rev != self.last_bookmarks_migration_revision;
+        self.last_bookmarks_migration_revision = migration_rev;
+        let workspace_dirty = std::mem::take(&mut self.workspace_browser_dirty);
         #[cfg(windows)]
-        {
-            self.flow_browser.take_state_push_pending()
-        }
+        let flow_dirty = self.flow_browser.take_state_push_pending();
         #[cfg(not(windows))]
-        {
-            false
-        }
+        let flow_dirty = false;
+        flow_dirty || workspace_dirty || bookmarks_changed || migration_changed
     }
 
     /// Applique une commande de l’interface; tout refus devient visible dans
@@ -1960,29 +1975,36 @@ impl Workspace {
             BrowserUiCommand::ViewportSync => Ok(()),
             BrowserUiCommand::RailToggle => {
                 self.rail_preference.toggle();
+                self.workspace_browser_dirty = true;
                 Ok(())
             }
             BrowserUiCommand::DockOverlaySet(open) => {
                 self.browser_dock_overlay_open = open;
+                self.workspace_browser_dirty = true;
                 Ok(())
             }
             BrowserUiCommand::SessionSelect(view, session_id) => match (view.as_str(), session_id) {
                 ("principal", _) => {
                     self.browser_principal_view = true;
+                    self.workspace_browser_dirty = true;
                     self.flow_browser.clear_pending_session_switch();
                     Ok(())
                 }
                 ("session", Some(session_id)) => {
                     self.flow_browser
                         .switch_browser_session_with_auto_extensions(&session_id)?;
-                    self.browser_principal_view = false;
+                    if std::mem::replace(&mut self.browser_principal_view, false) {
+                        self.workspace_browser_dirty = true;
+                    }
                     Ok(())
                 }
                 _ => Err("Session de navigation inconnue.".to_owned()),
             },
             BrowserUiCommand::SessionCreate(name) => {
                 self.flow_browser.create_browser_session(&name, ctx)?;
-                self.browser_principal_view = false;
+                if std::mem::replace(&mut self.browser_principal_view, false) {
+                    self.workspace_browser_dirty = true;
+                }
                 Ok(())
             }
             BrowserUiCommand::SessionRename(session_id, name) => self
@@ -1997,14 +2019,18 @@ impl Workspace {
                 {
                     self.pending_detach_session_id = None;
                 }
-                if self.flow_browser.delete_browser_session(&session_id, ctx)? {
-                    self.browser_principal_view = false;
+                if self.flow_browser.delete_browser_session(&session_id, ctx)?
+                    && std::mem::replace(&mut self.browser_principal_view, false)
+                {
+                    self.workspace_browser_dirty = true;
                 }
                 Ok(())
             }
             BrowserUiCommand::SessionDetach(session_id) => {
                 let detached_now = self.flow_browser.detach_browser_session(&session_id)?;
-                self.browser_principal_view = false;
+                if std::mem::replace(&mut self.browser_principal_view, false) {
+                    self.workspace_browser_dirty = true;
+                }
                 self.pending_detach_session_id =
                     (!detached_now).then(|| (session_id, std::time::Instant::now()));
                 Ok(())
@@ -2043,9 +2069,6 @@ impl Workspace {
                 self.legacy_bookmarks_migration.ensure_started()
             }
             BrowserUiCommand::ExtensionsSync => self.flow_browser.sync_extensions(ctx),
-            BrowserUiCommand::ExtensionsPickLocal(kind) => {
-                self.flow_browser.pick_and_install_local_extension(&kind, ctx)
-            }
             BrowserUiCommand::ExtensionsInstallLocal(path) => {
                 self.flow_browser.install_local_extension(&path, ctx)
             }
