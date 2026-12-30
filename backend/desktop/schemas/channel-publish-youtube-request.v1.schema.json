@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "channel-publish-youtube-request.v1",
+  "title": "YouTube hybrid publish upload request",
+  "description": "Envoie une vidéo exportée vers YouTube Data API v3 en mode private par défaut (avec miniature et sous-titres .srt optionnels), puis relie le sujet du Plan Chaîne.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "videoPath",
+    "title"
+  ],
+  "properties": {
+    "channelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "itemId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "videoPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 5000
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "categoryId": {
+      "type": "string",
+      "pattern": "^[0-9]{1,3}$"
+    },
+    "defaultLanguage": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 16
+    },
+    "privacyStatus": {
+      "type": "string",
+      "enum": [
+        "private",
+        "unlisted",
+        "public"
+      ]
+    },
+    "publishAt": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 35
+    },
+    "containsSyntheticMedia": {
+      "type": "boolean"
+    },
+    "selfDeclaredMadeForKids": {
+      "type": "boolean"
+    },
+    "thumbnailPath": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "captionsSrtPath": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "captionsLanguage": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 16
+    },
+    "captionsName": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "humanAuthorization": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 240
+    }
+  }
+}

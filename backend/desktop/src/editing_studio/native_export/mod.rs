@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// À changer dès qu'une même composition doit donner une autre image ou un autre son.
 pub const NATIVE_ENGINE_VERSION: &str = "native-unified-1";
@@ -65,6 +65,16 @@ pub struct ExportStep {
     pub done: Option<f32>,
 }
 
+/// Durées réelles (ms) par phase de l'export natif, recopiées dans le reçu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExportTimingsMs {
+    pub total_ms: u64,
+    pub probe_ms: u64,
+    pub spans_ms: u64,
+    pub audio_ms: u64,
+    pub assemble_ms: u64,
+}
+
 /// Compte rendu d'un export réussi, recopié dans le reçu du rendu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeRenderOutcome {
@@ -76,6 +86,7 @@ pub struct NativeRenderOutcome {
     pub start_us: i64,
     pub end_us: i64,
     pub spans: SpanCounts,
+    pub timings: ExportTimingsMs,
     pub size_bytes: u64,
     pub sha256: String,
     /// Sonie intégrée (LUFS) et crête vraie (dBTP) du fichier final, pour un export maître sonore.
@@ -92,6 +103,10 @@ pub struct SpanCounts {
     pub edge_fallback: u32,
 }
 
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 impl NativeRenderOutcome {
     pub fn receipt(&self) -> Value {
         json!({
@@ -106,6 +121,13 @@ impl NativeRenderOutcome {
                 "classC": self.spans.class_c,
                 "reused": self.spans.reused,
                 "edgeFallback": self.spans.edge_fallback,
+            },
+            "timingsMs": {
+                "total": self.timings.total_ms,
+                "probe": self.timings.probe_ms,
+                "spans": self.timings.spans_ms,
+                "audio": self.timings.audio_ms,
+                "assemble": self.timings.assemble_ms,
             },
             "integratedLoudnessLufs": self.loudness.map(|(integrated, _)| integrated),
             "truePeakDbtp": self.loudness.map(|(_, peak)| peak),
@@ -293,6 +315,7 @@ impl Export<'_> {
     }
 
     fn run(&self) -> Result<NativeRenderOutcome, String> {
+        let total_started = Instant::now();
         let composition = self.request.composition;
         let grid = FrameGrid::of(composition);
         let output_size = self.request.output_size.unwrap_or((composition.width, composition.height));
@@ -300,8 +323,10 @@ impl Export<'_> {
             return Err("La taille de l’export doit être paire.".into());
         }
         self.say("Analyse des médias du montage…");
+        let probe_started = Instant::now();
         let encoder = probe_best_h264_encoder(&self.runtime.ffmpeg);
         let facts = self.probe_assets()?;
+        let probe_ms = elapsed_ms(probe_started);
         let opaque: HashSet<String> = composition
             .assets
             .iter()
@@ -321,15 +346,20 @@ impl Export<'_> {
         });
         let sources = self.audio_sources(range, &facts)?;
         let reused = AtomicU64::new(0);
-        let (files, (audio, audio_key, loudness)) = std::thread::scope(|scope| {
+        let ((files, spans_ms), ((audio, audio_key, loudness), audio_ms)) = std::thread::scope(|scope| {
             let sound = scope.spawn(|| {
+                let audio_started = Instant::now();
                 let made = self.audio(&sources, range, &cache, &work.0);
+                let ms = elapsed_ms(audio_started);
                 if made.is_err() {
                     self.processes.stop();
                 }
-                made
+                made.map(|out| (out, ms))
             });
-            let images = self.render_spans(&tasks, &renderer, &cache, &work.0, &reused);
+            let spans_started = Instant::now();
+            let images = self
+                .render_spans(&tasks, &renderer, &cache, &work.0, &reused)
+                .map(|out| (out, elapsed_ms(spans_started)));
             let sound = sound.join().unwrap_or_else(|_| Err("Le mixage s’est interrompu.".into()));
             // L'arrêt déclenché par une panne fait échouer l'autre travail avec « annulé ».
             match (images, sound) {
@@ -340,6 +370,7 @@ impl Export<'_> {
         })?;
 
         self.say("Assemblage du MP4 final…");
+        let assemble_started = Instant::now();
         let partial = self.request.output.with_extension("partial.mp4");
         let assembled = assemble(&renderer, &plan, &files, &audio, &partial).and_then(|()| {
             std::fs::rename(&partial, self.request.output)
@@ -349,6 +380,7 @@ impl Export<'_> {
             let _ = std::fs::remove_file(&partial);
             return Err(error);
         }
+        let assemble_ms = elapsed_ms(assemble_started);
         if self.request.range_us.is_none() && self.request.output_size.is_none() {
             let keys = tasks.iter().map(|task| task.key.clone()).chain([audio_key]);
             cache.mark_active(&keys.collect::<BTreeSet<_>>())?;
@@ -372,6 +404,13 @@ impl Export<'_> {
                     .iter()
                     .filter(|task| cache.details(&task.key)["painter"] == EDGE_PAINTER)
                     .count() as u32,
+            },
+            timings: ExportTimingsMs {
+                total_ms: elapsed_ms(total_started),
+                probe_ms,
+                spans_ms,
+                audio_ms,
+                assemble_ms,
             },
             size_bytes,
             sha256: super::media::hash_file(self.request.output)?,
@@ -467,7 +506,7 @@ impl Export<'_> {
                     path
                 }
                 SpanSlot::Reserved(slot) => {
-                    let started = std::time::Instant::now();
+                    let started = Instant::now();
                     renderer.render(task, painter.as_deref_mut(), slot.partial(), &advanced)?;
                     slot.commit(json!({
                         "engine": NATIVE_ENGINE_VERSION,

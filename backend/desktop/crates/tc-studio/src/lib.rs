@@ -19,6 +19,8 @@ pub mod capability_lab;
 pub mod channel_analytics;
 #[path = "../../../src/channel_plan/mod.rs"]
 pub mod channel_plan;
+#[path = "../../../src/channel_publish/mod.rs"]
+pub mod channel_publish;
 #[path = "../../../src/connections_hub/mod.rs"]
 pub mod connections_hub;
 #[path = "../../../src/creators_radar/mod.rs"]

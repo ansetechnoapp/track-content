@@ -7,6 +7,7 @@ pub mod autopilot;
 pub mod browser;
 pub mod capability_lab;
 pub mod channel_plan;
+pub mod channel_publish;
 pub(crate) mod cli_notify;
 pub mod connections;
 pub mod creators_radar;

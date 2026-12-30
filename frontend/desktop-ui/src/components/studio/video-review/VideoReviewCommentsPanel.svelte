@@ -4,6 +4,12 @@
   import { studio } from '../../../lib/studio.svelte';
   import { videoReview, formatTimestamp } from '../../../lib/videoReviewStore.svelte';
   import { VIDEO_REVIEW_FILTERS, VIDEO_REVIEW_STATUS_LABELS } from '../../../lib/catalog';
+  import {
+    createDragEntity,
+    MAX_CHAT_ENTITIES_PER_TURN,
+    sendEntityToChat,
+    type TcDragEntity,
+  } from '../../../lib/dragEntity';
   import type { ReviewComment, ReviewFilter } from '../../../lib/videoReviewTypes';
 
   function proofUrl(path: string): string {
@@ -32,6 +38,7 @@
   let routeByCommentId = $state<Record<string, ReviewRoute>>({});
   let planBatchBusy = $state(false);
   let planBatchSummary = $state('');
+  let chatBatchNotice = $state('');
 
   function routeFor(commentId: string): ReviewRoute {
     return routeByCommentId[commentId] ?? 'timeline_fix';
@@ -39,6 +46,65 @@
 
   function setRoute(commentId: string, route: ReviewRoute) {
     routeByCommentId = { ...routeByCommentId, [commentId]: route };
+  }
+
+  function buildReviewChatEntity(comment: ReviewComment): TcDragEntity {
+    const isGlobal = Boolean(comment.meta?.isGlobal);
+    const tcLabel = isGlobal
+      ? 'Global'
+      : comment.meta?.endTimestampUs && comment.meta.endTimestampUs > comment.timestamp_us
+        ? `${formatTimestamp(comment.timestamp_us / 1_000_000)}→${formatTimestamp(comment.meta.endTimestampUs / 1_000_000)}`
+        : formatTimestamp(comment.timestamp_us / 1_000_000);
+    const bodyClean = comment.body.trim().replace(/\s+/g, ' ');
+    const shortSnippet = bodyClean.length > 28 ? `${bodyClean.slice(0, 27)}…` : bodyClean;
+    const proofPath = (comment.meta?.annotatedProofPath ?? comment.proof_path ?? '').trim();
+    const meta: Record<string, unknown> = {
+      route: routeFor(comment.comment_id),
+    };
+    if (videoReview.activeVersionId) meta.versionId = videoReview.activeVersionId;
+    if (comment.meta?.categoryTag) meta.categoryTag = comment.meta.categoryTag;
+    if (comment.meta?.targetClipId) meta.targetClipId = comment.meta.targetClipId;
+    if (isGlobal) meta.isGlobal = true;
+
+    return createDragEntity({
+      kind: 'review_comment',
+      id: comment.comment_id,
+      label: shortSnippet ? `${tcLabel} · ${shortSnippet}` : tcLabel,
+      detail: bodyClean.slice(0, 140),
+      path: proofPath || undefined,
+      startUs: isGlobal ? undefined : comment.timestamp_us,
+      endUs: isGlobal ? undefined : (comment.meta?.endTimestampUs ?? undefined),
+      projectId: videoReview.projectId || undefined,
+      compositionId: studio.activeComp?.composition_id || undefined,
+      meta,
+    });
+  }
+
+  function sendSingleCommentToChat(comment: ReviewComment): void {
+    sendEntityToChat(buildReviewChatEntity(comment), {
+      openPanel: true,
+      mode: 'studio',
+    });
+    chatBatchNotice = 'Remarque jointe au brouillon du Chat (mode Studio).';
+  }
+
+  function sendSelectedToChat(): void {
+    const selected = videoReview.selectedForBatch;
+    if (selected.length === 0) return;
+    const batch = selected.slice(0, MAX_CHAT_ENTITIES_PER_TURN);
+    const omitted = selected.length - batch.length;
+    for (let i = 0; i < batch.length; i += 1) {
+      const isLast = i === batch.length - 1;
+      sendEntityToChat(buildReviewChatEntity(batch[i]), {
+        openPanel: isLast,
+        mode: 'studio',
+        promptText: isLast ? 'Applique ces retouches de revue vidéo.' : undefined,
+      });
+    }
+    chatBatchNotice =
+      omitted > 0
+        ? `${MAX_CHAT_ENTITIES_PER_TURN} remarques jointes au Chat (${omitted} omise${omitted > 1 ? 's' : ''} — plafond ${MAX_CHAT_ENTITIES_PER_TURN}/tour).`
+        : `${plural(batch.length, 'remarque jointe', 'remarques jointes')} au brouillon du Chat (mode Studio).`;
   }
 
   async function sendToPlanAndSkills() {
@@ -70,6 +136,7 @@
   }
 
   const selectedCount = $derived(videoReview.selectedForBatch.length);
+  const chatSendCount = $derived(Math.min(selectedCount, MAX_CHAT_ENTITIES_PER_TURN));
   const editing = $derived(videoReview.editingComment);
   const currentTimecodeLabel = $derived(formatTimestamp(studio.playheadUs / 1_000_000));
 </script>
@@ -273,6 +340,14 @@
               {/if}
 
               <div class="vr-card-actions">
+                <button
+                  type="button"
+                  class="vr-btn xs"
+                  title="Joindre cette remarque au brouillon du Chat Copilote (mode Studio)"
+                  onclick={() => sendSingleCommentToChat(comment)}
+                >
+                  ✦ Chat
+                </button>
                 {#if !editing || editing.commentId !== comment.comment_id}
                   <button type="button" class="vr-btn xs" onclick={() => videoReview.startCommentEdit(comment)}>
                     Modifier
@@ -478,12 +553,23 @@
       <button
         type="button"
         class="vr-btn"
+        title="Pré-remplir le brouillon du Chat Copilote (mode Studio, max 12 remarques par tour)"
+        onclick={sendSelectedToChat}
+      >
+        ✦ Envoyer au Chat ({chatSendCount}{selectedCount > MAX_CHAT_ENTITIES_PER_TURN ? `/${selectedCount}` : ''})
+      </button>
+      <button
+        type="button"
+        class="vr-btn"
         disabled={planBatchBusy}
         onclick={() => void sendToPlanAndSkills()}
       >
         Envoyer au Plan &amp; Skills ({selectedCount})
       </button>
       <p class="vr-caption">Chaque lot fige le texte et les preuves de cette version.</p>
+    {/if}
+    {#if chatBatchNotice}
+      <p class="vr-caption">{chatBatchNotice}</p>
     {/if}
     {#if planBatchSummary}
       <p class="vr-caption">{planBatchSummary}</p>

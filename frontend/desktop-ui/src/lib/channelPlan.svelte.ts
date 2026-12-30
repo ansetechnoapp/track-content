@@ -355,6 +355,37 @@ class ChannelPlanStore {
     }
   }
 
+  async createRemakeBrief(options: {
+    videoIds?: string[];
+    creatorId?: string;
+    maxVideos?: number;
+    pillarId?: string;
+    customTopic?: string;
+  }): Promise<ChannelPlanItemRecord | null> {
+    const channelId = workspaceHub.activeChannel?.channelId ?? '';
+    if (!channelId) return null;
+    const busyKey = options.videoIds?.[0] ?? options.creatorId ?? 'remake';
+    this.busyItemId = busyKey;
+    try {
+      const item = await bridge.call<ChannelPlanItemRecord>('channel_plan.items.remake_brief', {
+        channelId,
+        ...(options.videoIds?.length ? { videoIds: options.videoIds } : {}),
+        ...(options.creatorId?.trim() ? { creatorId: options.creatorId.trim() } : {}),
+        ...(options.maxVideos ? { maxVideos: options.maxVideos } : {}),
+        ...(options.pillarId?.trim() ? { pillarId: options.pillarId.trim() } : {}),
+        ...(options.customTopic?.trim() ? { customTopic: options.customTopic.trim() } : {}),
+      });
+      await this.loadBoard({ quiet: true, channelId });
+      app.notify('success', `Brief Remake créé : ${item.title}`);
+      return item;
+    } catch (error) {
+      app.notify('error', error instanceof Error ? error.message : String(error));
+      return null;
+    } finally {
+      this.busyItemId = null;
+    }
+  }
+
   /** Un lien vide retire la vidéo publiée du sujet. */
   async savePublishedUrl(item: ChannelPlanItemRecord, publishedUrl: string): Promise<boolean> {
     const channelId = workspaceHub.activeChannel?.channelId ?? '';

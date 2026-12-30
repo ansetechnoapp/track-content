@@ -99,6 +99,8 @@
         return '◷';
       case 'script_passage':
         return '¶';
+      case 'review_comment':
+        return '✎';
       case 'media_asset':
         return '◫';
       case 'storyboard_plan':

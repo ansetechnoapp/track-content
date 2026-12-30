@@ -112,6 +112,17 @@ impl NicheForgeStore {
         Self::build(open()?, hub, creators)
     }
 
+    pub(crate) fn from_db_path(db_path: &std::path::Path) -> ForgeResult<Self> {
+        let open = || {
+            let conn = rusqlite::Connection::open(db_path).map_err(database_error)?;
+            Ok(Database { connection: conn })
+        };
+        let hub = WorkspaceHubStore::from_database(open()?).map_err(from_hub)?;
+        let radar_hub = WorkspaceHubStore::from_database(open()?).map_err(from_hub)?;
+        let creators = CreatorsRadarStore::from_isolated(open()?, radar_hub).map_err(from_radar)?;
+        Self::build(open()?, hub, creators)
+    }
+
     fn build(
         database: Database,
         hub: WorkspaceHubStore,
@@ -168,6 +179,13 @@ impl NicheForgeStore {
             crate::storage::add_column(
                 &self.database.connection,
                 "ALTER TABLE niche_style_profiles ADD COLUMN style_variations_json TEXT NOT NULL DEFAULT '[]'",
+            )
+            .map_err(database_error)?;
+        }
+        if !columns.iter().any(|column| column == "golden_examples_json") {
+            crate::storage::add_column(
+                &self.database.connection,
+                "ALTER TABLE niche_style_profiles ADD COLUMN golden_examples_json TEXT NOT NULL DEFAULT '[]'",
             )
             .map_err(database_error)?;
         }

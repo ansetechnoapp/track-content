@@ -123,7 +123,6 @@ impl CreatorsRadarStore {
         Self::build(database, hub)
     }
 
-    #[cfg(test)]
     pub(crate) fn from_isolated(database: Database, hub: WorkspaceHubStore) -> RadarResult<Self> {
         Self::build(database, hub)
     }

@@ -1,4 +1,4 @@
-//! Routes RPC `channel_plan.*` : 13 méthodes en parité 1:1 avec le CLI.
+//! Routes RPC `channel_plan.*` : 14 méthodes en parité 1:1 avec le CLI.
 
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
@@ -134,6 +134,13 @@ fn handle(
             emit_channel_plan(store, events)?;
             to_json(item)
         }
+        "channel_plan.items.remake_brief" => {
+            let item = store
+                .create_remake_brief(channel.as_deref(), &body)
+                .map_err(rpc_error)?;
+            emit_channel_plan(store, events)?;
+            to_json(item)
+        }
         "channel_plan.launch" => {
             let item = required_string(params, &["itemId", "item_id", "id"])?;
             let report = store
@@ -207,7 +214,9 @@ fn request_payload(method: &str, params: &Value) -> Value {
     let mut payload = params.clone();
     if let Some(object) = payload.as_object_mut() {
         let envelope: &[&str] = match method {
-            "channel_plan.pillars.upsert" | "channel_plan.items.upsert" => &[
+            "channel_plan.pillars.upsert"
+            | "channel_plan.items.upsert"
+            | "channel_plan.items.remake_brief" => &[
                 "channelId",
                 "channel_id",
                 "accountId",

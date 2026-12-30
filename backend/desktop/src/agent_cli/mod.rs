@@ -11,6 +11,7 @@ mod autopilot;
 mod benchmark;
 mod capcut;
 mod channel_plan;
+mod channel_publish;
 mod chat;
 mod connections;
 mod creators;
@@ -165,6 +166,7 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, rest @ ..] if command == "niche-forge" => niche_forge::dispatch(rest),
         [command, rest @ ..] if command == "active-planner" => active_planner::dispatch(rest),
         [command, rest @ ..] if command == "channel-plan" => channel_plan::dispatch(rest),
+        [command, rest @ ..] if command == "channel-publish" => channel_publish::dispatch(rest),
         [command, rest @ ..] if command == "benchmark" => benchmark::dispatch(rest),
         [command, rest @ ..] if command == "workspace" => workspace::dispatch(rest),
         [command, action] if command == "storage" && action == "stats" => storage::stats(),
@@ -1420,6 +1422,7 @@ fn print_help() {
          niche-forge summary|study-pack|channels|style|skills|template|pack|sync-dna\n\
          active-planner status|list|init|show|next|complete|block|insert-step|skip|receipts\n\
          channel-plan summary|board|pillars|items|launch\n\
+         channel-publish status|oauth-start|oauth-disconnect|youtube-upload|open-studio\n\
          chat status|models [--refresh]|threads [--project-id <id>]|send --prompt <texte> ...|cancel --thread-id <id>\n\
          Storage SQLite: storage stats | storage compact [--apply] [--vacuum] [--keep-revisions N] [--retention-days N] [--prune-browser-storage]\n\
          desktop inspect [--depth summary|full] [--domains <list>]\n\

@@ -154,6 +154,12 @@ impl ActivePlannerStore {
                 max_ai_video_share_pct: style.visual_grammar.max_ai_video_share_pct,
                 max_ai_video_clips: style.visual_grammar.max_ai_video_clips,
                 monetization_safe_only: style.visual_grammar.monetization_safe_only,
+                golden_example_ids: style
+                    .golden_examples
+                    .iter()
+                    .take(crate::niche_forge::MAX_GOLDEN_EXAMPLES)
+                    .map(|ex| clip(&ex.example_id, 32))
+                    .collect(),
             });
         }
         let summary = self.hub.bootstrap_summary().map_err(from_hub)?;
@@ -180,6 +186,7 @@ impl ActivePlannerStore {
             max_ai_video_share_pct: dna.max_ai_video_share_pct,
             max_ai_video_clips: dna.max_ai_video_clips,
             monetization_safe_only: dna.monetization_safe_only,
+            golden_example_ids: Vec::new(),
         })
     }
 
@@ -274,6 +281,9 @@ fn fit_budget(packet: &mut MissionPacket) -> PlannerResult<()> {
             && !previous.artifact_summary.is_empty()
         {
             shrink_text(&mut previous.artifact_summary);
+            continue;
+        }
+        if packet.style_hints.golden_example_ids.pop().is_some() {
             continue;
         }
         if packet.style_hints.avoid_rules.pop().is_some() {

@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const USAGE: &str = "Commande niche-forge invalide. Consultez `niche-forge summary`, `study-pack`, `channels import-batch`, `style`, `skills`, `template`, `bootstrap`, `pack export` ou `sync-dna`.";
+const USAGE: &str = "Commande niche-forge invalide. Consultez `niche-forge summary`, `study-pack`, `channels import-batch`, `style get|save|golden-list|golden-show|golden-save|golden-delete`, `skills`, `template`, `bootstrap`, `pack export` ou `sync-dna`.";
 
 struct Arguments {
     positional: Vec<String>,
@@ -89,6 +89,39 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
             notify_updated(&store)?;
             notify_workspace_changed()?;
             print(&style)
+        }
+        [section, action, rest @ ..] if section == "style" && action == "golden-list" => {
+            let parsed = parse(rest, &channel, &[])?;
+            parsed.expect(0)?;
+            let examples = store
+                .golden_examples_list(parsed.value("--channel-id"))
+                .map_err(display_error)?;
+            print(&json!({ "examples": examples }))
+        }
+        [section, action, rest @ ..] if section == "style" && action == "golden-show" => {
+            let parsed = parse(rest, &channel, &[])?;
+            parsed.expect(1)?;
+            let detail = store
+                .golden_example_show(parsed.value("--channel-id"), &parsed.positional[0])
+                .map_err(display_error)?;
+            print(&detail)
+        }
+        [section, action, rest @ ..] if section == "style" && action == "golden-save" => {
+            let (channel, request) = read_request(rest)?;
+            let saved = store
+                .golden_example_upsert(channel.as_deref(), &request)
+                .map_err(display_error)?;
+            notify_updated(&store)?;
+            print(&saved)
+        }
+        [section, action, rest @ ..] if section == "style" && action == "golden-delete" => {
+            let parsed = parse(rest, &channel, &[])?;
+            parsed.expect(1)?;
+            let deleted = store
+                .golden_example_delete(parsed.value("--channel-id"), &parsed.positional[0])
+                .map_err(display_error)?;
+            notify_updated(&store)?;
+            print(&deleted)
         }
         [section, action, rest @ ..] if section == "skills" && action == "list" => {
             let parsed = parse(rest, &["--channel-id", "--phase"], &["--enabled-only"])?;

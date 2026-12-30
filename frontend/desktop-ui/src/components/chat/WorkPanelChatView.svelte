@@ -117,6 +117,8 @@
         return '◷';
       case 'script_passage':
         return '¶';
+      case 'review_comment':
+        return '✎';
       case 'media_asset':
         return '◫';
       case 'storyboard_plan':
@@ -147,12 +149,17 @@
   }
 
   function openEntityInStudio(ent: TcDragEntity): void {
-    const metaClipId =
+    const rawClipId =
       typeof ent.meta?.clipId === 'string' && ent.meta.clipId.trim()
         ? ent.meta.clipId.trim()
-        : null;
-    if (ent.kind === 'clip' || (ent.kind === 'frame_capture' && metaClipId)) {
-      localChat.revealClipById(metaClipId ?? ent.id, ent.startUs);
+        : typeof ent.meta?.targetClipId === 'string' && ent.meta.targetClipId.trim()
+          ? ent.meta.targetClipId.trim()
+          : null;
+    if (
+      ent.kind === 'clip' ||
+      ((ent.kind === 'frame_capture' || ent.kind === 'review_comment') && rawClipId)
+    ) {
+      localChat.revealClipById(rawClipId ?? ent.id, ent.startUs);
     } else if (typeof ent.startUs === 'number') {
       localChat.jumpToTimecodeSec(ent.startUs / 1_000_000);
     }

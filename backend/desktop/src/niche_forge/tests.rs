@@ -426,7 +426,7 @@ fn import_batch_applies_tier_on_new_and_existing_creators() {
 }
 
 #[test]
-fn compiled_postmortem_step_has_four_postmortem_commands() {
+fn compiled_postmortem_step_has_six_postmortem_commands() {
     let (mut store, _root) = isolated();
     let template = store.compile_template(None, None).expect("compile");
     let postmortem = template
@@ -440,6 +440,8 @@ fn compiled_postmortem_step_has_four_postmortem_commands() {
             "active-planner receipts <project-id>".to_owned(),
             "active-planner project-skills upsert <project-id> <request.json>".to_owned(),
             "active-planner project-skills promote <project-id> <skill-id> <request.json>".to_owned(),
+            "benchmark skill-proposals create <request.json>".to_owned(),
+            "niche-forge style golden-save <request.json>".to_owned(),
             "benchmark gaps upsert <request.json>".to_owned(),
         ]
     );

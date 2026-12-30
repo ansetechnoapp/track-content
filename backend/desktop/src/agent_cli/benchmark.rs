@@ -235,7 +235,26 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 notify_updated(&store)?;
                 print(&proposal)
             }
-            _ => Err("Usage : benchmark skill-proposals list|create|decide".to_owned()),
+            "apply" => {
+                let parsed = parse(rest, &["--channel-id", "--note"])?;
+                require_positionals(&parsed, 1)?;
+                let report = store
+                    .apply_skill_proposal(
+                        parsed.values.get("--channel-id").map(String::as_str),
+                        &parsed.positional[0],
+                        parsed.values.get("--note").map(String::as_str),
+                    )
+                    .map_err(display_error)?;
+                notify_updated(&store)?;
+                if report.proposal.target_level == "niche"
+                    && let Ok(forge) = crate::niche_forge::store::NicheForgeStore::open()
+                    && let Ok(summary) = forge.summary_json(Some(&report.proposal.channel_id))
+                {
+                    crate::events::cli_notify::notify_event("niche_forge.updated", summary);
+                }
+                print(&report)
+            }
+            _ => Err("Usage : benchmark skill-proposals list|create|decide|apply".to_owned()),
         },
         [action, rest @ ..] if action == "skill-telemetry" => {
             let parsed = parse(rest, &["--limit"])?;

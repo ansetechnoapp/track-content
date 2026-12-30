@@ -215,6 +215,8 @@ pub struct MissionStyleHints {
     pub max_ai_video_share_pct: u8,
     pub max_ai_video_clips: u8,
     pub monetization_safe_only: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub golden_example_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

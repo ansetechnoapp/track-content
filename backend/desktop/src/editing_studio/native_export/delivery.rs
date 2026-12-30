@@ -157,6 +157,7 @@ pub fn completed_report(render: &CompletedRender) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ExportTimingsMs;
     use super::*;
 
     fn outcome(composition: &Composition, start_us: i64, frames: u32) -> NativeRenderOutcome {
@@ -169,6 +170,13 @@ mod tests {
             start_us,
             end_us: start_us + 1_000_000,
             spans: Default::default(),
+            timings: ExportTimingsMs {
+                total_ms: 420,
+                probe_ms: 40,
+                spans_ms: 280,
+                audio_ms: 95,
+                assemble_ms: 60,
+            },
             size_bytes: 1,
             sha256: "a".repeat(64),
             loudness: None,
@@ -205,5 +213,10 @@ mod tests {
         assert_eq!(report["requestedRange"]["endUs"], 990_000);
         assert_eq!(report["renderedVideo"]["path"], "C:/sortie.mp4");
         assert_eq!(report["native"]["integratedLoudnessLufs"], Value::Null);
+        assert_eq!(report["native"]["timingsMs"]["total"], 420);
+        assert_eq!(report["native"]["timingsMs"]["probe"], 40);
+        assert_eq!(report["native"]["timingsMs"]["spans"], 280);
+        assert_eq!(report["native"]["timingsMs"]["audio"], 95);
+        assert_eq!(report["native"]["timingsMs"]["assemble"], 60);
     }
 }

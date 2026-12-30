@@ -80,9 +80,23 @@
     }
   }
 
+  /** Répare le bouton Produire : crée un Brief Remake structuré et ouvre le Plan Chaîne prêt à lancer. */
   async function produce(video: RadarVideo): Promise<void> {
-    await creatorsRadar.openPlayer(video);
-    window.dispatchEvent(new CustomEvent('creators-radar-produce'));
+    const created = await channelPlan.createRemakeBrief({ videoIds: [video.videoId] });
+    if (created) {
+      activePlanner.setWorkspaceMode('channel');
+      app.openScreen('planner_canvas');
+    }
+  }
+
+  async function produceCreatorRemakeBrief(): Promise<void> {
+    const creatorId = creatorsRadar.selectedCreatorFilterId;
+    if (!creatorId) return;
+    const created = await channelPlan.createRemakeBrief({ creatorId, maxVideos: 5 });
+    if (created) {
+      activePlanner.setWorkspaceMode('channel');
+      app.openScreen('planner_canvas');
+    }
   }
 
   async function saveApiKey(): Promise<void> {
@@ -218,6 +232,17 @@
           <option value={c.creatorId}>{c.title}</option>
         {/each}
       </select>
+      {#if creatorsRadar.selectedCreatorFilterId}
+        <button
+          type="button"
+          class="btn xs active"
+          title="Synthétiser un Brief Remake à partir des 3–5 meilleures vidéos de ce créateur"
+          disabled={workspaceHub.locked || channelPlan.busyItemId === creatorsRadar.selectedCreatorFilterId}
+          onclick={() => void produceCreatorRemakeBrief()}
+        >
+          ✦ Brief Remake (3–5 vidéos)
+        </button>
+      {/if}
       <label class="cr-check">
         <input
           type="checkbox"
@@ -353,8 +378,9 @@
               <button
                 type="button"
                 class="btn xs"
-                title="Produire"
-                aria-label="Produire"
+                title="Créer un Brief Remake structuré et ouvrir Plan Chaîne"
+                aria-label="Produire un Brief Remake"
+                disabled={workspaceHub.locked || channelPlan.busyItemId === video.videoId}
                 onclick={() => void produce(video)}
               >
                 <Icon name="play" size={12} />

@@ -1,4 +1,4 @@
-//! Routes CLI `channel-plan` : 13 commandes en parité 1:1 avec les RPC.
+//! Routes CLI `channel-plan` : 14 commandes en parité 1:1 avec les RPC.
 
 use crate::channel_plan::extract_channel_id;
 use crate::channel_plan::store::ChannelPlanStore;
@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const USAGE: &str = "Commande channel-plan invalide. Routes : summary, board, pillars list|upsert|delete, items list|get|upsert|set-status|reorder|delete|from-video, launch.";
+const USAGE: &str = "Commande channel-plan invalide. Routes : summary, board, pillars list|upsert|delete, items list|get|upsert|set-status|reorder|delete|from-video|remake-brief, launch.";
 
 struct Arguments {
     positional: Vec<String>,
@@ -134,6 +134,15 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .create_item_from_video(None, video_id, parsed.value("--pillar-id"))
                 .map_err(display_error)?;
             notify(&store, None)?;
+            print(&item)
+        }
+        [group, action, path] if group == "items" && action == "remake-brief" => {
+            let request = read_request(path)?;
+            let (channel_id, body) = extract_channel_id(&request).map_err(display_error)?;
+            let item = store
+                .create_remake_brief(channel_id.as_deref(), &body)
+                .map_err(display_error)?;
+            notify(&store, channel_id.as_deref())?;
             print(&item)
         }
         [action, item_id, rest @ ..] if action == "launch" => {

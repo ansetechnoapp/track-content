@@ -72,6 +72,37 @@ fn handle(
             emit_workspace_changed(events)?;
             to_json(style)
         }
+        "niche_forge.style.golden_list" => {
+            let examples = store.golden_examples_list(channel).map_err(rpc_error)?;
+            Ok(json!({ "examples": examples }))
+        }
+        "niche_forge.style.golden_show" => {
+            let example_id = optional_string(params, &["exampleId", "example_id"])?
+                .filter(|value| !value.trim().is_empty())
+                .ok_or(("invalid_params", "Paramètre requis : exampleId.".to_owned()))?;
+            let detail = store
+                .golden_example_show(channel, &example_id)
+                .map_err(rpc_error)?;
+            to_json(detail)
+        }
+        "niche_forge.style.golden_save" => {
+            let (scope, body) = request_body(params)?;
+            let saved = store
+                .golden_example_upsert(scope.as_deref().or(channel), &body)
+                .map_err(rpc_error)?;
+            emit_updated(store, events)?;
+            to_json(saved)
+        }
+        "niche_forge.style.golden_delete" => {
+            let example_id = optional_string(params, &["exampleId", "example_id"])?
+                .filter(|value| !value.trim().is_empty())
+                .ok_or(("invalid_params", "Paramètre requis : exampleId.".to_owned()))?;
+            let deleted = store
+                .golden_example_delete(channel, &example_id)
+                .map_err(rpc_error)?;
+            emit_updated(store, events)?;
+            Ok(deleted)
+        }
         "niche_forge.skills.list" => {
             let phase = optional_string(params, &["phase"])?;
             let enabled_only = optional_bool(params, &["enabledOnly", "enabled_only"])?;

@@ -6,6 +6,7 @@
 //! - Étape 11 (`visual_coverage_check`) = **Porte B** : Storyboard illustré, planches PNG, `audit-mark` frais
 //!   et pause humaine optionnelle (`off | hook_only | full_board`) avant montage 30 fps (étape 12).
 //! - Étapes 01, 12 et 15 exposent les commandes `vision` (cache niche, Hook 0–30 s, audit final A/B).
+//! - Étapes 13 et 17 exposent `golden-show` / `golden-save` et `benchmark skill-proposals create` (Lot 2A).
 
 use super::store::{ForgeContext, NicheForgeStore};
 use super::store_skills::{validate_checks, validate_phase, validate_slug};
@@ -120,7 +121,7 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "stage_25d_and_motion_pass",
         "assembly",
         "Passe 2.5D et motion",
-        "Appliquer le monde et les animations de la grammaire visuelle.",
+        "Appliquer le monde et les animations de la grammaire visuelle (consulter golden-show si des exemples de style sont épinglés).",
         None,
     ),
     (
@@ -148,7 +149,7 @@ const STEP_SEEDS: [StepSeed; 19] = [
         "episode_postmortem_skill_upgrade",
         "benchmark_audit",
         "Post-mortem & évolution des Skills",
-        "Capitaliser les échecs d'autoChecks et retours humains vers Skills Projet/Chaîne/Global ou Capability Lab.",
+        "Capitaliser les échecs d'autoChecks, exemples visuels réussis et retours humains vers Skills / Propositions IA / Capability Lab.",
         None,
     ),
     (
@@ -227,6 +228,16 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
         .map(|command| (*command).to_owned())
         .collect();
     }
+    if step_key == "stage_25d_and_motion_pass" {
+        return [
+            "niche-forge style golden-show <example-id>",
+            "editing-studio timeline preview <request.json>",
+            "autopilot run advance <project-id> <request.json>",
+        ]
+        .iter()
+        .map(|command| (*command).to_owned())
+        .collect();
+    }
     if step_key == "pacing_and_style_self_audit" {
         return [
             "benchmark summary",
@@ -244,6 +255,8 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
             "active-planner receipts <project-id>",
             "active-planner project-skills upsert <project-id> <request.json>",
             "active-planner project-skills promote <project-id> <skill-id> <request.json>",
+            "benchmark skill-proposals create <request.json>",
+            "niche-forge style golden-save <request.json>",
             "benchmark gaps upsert <request.json>",
         ]
         .iter()
@@ -307,7 +320,9 @@ fn merge_allowed_commands(step_key: &str, phase: &str, skill: Option<&NicheSkill
             | "visual_shot_list"
             | "visual_coverage_check"
             | "timeline_rough_cut"
+            | "stage_25d_and_motion_pass"
             | "pacing_and_style_self_audit"
+            | "episode_postmortem_skill_upgrade"
     );
     match skill {
         Some(skill) if !skill.allowed_commands.is_empty() && !preserve_storyboard => {
@@ -598,7 +613,7 @@ impl NicheForgeStore {
             .connection
             .query_row(
                 "SELECT template_id,account_id,channel_id,version,title,steps_json,
-                        compiled_from_profile_version,created_at_ms,updated_at_ms
+                 compiled_from_profile_version,created_at_ms,updated_at_ms
                  FROM niche_plan_templates WHERE account_id=?1 AND channel_id=?2",
                 params![context.account_id, context.channel_id],
                 |row| {
@@ -677,7 +692,7 @@ impl NicheForgeStore {
             .connection
             .execute(
                 "UPDATE niche_plan_templates SET version=version+1,title=?1,steps_json=?2,
-                        compiled_from_profile_version=?3,updated_at_ms=?4
+                 compiled_from_profile_version=?3,updated_at_ms=?4
                  WHERE account_id=?5 AND channel_id=?6",
                 params![
                     title,

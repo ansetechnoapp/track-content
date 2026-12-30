@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "niche-forge-golden-example-request.v1",
+  "title": "Niche Forge golden example save request",
+  "description": "Épingle ou met à jour un exemple visuel de référence (capture PNG + recette LiveScene nettoyée) sur le style de la niche (max 6 par chaîne).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "component"
+  ],
+  "properties": {
+    "channelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "exampleId": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]{2,64}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "intentTag": {
+      "type": "string",
+      "maxLength": 48
+    },
+    "component": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]{2,64}$"
+    },
+    "presetId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "sourcePngPath": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "recipe": {
+      "type": "object"
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 220
+    }
+  }
+}

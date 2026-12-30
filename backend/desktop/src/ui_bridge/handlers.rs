@@ -468,6 +468,15 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
                         ))
                     })
             }
+            m if m.starts_with("channel_publish.") => {
+                super::channel_publish::dispatch(m, &request.params, context, &mut events)
+                    .unwrap_or_else(|| {
+                        Err((
+                            "unknown_method",
+                            format!("Méthode de publication inconnue : {m}"),
+                        ))
+                    })
+            }
             m if m.starts_with("vision.") => {
                 super::vision::dispatch(m, &request.params, context, &mut events)
                     .unwrap_or_else(|| {

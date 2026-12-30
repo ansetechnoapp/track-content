@@ -1,4 +1,4 @@
-//! Registre SSOT des 13 commandes CLI `cli.channel_plan.*` (parité RPC 1:1).
+//! Registre SSOT des 14 commandes CLI `cli.channel_plan.*` (parité RPC 1:1).
 
 use super::catalog_cli::cli;
 use super::{Category, CommandDescriptor, Domain, HumanGate, RiskLevel};
@@ -12,6 +12,8 @@ const KEYWORDS: &[&str] = &[
     "file",
     "launch",
     "production",
+    "remake",
+    "outlier",
 ];
 
 fn with_rpc(mut command: CommandDescriptor, rpc: &'static str) -> CommandDescriptor {
@@ -292,6 +294,28 @@ pub fn cli_channel_plan_commands() -> Vec<CommandDescriptor> {
         ),
         with_rpc(
             cli(
+                "cli.channel_plan.items_remake_brief",
+                Runs,
+                Edit,
+                "Synthétiser un Brief Remake structuré",
+                "Génère un sujet Remake (hook, arc narratif, packaging, skill seed) depuis 1 outlier ou 3–5 vidéos d'un créateur suivi.",
+                "channel-plan items remake-brief <request.json>",
+                &["channel-plan items remake-brief"],
+                KEYWORDS,
+                None,
+                R::Write,
+                H::None,
+                false,
+                false,
+                &[],
+                &[],
+                &["cli.channel_plan.launch"],
+                "track-content-desktop channel-plan items remake-brief remake.json",
+            ),
+            "channel_plan.items.remake_brief",
+        ),
+        with_rpc(
+            cli(
                 "cli.channel_plan.launch",
                 Runs,
                 Edit,
@@ -321,7 +345,7 @@ mod tests {
     use crate::agent_registry::Domain;
 
     #[test]
-    fn thirteen_cli_commands_have_exact_rpc_parity() {
+    fn fourteen_cli_commands_have_exact_rpc_parity() {
         let commands = cli_channel_plan_commands();
         let expected = [
             ("summary", "channel_plan.summary", true),
@@ -336,9 +360,10 @@ mod tests {
             ("items_reorder", "channel_plan.items.reorder", false),
             ("items_delete", "channel_plan.items.delete", false),
             ("items_from_video", "channel_plan.items.from_video", false),
+            ("items_remake_brief", "channel_plan.items.remake_brief", false),
             ("launch", "channel_plan.launch", false),
         ];
-        assert_eq!(commands.len(), 13);
+        assert_eq!(commands.len(), 14);
         assert_eq!(commands.len(), expected.len());
         for (command, (suffix, rpc, read)) in commands.iter().zip(expected) {
             assert_eq!(command.id, format!("cli.channel_plan.{suffix}"));
@@ -351,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn four_v1_schemas_are_referenced_by_the_thirteen_commands() {
+    fn four_v1_schemas_are_referenced_by_the_fourteen_commands() {
         let mut schemas: Vec<String> = cli_channel_plan_commands()
             .into_iter()
             .filter_map(|command| command.schema_id)

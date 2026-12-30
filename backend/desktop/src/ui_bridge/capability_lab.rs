@@ -267,6 +267,33 @@ pub fn dispatch(
                 })
             })
         }
+        "capability_lab.skill_proposals.apply" => {
+            optional_string(params, &["channelId", "channel_id"]).and_then(|channel| {
+                required_string(params, &["proposalId", "proposal_id"]).and_then(|proposal_id| {
+                    optional_string(params, &["reviewerNote", "reviewer_note"]).and_then(|note| {
+                        store
+                            .apply_skill_proposal(
+                                channel.as_deref(),
+                                &proposal_id,
+                                note.as_deref(),
+                            )
+                            .map_err(rpc_error)
+                            .and_then(|report| {
+                                emit_updated(&store, events)?;
+                                if report.proposal.target_level == "niche"
+                                    && let Ok(forge) =
+                                        crate::niche_forge::store::NicheForgeStore::open()
+                                    && let Ok(summary) =
+                                        forge.summary_json(Some(&report.proposal.channel_id))
+                                {
+                                    events.push(PushEvent::new("niche_forge.updated", summary));
+                                }
+                                to_json(report)
+                            })
+                    })
+                })
+            })
+        }
         "capability_lab.skill_telemetry" => optional_usize(params, &["limit"]).and_then(|limit| {
             let runtime_store =
                 AgentRuntimeStore::open().map_err(|err| ("database_error", err))?;

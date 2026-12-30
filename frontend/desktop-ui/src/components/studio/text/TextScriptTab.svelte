@@ -3,6 +3,7 @@
   import { studio } from '../../../lib/studio.svelte';
   import { formatSeconds, textAudio } from '../../../lib/textAudio.svelte';
   import { PASSAGE_REVIEW_LABELS } from '../../../lib/catalog';
+  import { createDragEntity, sendEntityToChat } from '../../../lib/dragEntity';
   import type { ScriptPassage } from '../../../lib/textAudioTypes';
 
   const script = $derived(textAudio.scriptText);
@@ -74,6 +75,32 @@
     const clipId = passageClipId(passage);
     if (clipId) studio.selectClip(clipId);
     app.openStudioView('audio_workshop');
+  }
+
+  /**
+   * Envoie le passage sélectionné dans le compositeur Chat (mode Studio) pour poser une coupe
+   * ou une consigne de mise en scène pré-animation sans jamais altérer `narration_text`.
+   */
+  function sendPassageToChat(passage: ScriptPassage): void {
+    const cleanText = passage.text.trim().replace(/\s+/g, ' ');
+    const shortText = cleanText.length > 30 ? `${cleanText.slice(0, 29)}…` : cleanText;
+    const clipId = passageClipId(passage);
+    const meta: Record<string, unknown> = {
+      reviewState: passage.review_state,
+    };
+    if (clipId) meta.clipId = clipId;
+    const entity = createDragEntity({
+      kind: 'script_passage',
+      id: passage.passage_id,
+      label: shortText ? `${formatClock(passage.start_us)} · ${shortText}` : `Passage ${formatClock(passage.start_us)}`,
+      detail: cleanText.slice(0, 180),
+      startUs: passage.start_us,
+      endUs: passage.end_us,
+      projectId: app.activeProject.projectId || undefined,
+      compositionId: studio.activeComp?.composition_id || undefined,
+      meta,
+    });
+    sendEntityToChat(entity, { openPanel: true, mode: 'studio' });
   }
 </script>
 
@@ -243,6 +270,14 @@
             onclick={() => anchorSound(selected)}
           >
             Audio
+          </button>
+          <button
+            type="button"
+            class="btn xs"
+            title="Envoyer ce passage au Chat Copilote (coupe ou consigne de mise en scène sans modifier la narration)"
+            onclick={() => sendPassageToChat(selected)}
+          >
+            ✦ Chat
           </button>
           <button
             type="button"

@@ -6,9 +6,11 @@
 
 pub mod bootstrap;
 pub mod compiler;
+pub mod golden_examples;
 pub mod store;
 pub mod store_skills;
 pub use bootstrap::NicheBootstrapReport;
+pub use golden_examples::{GoldenExampleDetail, GoldenExampleEntry, MAX_GOLDEN_EXAMPLES};
 
 #[cfg(test)]
 mod tests;
@@ -89,6 +91,8 @@ pub struct NicheStyleProfile {
     pub domain_archetype: String,
     #[serde(default)]
     pub style_variations: Vec<StyleVariation>,
+    #[serde(default)]
+    pub golden_examples: Vec<GoldenExampleEntry>,
     pub synthesized_by_agent: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -347,14 +351,14 @@ fn camel_case(key: &str) -> String {
 }
 
 /// Convertit récursivement les clés `snake_case` en `camelCase` (sauf le
-/// contenu libre de `parameters` et `value`), pour accepter les deux formes.
+/// contenu libre de `parameters`, `value` et `recipe`), pour accepter les deux formes.
 pub(crate) fn normalize_keys(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
             let mut out = Map::new();
             for (key, item) in map {
                 let key = camel_case(key);
-                let item = if key == "parameters" || key == "value" {
+                let item = if key == "parameters" || key == "value" || key == "recipe" {
                     item.clone()
                 } else {
                     normalize_keys(item)

@@ -1,4 +1,4 @@
-//! CRUD des sujets vidéo, réordonnancement et pont CreatorsRadar.
+//! CRUD des sujets vidéo, réordonnancement, pont CreatorsRadar et Brief Remake YouTube (Lot 3A).
 
 use super::published_link::PublishedLink;
 use super::store::{ITEM_COLUMNS, item_from_row, seed_json};
@@ -8,6 +8,7 @@ use super::{
     from_radar, now_ms, parse_payload, text_between, text_list, validate_iso_date,
 };
 use crate::active_planner::verifier;
+use crate::creators_radar::{CreatorVideoRecord, VideoPatternRecord};
 use crate::workspace_hub::{MAX_VIDEO_DURATION_SEC, MIN_VIDEO_DURATION_SEC};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
@@ -46,6 +47,17 @@ struct ItemUpsertRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReorderItemsRequest {
     item_ids: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct RemakeBriefRequest {
+    video_ids: Option<Vec<String>>,
+    creator_id: Option<String>,
+    max_videos: Option<usize>,
+    pillar_id: Option<String>,
+    custom_topic: Option<String>,
+    title: Option<String>,
 }
 
 fn validate_seed(seed: &TopicSkillSeed) -> PlanResult<TopicSkillSeed> {
@@ -96,6 +108,27 @@ fn validate_seed(seed: &TopicSkillSeed) -> PlanResult<TopicSkillSeed> {
     })
 }
 
+fn summarize_patterns_by_category(patterns: &[VideoPatternRecord], category: &str, max: usize) -> String {
+    let mut parts = Vec::new();
+    for p in patterns {
+        if p.category != category {
+            continue;
+        }
+        let text = if !p.technique_notes.trim().is_empty() {
+            format!("{} — {}", p.title.trim(), p.technique_notes.trim())
+        } else {
+            p.title.trim().to_owned()
+        };
+        if !text.is_empty() && !parts.contains(&text) {
+            parts.push(text);
+            if parts.len() >= max {
+                break;
+            }
+        }
+    }
+    parts.join(" | ")
+}
+
 impl super::store::ChannelPlanStore {
     pub fn list_items(
         &self,
@@ -127,9 +160,9 @@ impl super::store::ChannelPlanStore {
                    AND (?3 IS NULL OR pillar_id=?3)
                    AND (?4 IS NULL OR status=?4)
                  ORDER BY CASE status WHEN 'in_production' THEN 0 WHEN 'scheduled' THEN 1
-                      WHEN 'approved' THEN 2 WHEN 'proposed' THEN 3 WHEN 'idea' THEN 4
-                      WHEN 'ready_to_publish' THEN 5 WHEN 'published' THEN 6 ELSE 7 END,
-                      priority DESC, updated_at_ms DESC, item_id ASC"
+                     WHEN 'approved' THEN 2 WHEN 'proposed' THEN 3 WHEN 'idea' THEN 4
+                     WHEN 'ready_to_publish' THEN 5 WHEN 'published' THEN 6 ELSE 7 END,
+                     priority DESC, updated_at_ms DESC, item_id ASC"
             ))
             .map_err(database_error)?;
         let rows = statement
@@ -549,6 +582,24 @@ impl super::store::ChannelPlanStore {
         Ok(json!({ "deleted": true, "itemId": item.item_id }))
     }
 
+    fn lookup_radar_video(
+        &self,
+        channel_id: &str,
+        video_id: &str,
+    ) -> PlanResult<Option<CreatorVideoRecord>> {
+        let reference = video_id.trim();
+        for tab in ["followed", "discovery", "to_study"] {
+            let list = self
+                .creators
+                .list_videos(Some(channel_id), tab, None, true, 500, None, None)
+                .map_err(from_radar)?;
+            if let Some(found) = list.into_iter().find(|video| video.video_id == reference) {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
     pub fn create_item_from_video(
         &mut self,
         channel_id: Option<&str>,
@@ -561,23 +612,14 @@ impl super::store::ChannelPlanStore {
         if reference.is_empty() {
             return Err(PlanError::invalid("L'identifiant de la vidéo est requis."));
         }
-        let mut video = None;
-        for tab in ["followed", "discovery", "to_study"] {
-            let list = self
-                .creators
-                .list_videos(Some(&context.channel_id), tab, None, true, 500, None, None)
-                .map_err(from_radar)?;
-            if let Some(found) = list.into_iter().find(|video| video.video_id == reference) {
-                video = Some(found);
-                break;
-            }
-        }
-        let video = video.ok_or_else(|| {
-            PlanError::new(
-                "video_not_found",
-                "Cette vidéo n'existe pas dans la chaîne active.",
-            )
-        })?;
+        let video = self
+            .lookup_radar_video(&context.channel_id, reference)?
+            .ok_or_else(|| {
+                PlanError::new(
+                    "video_not_found",
+                    "Cette vidéo n'existe pas dans la chaîne active.",
+                )
+            })?;
         let patterns = self
             .creators
             .list_patterns(Some(&context.channel_id), &video.video_id)
@@ -635,6 +677,222 @@ impl super::store::ChannelPlanStore {
             payload["projectSkillSeed"] = json!({ "rulesAdd": techniques });
         }
         self.upsert_item(Some(&context.channel_id), &payload)
+    }
+
+    /// Synthétise un Brief Remake structuré (structure narrative + hook + packaging + règles
+    /// techniques) depuis 1 outlier ou 3–5 meilleures vidéos d'un créateur suivi (Lot 3A).
+    pub fn create_remake_brief(
+        &mut self,
+        channel_id: Option<&str>,
+        payload: &Value,
+    ) -> PlanResult<ChannelPlanItemRecord> {
+        self.ensure_unlocked()?;
+        let context = self.active_context(channel_id)?;
+        let req: RemakeBriefRequest = parse_payload(Some(payload), "de brief remake")?;
+        let max_videos = req.max_videos.unwrap_or(5).clamp(1, 5);
+
+        let mut selected: Vec<CreatorVideoRecord> = Vec::new();
+        if let Some(video_ids) = req.video_ids.as_ref().filter(|ids| !ids.is_empty()) {
+            let mut seen = Vec::new();
+            for raw_id in video_ids.iter().take(5) {
+                let clean = raw_id.trim();
+                if clean.is_empty() || seen.iter().any(|s: &String| s == clean) {
+                    continue;
+                }
+                let found = self
+                    .lookup_radar_video(&context.channel_id, clean)?
+                    .ok_or_else(|| {
+                        PlanError::new(
+                            "video_not_found",
+                            format!("Vidéo de référence introuvable : {clean}."),
+                        )
+                    })?;
+                seen.push(clean.to_owned());
+                selected.push(found);
+            }
+        } else if let Some(creator_id) = req
+            .creator_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let mut videos = self
+                .creators
+                .list_videos(
+                    Some(&context.channel_id),
+                    "followed",
+                    Some(creator_id),
+                    false,
+                    100,
+                    None,
+                    None,
+                )
+                .map_err(from_radar)?;
+            videos.sort_by(|a, b| {
+                b.outlier_ratio
+                    .partial_cmp(&a.outlier_ratio)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(b.view_count.cmp(&a.view_count))
+            });
+            videos.truncate(max_videos);
+            selected = videos;
+        } else {
+            return Err(PlanError::invalid(
+                "Fournissez videoIds (1..=5) ou creatorId pour synthétiser un Brief Remake.",
+            ));
+        }
+
+        if selected.is_empty() {
+            return Err(PlanError::new(
+                "no_reference_videos",
+                "Aucune vidéo éligible trouvée pour construire le Brief Remake.",
+            ));
+        }
+
+        let mut all_patterns: Vec<VideoPatternRecord> = Vec::new();
+        for video in &selected {
+            let pats = self
+                .creators
+                .list_patterns(Some(&context.channel_id), &video.video_id)
+                .map_err(from_radar)?;
+            all_patterns.extend(pats);
+        }
+
+        let source_ids: Vec<String> = selected.iter().map(|v| v.video_id.clone()).collect();
+        let top = &selected[0];
+        let hook_summary = summarize_patterns_by_category(&all_patterns, "hook", 3);
+        let narrative_summary = summarize_patterns_by_category(&all_patterns, "narrative", 3);
+        let packaging_summary = summarize_patterns_by_category(&all_patterns, "packaging", 3);
+        let pacing_summary = summarize_patterns_by_category(&all_patterns, "pacing", 2);
+
+        let title_raw = req
+            .title
+            .as_deref()
+            .or(req.custom_topic.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if selected.len() == 1 {
+                    format!("Remake structuré : {}", top.title)
+                } else {
+                    format!(
+                        "Remake narratif ({} vidéos) : {}",
+                        selected.len(),
+                        top.creator_title
+                    )
+                }
+            });
+
+        let mut angle_parts = vec![if selected.len() == 1 {
+            format!(
+                "Outlier ×{:.1} de {} — transposer la structure sur un sujet original.",
+                top.outlier_ratio, top.creator_title
+            )
+        } else {
+            let peak = selected
+                .iter()
+                .map(|v| v.outlier_ratio)
+                .fold(0.0_f64, f64::max);
+            format!(
+                "Synthèse de {} vidéos de {} (pic outlier ×{:.1}) — transposer l'arc narratif et le rythme sur un sujet original.",
+                selected.len(),
+                top.creator_title,
+                peak
+            )
+        }];
+        if !narrative_summary.is_empty() {
+            angle_parts.push(format!("Narration : {narrative_summary}"));
+        }
+        if !pacing_summary.is_empty() {
+            angle_parts.push(format!("Rythme : {pacing_summary}"));
+        }
+
+        let mut rules_add: Vec<String> = Vec::new();
+        for p in &all_patterns {
+            let text = if p.technique_notes.trim().is_empty() {
+                format!("[{}] {}", p.category, p.title.trim())
+            } else {
+                format!("[{}] {}", p.category, p.technique_notes.trim())
+            };
+            let clipped = clip(&text, 240);
+            if !clipped.is_empty() && !rules_add.contains(&clipped) {
+                rules_add.push(clipped);
+                if rules_add.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        if rules_add.is_empty() {
+            rules_add.push(clip(
+                &format!(
+                    "Transposer la mécanique d'accroche et de structure de « {} » sans copier ni le texte ni les visuels.",
+                    top.title
+                ),
+                240,
+            ));
+        }
+
+        let mut durations: Vec<u32> = selected
+            .iter()
+            .filter_map(|v| (v.duration_sec > 0).then_some(v.duration_sec))
+            .collect();
+        durations.sort_unstable();
+        let median_duration = (!durations.is_empty()).then(|| durations[durations.len() / 2]);
+        let shortest = if context.target_duration_sec < SHORT_VIDEO_MAX_SEC {
+            MIN_VIDEO_DURATION_SEC
+        } else {
+            60
+        };
+
+        let ref_titles = selected
+            .iter()
+            .map(|v| format!("- {} (×{:.1})", v.title, v.outlier_ratio))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let mut item_payload = json!({
+            "title": clip(&title_raw, 140),
+            "angle": clip(&angle_parts.join(" "), 600),
+            "hookSeed": clip(
+                if hook_summary.is_empty() {
+                    "Ouvrir sur la promesse concrète + preuve visuelle dès les 5 premières secondes."
+                } else {
+                    &hook_summary
+                },
+                400,
+            ),
+            "thumbnailConcept": clip(
+                if packaging_summary.is_empty() {
+                    "Contraste fort, 1 point focal lisible et 3–4 mots max inspirés du packaging outlier."
+                } else {
+                    &packaging_summary
+                },
+                400,
+            ),
+            "sourceVideoIds": source_ids,
+            "status": "proposed",
+            "priority": 75,
+            "createdBy": "agent",
+            "notes": clip(&format!("Références Remake :\n{ref_titles}"), 2000),
+            "projectSkillSeed": {
+                "title": clip(&format!("Mécanique Remake — {}", top.creator_title), 100),
+                "objective": "Reproduire la structure narrative et rythmique des références sur un contenu 100 % original.",
+                "rulesAdd": rules_add,
+            },
+        });
+        if let Some(dur) = median_duration {
+            item_payload["targetDurationSec"] = json!(dur.clamp(shortest, 3600));
+        }
+        if let Some(pillar_id) = req
+            .pillar_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            item_payload["pillarId"] = json!(pillar_id);
+        }
+        self.upsert_item(Some(&context.channel_id), &item_payload)
     }
 
     fn persist_item(&self, record: &ChannelPlanItemRecord) -> PlanResult<ChannelPlanItemRecord> {
@@ -707,5 +965,103 @@ impl super::store::ChannelPlanStore {
             .map_err(database_error)?;
         self.get_item(Some(&record.channel_id), &record.item_id)
     }
+}
 
+#[cfg(test)]
+mod remake_tests {
+    use super::*;
+    use crate::channel_plan::store::ChannelPlanStore;
+
+    #[test]
+    fn create_remake_brief_synthesizes_creator_videos_and_patterns() {
+        let dir = std::env::temp_dir().join(format!("tc-remake-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = ChannelPlanStore::from_path(&dir).expect("isolated channel plan store");
+        let creator = store
+            .creators
+            .add_creator(
+                None,
+                &json!({ "channel_input": "https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa" }),
+            )
+            .expect("creator");
+        let ctx = store.active_context(None).expect("ctx");
+        for (idx, (vid, ratio, dur)) in [
+            ("vid_r1", 4.2_f64, 720_i64),
+            ("vid_r2", 3.1_f64, 840_i64),
+            ("vid_r3", 2.5_f64, 780_i64),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            store
+                .database
+                .connection
+                .execute(
+                    "INSERT INTO radar_videos (video_id,account_id,channel_id,creator_id,youtube_video_id,
+                     creator_title,title,description,thumbnail_url,video_url,published_at_ms,duration_sec,
+                     is_short,view_count,like_count,comment_count,outlier_ratio,discovery_ratio,
+                     source_kind,status,watched,user_notes,sponsors_json,synced_at_ms,created_at_ms,
+                     updated_at_ms)
+                     VALUES(?1,?2,?3,?4,?1,'Ego',?5,'','','',1000,?6,0,?7,0,0,?8,0,'rss','inbox',0,'','[]',1,1,1)",
+                    params![
+                        vid,
+                        ctx.account_id,
+                        ctx.channel_id,
+                        creator.creator_id,
+                        format!("Enquête #{idx}"),
+                        dur,
+                        (idx as i64 + 1) * 100_000,
+                        ratio
+                    ],
+                )
+                .unwrap();
+        }
+        store
+            .creators
+            .add_pattern(
+                None,
+                "vid_r1",
+                &json!({
+                    "start_sec": 0,
+                    "end_sec": 12,
+                    "category": "hook",
+                    "title": "Question paradoxe",
+                    "technique_notes": "Ouvrir par un chiffre inattendu avant le contexte"
+                }),
+            )
+            .unwrap();
+        store
+            .creators
+            .add_pattern(
+                None,
+                "vid_r2",
+                &json!({
+                    "start_sec": 120,
+                    "end_sec": 240,
+                    "category": "narrative",
+                    "title": "Rebondissement acte 2",
+                    "technique_notes": "Relance de tension toutes les 90 s"
+                }),
+            )
+            .unwrap();
+
+        let brief = store
+            .create_remake_brief(
+                None,
+                &json!({
+                    "creatorId": creator.creator_id,
+                    "maxVideos": 3,
+                    "customTopic": "L'histoire cachée de la puce EUV"
+                }),
+            )
+            .expect("remake brief");
+        assert_eq!(brief.title, "L'histoire cachée de la puce EUV");
+        assert_eq!(brief.source_video_ids, vec!["vid_r1", "vid_r2", "vid_r3"]);
+        assert!(brief.hook_seed.contains("chiffre inattendu"));
+        assert!(brief.angle.contains("Relance de tension"));
+        assert_eq!(brief.target_duration_sec, 780);
+        assert_eq!(brief.status, "proposed");
+        assert!(brief.project_skill_seed.rules_add.len() >= 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1,5 +1,6 @@
 //! Style multi-créateurs, Niche Skills exécutables et export de pack.
 
+use super::golden_examples::GoldenExampleEntry;
 use super::store::{ForgeContext, NicheForgeStore};
 use super::{
     AUTO_CHECK_KINDS, AUTO_CHECK_OPERATORS, AutoCheckSpec, ForgeError, ForgeResult, NichePackExport,
@@ -501,7 +502,7 @@ pub(super) const STYLE_COLUMNS: &str = "profile_id,account_id,channel_id,version
     editorial_identity,source_creators_json,hook_formula_json,pacing_rules_json,\
     visual_grammar_json,audio_signature_json,narrative_arc_json,thumbnail_formula_json,\
     avoid_rules_json,synthesized_by_agent,created_at_ms,updated_at_ms,review_policy_json,\
-    domain_archetype,style_variations_json";
+    domain_archetype,style_variations_json,golden_examples_json";
 
 pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfile> {
     let review_policy_raw: String = row.get(18).unwrap_or_else(|_| "{}".to_owned());
@@ -514,6 +515,9 @@ pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfil
     let style_variations_raw: String = row.get(20).unwrap_or_else(|_| "[]".to_owned());
     let style_variations: Vec<StyleVariation> =
         serde_json::from_str(&style_variations_raw).unwrap_or_default();
+    let golden_examples_raw: String = row.get(21).unwrap_or_else(|_| "[]".to_owned());
+    let golden_examples: Vec<GoldenExampleEntry> =
+        serde_json::from_str(&golden_examples_raw).unwrap_or_default();
     Ok(NicheStyleProfile {
         profile_id: row.get(0)?,
         account_id: row.get(1)?,
@@ -533,6 +537,7 @@ pub(super) fn style_from_row(row: &Row<'_>) -> rusqlite::Result<NicheStyleProfil
         review_policy,
         domain_archetype,
         style_variations,
+        golden_examples,
         synthesized_by_agent: row.get(15)?,
         created_at_ms: row.get(16)?,
         updated_at_ms: row.get(17)?,
@@ -710,11 +715,11 @@ impl NicheForgeStore {
             .connection
             .execute(
                 "UPDATE niche_style_profiles SET version=version+1,status=?1,title=?2,
-                    editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
-                    pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
-                    narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
-                    synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14,
-                    domain_archetype=?15,style_variations_json=?16
+                 editorial_identity=?3,source_creators_json=?4,hook_formula_json=?5,
+                 pacing_rules_json=?6,visual_grammar_json=?7,audio_signature_json=?8,
+                 narrative_arc_json=?9,thumbnail_formula_json=?10,avoid_rules_json=?11,
+                 synthesized_by_agent=?12,updated_at_ms=?13,review_policy_json=?14,
+                 domain_archetype=?15,style_variations_json=?16
                  WHERE account_id=?17 AND channel_id=?18",
                 params![
                     status, title, identity, columns[0], columns[1], columns[2], columns[3],
@@ -730,7 +735,7 @@ impl NicheForgeStore {
                 .execute(
                     &format!(
                         "INSERT INTO niche_style_profiles ({STYLE_COLUMNS})
-                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16,?17,?18,?19)"
+                         VALUES(?1,?2,?3,1,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16,?17,?18,?19,'[]')"
                     ),
                     params![
                         format!("sty_{}", Uuid::new_v4().simple()),
@@ -772,7 +777,7 @@ impl NicheForgeStore {
             .prepare(&format!(
                 "SELECT {SKILL_COLUMNS} FROM niche_skills
                  WHERE account_id=?1 AND channel_id=?2 AND (?3 IS NULL OR phase=?3)
-                   AND (?4=0 OR enabled=1)
+                 AND (?4=0 OR enabled=1)
                  ORDER BY priority DESC, slug ASC"
             ))
             .map_err(database_error)?;
@@ -853,9 +858,9 @@ impl NicheForgeStore {
                 .connection
                 .execute(
                     "UPDATE niche_skills SET phase=?1,title=?2,objective=?3,rules_json=?4,
-                        parameters_json=?5,allowed_commands_json=?6,auto_checks_json=?7,
-                        source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11,
-                        extends_global_skills_json=?12
+                     parameters_json=?5,allowed_commands_json=?6,auto_checks_json=?7,
+                     source_creator_ids_json=?8,priority=?9,enabled=?10,updated_at_ms=?11,
+                     extends_global_skills_json=?12
                      WHERE skill_id=?13",
                     params![
                         request.phase, title, objective, values.0, values.1, values.2, values.3,

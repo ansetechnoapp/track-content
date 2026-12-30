@@ -1,5 +1,5 @@
 /**
- * Bus de Glisser-Déposer Universel (`application/x-tc-entity`) — Lot 3.
+ * Bus de Glisser-Déposer Universel (`application/x-tc-entity`) — Lot 3 + Lot 1 (Revue).
  *
  * - Compatible 100 % avec les 9 MIME historiques (`application/x-tc-*`) : tout objet déjà
  *   glissable dans le Studio est automatiquement promu en `TcDragEntity` au dépôt dans le Chat.
@@ -9,10 +9,14 @@
 
 export const TC_ENTITY_MIME = 'application/x-tc-entity';
 
+/** Plafond aligné sur `compose_turn_prompt_with_brief` (`entities.iter().take(12)`). */
+export const MAX_CHAT_ENTITIES_PER_TURN = 12;
+
 export type TcEntityKind =
   | 'clip'
   | 'time_range'
   | 'script_passage'
+  | 'review_comment'
   | 'media_asset'
   | 'storyboard_plan'
   | 'radar_video'
@@ -46,6 +50,7 @@ const PREFIX_BY_KIND: Record<TcEntityKind, string> = {
   clip: 'clip',
   time_range: 'range',
   script_passage: 'passage',
+  review_comment: 'review',
   media_asset: 'media',
   storyboard_plan: 'plan',
   radar_video: 'radar',
@@ -63,6 +68,8 @@ export function entityKindShortLabel(kind: TcEntityKind): string {
       return 'Plage';
     case 'script_passage':
       return 'Passage';
+    case 'review_comment':
+      return 'Remarque';
     case 'media_asset':
       return 'Média';
     case 'storyboard_plan':

@@ -16,6 +16,7 @@
     sourceOrigin: string;
     status: 'pending' | 'approved' | 'rejected' | 'applied';
     reviewerNote: string;
+    structuredPatch?: Record<string, unknown> | null;
     updatedAtMs: number;
   }
 
@@ -35,6 +36,14 @@
   let statusFilter = $state<'pending' | 'approved' | 'rejected' | 'applied' | 'all'>('pending');
   let loading = $state(false);
   let busyId = $state<string | null>(null);
+
+  function patchKindLabel(patch?: Record<string, unknown> | null): string | null {
+    const kind = typeof patch?.kind === 'string' ? patch.kind : '';
+    if (kind === 'niche_style_avoid_rule') return 'Patch Style Chaîne';
+    if (kind === 'niche_skill_rule') return 'Patch Skill Chaîne';
+    if (kind === 'global_skill_append') return 'Patch Skill Global';
+    return null;
+  }
 
   async function refresh(): Promise<void> {
     loading = true;
@@ -67,6 +76,23 @@
       await refresh();
     } catch (error) {
       app.notify('error', `Action impossible : ${String(error)}`);
+    } finally {
+      busyId = null;
+    }
+  }
+
+  async function applyPatch(proposalId: string): Promise<void> {
+    busyId = proposalId;
+    try {
+      const channelId = workspaceHub.activeChannel?.channelId;
+      const report = await bridge.call<{ targetSummary?: string }>('capability_lab.skill_proposals.apply', {
+        ...(channelId ? { channelId } : {}),
+        proposalId,
+      });
+      app.notify('success', report.targetSummary ? `Patch appliqué : ${report.targetSummary}` : 'Patch appliqué avec succès.');
+      await refresh();
+    } catch (error) {
+      app.notify('error', `Application impossible : ${String(error)}`);
     } finally {
       busyId = null;
     }
@@ -125,6 +151,7 @@
   {:else}
     <div class="sp-list">
       {#each proposals as item (item.proposalId)}
+        {@const patchLabel = patchKindLabel(item.structuredPatch)}
         <article class="sp-card">
           <header class="sp-head">
             <strong>{item.title}</strong>
@@ -132,15 +159,28 @@
               <span class="sp-badge">{item.targetLevel}</span>
               <span class="sp-badge">{item.targetSection}{item.targetSkillId ? ` · ${item.targetSkillId}` : ''}</span>
               <span class="sp-badge">{item.sourceOrigin}</span>
+              {#if patchLabel}
+                <span class="sp-badge sp-badge-patch">✦ {patchLabel}</span>
+              {/if}
             </div>
           </header>
           <p class="sp-rationale">{item.rationale}</p>
           <pre class="sp-diff">{item.proposedDiffMd}</pre>
           <footer class="sp-actions">
             {#if item.status === 'pending'}
+              {#if patchLabel}
+                <button
+                  type="button"
+                  class="btn primary"
+                  disabled={busyId === item.proposalId || workspaceHub.locked}
+                  onclick={() => void applyPatch(item.proposalId)}
+                >
+                  Approuver &amp; Appliquer
+                </button>
+              {/if}
               <button
                 type="button"
-                class="btn primary"
+                class={patchLabel ? 'btn' : 'btn primary'}
                 disabled={busyId === item.proposalId || workspaceHub.locked}
                 onclick={() => void decide(item.proposalId, 'approved')}
               >
@@ -155,14 +195,25 @@
                 Rejeter
               </button>
             {:else if item.status === 'approved'}
-              <button
-                type="button"
-                class="btn primary"
-                disabled={busyId === item.proposalId || workspaceHub.locked}
-                onclick={() => void decide(item.proposalId, 'applied')}
-              >
-                Marquer appliquée
-              </button>
+              {#if patchLabel}
+                <button
+                  type="button"
+                  class="btn primary"
+                  disabled={busyId === item.proposalId || workspaceHub.locked}
+                  onclick={() => void applyPatch(item.proposalId)}
+                >
+                  Appliquer le patch
+                </button>
+              {:else}
+                <button
+                  type="button"
+                  class="btn primary"
+                  disabled={busyId === item.proposalId || workspaceHub.locked}
+                  onclick={() => void decide(item.proposalId, 'applied')}
+                >
+                  Marquer appliquée
+                </button>
+              {/if}
             {/if}
             <span class="sp-status">{item.status}</span>
           </footer>
@@ -186,6 +237,7 @@
   .sp-list { display:flex; flex-direction:column; gap:10px; }
   .sp-card { padding:12px; border:1px solid var(--border-subtle); border-radius:var(--radius-sm); background:var(--bg-surface); display:flex; flex-direction:column; gap:8px; }
   .sp-badge { padding:2px 7px; border-radius:var(--radius-pill); background:var(--bg-panel); color:var(--text-secondary); font-size:10px; }
+  .sp-badge-patch { border:1px solid var(--accent-stroke); background:var(--accent-soft); color:var(--accent); font-weight:600; }
   .sp-rationale,.sp-empty,.sp-status { margin:0; font-size:12px; color:var(--text-secondary); }
   .sp-diff { margin:0; padding:8px 10px; border-radius:var(--radius-sm); background:var(--bg-app); color:var(--text-primary); font-size:11px; overflow-x:auto; white-space:pre-wrap; }
   .sp-status { margin-left:auto; text-transform:uppercase; font-size:10px; font-weight:700; color:var(--text-muted); }

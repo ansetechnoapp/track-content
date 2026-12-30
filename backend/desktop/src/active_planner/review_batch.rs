@@ -49,9 +49,8 @@ pub struct ReviewBatchReport {
     pub items: Vec<ReviewBatchItemOutcome>,
 }
 
-#[allow(dead_code)]
 fn infer_phase_from_tag(tag: Option<&str>) -> &'static str {
-    match tag {
+    match tag.map(str::trim) {
         Some("audio") => "audio",
         Some("text" | "fact_check") => "script",
         Some("visual") => "visuals",
@@ -174,6 +173,16 @@ impl ActivePlannerStore {
             } else {
                 format_tc(comment.timestamp_us as f64 / 1_000_000.0)
             };
+            let category_tag = comment
+                .meta
+                .as_ref()
+                .and_then(|m| m.category_tag.as_deref());
+            let resolved_phase = item
+                .phase
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| infer_phase_from_tag(category_tag));
             let base_note = item
                 .note
                 .as_deref()
@@ -181,7 +190,7 @@ impl ActivePlannerStore {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(comment.body.as_str());
             let mut enriched_parts = Vec::new();
-            if let Some(tag) = comment.meta.as_ref().and_then(|m| m.category_tag.as_deref()) {
+            if let Some(tag) = category_tag {
                 enriched_parts.push(format!("[{tag}]"));
             }
             enriched_parts.push(base_note.to_owned());
@@ -202,6 +211,17 @@ impl ActivePlannerStore {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
+                        .or_else(|| {
+                            if resolved_phase != "assembly" {
+                                steps
+                                    .iter()
+                                    .rev()
+                                    .find(|s| s.phase == resolved_phase)
+                                    .map(|s| s.step_key.clone())
+                            } else {
+                                None
+                            }
+                        })
                         .or_else(|| {
                             steps
                                 .iter()
@@ -224,38 +244,32 @@ impl ActivePlannerStore {
                         && !used_step_reopen
                         && matches!(step.status.as_str(), "done" | "skipped")
                     {
-                            let reason = format!("[{tc}] {note_text}");
-                            self.reopen_step(
-                                project_id,
-                                &step.step_key,
-                                &json!({
-                                    "reason": reason,
-                                    "agentId": agent_id,
-                                }),
-                            )?;
-                            used_step_reopen = true;
-                            reopened_steps += 1;
-                            outcomes.push(ReviewBatchItemOutcome {
-                                comment_id: comment.comment_id,
-                                route: item.route.clone(),
-                                action: "reopened_step".to_owned(),
-                                target_id: step.step_key.clone(),
-                            });
-                            continue;
-                        }
+                        let reason = format!("[{tc}] {note_text}");
+                        self.reopen_step(
+                            project_id,
+                            &step.step_key,
+                            &json!({
+                                "reason": reason,
+                                "agentId": agent_id,
+                            }),
+                        )?;
+                        used_step_reopen = true;
+                        reopened_steps += 1;
+                        outcomes.push(ReviewBatchItemOutcome {
+                            comment_id: comment.comment_id,
+                            route: item.route.clone(),
+                            action: "reopened_step".to_owned(),
+                            target_id: step.step_key.clone(),
+                        });
+                        continue;
+                    }
                     let short_id = short_hash(&comment.comment_id);
                     let new_key = format!("review_fix_{short_id}");
-                    let phase = item
-                        .phase
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("assembly");
                     self.insert_step(
                         project_id,
                         Some(&json!({
                             "stepKey": new_key,
-                            "phase": phase,
+                            "phase": resolved_phase,
                             "title": format!("Retouche [{tc}]"),
                             "objective": format!("[{tc}] {note_text}"),
                             "requiresHumanGate": false,
@@ -271,19 +285,13 @@ impl ActivePlannerStore {
                 }
                 "project_skill" | "niche_skill" => {
                     let slug = format!("rev-{}", short_hash(&comment.comment_id));
-                    let phase = item
-                        .phase
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("assembly");
                     let created = self.upsert_project_skill(
                         project_id,
                         &json!({
                             "slug": slug,
                             "title": format!("Retour revue [{tc}]"),
                             "scopeKind": "phase",
-                            "scopeValue": phase,
+                            "scopeValue": resolved_phase,
                             "origin": "human_decision",
                             "rulesAdd": [format!("[{tc}] {note_text}")],
                         }),
@@ -567,6 +575,117 @@ mod tests {
         assert!(symptom.contains("[audio]"), "tag [audio] attendu : {symptom}");
         assert!(symptom.contains("live-audio-annotated.png"), "preuve annotée attendue : {symptom}");
         assert_eq!(evidence.as_deref(), Some("live-audio-annotated.png"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn apply_review_batch_infers_phase_from_comment_category_tag() {
+        assert_eq!(infer_phase_from_tag(Some("audio")), "audio");
+        assert_eq!(infer_phase_from_tag(Some("visual")), "visuals");
+        assert_eq!(infer_phase_from_tag(Some("text")), "script");
+        assert_eq!(infer_phase_from_tag(Some("fact_check")), "script");
+        assert_eq!(infer_phase_from_tag(Some("motion")), "assembly");
+        assert_eq!(infer_phase_from_tag(None), "assembly");
+
+        let dir = std::env::temp_dir().join(format!(
+            "tc-review-batch-phase-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut planner_store = ActivePlannerStore::from_path(&dir).unwrap();
+        let pid = "proj_rb_phase";
+        let _ = planner_store.init_plan(pid, None).unwrap();
+        planner_store
+            .database
+            .connection
+            .execute(
+                "INSERT OR IGNORE INTO projects (project_id, title, created_at_ms, updated_at_ms) VALUES (?1, 'Phase Batch', 0, 0)",
+                rusqlite::params![pid],
+            )
+            .unwrap();
+        planner_store
+            .database
+            .connection
+            .execute(
+                "INSERT OR IGNORE INTO project_registry (folder_id, project_id, title, draft_id, archived, link_status, observed_capcut_title, link_issue, source_fingerprint, updated_at_ms)
+                 VALUES ('folder-rb-phase', ?1, 'Phase Batch', NULL, 0, 'missing', NULL, NULL, '0000000000000000000000000000000000000000000000000000000000000000', 0)",
+                rusqlite::params![pid],
+            )
+            .unwrap();
+        let mut studio = crate::editing_studio::StudioStore::from_root(&dir).unwrap();
+        let comp = crate::editing_studio::Composition::blank(pid, "Doc");
+        let comp = studio.save_composition(&comp).unwrap();
+        let version = crate::editing_studio::review_live::ensure_live_composition_version(
+            &studio,
+            pid,
+            &comp.composition_id,
+        )
+        .unwrap();
+        let proof_file = dir.join("proof.png");
+        std::fs::write(&proof_file, b"png").unwrap();
+        let proof_sha = crate::editing_studio::hash_file(&proof_file).unwrap();
+
+        for (cid, tag, body) in [
+            ("cmt_audio", "audio", "Ducking musique trop fort"),
+            ("cmt_visual", "visual", "Remplacer le plan flou"),
+            ("cmt_fact", "fact_check", "Vérifier le chiffre 2026"),
+        ] {
+            studio
+                .database
+                .connection
+                .execute(
+                    "INSERT INTO studio_comments (comment_id, version_id, frame_index, pts, time_base_num, time_base_den, timestamp_us, proof_path, proof_sha256, body, status, revision, selected_for_batch, created_at_ms, updated_at_ms)
+                     VALUES (?1, ?2, 0, 0, 1, 30, 10000000, ?3, ?4, ?5, 'needs_correction', 1, 1, 0, 0)",
+                    rusqlite::params![cid, version.version_id, proof_file.to_string_lossy().as_ref(), proof_sha, body],
+                )
+                .unwrap();
+            crate::editing_studio::review_live::upsert_comment_meta(
+                &studio.database.connection,
+                cid,
+                &crate::editing_studio::review_live::CommentReviewMeta {
+                    source_kind: "composition_live".into(),
+                    composition_id: Some(comp.composition_id.clone()),
+                    composition_revision: Some(1),
+                    end_timestamp_us: None,
+                    is_global: false,
+                    category_tag: Some(tag.into()),
+                    target_clip_id: None,
+                    target_track_id: None,
+                    offset_in_clip_us: None,
+                    transcript_excerpt: None,
+                    annotation: None,
+                    annotated_proof_path: None,
+                },
+            )
+            .unwrap();
+        }
+
+        let report = planner_store
+            .apply_review_batch(
+                pid,
+                &json!({
+                    "items": [
+                        { "commentId": "cmt_audio", "route": "project_skill" },
+                        { "commentId": "cmt_visual", "route": "timeline_fix" },
+                        { "commentId": "cmt_fact", "route": "project_skill" }
+                    ]
+                }),
+            )
+            .unwrap();
+        assert_eq!(report.created_project_skills, 2);
+        assert_eq!(report.inserted_steps, 1);
+
+        let skills = planner_store.list_project_skills(pid, None, false).unwrap();
+        assert!(skills.iter().any(|s| s.scope_value == "audio"), "phase audio attendue");
+        assert!(skills.iter().any(|s| s.scope_value == "script"), "phase script attendue");
+
+        let detail = planner_store.show_plan(pid).unwrap();
+        let inserted = detail
+            .steps
+            .iter()
+            .find(|s| s.step_key.starts_with("review_fix_"))
+            .expect("étape retouche insérée");
+        assert_eq!(inserted.phase, "visuals");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
