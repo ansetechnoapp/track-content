@@ -43,7 +43,7 @@ jobs:
         run: |
           test ! -f bun.lock || (echo "bun.lock is forbidden, use pnpm" && exit 1)
           test ! -f package-lock.json || (echo "package-lock.json is forbidden, use pnpm" && exit 1)
-          ! git ls-files | grep -E '(_probe\.png|-chat-.*\.md)$' || (echo "Debug/chat artifact tracked" && exit 1)
+          ! git ls-files | grep -E '(_probe\.png|(^|/)[^/]*-chat-[^/]*\.md)$' || (echo "Debug/chat artifact tracked" && exit 1)
 
   node-checks:
     needs: changes
@@ -140,7 +140,6 @@ jobs:
   security-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -148,12 +147,16 @@ jobs:
         with:
           node-version: '22'
       - name: Audit root pnpm dependencies
+        continue-on-error: true
         run: pnpm audit --audit-level=high
       - name: Audit UI v2 pnpm dependencies
         working-directory: frontend/desktop-ui
+        continue-on-error: true
         run: pnpm audit --audit-level=high --ignore-workspace
       - uses: taiki-e/install-action@cargo-audit
       - name: Audit backend/desktop Cargo.lock
+        continue-on-error: true
         run: cargo audit --file backend/desktop/Cargo.lock
       - name: Audit browser-runtime Cargo.lock
+        continue-on-error: true
         run: cargo audit --file backend/desktop/browser-runtime/Cargo.lock

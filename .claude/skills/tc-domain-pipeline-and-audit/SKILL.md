@@ -1,6 +1,6 @@
 ---
 name: tc-domain-pipeline-and-audit
-description: "Du script à la vidéo, dialogue à deux voix, audit rétention et bilan de skill."
+description: "Du script à la vidéo, dialogue à deux voix, visionnage Cloud, audit rétention et bilan de skill."
 metadata:
   source: track-content-desktop
 ---

@@ -107,7 +107,8 @@ fn inspect(args: &[String]) -> Result<serde_json::Value, String> {
         }
         return Ok(live);
     }
-    let mut headless = crate::ui_bridge::inspect::build_headless_inspect(&options)?;
+    let mut headless =
+        crate::ui_bridge::inspect::build_headless_inspect_with_status(&options, Some(&status))?;
     if let Some(obj) = headless.as_object_mut() {
         obj.insert("store_status".to_owned(), status);
     }

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use crate::agent_registry::search::compute_action_availability;
-use crate::agent_registry::{RuntimeContext, build_headless_context};
+use crate::agent_registry::{RuntimeContext, runtime_context_from_status_json};
 use crate::editing_studio::{
     Composition, DesignStore, SkillSection, StudioStore, audio_skills_catalog,
     load_skill_catalogs, motion_skills_catalog, video_montage_skills_catalog,
@@ -116,7 +116,7 @@ fn read_setting_or(db: &Database, key: &str, default_val: Value) -> Value {
         .unwrap_or(default_val)
 }
 
-fn build_settings_payload(db: &Database) -> Value {
+fn build_settings_payload_with_drive(db: &Database, cached_drive: Option<&Value>) -> Value {
     let appearance = read_setting_or(db, "ui_appearance", json!("dark"));
     let density = read_setting_or(db, "ui_density", json!("standard"));
     let browser_restore_tabs = read_setting_or(db, "sites_browser_restore_tabs_v1", json!(true));
@@ -142,15 +142,18 @@ fn build_settings_payload(db: &Database) -> Value {
     let studio_view_overrides =
         read_setting_or(db, "ui_v2_studio_view_visibility_v1", json!({}));
 
-    let drive = match crate::google_drive::load_config(db) {
-        Ok(cfg) => {
-            let det = crate::google_drive::detect_environment(&cfg);
-            json!({
-                "config": cfg,
-                "detection": det,
-            })
-        }
-        Err(err) => json!({ "error": err }),
+    let drive = match cached_drive {
+        Some(val) => val.clone(),
+        None => match crate::google_drive::load_config(db) {
+            Ok(cfg) => {
+                let det = crate::google_drive::detect_environment(&cfg);
+                json!({
+                    "config": cfg,
+                    "detection": det,
+                })
+            }
+            Err(err) => json!({ "error": err }),
+        },
     };
 
     json!({
@@ -170,7 +173,7 @@ fn build_settings_payload(db: &Database) -> Value {
 
 pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
     let db = Database::open().map_err(|e| ("storage_error", e))?;
-    Ok(build_settings_payload(&db))
+    Ok(build_settings_payload_with_drive(&db, None))
 }
 
 pub fn build_human_gates(ctx: &RuntimeContext, browser_snapshot: Option<&Value>) -> Vec<Value> {
@@ -441,9 +444,33 @@ pub fn build_timeline_and_studio_blocks(
     )
 }
 
+fn load_design_review_summary(project_id: &str) -> (bool, Value) {
+    if project_id.trim().is_empty() {
+        return (false, json!({ "exists": false }));
+    }
+    DesignStore::open()
+        .ok()
+        .and_then(|s| s.board(project_id).ok())
+        .map(|board| {
+            let approved = board.approved_revision.is_some();
+            (
+                approved,
+                json!({
+                    "exists": true,
+                    "board_revision": board.revision,
+                    "approved": approved,
+                    "scene_count": board.scenes.len(),
+                    "open_comments_count": 0,
+                }),
+            )
+        })
+        .unwrap_or_else(|| (false, json!({ "exists": false })))
+}
+
 fn build_review_block_with_store(
     project_id: &str,
     shared_studio: Option<&StudioStore>,
+    cached_design_review: Option<Value>,
 ) -> Value {
     if project_id.trim().is_empty() {
         return json!({
@@ -451,19 +478,7 @@ fn build_review_block_with_store(
             "video_review": { "renders_count": 0, "latest_render_id": null, "latest_version_id": null },
         });
     }
-    let design_review = DesignStore::open()
-        .ok()
-        .and_then(|s| s.board(project_id).ok())
-        .map(|board| {
-            json!({
-                "exists": true,
-                "board_revision": board.revision,
-                "approved": board.approved_revision.is_some(),
-                "scene_count": board.scenes.len(),
-                "open_comments_count": 0,
-            })
-        })
-        .unwrap_or_else(|| json!({ "exists": false }));
+    let design_review = cached_design_review.unwrap_or_else(|| load_design_review_summary(project_id).1);
 
     let video_review = shared_studio
         .and_then(|s| s.list_renders(project_id, 0, 20).ok())
@@ -489,43 +504,65 @@ pub fn build_review_block(project_id: &str) -> Value {
     } else {
         None
     };
-    build_review_block_with_store(project_id, store.as_ref())
+    build_review_block_with_store(project_id, store.as_ref(), None)
 }
 
-fn build_drive_block_with_db(db: Option<&Database>, folder_id: &str, full: bool) -> Value {
+fn load_drive_summary(db: Option<&Database>) -> (bool, Value, Value) {
     let Some(db) = db else {
-        return json!({ "error": "Database unavailable" });
+        return (
+            false,
+            json!({ "error": "Database unavailable" }),
+            json!({ "error": "Database unavailable" }),
+        );
     };
-    let Ok(cfg) = crate::google_drive::load_config(db) else {
-        return json!({ "error": "Drive config unavailable" });
-    };
-    let det = crate::google_drive::detect_environment(&cfg);
-    let mut out = json!({
-        "config": cfg,
-        "detection": det,
-    });
-    if full && !folder_id.trim().is_empty() {
-        let project_state = crate::google_drive::load_project_state(db, folder_id).ok();
-        let proposals_count =
-            crate::google_drive::editing_bridge::list_project_proposals_for_folder(folder_id)
-                .map(|p| p.len())
-                .unwrap_or(0);
-        if let Some(obj) = out.as_object_mut() {
-            obj.insert(
-                "project_state".to_owned(),
-                project_state
-                    .and_then(|s| serde_json::to_value(s).ok())
-                    .unwrap_or(Value::Null),
-            );
-            obj.insert("proposals_count".to_owned(), json!(proposals_count));
+    match crate::google_drive::load_config(db) {
+        Ok(cfg) => {
+            let det = crate::google_drive::detect_environment(&cfg);
+            let configured = det.api_v3_token_present || det.configured_root_accessible;
+            let val = json!({
+                "config": cfg,
+                "detection": det,
+            });
+            (configured, val.clone(), val)
         }
+        Err(err) => (
+            false,
+            json!({ "error": "Drive config unavailable" }),
+            json!({ "error": err }),
+        ),
     }
-    out
+}
+
+fn append_drive_full_details(out: &mut Value, db: Option<&Database>, folder_id: &str) {
+    if folder_id.trim().is_empty() {
+        return;
+    }
+    let Some(db) = db else {
+        return;
+    };
+    let project_state = crate::google_drive::load_project_state(db, folder_id).ok();
+    let proposals_count =
+        crate::google_drive::editing_bridge::list_project_proposals_for_folder(folder_id)
+            .map(|p| p.len())
+            .unwrap_or(0);
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "project_state".to_owned(),
+            project_state
+                .and_then(|s| serde_json::to_value(s).ok())
+                .unwrap_or(Value::Null),
+        );
+        obj.insert("proposals_count".to_owned(), json!(proposals_count));
+    }
 }
 
 pub fn build_drive_block(folder_id: &str, full: bool) -> Value {
     let db = Database::open().ok();
-    build_drive_block_with_db(db.as_ref(), folder_id, full)
+    let (_, mut out, _) = load_drive_summary(db.as_ref());
+    if full && out.get("error").is_none() {
+        append_drive_full_details(&mut out, db.as_ref(), folder_id);
+    }
+    out
 }
 
 pub fn build_dossiers_block(folder_id: &str) -> Value {
@@ -700,7 +737,7 @@ pub fn handle_settings_update_cli(args: &[String]) -> Result<serde_json::Value, 
         database.set_setting_value("editing_studio_compact_layout", &serde_json::json!(v))?;
     }
 
-    let updated = build_settings_payload(&database);
+    let updated = build_settings_payload_with_drive(&database, None);
     crate::ui_bridge::cli_notify::notify_event(
         "app.refresh_requested",
         serde_json::json!({ "source": "cli" }),
@@ -709,26 +746,71 @@ pub fn handle_settings_update_cli(args: &[String]) -> Result<serde_json::Value, 
 }
 
 pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String> {
-    let runtime_ctx = build_headless_context(None);
-    let pid = runtime_ctx.active_project_id.clone().unwrap_or_default();
+    build_headless_inspect_with_status(options, None)
+}
+
+/// Assemblage headless en passe unique : 1 connexion `Database`, 1 `StudioStore`,
+/// 1 `list_compositions`, 1 `DesignStore::board` et 1 seul `google_drive::detect_environment`.
+pub fn build_headless_inspect_with_status(
+    options: &InspectOptions,
+    store_status: Option<&Value>,
+) -> Result<Value, String> {
+    let fallback_status;
+    let status = match store_status {
+        Some(existing) => existing,
+        None => {
+            fallback_status = crate::agent_runtime::store::Store::open()
+                .ok()
+                .and_then(|store| store.status().ok())
+                .unwrap_or_else(|| json!({}));
+            &fallback_status
+        }
+    };
+
+    let mut runtime_ctx = runtime_context_from_status_json(status, None);
     let shared_db = Database::open().ok();
+    if runtime_ctx.active_project_id.is_none()
+        && let Some(db) = shared_db.as_ref()
+        && let Ok(Some(pid_val)) = db.setting_value("active_project_id")
+        && let Some(saved_pid) = pid_val.as_str()
+        && !saved_pid.trim().is_empty()
+    {
+        runtime_ctx.active_project_id = Some(saved_pid.to_owned());
+    }
+
+    let pid = runtime_ctx.active_project_id.clone().unwrap_or_default();
     let mut folder_id = String::new();
     let mut title = String::new();
     let mut draft_id = String::new();
     let mut capcut_base: Option<Value> = None;
     if !pid.is_empty()
         && let Some(db) = shared_db.as_ref()
-        && let Ok(rows) = db.list_project_registry(false)
-        && let Some(p) = rows.into_iter().find(|r| r.project_id == pid)
     {
-        folder_id = p.folder_id;
-        title = p.title.clone();
-        draft_id = p.draft_id.clone().unwrap_or_default();
-        capcut_base = Some(json!({
-            "linked_draft_id": p.draft_id,
-            "link_status": p.link_status,
-            "capcut_title": p.title,
-        }));
+        let active_hit = db
+            .list_project_registry(false)
+            .ok()
+            .and_then(|rows| rows.into_iter().find(|r| r.project_id == pid));
+        let archived_hit = if active_hit.is_none() {
+            db.list_project_registry(true)
+                .ok()
+                .and_then(|rows| rows.into_iter().find(|r| r.project_id == pid))
+        } else {
+            None
+        };
+        if let Some(p) = active_hit.or(archived_hit) {
+            runtime_ctx.linked_capcut_draft = p
+                .draft_id
+                .as_deref()
+                .is_some_and(|d| !d.trim().is_empty());
+            folder_id = p.folder_id;
+            title = p.title.clone();
+            draft_id = p.draft_id.clone().unwrap_or_default();
+            capcut_base = Some(json!({
+                "linked_draft_id": p.draft_id,
+                "link_status": p.link_status,
+                "capcut_title": p.title,
+            }));
+        }
     }
 
     let shared_studio = if !pid.is_empty() {
@@ -740,6 +822,25 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
         .as_ref()
         .and_then(|store| store.list_compositions(&pid).ok())
         .unwrap_or_default();
+    if !comps.is_empty() {
+        runtime_ctx.has_composition = true;
+        let selected = runtime_ctx
+            .active_composition_id
+            .as_deref()
+            .and_then(|cid| comps.iter().find(|c| c.composition_id == cid))
+            .or_else(|| comps.first());
+        if let Some(comp) = selected {
+            runtime_ctx.active_composition_id = Some(comp.composition_id.clone());
+            runtime_ctx.active_composition_revision = Some(comp.revision.to_string());
+        }
+    }
+
+    let (design_approved, design_review_json) = load_design_review_summary(&pid);
+    runtime_ctx.design_approved = design_approved;
+
+    let (drive_configured, mut drive_block_json, settings_drive_json) =
+        load_drive_summary(shared_db.as_ref());
+    runtime_ctx.drive_configured = drive_configured;
 
     let (active_composition, timeline_block, studio_block, _) =
         build_timeline_and_studio_blocks_with_shared(
@@ -811,14 +912,14 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
     if options.has_domain("review") {
         obj.insert(
             "review".to_owned(),
-            build_review_block_with_store(&pid, shared_studio.as_ref()),
+            build_review_block_with_store(&pid, shared_studio.as_ref(), Some(design_review_json)),
         );
     }
     if options.has_domain("drive") {
-        obj.insert(
-            "drive".to_owned(),
-            build_drive_block_with_db(shared_db.as_ref(), &folder_id, options.is_full()),
-        );
+        if options.is_full() && drive_block_json.get("error").is_none() {
+            append_drive_full_details(&mut drive_block_json, shared_db.as_ref(), &folder_id);
+        }
+        obj.insert("drive".to_owned(), drive_block_json);
     }
     if options.has_domain("scripts") {
         obj.insert("scripts".to_owned(), build_scripts_block(false, options.is_full()));
@@ -831,7 +932,7 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
             "settings".to_owned(),
             shared_db
                 .as_ref()
-                .map(build_settings_payload)
+                .map(|db| build_settings_payload_with_drive(db, Some(&settings_drive_json)))
                 .unwrap_or_else(|| json!({})),
         );
     }

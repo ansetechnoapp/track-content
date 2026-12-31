@@ -1,6 +1,6 @@
 ---
 name: tc-domain-live-scene-and-motion
-description: "Scènes LiveScene, titres animés, mondes 2.5D, transitions et étalonnage."
+description: "Scènes LiveScene, grammaire motion 30 fps, titres animés, mondes 2.5D, transitions et étalonnage."
 metadata:
   source: track-content-desktop
 ---
