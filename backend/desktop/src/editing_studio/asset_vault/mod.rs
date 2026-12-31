@@ -616,10 +616,18 @@ pub fn vault_backup_sqlite(dry_run: bool) -> Result<Value, String> {
                 .to_owned(),
         );
     }
+    let encryption_key = keyring::resolve_b2_backup_key()
+        .map(|(raw, _)| keyring::decode_b2_backup_key(&raw))
+        .transpose()?;
     let workspace = TempDirCleanup::create("tc_vault_backup")?;
     let snapshot = {
         let database = crate::storage::Database::open()?;
-        b2_backup::backup_sqlite_from_conn(&database.connection, workspace.path(), now_epoch_sec())?
+        b2_backup::backup_sqlite_from_conn_with_key(
+            &database.connection,
+            workspace.path(),
+            now_epoch_sec(),
+            encryption_key.as_ref(),
+        )?
     };
     let file_id = match &credentials.b2 {
         Some((b2, _)) if !dry_run => Some(
@@ -631,6 +639,7 @@ pub fn vault_backup_sqlite(dry_run: bool) -> Result<Value, String> {
     Ok(json!({
         "ok": true,
         "dryRun": dry_run,
+        "encrypted": encryption_key.is_some(),
         "fileName": snapshot.file_name,
         "sizeBytes": snapshot.size_bytes,
         "sha256": snapshot.sha256,

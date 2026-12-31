@@ -260,6 +260,8 @@ fn spawn_job_worker(
     hub: Option<Arc<EventHub>>,
 ) {
     let job_id = job.job_id.clone();
+    let lane_label = format!("{:?}", job.queue_lane);
+    let trace_id = crate::observability::new_trace_id("job");
     let requires_cef = job.requires_cef || job.queue_lane == QueueLane::CefBound;
     let requires_ui = job.requires_ui_webview;
 
@@ -273,7 +275,22 @@ fn spawn_job_worker(
     let _ = thread::Builder::new()
         .name(format!("tc-job-{}", &job_id[..job_id.len().min(12)]))
         .spawn(move || {
+            let started = Instant::now();
+            crate::observability::emit_event(
+                "info",
+                "dispatch_supervisor",
+                "job.started",
+                &trace_id,
+                json!({
+                    "job_id": job_id,
+                    "lane": lane_label,
+                    "requires_cef": requires_cef,
+                    "requires_ui": requires_ui,
+                }),
+            );
+
             let outcome = executor.execute(&job);
+            let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
 
             if requires_cef {
                 release_cef_lease(&job_id);
@@ -285,6 +302,17 @@ fn spawn_job_worker(
             if let Ok(mut store) = DispatchStore::open() {
                 match outcome {
                     JobExecutionOutcome::Completed(val) => {
+                        crate::observability::emit_event(
+                            "info",
+                            "dispatch_supervisor",
+                            "job.completed",
+                            &trace_id,
+                            json!({
+                                "job_id": job_id,
+                                "lane": lane_label,
+                                "elapsed_ms": elapsed_ms,
+                            }),
+                        );
                         let _ = store.complete_job(&job_id, val);
                     }
                     JobExecutionOutcome::Waiting {
@@ -292,6 +320,18 @@ fn spawn_job_worker(
                         reason_fr,
                         not_before_ms,
                     } => {
+                        crate::observability::emit_event(
+                            "info",
+                            "dispatch_supervisor",
+                            "job.waiting",
+                            &trace_id,
+                            json!({
+                                "job_id": job_id,
+                                "lane": lane_label,
+                                "elapsed_ms": elapsed_ms,
+                                "not_before_ms": not_before_ms,
+                            }),
+                        );
                         let _ = store.mark_waiting(&job_id, status, &reason_fr, not_before_ms);
                     }
                     JobExecutionOutcome::Failed {
@@ -299,6 +339,19 @@ fn spawn_job_worker(
                         message,
                         retry_after_ms,
                     } => {
+                        crate::observability::emit_event(
+                            "error",
+                            "dispatch_supervisor",
+                            "job.failed",
+                            &trace_id,
+                            json!({
+                                "job_id": job_id,
+                                "lane": lane_label,
+                                "elapsed_ms": elapsed_ms,
+                                "code": code,
+                                "retry_after_ms": retry_after_ms,
+                            }),
+                        );
                         let _ = store.fail_job(&job_id, &code, &message, retry_after_ms);
                     }
                 }

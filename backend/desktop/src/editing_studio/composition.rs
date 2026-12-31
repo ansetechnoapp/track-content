@@ -1651,7 +1651,6 @@ impl Composition {
                 let video_track = add_legacy_track(!self.video_clips.is_empty());
                 let text_track = add_legacy_track(!self.text_clips.is_empty());
                 let audio_track = add_legacy_track(!self.audio_clips.is_empty());
-                drop(add_legacy_track);
                 if tracks.is_empty() {
                     tracks.push(CompositionTrack {
                         track_id: DEFAULT_TRACK_ID.into(),

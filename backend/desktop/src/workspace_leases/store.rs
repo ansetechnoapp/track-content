@@ -7,13 +7,13 @@ use super::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 pub const DB_FILE: &str = "workspace_leases.db";
 const COLUMNS: &str = "lease_id, account_id, project_id, scope_kind, resource_id, owner_kind, \
-     owner_id, owner_label, owner_pid, mode, task_summary, progress_current, progress_total, \
-     cancel_requested, cancel_requested_at_ms, acquired_at_ms, heartbeat_at_ms, expires_at_ms";
+    owner_id, owner_label, owner_pid, mode, task_summary, progress_current, progress_total, \
+    cancel_requested, cancel_requested_at_ms, acquired_at_ms, heartbeat_at_ms, expires_at_ms";
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS resource_leases (
     lease_id TEXT PRIMARY KEY,
@@ -84,13 +84,7 @@ impl WorkspaceLeaseStore {
     }
 
     fn from_connection(connection: Connection) -> LeaseResult<Self> {
-        connection
-            .busy_timeout(Duration::from_millis(2_000))
-            .map_err(LeaseError::store_error)?;
-        connection
-            .execute_batch(
-                "PRAGMA journal_mode = WAL;\nPRAGMA busy_timeout = 2000;\nPRAGMA synchronous = NORMAL;\n",
-            )
+        crate::sqlite_pragmas::configure_sqlite_connection(&connection)
             .map_err(LeaseError::store_error)?;
         connection
             .execute_batch(SCHEMA)
@@ -525,4 +519,22 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
         .as_millis()
         .min(i64::MAX as u128) as i64
+}
+
+#[cfg(test)]
+mod pragma_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_leases_store_uses_canonical_ten_second_busy_timeout() {
+        let store = WorkspaceLeaseStore::open_in_memory().expect("open in-memory leases");
+        let timeout_ms: i64 = store
+            .connection
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .expect("query busy_timeout");
+        assert_eq!(
+            timeout_ms,
+            crate::sqlite_pragmas::DEFAULT_BUSY_TIMEOUT_MS as i64
+        );
+    }
 }

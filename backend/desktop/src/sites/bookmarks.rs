@@ -119,11 +119,11 @@ impl Default for SyncController {
                 .name("sites-bookmarks-sync".to_owned())
                 .spawn(move || bookmark_reader(state, rev, receiver))
                 && let Ok(mut snapshot) = shared.write() {
-                    snapshot.last_error = Some(format!(
-                        "Le lecteur des favoris du navigateur n’a pas démarré : {error}"
-                    ));
-                    revision.fetch_add(1, Ordering::Release);
-                }
+                snapshot.last_error = Some(format!(
+                    "Le lecteur des favoris du navigateur n’a pas démarré : {error}"
+                ));
+                revision.fetch_add(1, Ordering::Release);
+            }
         }
 
         #[cfg(test)]
@@ -185,9 +185,7 @@ pub fn diagnostic_status() -> Value {
             })
         })
         .and_then(|connection| {
-            connection
-                .busy_timeout(std::time::Duration::from_millis(250))
-                .map_err(|error| format!("Délai SQLite des diagnostics impossible : {error}"))?;
+            crate::sqlite_pragmas::apply_busy_timeout(&connection)?;
             let sync = read_diagnostic_setting(&connection, STATUS_KEY)?;
             let migration = read_diagnostic_setting(&connection, MIGRATION_KEY)?;
             Ok((sync, migration))
@@ -311,17 +309,17 @@ fn bookmark_reader(
                 let should_persist = changed || previous_tree.is_none();
                 if should_persist
                     && let Err(error) = persist_cache(&tree, now) {
-                        if let Ok(mut state) = shared.write() {
-                            state.state = if state.tree.is_some() {
-                                "stale"
-                            } else {
-                                "unavailable"
-                            };
-                            state.last_error = Some(error);
-                            revision.fetch_add(1, Ordering::Release);
-                        }
-                        continue;
+                    if let Ok(mut state) = shared.write() {
+                        state.state = if state.tree.is_some() {
+                            "stale"
+                        } else {
+                            "unavailable"
+                        };
+                        state.last_error = Some(error);
+                        revision.fetch_add(1, Ordering::Release);
                     }
+                    continue;
+                }
                 previous_tree = Some(tree.clone());
                 if let Ok(mut state) = shared.write() {
                     let next_count = bookmark_node_count(&tree);
@@ -373,11 +371,11 @@ fn bookmark_reader(
             .unwrap_or_default();
             if (signature != last_saved_status || last_saved_at.elapsed() >= Duration::from_secs(30))
                 && let Ok(mut database) = Database::open()
-                    && database.set_setting_value(STATUS_KEY, &status_json).is_ok()
-                {
-                    last_saved_status = signature;
-                    last_saved_at = Instant::now();
-                }
+                && database.set_setting_value(STATUS_KEY, &status_json).is_ok()
+            {
+                last_saved_status = signature;
+                last_saved_at = Instant::now();
+            }
         }
     }
 }

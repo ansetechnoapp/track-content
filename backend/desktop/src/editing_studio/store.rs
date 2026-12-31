@@ -124,6 +124,12 @@ pub struct CorrectionResult {
     pub blocked_reason: Option<String>,
 }
 
+struct SelectedCommentRow {
+    comment_id: String,
+    revision: u64,
+    frozen_json: Value,
+}
+
 pub struct StudioStore {
     pub(crate) database: Database,
     pub(crate) desktop_root: PathBuf,
@@ -195,7 +201,7 @@ impl StudioStore {
             .connection
             .prepare(
                 "SELECT render_id,project_id,name,created_at_ms FROM studio_renders
-             WHERE project_id=?1 AND render_id NOT LIKE 'live_render_%' ORDER BY created_at_ms DESC,render_id LIMIT ?2 OFFSET ?3",
+                 WHERE project_id=?1 AND render_id NOT LIKE 'live_render_%' ORDER BY created_at_ms DESC,render_id LIMIT ?2 OFFSET ?3",
             )
             .map_err(|error| format!("Impossible de lire les rendus du Studio : {error}"))?;
         let rows = statement
@@ -218,8 +224,8 @@ impl StudioStore {
                 .connection
                 .query_row(
                     "SELECT count(*) FROM studio_comments c
-                 JOIN studio_versions v USING(version_id)
-                 WHERE v.render_id=?1 AND c.status NOT IN ('resolved','withdrawn')",
+                     JOIN studio_versions v USING(version_id)
+                     WHERE v.render_id=?1 AND c.status NOT IN ('resolved','withdrawn')",
                     [&render_id],
                     |row| row.get(0),
                 )
@@ -247,8 +253,8 @@ impl StudioStore {
         let limit = limit.clamp(1, 100);
         let mut statement = self.database.connection.prepare(
             "SELECT version_id,render_id,version_number,previous_version_id,storage_path,sha256,
-                    duration_us,width,height,frame_count,fps_num,fps_den,time_base_num,time_base_den,codec,origin,artifact_id,
-                    correction_batch_id,created_at_ms
+             duration_us,width,height,frame_count,fps_num,fps_den,time_base_num,time_base_den,codec,origin,artifact_id,
+             correction_batch_id,created_at_ms
              FROM studio_versions WHERE render_id=?1 ORDER BY version_number DESC LIMIT ?2 OFFSET ?3",
         ).map_err(|error| format!("Impossible de lire les versions du rendu : {error}"))?;
         let rows = statement
@@ -285,11 +291,11 @@ impl StudioStore {
     pub fn version(&self, version_id: &str) -> Result<Version, String> {
         self.database.connection.query_row(
             "SELECT version_id,render_id,version_number,previous_version_id,storage_path,sha256,
-                    duration_us,width,height,frame_count,fps_num,fps_den,time_base_num,time_base_den,codec,origin,artifact_id,
-                    correction_batch_id,created_at_ms
+             duration_us,width,height,frame_count,fps_num,fps_den,time_base_num,time_base_den,codec,origin,artifact_id,
+             correction_batch_id,created_at_ms
              FROM studio_versions WHERE version_id=?1", [version_id], version_from_row,
         ).optional().map_err(|error| format!("Impossible de lire la version du rendu : {error}"))?
-            .ok_or_else(|| format!("Version Studio inconnue : {version_id}"))
+        .ok_or_else(|| format!("Version Studio inconnue : {version_id}"))
     }
 
     pub fn comments(
@@ -307,7 +313,7 @@ impl StudioStore {
         let limit = limit.clamp(1, 250);
         let mut statement = self.database.connection.prepare(
             "SELECT comment_id,version_id,frame_index,pts,time_base_num,time_base_den,timestamp_us,
-                    proof_path,proof_sha256,body,status,revision,selected_for_batch,created_at_ms,updated_at_ms
+             proof_path,proof_sha256,body,status,revision,selected_for_batch,created_at_ms,updated_at_ms
              FROM studio_comments WHERE version_id=?1 ORDER BY timestamp_us,created_at_ms,comment_id LIMIT ?2 OFFSET ?3",
         ).map_err(|error| format!("Impossible de lire les commentaires du Studio : {error}"))?;
         let rows = statement
@@ -339,8 +345,8 @@ impl StudioStore {
             .connection
             .query_row(
                 "SELECT c.comment_id,c.version_id,c.frame_index,c.pts,c.time_base_num,c.time_base_den,
-                        c.timestamp_us,c.proof_path,c.proof_sha256,c.body,c.status,c.revision,
-                        c.selected_for_batch,c.created_at_ms,c.updated_at_ms
+                 c.timestamp_us,c.proof_path,c.proof_sha256,c.body,c.status,c.revision,
+                 c.selected_for_batch,c.created_at_ms,c.updated_at_ms
                  FROM studio_comments c
                  JOIN studio_versions v USING(version_id)
                  JOIN studio_renders r USING(render_id)
@@ -387,8 +393,8 @@ impl StudioStore {
     fn latest_correction(&self, comment_id: &str) -> Result<Option<CorrectionItem>, String> {
         self.database.connection.query_row(
             "SELECT i.batch_id,i.comment_id,i.comment_revision,i.result_status,i.explanation,
-                    i.verification_frame_index,i.verification_pts,i.verification_time_us,i.blocked_reason,
-                    b.status,b.agent_id,b.lease_expires_at_ms
+             i.verification_frame_index,i.verification_pts,i.verification_time_us,i.blocked_reason,
+             b.status,b.agent_id,b.lease_expires_at_ms
              FROM studio_correction_items i JOIN studio_correction_batches b USING(batch_id)
              WHERE i.comment_id=?1 ORDER BY b.created_at_ms DESC LIMIT 1", [comment_id], |row| {
                 Ok(CorrectionItem {
@@ -421,12 +427,12 @@ impl StudioStore {
         let time = now_ms();
         self.database.connection.execute(
             "INSERT INTO studio_drafts(project_id,version_id,frame_index,pts,time_base_num,time_base_den,
-                    timestamp_us,proof_path,proof_sha256,body,updated_at_ms)
+             timestamp_us,proof_path,proof_sha256,body,updated_at_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
              ON CONFLICT(project_id,version_id) DO UPDATE SET frame_index=excluded.frame_index,
-                pts=excluded.pts,time_base_num=excluded.time_base_num,time_base_den=excluded.time_base_den,
-                timestamp_us=excluded.timestamp_us,proof_path=excluded.proof_path,
-                proof_sha256=excluded.proof_sha256,body=excluded.body,updated_at_ms=excluded.updated_at_ms",
+             pts=excluded.pts,time_base_num=excluded.time_base_num,time_base_den=excluded.time_base_den,
+             timestamp_us=excluded.timestamp_us,proof_path=excluded.proof_path,
+             proof_sha256=excluded.proof_sha256,body=excluded.body,updated_at_ms=excluded.updated_at_ms",
             params![draft.project_id,draft.version_id,draft.frame_index as i64,draft.pts,
                 draft.time_base_num,draft.time_base_den,draft.timestamp_us,draft.proof_path,
                 draft.proof_sha256,draft.body,time],
@@ -443,7 +449,7 @@ impl StudioStore {
         self.ensure_version_project(project_id, version_id)?;
         self.database.connection.query_row(
             "SELECT project_id,version_id,frame_index,pts,time_base_num,time_base_den,timestamp_us,
-                    proof_path,proof_sha256,body,updated_at_ms FROM studio_drafts
+             proof_path,proof_sha256,body,updated_at_ms FROM studio_drafts
              WHERE project_id=?1 AND version_id=?2", params![project_id,version_id], |row| {
                 Ok(CommentDraft { project_id:row.get(0)?, version_id:row.get(1)?, frame_index:row.get::<_,i64>(2)? as u64,
                     pts:row.get(3)?,time_base_num:row.get::<_,i64>(4)? as u32,time_base_den:row.get::<_,i64>(5)? as u32,
@@ -480,7 +486,7 @@ impl StudioStore {
             })?;
         transaction.execute(
             "INSERT INTO studio_comments(comment_id,version_id,frame_index,pts,time_base_num,time_base_den,
-                    timestamp_us,proof_path,proof_sha256,body,status,revision,selected_for_batch,created_at_ms,updated_at_ms)
+             timestamp_us,proof_path,proof_sha256,body,status,revision,selected_for_batch,created_at_ms,updated_at_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'needs_correction',1,0,?11,?11)",
             params![comment_id,draft.version_id,draft.frame_index as i64,draft.pts,draft.time_base_num,
                 draft.time_base_den,draft.timestamp_us,draft.proof_path,draft.proof_sha256,draft.body,time],
@@ -704,9 +710,35 @@ impl StudioStore {
             return Err("La version de départ ne relève pas du projet déclaré.".into());
         }
         let selected = {
-            let mut statement=tx.prepare("SELECT comment_id,version_id,frame_index,pts,time_base_num,time_base_den,timestamp_us,proof_path,proof_sha256,body,status,revision FROM studio_comments WHERE version_id=?1 AND selected_for_batch=1 AND status='needs_correction' ORDER BY timestamp_us,created_at_ms,comment_id").map_err(|e|e.to_string())?;
-            let rows=statement.query_map([version_id],|row|Ok(serde_json::json!({"comment_id":row.get::<_,String>(0)?,"version_id":row.get::<_,String>(1)?,"frame_index":row.get::<_,i64>(2)? as u64,"pts":row.get::<_,i64>(3)?,"time_base_num":row.get::<_,i64>(4)? as u32,"time_base_den":row.get::<_,i64>(5)? as u32,"timestamp_us":row.get::<_,i64>(6)?,"proof_path":row.get::<_,String>(7)?,"proof_sha256":row.get::<_,String>(8)?,"body":row.get::<_,String>(9)?,"status":row.get::<_,String>(10)?,"revision":row.get::<_,i64>(11)? as u64}))).map_err(|e|e.to_string())?;
-            rows.collect::<rusqlite::Result<Vec<Value>>>()
+            let mut statement = tx
+                .prepare("SELECT comment_id,version_id,frame_index,pts,time_base_num,time_base_den,timestamp_us,proof_path,proof_sha256,body,status,revision FROM studio_comments WHERE version_id=?1 AND selected_for_batch=1 AND status='needs_correction' ORDER BY timestamp_us,created_at_ms,comment_id")
+                .map_err(|e| e.to_string())?;
+            let rows = statement
+                .query_map([version_id], |row| {
+                    let comment_id: String = row.get(0)?;
+                    let revision = row.get::<_, i64>(11)? as u64;
+                    let frozen_json = serde_json::json!({
+                        "comment_id": &comment_id,
+                        "version_id": row.get::<_, String>(1)?,
+                        "frame_index": row.get::<_, i64>(2)? as u64,
+                        "pts": row.get::<_, i64>(3)?,
+                        "time_base_num": row.get::<_, i64>(4)? as u32,
+                        "time_base_den": row.get::<_, i64>(5)? as u32,
+                        "timestamp_us": row.get::<_, i64>(6)?,
+                        "proof_path": row.get::<_, String>(7)?,
+                        "proof_sha256": row.get::<_, String>(8)?,
+                        "body": row.get::<_, String>(9)?,
+                        "status": row.get::<_, String>(10)?,
+                        "revision": revision,
+                    });
+                    Ok(SelectedCommentRow {
+                        comment_id,
+                        revision,
+                        frozen_json,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            rows.collect::<rusqlite::Result<Vec<SelectedCommentRow>>>()
                 .map_err(|e| e.to_string())?
         };
         if selected.is_empty() {
@@ -717,10 +749,16 @@ impl StudioStore {
         }
         tx.execute("INSERT INTO studio_correction_batches(batch_id,request_id,project_id,base_version_id,general_instruction,status,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,?4,?5,'pending',?6,?6)",params![batch_id,request_id,project_id,version_id,general_instruction,time]).map_err(|e|format!("Impossible de créer la demande groupée : {e}"))?;
         for item in selected {
-            let comment_id = item["comment_id"].as_str().unwrap();
-            let revision = item["revision"].as_u64().unwrap();
-            tx.execute("INSERT INTO studio_correction_items(batch_id,comment_id,comment_revision,frozen_comment_json,updated_at_ms) VALUES(?1,?2,?3,?4,?5)",params![batch_id,comment_id,revision as i64,item.to_string(),time]).map_err(|e|format!("Impossible de figer une remarque dans le lot : {e}"))?;
-            tx.execute("UPDATE studio_comments SET status='sent',selected_for_batch=0,updated_at_ms=?1 WHERE comment_id=?2 AND revision=?3",params![time,comment_id,revision as i64]).map_err(|e|e.to_string())?;
+            tx.execute(
+                "INSERT INTO studio_correction_items(batch_id,comment_id,comment_revision,frozen_comment_json,updated_at_ms) VALUES(?1,?2,?3,?4,?5)",
+                params![batch_id, item.comment_id, item.revision as i64, item.frozen_json.to_string(), time],
+            )
+            .map_err(|e| format!("Impossible de figer une remarque dans le lot : {e}"))?;
+            tx.execute(
+                "UPDATE studio_comments SET status='sent',selected_for_batch=0,updated_at_ms=?1 WHERE comment_id=?2 AND revision=?3",
+                params![time, item.comment_id, item.revision as i64],
+            )
+            .map_err(|e| e.to_string())?;
         }
         insert_event(
             &tx,
@@ -938,13 +976,14 @@ impl StudioStore {
                 return Err("outcome doit être corrected ou blocked.".into());
             }
             if result.outcome == "corrected" {
+                let Some(verification_frame_index) = result.verification_frame_index else {
+                    return Err("Une correction exige une explication et un ancrage vérifiable dans la nouvelle version.".into());
+                };
                 if result
                     .explanation
                     .as_deref()
                     .is_none_or(|text| text.trim().is_empty())
-                    || result
-                        .verification_frame_index
-                        .is_none_or(|index| index >= output_version.frame_count)
+                    || verification_frame_index >= output_version.frame_count
                     || result.verification_pts.is_none()
                     || result.verification_time_us.is_none_or(|value| {
                         value < 0 || value > output_version.duration_us.saturating_add(250_000)
@@ -952,7 +991,7 @@ impl StudioStore {
                 {
                     return Err("Une correction exige une explication et un ancrage vérifiable dans la nouvelle version.".into());
                 }
-                let point = verification_index.point(result.verification_frame_index.unwrap())
+                let point = verification_index.point(verification_frame_index)
                     .ok_or("L’image de vérification ne figure pas dans l’index exact de la nouvelle version.")?;
                 if Some(point.pts) != result.verification_pts
                     || Some(point.timestamp_us) != result.verification_time_us
@@ -1090,18 +1129,18 @@ mod tests {
         let connection = Connection::open(&database_path).unwrap();
         if initialize {
             connection.execute_batch(
-            "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
-             INSERT INTO project_registry VALUES('fixture','studio-fixture','Fixture',NULL,0,'missing',NULL,NULL);
-             CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY,value_json TEXT NOT NULL,updated_at_ms INTEGER NOT NULL);
-             CREATE TABLE studio_compositions(composition_id TEXT PRIMARY KEY,project_id TEXT,revision INTEGER,payload_json TEXT,created_at_ms INTEGER,updated_at_ms INTEGER);
-             CREATE TABLE studio_renders(render_id TEXT PRIMARY KEY,project_id TEXT,name TEXT,created_at_ms INTEGER);
-             CREATE TABLE studio_versions(version_id TEXT PRIMARY KEY,render_id TEXT,version_number INTEGER,previous_version_id TEXT,storage_path TEXT,sha256 TEXT,duration_us INTEGER,width INTEGER,height INTEGER,frame_count INTEGER,fps_num INTEGER,fps_den INTEGER,time_base_num INTEGER,time_base_den INTEGER,codec TEXT,origin TEXT,artifact_id TEXT,request_id TEXT,correction_batch_id TEXT,created_at_ms INTEGER,UNIQUE(render_id,version_number));
-             CREATE TABLE studio_comments(comment_id TEXT PRIMARY KEY,version_id TEXT,frame_index INTEGER,pts INTEGER,time_base_num INTEGER,time_base_den INTEGER,timestamp_us INTEGER,proof_path TEXT,proof_sha256 TEXT,body TEXT,status TEXT,revision INTEGER,selected_for_batch INTEGER,created_at_ms INTEGER,updated_at_ms INTEGER);
-             CREATE TABLE studio_comment_revisions(comment_id TEXT,revision INTEGER,body TEXT,actor TEXT,created_at_ms INTEGER,PRIMARY KEY(comment_id,revision));
-             CREATE TABLE studio_correction_batches(batch_id TEXT PRIMARY KEY,request_id TEXT UNIQUE,project_id TEXT,base_version_id TEXT,general_instruction TEXT,status TEXT,agent_id TEXT,lease_expires_at_ms INTEGER,created_at_ms INTEGER,updated_at_ms INTEGER);
-             CREATE TABLE studio_correction_items(batch_id TEXT,comment_id TEXT,comment_revision INTEGER,frozen_comment_json TEXT,result_status TEXT,explanation TEXT,verification_frame_index INTEGER,verification_pts INTEGER,verification_time_us INTEGER,blocked_reason TEXT,updated_at_ms INTEGER,PRIMARY KEY(batch_id,comment_id));
-             CREATE TABLE studio_drafts(project_id TEXT,version_id TEXT,frame_index INTEGER,pts INTEGER,time_base_num INTEGER,time_base_den INTEGER,timestamp_us INTEGER,proof_path TEXT,proof_sha256 TEXT,body TEXT,updated_at_ms INTEGER,PRIMARY KEY(project_id,version_id));
-             CREATE TABLE studio_events(event_id INTEGER PRIMARY KEY AUTOINCREMENT,project_id TEXT,entity_type TEXT,entity_id TEXT,actor TEXT,event_type TEXT,payload_json TEXT,created_at_ms INTEGER);"
+                "CREATE TABLE project_registry(folder_id TEXT,project_id TEXT,title TEXT,draft_id TEXT,archived INTEGER,link_status TEXT,observed_capcut_title TEXT,link_issue TEXT);
+                 INSERT INTO project_registry VALUES('fixture','studio-fixture','Fixture',NULL,0,'missing',NULL,NULL);
+                 CREATE TABLE app_settings(setting_key TEXT PRIMARY KEY,value_json TEXT NOT NULL,updated_at_ms INTEGER NOT NULL);
+                 CREATE TABLE studio_compositions(composition_id TEXT PRIMARY KEY,project_id TEXT,revision INTEGER,payload_json TEXT,created_at_ms INTEGER,updated_at_ms INTEGER);
+                 CREATE TABLE studio_renders(render_id TEXT PRIMARY KEY,project_id TEXT,name TEXT,created_at_ms INTEGER);
+                 CREATE TABLE studio_versions(version_id TEXT PRIMARY KEY,render_id TEXT,version_number INTEGER,previous_version_id TEXT,storage_path TEXT,sha256 TEXT,duration_us INTEGER,width INTEGER,height INTEGER,frame_count INTEGER,fps_num INTEGER,fps_den INTEGER,time_base_num INTEGER,time_base_den INTEGER,codec TEXT,origin TEXT,artifact_id TEXT,request_id TEXT,correction_batch_id TEXT,created_at_ms INTEGER,UNIQUE(render_id,version_number));
+                 CREATE TABLE studio_comments(comment_id TEXT PRIMARY KEY,version_id TEXT,frame_index INTEGER,pts INTEGER,time_base_num INTEGER,time_base_den INTEGER,timestamp_us INTEGER,proof_path TEXT,proof_sha256 TEXT,body TEXT,status TEXT,revision INTEGER,selected_for_batch INTEGER,created_at_ms INTEGER,updated_at_ms INTEGER);
+                 CREATE TABLE studio_comment_revisions(comment_id TEXT,revision INTEGER,body TEXT,actor TEXT,created_at_ms INTEGER,PRIMARY KEY(comment_id,revision));
+                 CREATE TABLE studio_correction_batches(batch_id TEXT PRIMARY KEY,request_id TEXT UNIQUE,project_id TEXT,base_version_id TEXT,general_instruction TEXT,status TEXT,agent_id TEXT,lease_expires_at_ms INTEGER,created_at_ms INTEGER,updated_at_ms INTEGER);
+                 CREATE TABLE studio_correction_items(batch_id TEXT,comment_id TEXT,comment_revision INTEGER,frozen_comment_json TEXT,result_status TEXT,explanation TEXT,verification_frame_index INTEGER,verification_pts INTEGER,verification_time_us INTEGER,blocked_reason TEXT,updated_at_ms INTEGER,PRIMARY KEY(batch_id,comment_id));
+                 CREATE TABLE studio_drafts(project_id TEXT,version_id TEXT,frame_index INTEGER,pts INTEGER,time_base_num INTEGER,time_base_den INTEGER,timestamp_us INTEGER,proof_path TEXT,proof_sha256 TEXT,body TEXT,updated_at_ms INTEGER,PRIMARY KEY(project_id,version_id));
+                 CREATE TABLE studio_events(event_id INTEGER PRIMARY KEY AUTOINCREMENT,project_id TEXT,entity_type TEXT,entity_id TEXT,actor TEXT,event_type TEXT,payload_json TEXT,created_at_ms INTEGER);"
             ).unwrap();
         }
         StudioStore {
@@ -1687,7 +1726,7 @@ impl StudioStore {
             .connection
             .query_row(
                 "SELECT v.version_id,r.project_id,v.sha256,v.render_id,r.name,
-                        v.previous_version_id,v.correction_batch_id,v.artifact_id,v.origin
+                 v.previous_version_id,v.correction_batch_id,v.artifact_id,v.origin
                  FROM studio_versions v JOIN studio_renders r USING(render_id)
                  WHERE v.request_id=?1",
                 [&request.request_id],
@@ -1818,15 +1857,20 @@ impl StudioStore {
             }
             render_id.to_owned()
         } else {
-            if request
+            let Some(render_name) = request
                 .name
                 .as_deref()
-                .is_none_or(|name| name.trim().is_empty())
-            {
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            else {
                 return Err("Un premier rendu doit déclarer son nom.".into());
-            }
+            };
             let render_id = uuid::Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO studio_renders(render_id,project_id,name,created_at_ms) VALUES(?1,?2,?3,?4)",params![render_id,request.project_id,request.name.as_deref().unwrap().trim(),time]).map_err(|e|e.to_string())?;
+            tx.execute(
+                "INSERT INTO studio_renders(render_id,project_id,name,created_at_ms) VALUES(?1,?2,?3,?4)",
+                params![render_id, request.project_id, render_name, time],
+            )
+            .map_err(|e| e.to_string())?;
             render_id
         };
         let previous:Option<String>=tx.query_row("SELECT version_id FROM studio_versions WHERE render_id=?1 ORDER BY version_number DESC LIMIT 1",[&render_id],|row|row.get(0)).optional().map_err(|e|e.to_string())?;

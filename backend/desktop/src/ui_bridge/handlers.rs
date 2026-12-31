@@ -24,6 +24,8 @@ use crate::storage::Database;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, mpsc::Sender};
 
+const SLOW_RPC_WARN_MS: u64 = 250;
+
 pub struct ScreenshotRequest {
     pub zone: String,
     pub output_path: std::path::PathBuf,
@@ -232,6 +234,12 @@ impl BridgeContext {
 }
 
 pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, Vec<PushEvent>) {
+    let started = std::time::Instant::now();
+    let trace_id = if request.id.trim().is_empty() {
+        tc_core::observability::new_trace_id("rpc")
+    } else {
+        format!("rpc_{}", request.id.trim())
+    };
     let mut events = Vec::new();
     let (active_project_id, active_folder_id) = context.active_project_and_folder();
     let resolve_pid = |params: &Value| -> String {
@@ -583,9 +591,37 @@ pub fn dispatch(request: &RpcRequest, context: &BridgeContext) -> (RpcResponse, 
         ));
     }
 
+    let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
     match result {
-        Ok(value) => (RpcResponse::success(&request.id, value), events),
-        Err((code, message)) => (RpcResponse::failure(&request.id, code, message), events),
+        Ok(value) => {
+            if elapsed_ms >= SLOW_RPC_WARN_MS {
+                tc_core::observability::emit_event(
+                    "warn",
+                    "ui_bridge.rpc",
+                    "rpc.slow",
+                    &trace_id,
+                    json!({
+                        "method": method,
+                        "elapsed_ms": elapsed_ms,
+                    }),
+                );
+            }
+            (RpcResponse::success(&request.id, value), events)
+        }
+        Err((code, message)) => {
+            tc_core::observability::emit_event(
+                "error",
+                "ui_bridge.rpc",
+                "rpc.error",
+                &trace_id,
+                json!({
+                    "method": method,
+                    "code": code,
+                    "elapsed_ms": elapsed_ms,
+                }),
+            );
+            (RpcResponse::failure(&request.id, code, message), events)
+        }
     }
 }
 

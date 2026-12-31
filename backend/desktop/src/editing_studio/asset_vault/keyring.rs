@@ -63,6 +63,11 @@ const B2_BUCKET_ID: SecretSlot = SecretSlot {
     env: &["B2_BUCKET_ID"],
     validate: validate_b2_bucket_id,
 };
+const B2_BACKUP_ENCRYPTION_KEY: SecretSlot = SecretSlot {
+    entry: "b2-backup-key:default",
+    env: &["B2_BACKUP_ENCRYPTION_KEY"],
+    validate: validate_b2_backup_key_hex,
+};
 
 pub struct B2Credentials {
     pub key_id: String,
@@ -159,6 +164,44 @@ pub fn validate_b2_app_key(raw: &str) -> Result<String, String> {
 /// L'identifiant du bucket entre dans une URL.
 pub fn validate_b2_bucket_id(raw: &str) -> Result<String, String> {
     validate_alphanumeric(raw, "Le bucketId Backblaze B2")
+}
+
+/// Valide une clé de chiffrement client 256 bits encodée en 64 caractères hexadécimaux.
+pub fn validate_b2_backup_key_hex(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(
+            "La clé de chiffrement B2 doit contenir exactement 64 caractères hexadécimaux (256 bits)."
+                .to_owned(),
+        );
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+/// Décode une clé de chiffrement client B2 validée en 32 octets bruts.
+pub fn decode_b2_backup_key(raw: &str) -> Result<[u8; 32], String> {
+    let normalized = validate_b2_backup_key_hex(raw)?;
+    let bytes = normalized.as_bytes();
+    let mut key = [0u8; 32];
+    for (idx, chunk) in bytes.chunks_exact(2).enumerate() {
+        let pair = std::str::from_utf8(chunk)
+            .map_err(|_| "Clé hexadécimale B2 invalide.".to_owned())?;
+        key[idx] = u8::from_str_radix(pair, 16)
+            .map_err(|_| "Clé hexadécimale B2 invalide.".to_owned())?;
+    }
+    Ok(key)
+}
+
+pub fn resolve_b2_backup_key() -> Option<(String, &'static str)> {
+    B2_BACKUP_ENCRYPTION_KEY.resolve()
+}
+
+pub fn save_b2_backup_key(raw: &str) -> Result<(), String> {
+    B2_BACKUP_ENCRYPTION_KEY.save(raw)
+}
+
+pub fn delete_b2_backup_key() -> Result<(), String> {
+    B2_BACKUP_ENCRYPTION_KEY.delete()
 }
 
 #[cfg(windows)]
@@ -372,4 +415,24 @@ pub fn build_provider_probes(credentials: &VaultCredentials) -> Vec<VaultProvide
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod b2_backup_key_tests {
+    use super::*;
+
+    #[test]
+    fn b2_backup_encryption_key_validates_and_decodes_32_bytes() {
+        let hex_key = "00112233445566778899AABBCCDDEEFF0123456789abcdef0123456789abcdef";
+        let normalized = validate_b2_backup_key_hex(hex_key).expect("valid 256-bit hex key");
+        assert_eq!(normalized.len(), 64);
+        let decoded = decode_b2_backup_key(hex_key).expect("decode 32 bytes");
+        assert_eq!(decoded[0], 0x00);
+        assert_eq!(decoded[1], 0x11);
+        assert_eq!(decoded[15], 0xff);
+        assert_eq!(decoded[31], 0xef);
+
+        assert!(validate_b2_backup_key_hex("short").is_err());
+        assert!(validate_b2_backup_key_hex(&"z".repeat(64)).is_err());
+    }
 }

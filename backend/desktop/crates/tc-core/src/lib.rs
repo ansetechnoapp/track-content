@@ -22,6 +22,8 @@ pub mod migration;
 mod migration_tests;
 #[path = "../../../src/offscreen_renderer_contract.rs"]
 pub mod offscreen_renderer_contract;
+pub mod observability;
+pub mod panic_hook;
 pub mod process_control;
 #[path = "../../../src/project_media_paths.rs"]
 pub mod project_media_paths;

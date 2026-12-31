@@ -227,8 +227,6 @@ pub fn suggest_next_with_actions(
         add_score("cli.projects.show", 85, guard_reason);
     }
 
-    drop(add_score);
-
     // Cold-start fallback when active project + composition exist and no other signal scored
     if scores.is_empty() && ctx.active_project_id.is_some() && ctx.has_composition {
         for id in [

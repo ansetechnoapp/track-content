@@ -100,6 +100,12 @@ jobs:
       - name: Check UI v2
         working-directory: frontend/desktop-ui
         run: pnpm check
+      - name: Test UI v2
+        working-directory: frontend/desktop-ui
+        run: pnpm test
+      - name: Lint UI v2 (TS/CSS/JSON)
+        working-directory: frontend/desktop-ui
+        run: pnpm run lint:ts
       - name: Build UI v2
         working-directory: frontend/desktop-ui
         run: pnpm build
@@ -125,8 +131,29 @@ jobs:
         env:
           # The app rejects a data dir that does not end with TrackContent/Desktop.
           TRACK_CONTENT_DESKTOP_DATA_DIR: ${{ runner.temp }}\TrackContent\Desktop
-        run: cargo test --workspace --bins --tests --no-fail-fast -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/tests.log"
+        run: cargo test --workspace --tests --no-fail-fast -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/tests.log"
       - name: Show failing tests in the run summary
         if: ${{ failure() && steps.test.outcome == 'failure' }}
         shell: bash
         run: node .github/ci-failure-summary.mjs "$RUNNER_TEMP/tests.log"
+
+  security-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit root pnpm dependencies
+        run: pnpm audit --audit-level=high
+      - name: Audit UI v2 pnpm dependencies
+        working-directory: frontend/desktop-ui
+        run: pnpm audit --audit-level=high --ignore-workspace
+      - uses: taiki-e/install-action@cargo-audit
+      - name: Audit backend/desktop Cargo.lock
+        run: cargo audit --file backend/desktop/Cargo.lock
+      - name: Audit browser-runtime Cargo.lock
+        run: cargo audit --file backend/desktop/browser-runtime/Cargo.lock

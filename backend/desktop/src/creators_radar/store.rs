@@ -128,9 +128,7 @@ impl CreatorsRadarStore {
     }
 
     fn build(database: Database, hub: WorkspaceHubStore) -> RadarResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
             .map_err(database_error)?;
         let store = Self { database, hub };
         store.initialize()?;
@@ -321,7 +319,7 @@ impl CreatorsRadarStore {
             .connection
             .execute(
                 "CREATE INDEX IF NOT EXISTS idx_radar_creators_channel_tier
-                    ON radar_creators(channel_id, reference_tier, updated_at_ms DESC)",
+                 ON radar_creators(channel_id, reference_tier, updated_at_ms DESC)",
                 [],
             )
             .map_err(database_error)?;
@@ -405,23 +403,23 @@ impl CreatorsRadarStore {
             followed_video_count: count(
                 "SELECT COUNT(*) FROM radar_videos
                  WHERE account_id=?1 AND channel_id=?2
-                 AND (is_short=0 OR source_kind='tiktok_pin')
-                 AND source_kind<>'discovery_api'",
+                   AND (is_short=0 OR source_kind='tiktok_pin')
+                   AND source_kind<>'discovery_api'",
             )?,
             outlier_video_count: count(
                 "SELECT COUNT(*) FROM radar_videos
                  WHERE account_id=?1 AND channel_id=?2 AND is_short=0 AND outlier_ratio>=1.5
-                 AND source_kind<>'discovery_api'",
+                   AND source_kind<>'discovery_api'",
             )?,
             discovery_video_count: count(
                 "SELECT COUNT(*) FROM radar_videos
                  WHERE account_id=?1 AND channel_id=?2 AND is_short=0
-                 AND source_kind='discovery_api'",
+                   AND source_kind='discovery_api'",
             )?,
             to_study_count: count(
                 "SELECT COUNT(*) FROM radar_videos
                  WHERE account_id=?1 AND channel_id=?2
-                 AND (is_short=0 OR source_kind='tiktok_pin') AND status='to_study'",
+                   AND (is_short=0 OR source_kind='tiktok_pin') AND status='to_study'",
             )?,
             benchmarked_count: count(
                 "SELECT COUNT(*) FROM radar_videos
@@ -432,17 +430,17 @@ impl CreatorsRadarStore {
             local_leaders_count: count(
                 "SELECT COUNT(*) FROM radar_creators
                  WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
-                 AND reference_tier='local_leaders'",
+                   AND reference_tier='local_leaders'",
             )?,
             us_vanguard_count: count(
                 "SELECT COUNT(*) FROM radar_creators
                  WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
-                 AND reference_tier='us_vanguard'",
+                   AND reference_tier='us_vanguard'",
             )?,
             rising_challengers_count: count(
                 "SELECT COUNT(*) FROM radar_creators
                  WHERE account_id=?1 AND channel_id=?2 AND platform='youtube'
-                 AND reference_tier='rising_challengers'",
+                   AND reference_tier='rising_challengers'",
             )?,
             fresh_creator_count: count(
                 "SELECT COUNT(*) FROM radar_creators
@@ -576,29 +574,29 @@ impl CreatorsRadarStore {
             .connection
             .execute(
                 "INSERT INTO radar_creators
-                    (creator_id,account_id,channel_id,youtube_channel_id,handle,title,avatar_url,
-                     subscriber_count,baseline_views,notes,last_synced_at_ms,
-                     reference_tier,market_lang,cadence_target_days,
-                     last_upload_at_ms,median_upload_interval_days,uploads_last_30d,uploads_last_90d,
-                     freshness_status,growth_velocity_score,is_faceless,created_at_ms,updated_at_ms)
+                 (creator_id,account_id,channel_id,youtube_channel_id,handle,title,avatar_url,
+                  subscriber_count,baseline_views,notes,last_synced_at_ms,
+                  reference_tier,market_lang,cadence_target_days,
+                  last_upload_at_ms,median_upload_interval_days,uploads_last_30d,uploads_last_90d,
+                  freshness_status,growth_velocity_score,is_faceless,created_at_ms,updated_at_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0.0,?9,NULL,?10,?11,?12,NULL,NULL,0,0,'unknown',0.0,?13,?14,?14)
                  ON CONFLICT(channel_id, youtube_channel_id) DO UPDATE SET
                     handle=excluded.handle,
                     title=excluded.title,
                     avatar_url=CASE WHEN excluded.avatar_url<>'' THEN excluded.avatar_url
-                               ELSE radar_creators.avatar_url END,
+                        ELSE radar_creators.avatar_url END,
                     subscriber_count=COALESCE(excluded.subscriber_count,
-                                              radar_creators.subscriber_count),
+                        radar_creators.subscriber_count),
                     notes=CASE WHEN excluded.notes<>'' THEN excluded.notes
-                          ELSE radar_creators.notes END,
+                        ELSE radar_creators.notes END,
                     reference_tier=CASE WHEN ?15=1 THEN excluded.reference_tier
-                                   ELSE radar_creators.reference_tier END,
+                        ELSE radar_creators.reference_tier END,
                     market_lang=CASE WHEN ?16=1 THEN excluded.market_lang
-                                ELSE radar_creators.market_lang END,
+                        ELSE radar_creators.market_lang END,
                     cadence_target_days=CASE WHEN ?17=1 THEN excluded.cadence_target_days
-                                        ELSE radar_creators.cadence_target_days END,
+                        ELSE radar_creators.cadence_target_days END,
                     is_faceless=CASE WHEN ?18=1 THEN excluded.is_faceless
-                                ELSE radar_creators.is_faceless END,
+                        ELSE radar_creators.is_faceless END,
                     updated_at_ms=excluded.updated_at_ms",
                 params![
                     creator_id,
@@ -801,7 +799,7 @@ impl CreatorsRadarStore {
             .prepare(
                 "SELECT published_at_ms, view_count FROM radar_videos
                  WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3
-                 AND is_short=0 AND source_kind<>'discovery_api'",
+                   AND is_short=0 AND source_kind<>'discovery_api'",
             )
             .map_err(database_error)?;
         let rows = stmt
@@ -939,8 +937,8 @@ impl CreatorsRadarStore {
             .connection
             .execute(
                 "DELETE FROM radar_video_patterns WHERE video_id IN
-                    (SELECT video_id FROM radar_videos
-                     WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3)
+                 (SELECT video_id FROM radar_videos
+                  WHERE account_id=?1 AND channel_id=?2 AND creator_id=?3)
                  AND account_id=?1 AND channel_id=?2",
                 params![ctx.account_id, ctx.channel_id, creator_id],
             )
@@ -1060,8 +1058,8 @@ impl CreatorsRadarStore {
             .connection
             .execute(
                 "INSERT INTO radar_video_patterns
-                    (pattern_id,account_id,channel_id,video_id,start_sec,end_sec,category,title,
-                     technique_notes,target_capability,created_at_ms,updated_at_ms,visual_format_id)
+                 (pattern_id,account_id,channel_id,video_id,start_sec,end_sec,category,title,
+                  technique_notes,target_capability,created_at_ms,updated_at_ms,visual_format_id)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
                 params![
                     pattern_id,

@@ -993,9 +993,9 @@ pub fn derive_plans_from_document(
             start_us,
             end_us,
             duration_us: (end_us - start_us).max(0),
-            title: if spec.title.trim().is_empty() {
-                truncate_chars(&narration_excerpt, 56)
-            } else if spec.plan_id.starts_with("clip-") && narration_excerpt != clean_title {
+            title: if spec.title.trim().is_empty()
+                || (spec.plan_id.starts_with("clip-") && narration_excerpt != clean_title)
+            {
                 truncate_chars(&narration_excerpt, 56)
             } else {
                 clean_title

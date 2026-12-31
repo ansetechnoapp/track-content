@@ -1,8 +1,8 @@
 pub use tc_core::{
     artifact_access, catalog, desktop_data, dispatch_supervisor, domain, events, execution_scope,
-    media, offscreen_renderer_contract, process_control, project_media_paths, project_root,
-    runtime_paths, sqlite_pragmas, system_command, text_normalize, worktree_runtime, worker,
-    workspace_hub,
+    media, offscreen_renderer_contract, panic_hook, process_control, project_media_paths,
+    project_root, runtime_paths, sqlite_pragmas, system_command, text_normalize, worktree_runtime,
+    worker, workspace_hub,
 };
 pub use tc_studio::{
     active_planner, assisted_generation, autopilot, capability_lab, channel_analytics,
@@ -178,14 +178,13 @@ impl agent_cli::DesktopCommandHost for DesktopCliHost {
             [command, action, path] if command == "sites" && action == "submit" => {
                 Some(sites::submit_file(path)?)
             }
-            [command, action, path, flag]
-                if command == "sites" && action == "submit" && flag == "--execute-now" =>
+            [command, action, first, second]
+                if command == "sites"
+                    && action == "submit"
+                    && (first == "--execute-now" || second == "--execute-now")
+                    && first != second =>
             {
-                Some(sites::submit_and_execute_file(path)?)
-            }
-            [command, action, flag, path]
-                if command == "sites" && action == "submit" && flag == "--execute-now" =>
-            {
+                let path = if first == "--execute-now" { second } else { first };
                 Some(sites::submit_and_execute_file(path)?)
             }
             [command, action, request_id] if command == "sites" && action == "task" => {
@@ -229,6 +228,7 @@ fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
     attach_console_for_interactive_cli(&raw_args);
+    panic_hook::install_panic_hook();
 
     if is_legacy_egui_flag(&raw_args) {
         report_agent_cli_error(

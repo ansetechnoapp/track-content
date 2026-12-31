@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::time::Duration;
 use uuid::Uuid;
 
 use super::sheet::{StoryboardSheetPage, StoryboardSheetReport};
@@ -64,10 +63,7 @@ impl StoryboardStore {
     }
 
     pub fn from_database(database: Database) -> Result<Self, String> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
-            .map_err(|e| format!("SQLite busy_timeout storyboard : {e}"))?;
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)?;
         let store = Self { database };
         store.ensure_schema()?;
         Ok(store)
@@ -354,9 +350,9 @@ impl StoryboardStore {
                 "INSERT INTO storyboard_plans(project_id, composition_id, plan_id, sequence, meta_json, updated_at_ms)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(project_id, composition_id, plan_id) DO UPDATE SET
-                   sequence = excluded.sequence,
-                   meta_json = excluded.meta_json,
-                   updated_at_ms = excluded.updated_at_ms",
+                    sequence = excluded.sequence,
+                    meta_json = excluded.meta_json,
+                    updated_at_ms = excluded.updated_at_ms",
                 params![project_id, composition_id, plan_id, i64::from(seq), raw, now],
             )
             .map_err(|e| e.to_string())?;
@@ -940,10 +936,10 @@ impl StoryboardStore {
                 "INSERT INTO storyboard_snapshots(project_id, composition_id, plan_id, fingerprint, preview_path, summary_text, visited_at_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7)
                  ON CONFLICT(project_id, composition_id, plan_id) DO UPDATE SET
-                   fingerprint=excluded.fingerprint,
-                   preview_path=excluded.preview_path,
-                   summary_text=excluded.summary_text,
-                   visited_at_ms=excluded.visited_at_ms",
+                    fingerprint=excluded.fingerprint,
+                    preview_path=excluded.preview_path,
+                    summary_text=excluded.summary_text,
+                    visited_at_ms=excluded.visited_at_ms",
                 params![
                     project_id,
                     composition_id,

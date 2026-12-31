@@ -41,6 +41,7 @@ addEventListener("error",(event)=>{post("error",{token,message:String(event.mess
 post("hello");})();</script></body></html>`;
 
 interface FrameState {
+  host: HTMLElement;
   frame: HTMLIFrameElement;
   token: string;
   requestId: number;
@@ -50,54 +51,127 @@ interface FrameState {
 
 export class CodeMotionFrames {
   private states = new WeakMap<HTMLElement, FrameState>();
+  private statesByToken = new Map<string, FrameState>();
+  private listening = false;
+
+  private readonly onWindowMessage = (event: MessageEvent): void => {
+    const data = event.data as
+      | { protocol?: string; type?: string; token?: string; requestId?: number; message?: string }
+      | null;
+    if (!data || data.protocol !== PROTOCOL || typeof data.token !== 'string') return;
+    const state = this.statesByToken.get(data.token);
+    if (!state || event.source !== state.frame.contentWindow) return;
+    if (data.type === 'ready') state.waiting.get('ready')?.resolve();
+    if (data.type === 'rendered') state.waiting.get(String(data.requestId))?.resolve();
+    if (data.type === 'error') {
+      const error = new Error(
+        `Animation codée refusée : ${String(data.message ?? 'erreur inconnue').slice(0, 300)}`,
+      );
+      for (const pending of [...state.waiting.values()]) pending.reject(error);
+    }
+  };
 
   constructor(private readonly runtimes: Record<string, string>) {}
 
+  private ensureMessageListener(): void {
+    if (this.listening || typeof window === 'undefined') return;
+    window.addEventListener('message', this.onWindowMessage);
+    this.listening = true;
+  }
+
+  private detachMessageListenerIfIdle(): void {
+    if (!this.listening || this.statesByToken.size > 0 || typeof window === 'undefined') return;
+    window.removeEventListener('message', this.onWindowMessage);
+    this.listening = false;
+  }
+
   private wait(state: FrameState, key: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Une animation codée n’a pas répondu en 30 secondes.')), TIMEOUT_MS);
+      const timer = setTimeout(
+        () => reject(new Error('Une animation codée n’a pas répondu en 30 secondes.')),
+        TIMEOUT_MS,
+      );
       const settle = (action: () => void) => () => {
         clearTimeout(timer);
         state.waiting.delete(key);
         action();
       };
-      state.waiting.set(key, { resolve: settle(resolve), reject: (error) => settle(() => reject(error))() });
+      state.waiting.set(key, {
+        resolve: settle(resolve),
+        reject: (error) => settle(() => reject(error))(),
+      });
     });
   }
 
   private open(host: HTMLElement, node: StageNode): FrameState {
     const known = this.states.get(host);
     if (known) return known;
+    this.ensureMessageListener();
     const motion = node.codeMotion as NonNullable<StageNode['codeMotion']>;
     const source = this.runtimes[motion.spec.engine] ?? '';
     const frame = host.ownerDocument.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');
     frame.setAttribute('aria-hidden', 'true');
-    frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none';
+    frame.style.cssText =
+      'position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none';
     const token = `${node.key}:${Math.random().toString(36).slice(2)}`;
-    const state: FrameState = { frame, token, requestId: 0, ready: Promise.resolve(), waiting: new Map() };
+    const state: FrameState = {
+      host,
+      frame,
+      token,
+      requestId: 0,
+      ready: Promise.resolve(),
+      waiting: new Map(),
+    };
     state.ready = this.wait(state, 'ready');
-    window.addEventListener('message', (event) => {
-      const data = event.data as { protocol?: string; type?: string; token?: string; requestId?: number; message?: string } | null;
-      if (event.source !== frame.contentWindow || data?.protocol !== PROTOCOL || data.token !== token) return;
-      if (data.type === 'ready') state.waiting.get('ready')?.resolve();
-      if (data.type === 'rendered') state.waiting.get(String(data.requestId))?.resolve();
-      if (data.type === 'error') {
-        const error = new Error(`Animation codée refusée : ${String(data.message ?? 'erreur inconnue').slice(0, 300)}`);
-        for (const pending of [...state.waiting.values()]) pending.reject(error);
-      }
-    });
-    frame.addEventListener('load', () => {
-      const runtimeDataUrl = motion.spec.engine === 'three_local' ? `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}` : '';
-      frame.contentWindow?.postMessage(
-        { protocol: PROTOCOL, type: 'init', token, spec: motion.spec, params: motion.params, runtimeSource: source, runtimeDataUrl },
-        '*',
-      );
-    });
+    this.statesByToken.set(token, state);
+    frame.addEventListener(
+      'load',
+      () => {
+        const runtimeDataUrl =
+          motion.spec.engine === 'three_local'
+            ? `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`
+            : '';
+        frame.contentWindow?.postMessage(
+          {
+            protocol: PROTOCOL,
+            type: 'init',
+            token,
+            spec: motion.spec,
+            params: motion.params,
+            runtimeSource: source,
+            runtimeDataUrl,
+          },
+          '*',
+        );
+      },
+      { once: true },
+    );
     frame.srcdoc = SANDBOX_HTML;
     host.appendChild(frame);
     this.states.set(host, state);
     return state;
+  }
+
+  /** Ferme et libère l'iframe associée à un hôte DOM sans fuite de listener global. */
+  close(host: HTMLElement): void {
+    const state = this.states.get(host);
+    if (!state) return;
+    this.states.delete(host);
+    this.statesByToken.delete(state.token);
+    const error = new Error('Animation codée fermée.');
+    for (const pending of [...state.waiting.values()]) pending.reject(error);
+    state.waiting.clear();
+    state.frame.remove();
+    this.detachMessageListenerIfIdle();
+  }
+
+  /** Libère toutes les iframes actives et détache l'écouteur `window.message`. */
+  dispose(): void {
+    for (const state of [...this.statesByToken.values()]) {
+      this.close(state.host);
+    }
+    this.detachMessageListenerIfIdle();
   }
 
   /** Dessine l’instant demandé et attend l’accusé de réception de l’iframe. */

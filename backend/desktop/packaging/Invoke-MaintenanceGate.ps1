@@ -1,31 +1,32 @@
 <#
 .SYNOPSIS
-    Unified one-shot verification gate for Track Content Desktop maintenance & UI v2 parity.
+  Unified one-shot verification gate for Track Content Desktop maintenance & UI v2 parity.
 .DESCRIPTION
-    Runs all verification gates in a single pass and writes a structured Markdown report:
-      1. Workspace hygiene (residual build/log artifacts & pure-ASCII PowerShell scripts)
-      2. Modularity budget (Rust & UI v2 file size audit against 200 KB / 100 KB thresholds)
-      3. Rust build & quality (cargo clippy -D warnings, which also proves compilation; cargo test)
-      4. UI v2 frontend (pnpm check + pnpm build + dist/index.html freshness)
-    Speed notes:
-      - Gates 3 and 4 share ONE clippy pass (clippy runs the full compiler). A separate
-        `cargo check` only runs when clippy fails, to tell compile errors from lints.
-      - Targets are `--bins --tests`: both binaries plus every test harness Cargo will
-        actually run. The agent-update binary has `test = false`, so its test-mode build
-        (compiled by `--all-targets` but never executed) is skipped.
-      - Each gate's duration is written to the report.
+  Runs all verification gates in a single pass and writes a structured Markdown report:
+    1. Workspace hygiene (residual build/log artifacts & pure-ASCII PowerShell scripts)
+    2. Modularity budget (production Rust & UI v2 file size audit; excludes pure test files)
+    3. Rust build & quality (cargo clippy -D warnings, which also proves compilation; cargo test)
+    4. UI v2 frontend (pnpm check + pnpm build timed separately + dist/index.html freshness)
+  Speed notes:
+    - Gates 3 and 4 share ONE clippy pass (--workspace --bins --tests) which compiles
+      and lints both binaries and all test harnesses. A separate cargo check only runs
+      when clippy fails, to tell compile errors from lints.
+    - Gate 5 uses --workspace --tests (without --bins) so Cargo honors test = false on
+      track-content-desktop-agent-update and avoids duplicating the 469 binary tests
+      and linking an extra 88 MB test executable.
+    - Each gate's duration is written to the report (plus check/build split in Gate 6).
 .PARAMETER SkipTests
-    Skip full `cargo test` (still runs `cargo clippy`).
+  Skip full `cargo test` (still runs `cargo clippy`).
 .PARAMETER SkipUiBuild
-    Skip `pnpm check` and `pnpm build`.
+  Skip `pnpm check` and `pnpm build`.
 .PARAMETER Jobs
-    Cargo parallelism. Default (0): TRACK_RESOURCE_CPU_THREADS when set, otherwise all
-    logical processors (max-performance build rule, memory/agents/02).
+  Cargo parallelism. Default (0): TRACK_RESOURCE_CPU_THREADS when set, otherwise all
+  logical processors (max-performance build rule, memory/agents/02).
 .PARAMETER ReportPath
-    Output Markdown report path (default: backend/desktop/docs/maintenance-gate-report.md).
+  Output Markdown report path (default: backend/desktop/docs/maintenance-gate-report.md).
 .PARAMETER BridgeReportsDir
-    Path to `_track_content_desktop_bridge/04_reports` to mirror the report for Cloud review.
-    Default: auto-detected under G:\My Drive\Allproject or G:\Mon Drive\Allproject.
+  Path to `_track_content_desktop_bridge/04_reports` to mirror the report for Cloud review.
+  Default: auto-detected under G:\My Drive\Allproject or G:\Mon Drive\Allproject.
 #>
 [CmdletBinding()]
 param(
@@ -76,8 +77,10 @@ if ([string]::IsNullOrWhiteSpace($BridgeReportsDir)) {
     }
 }
 
-$CargoTargets = @("--workspace", "--bins", "--tests")
-$CargoTargetsLabel = $CargoTargets -join " "
+$ClippyTargets = @("--workspace", "--bins", "--tests")
+$ClippyTargetsLabel = $ClippyTargets -join " "
+$TestTargets = @("--workspace", "--tests")
+$TestTargetsLabel = $TestTargets -join " "
 
 $StartedAt = Get-Date
 $Results = New-Object System.Collections.Generic.List[object]
@@ -93,8 +96,8 @@ function Add-GateResult {
     )
     if ($Seconds -lt 0) { $Seconds = $GateWatch.Elapsed.TotalSeconds }
     $Results.Add([PSCustomObject]@{
-        Gate    = $Gate
-        Status  = $Status
+        Gate = $Gate
+        Status = $Status
         Summary = $Summary
         Details = $Details
         Seconds = [Math]::Round($Seconds, 1)
@@ -150,8 +153,22 @@ if ($hygieneIssues.Count -eq 0) {
 }
 
 # ---------------------------------------------------------------------------
-# Gate 2: Modularity Budget (Rust src/ & UI v2 src/)
+# Gate 2: Modularity Budget (Production Rust src/ & UI v2 src/; excludes pure test files)
 # ---------------------------------------------------------------------------
+function Test-IsPureRustTestFile {
+    param([System.IO.FileInfo]$File)
+    if ($File.Name -eq "tests.rs" -or $File.Name -like "*_tests.rs" -or $File.Name -like "tests_*.rs") {
+        return $true
+    }
+    if ($File.Name -eq "clip_clipboard.rs") {
+        $firstLine = Get-Content -LiteralPath $File.FullName -TotalCount 1 -ErrorAction SilentlyContinue
+        if ($firstLine -and $firstLine.Trim().StartsWith("#![cfg(test)]")) {
+            return $true
+        }
+    }
+    return $false
+}
+
 $srcRoot = Join-Path $DesktopDir "src"
 $rustRoots = @($srcRoot)
 $cratesRoot = Join-Path $DesktopDir "crates"
@@ -161,10 +178,12 @@ if (Test-Path $cratesRoot) {
         if (Test-Path $crateSrcRoot) { $rustRoots += $crateSrcRoot }
     }
 }
-$rustFiles = @()
+$allRustFiles = @()
 foreach ($rustRoot in $rustRoots) {
-    $rustFiles += @(Get-ChildItem -Path $rustRoot -Recurse -Filter "*.rs" -File -ErrorAction SilentlyContinue)
+    $allRustFiles += @(Get-ChildItem -Path $rustRoot -Recurse -Filter "*.rs" -File -ErrorAction SilentlyContinue)
 }
+$rustFiles = @($allRustFiles | Where-Object { -not (Test-IsPureRustTestFile -File $_) })
+$excludedTestFilesCount = $allRustFiles.Count - $rustFiles.Count
 $rustOver200 = @($rustFiles | Where-Object { $_.Length -ge 204800 } | Sort-Object Length -Descending)
 $rust100To200 = @($rustFiles | Where-Object { $_.Length -ge 102400 -and $_.Length -lt 204800 } | Sort-Object Length -Descending)
 
@@ -175,12 +194,12 @@ if (Test-Path $uiSrcRoot) {
 }
 
 $modLines = New-Object System.Collections.Generic.List[string]
-$modLines.Add(("Rust > 200 KB: {0}" -f $rustOver200.Count))
+$modLines.Add(("Production Rust > 200 KB: {0} (excluded pure test files: {1})" -f $rustOver200.Count, $excludedTestFilesCount))
 foreach ($f in $rustOver200) {
     $rel = $f.FullName.Substring($DesktopDir.Length + 1).Replace("\", "/")
     $modLines.Add(("  - {0} ({1:N1} KB)" -f $rel, ($f.Length / 1024.0)))
 }
-$modLines.Add(("Rust 100-200 KB: {0}" -f $rust100To200.Count))
+$modLines.Add(("Production Rust 100-200 KB: {0}" -f $rust100To200.Count))
 foreach ($f in $rust100To200) {
     $rel = $f.FullName.Substring($DesktopDir.Length + 1).Replace("\", "/")
     $modLines.Add(("  - {0} ({1:N1} KB)" -f $rel, ($f.Length / 1024.0)))
@@ -192,15 +211,15 @@ foreach ($f in $uiFiles) {
 }
 
 $modStatus = if ($rustOver200.Count -eq 0 -and $uiFiles.Count -eq 0) { "PASS" } else { "WARN" }
-Add-GateResult -Gate "2. Modularity Budget" -Status $modStatus -Summary ("Rust >200KB: {0} | Rust 100-200KB: {1} | UI v2 >45KB: {2}" -f $rustOver200.Count, $rust100To200.Count, $uiFiles.Count) -Details ($modLines -join "`n")
+Add-GateResult -Gate "2. Modularity Budget" -Status $modStatus -Summary ("Rust >200KB: {0} | Rust 100-200KB: {1} (excl. {2} test files) | UI v2 >45KB: {3}" -f $rustOver200.Count, $rust100To200.Count, $excludedTestFilesCount, $uiFiles.Count) -Details ($modLines -join "`n")
 
 # ---------------------------------------------------------------------------
 # Gates 3 + 4: one clippy pass (clippy runs the whole compiler, so a clean clippy
 # run also proves compilation). cargo check only runs if clippy fails.
 # ---------------------------------------------------------------------------
-Write-Host ("Running cargo clippy {0} --jobs {1} -- -D warnings..." -f $CargoTargetsLabel, $Jobs) -ForegroundColor DarkCyan
+Write-Host ("Running cargo clippy {0} --jobs {1} -- -D warnings..." -f $ClippyTargetsLabel, $Jobs) -ForegroundColor DarkCyan
 $GateWatch.Restart()
-$clippyOut = & cargo clippy --manifest-path $CargoToml @CargoTargets --jobs $Jobs -- -D warnings 2>&1
+$clippyOut = & cargo clippy --manifest-path $CargoToml @ClippyTargets --jobs $Jobs -- -D warnings 2>&1
 $clippyExit = $LASTEXITCODE
 $clippySeconds = $GateWatch.Elapsed.TotalSeconds
 $clippyLines = @($clippyOut | ForEach-Object { $_.ToString() })
@@ -208,15 +227,15 @@ $clippyErrCount = @($clippyLines | Where-Object { $_ -match "^error(\[.*\])?:" }
 
 if ($clippyExit -eq 0) {
     $checkExit = 0
-    Add-GateResult -Gate "3. Cargo Check" -Status "PASS" -Summary ("0 compile errors ({0}), proven by the clippy pass." -f $CargoTargetsLabel) -Seconds 0
-    Add-GateResult -Gate "4. Cargo Clippy (-D warnings)" -Status "PASS" -Summary ("0 Clippy warnings/errors ({0})." -f $CargoTargetsLabel) -Seconds $clippySeconds
+    Add-GateResult -Gate "3. Cargo Check" -Status "PASS" -Summary ("0 compile errors ({0}), proven by the clippy pass." -f $ClippyTargetsLabel) -Seconds 0
+    Add-GateResult -Gate "4. Cargo Clippy (-D warnings)" -Status "PASS" -Summary ("0 Clippy warnings/errors ({0})." -f $ClippyTargetsLabel) -Seconds $clippySeconds
 } else {
     Write-Host "Clippy failed; running cargo check to separate compile errors from lints..." -ForegroundColor DarkCyan
     $GateWatch.Restart()
-    $checkOut = & cargo check --manifest-path $CargoToml @CargoTargets --jobs $Jobs 2>&1
+    $checkOut = & cargo check --manifest-path $CargoToml @ClippyTargets --jobs $Jobs 2>&1
     $checkExit = $LASTEXITCODE
     if ($checkExit -eq 0) {
-        Add-GateResult -Gate "3. Cargo Check" -Status "PASS" -Summary ("cargo check {0} succeeded (0 errors)." -f $CargoTargetsLabel)
+        Add-GateResult -Gate "3. Cargo Check" -Status "PASS" -Summary ("cargo check {0} succeeded (0 errors)." -f $ClippyTargetsLabel)
     } else {
         $tail = ($checkOut | Select-Object -Last 40) -join "`n"
         Add-GateResult -Gate "3. Cargo Check" -Status "FAIL" -Summary ("Exit code {0}" -f $checkExit) -Details $tail
@@ -226,15 +245,15 @@ if ($clippyExit -eq 0) {
 }
 
 # ---------------------------------------------------------------------------
-# Gate 5: Cargo Test (--all-targets / --lib + --bins)
+# Gate 5: Cargo Test (--workspace --tests; skips test = false agent-update bin)
 # ---------------------------------------------------------------------------
 if ($SkipTests) {
     Add-GateResult -Gate "5. Cargo Test" -Status "SKIP" -Summary "Skipped via -SkipTests."
 } elseif ($checkExit -ne 0) {
     Add-GateResult -Gate "5. Cargo Test" -Status "SKIP" -Summary "Skipped because cargo check failed."
 } else {
-    Write-Host "Running cargo test..." -ForegroundColor DarkCyan
-    $testOut = & cargo test --manifest-path $CargoToml @CargoTargets --jobs $Jobs -- --test-threads=1 2>&1
+    Write-Host ("Running cargo test {0}..." -f $TestTargetsLabel) -ForegroundColor DarkCyan
+    $testOut = & cargo test --manifest-path $CargoToml @TestTargets --jobs $Jobs -- --test-threads=1 2>&1
     $testExit = $LASTEXITCODE
     $testLines = @($testOut | ForEach-Object { $_.ToString() })
     $summaryLines = @($testLines | Where-Object { $_ -match "^test result:" })
@@ -248,16 +267,24 @@ if ($SkipTests) {
 }
 
 # ---------------------------------------------------------------------------
-# Gate 6: UI v2 Frontend (pnpm check + pnpm build)
+# Gate 6: UI v2 Frontend (pnpm check + pnpm build, timed separately)
 # ---------------------------------------------------------------------------
 if ($SkipUiBuild) {
     Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "SKIP" -Summary "Skipped via -SkipUiBuild."
 } else {
     Write-Host "Running pnpm check & pnpm build..." -ForegroundColor DarkCyan
+    $checkSw = [System.Diagnostics.Stopwatch]::StartNew()
     $pnpmCheckOut = & pnpm --dir $UiV2Dir check 2>&1
     $pnpmCheckExit = $LASTEXITCODE
+    $checkSw.Stop()
+    $pnpmCheckSec = [Math]::Round($checkSw.Elapsed.TotalSeconds, 1)
+
+    $buildSw = [System.Diagnostics.Stopwatch]::StartNew()
     $pnpmBuildOut = & pnpm --dir $UiV2Dir build 2>&1
     $pnpmBuildExit = $LASTEXITCODE
+    $buildSw.Stop()
+    $pnpmBuildSec = [Math]::Round($buildSw.Elapsed.TotalSeconds, 1)
+
     $distIndex = Join-Path $UiV2Dir "dist\index.html"
     $distRoot = Join-Path $UiV2Dir "dist"
     $distAssetsRoot = Join-Path $distRoot "assets"
@@ -283,11 +310,11 @@ if ($SkipUiBuild) {
     $totalDistKb = [Math]::Round($totalDistBytes / 1024.0, 1)
     $chunkCount = $assetFiles.Count
     if ($pnpmCheckExit -eq 0 -and $pnpmBuildExit -eq 0 -and $distExists -and $jsFiles.Count -gt 0 -and $entryJsFile -and $entryJsBytes -le (205 * 1024)) {
-        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "PASS" -Summary ("0 svelte-check errors, dist built (entry: {0} KB (limit 205 KB), largest: {1} KB, total: {2} KB, {3} assets)." -f $entryJsKb, $largestChunkKb, $totalDistKb, $chunkCount)
+        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "PASS" -Summary ("0 svelte-check errors (check: {0:N1}s, build: {1:N1}s), dist built (entry: {2} KB (limit 205 KB), largest: {3} KB, total: {4} KB, {5} assets)." -f $pnpmCheckSec, $pnpmBuildSec, $entryJsKb, $largestChunkKb, $totalDistKb, $chunkCount)
     } else {
-        $details = "=== pnpm check (exit $pnpmCheckExit) ===`n" + (($pnpmCheckOut | Select-Object -Last 30) -join "`n") + "`n=== pnpm build (exit $pnpmBuildExit) ===`n" + (($pnpmBuildOut | Select-Object -Last 30) -join "`n")
+        $details = "=== pnpm check (exit $pnpmCheckExit, ${pnpmCheckSec}s) ===`n" + (($pnpmCheckOut | Select-Object -Last 30) -join "`n") + "`n=== pnpm build (exit $pnpmBuildExit, ${pnpmBuildSec}s) ===`n" + (($pnpmBuildOut | Select-Object -Last 30) -join "`n")
         $details += "`nentry: $entryJsKb KB (limit 205 KB; $entryJsBytes bytes)"
-        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "FAIL" -Summary ("check={0}, build={1}, distExists={2}, jsChunks={3}, entryBytes={4}" -f $pnpmCheckExit, $pnpmBuildExit, $distExists, $jsFiles.Count, $entryJsBytes) -Details $details
+        Add-GateResult -Gate "6. UI v2 (pnpm check & build)" -Status "FAIL" -Summary ("check={0} ({1:N1}s), build={2} ({3:N1}s), distExists={4}, jsChunks={5}, entryBytes={6}" -f $pnpmCheckExit, $pnpmCheckSec, $pnpmBuildExit, $pnpmBuildSec, $distExists, $jsFiles.Count, $entryJsBytes) -Details $details
     }
 }
 
@@ -305,7 +332,7 @@ $md.Add("# Maintenance & Quality Gate Report - Track Content Desktop")
 $md.Add("")
 $md.Add(("- **Date :** {0}" -f $FinishedAt.ToString("yyyy-MM-dd HH:mm:ss")))
 $md.Add(("- **Duration :** {0}s" -f $DurationSec))
-$md.Add(("- **Cargo jobs :** {0} ({1}); targets: {2}" -f $Jobs, $JobsSource, $CargoTargetsLabel))
+$md.Add(("- **Cargo jobs :** {0} ({1}); clippy: {2}; test: {3}" -f $Jobs, $JobsSource, $ClippyTargetsLabel, $TestTargetsLabel))
 $md.Add(("- **Overall Status :** **{0}** (FAIL: {1}, WARN: {2})" -f $Overall, $FailedCount, $WarnCount))
 $md.Add("")
 $md.Add("## Gate Summary")

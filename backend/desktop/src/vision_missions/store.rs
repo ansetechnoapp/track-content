@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::Duration;
 use uuid::Uuid;
 
 const SCHEMA_SQL: &str = "
@@ -190,9 +189,7 @@ impl VisionMissionStore {
     }
 
     pub fn from_database(database: Database) -> VisionResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
             .map_err(database_error)?;
         database
             .connection
@@ -296,7 +293,7 @@ impl VisionMissionStore {
                     rubric_sha256, source_fingerprint, videos_json, facts_json,
                     last_validation_json, last_error, assembled_report_sha256, assembled_report_path,
                     lease_until_ms, chat_reserved_until_ms, previously_copied, created_at_ms, updated_at_ms
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,0,'',?11,?12,?13,?14,'{}','','','',NULL,NULL,0,?15,?15)",
+                ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,0,'',?11,?12,?13,?14,'{}','','','',NULL,NULL,0,?15,?15)",
                 params![
                     mission_id,
                     dedup_key,
@@ -571,10 +568,10 @@ impl VisionMissionStore {
                 "INSERT INTO vision_mission_assets (asset_id, source_url, local_path, sha256, duration_ms, created_at_ms, updated_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
                  ON CONFLICT(source_url) DO UPDATE SET
-                   local_path = excluded.local_path,
-                   sha256 = excluded.sha256,
-                   duration_ms = excluded.duration_ms,
-                   updated_at_ms = excluded.updated_at_ms",
+                    local_path = excluded.local_path,
+                    sha256 = excluded.sha256,
+                    duration_ms = excluded.duration_ms,
+                    updated_at_ms = excluded.updated_at_ms",
                 params![asset_id, url, path, sha256.trim(), duration_ms.max(0), now],
             )
             .map_err(database_error)?;
@@ -694,8 +691,8 @@ impl VisionMissionStore {
                  (file_sha256, file_name, mission_id, status, detail, processed_at_ms)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(file_sha256) DO UPDATE SET
-                   mission_id = excluded.mission_id, status = excluded.status,
-                   detail = excluded.detail, processed_at_ms = excluded.processed_at_ms",
+                    mission_id = excluded.mission_id, status = excluded.status,
+                    detail = excluded.detail, processed_at_ms = excluded.processed_at_ms",
                 params![file_sha256, file_name, mission_id, status, detail, now_ms()],
             )
             .map_err(database_error)?;

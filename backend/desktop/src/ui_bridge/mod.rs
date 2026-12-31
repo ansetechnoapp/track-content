@@ -66,7 +66,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Condvar, Mutex, OnceLock,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     mpsc::{self, Receiver},
 };
 use std::thread;
@@ -75,6 +75,41 @@ use ws::EventHub;
 
 const MAX_MEDIA_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DROPPED_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_CONCURRENT_BRIDGE_CONNECTIONS: usize = 64;
+
+struct ActiveConnectionGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl ActiveConnectionGuard {
+    fn try_acquire(counter: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        let mut current = counter.load(Ordering::Acquire);
+        loop {
+            if current >= limit {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(Self {
+                        counter: Arc::clone(counter),
+                    });
+                }
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+impl Drop for ActiveConnectionGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::Release);
+    }
+}
 
 static INBOX_WATCHER_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
 
@@ -553,9 +588,25 @@ fn accept_loop(
     dist_root: Option<PathBuf>,
     shutdown: Arc<AtomicBool>,
 ) {
+    let active_connections = Arc::new(AtomicUsize::new(0));
     while !shutdown.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((mut stream, _)) => {
+                let Some(conn_guard) = ActiveConnectionGuard::try_acquire(
+                    &active_connections,
+                    MAX_CONCURRENT_BRIDGE_CONNECTIONS,
+                ) else {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                    let _ = write_http_response(
+                        &mut stream,
+                        503,
+                        "Service Unavailable",
+                        "application/json; charset=utf-8",
+                        r#"{"ok":false,"error":{"code":"too_many_connections","message":"Le pont local UI v2 est saturé (limite de 64 connexions simultanées atteinte)."}}"#.as_bytes(),
+                    );
+                    continue;
+                };
                 let conn_token = token.clone();
                 let conn_context = Arc::clone(&context);
                 let conn_hub = Arc::clone(&hub);
@@ -564,6 +615,7 @@ fn accept_loop(
                 let _ = thread::Builder::new()
                     .name("ui-v2-bridge-conn".to_owned())
                     .spawn(move || {
+                        let _guard = conn_guard;
                         handle_connection(
                             stream,
                             &conn_token,
@@ -1315,13 +1367,17 @@ fn write_http_response_with_cache(
 mod tests {
     use super::protocol::{RpcRequest, WindowCommand};
     use super::{
-        UiBridgeServer, handlers, is_frame_studio_media_file, parse_byte_range, percent_decode,
-        sanitize_drop_filename, studio_assets, ws,
+        ActiveConnectionGuard, UiBridgeServer, handlers, is_frame_studio_media_file,
+        parse_byte_range, percent_decode, sanitize_drop_filename, studio_assets, ws,
     };
     use serde_json::json;
     use std::io::{Read, Write};
     use std::net::TcpStream;
-    use std::sync::mpsc;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
 
     fn http_get(port: u16, path: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect HTTP bridge");
@@ -1335,6 +1391,22 @@ mod tests {
             .read_to_string(&mut response)
             .expect("read HTTP response");
         response
+    }
+
+    #[test]
+    fn connection_cap_guard_enforces_limit_and_releases_on_drop() {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let g1 = ActiveConnectionGuard::try_acquire(&counter, 2).expect("slot 1");
+        let g2 = ActiveConnectionGuard::try_acquire(&counter, 2).expect("slot 2");
+        assert!(ActiveConnectionGuard::try_acquire(&counter, 2).is_none());
+        assert_eq!(counter.load(Ordering::Acquire), 2);
+        drop(g1);
+        assert_eq!(counter.load(Ordering::Acquire), 1);
+        let g3 = ActiveConnectionGuard::try_acquire(&counter, 2).expect("slot released");
+        assert_eq!(counter.load(Ordering::Acquire), 2);
+        drop(g2);
+        drop(g3);
+        assert_eq!(counter.load(Ordering::Acquire), 0);
     }
 
     #[test]

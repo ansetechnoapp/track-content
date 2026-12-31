@@ -16,6 +16,7 @@ let tooltipEl: HTMLDivElement | null = null;
 let activeHost: HTMLElement | null = null;
 let showTimer: ReturnType<typeof setTimeout> | null = null;
 let globalListenersAttached = false;
+let mountedTooltipCount = 0;
 
 function normalize(param: TooltipParam): NormalizedTooltip | null {
   if (!param) return null;
@@ -58,14 +59,26 @@ function hideTooltip(): void {
   }
 }
 
+function onGlobalTooltipKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') hideTooltip();
+}
+
 function attachGlobalListeners(): void {
   if (globalListenersAttached || typeof window === 'undefined') return;
   globalListenersAttached = true;
   window.addEventListener('scroll', hideTooltip, { capture: true, passive: true });
   window.addEventListener('blur', hideTooltip);
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') hideTooltip();
-  });
+  window.addEventListener('keydown', onGlobalTooltipKeydown);
+}
+
+/** Détache les listeners globaux du système d'infobulles lorsque plus aucun hôte n'est monté. */
+export function disposeTooltipGlobalListeners(): void {
+  hideTooltip();
+  if (!globalListenersAttached || typeof window === 'undefined') return;
+  window.removeEventListener('scroll', hideTooltip, { capture: true });
+  window.removeEventListener('blur', hideTooltip);
+  window.removeEventListener('keydown', onGlobalTooltipKeydown);
+  globalListenersAttached = false;
 }
 
 function renderContent(el: HTMLDivElement, data: NormalizedTooltip): void {
@@ -127,6 +140,7 @@ export function tooltip(
   node: HTMLElement,
   initial: TooltipParam,
 ): { update(next: TooltipParam): void; destroy(): void } {
+  mountedTooltipCount += 1;
   attachGlobalListeners();
 
   let current = normalize(initial);
@@ -198,6 +212,10 @@ export function tooltip(
         hideTooltip();
       } else {
         clearShowTimer();
+      }
+      mountedTooltipCount = Math.max(0, mountedTooltipCount - 1);
+      if (mountedTooltipCount === 0) {
+        disposeTooltipGlobalListeners();
       }
     },
   };

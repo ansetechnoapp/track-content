@@ -37,6 +37,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Grap
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 base64 = "=0.22.1"
 zip = { version = "=9.0.0", default-features = false, features = ["deflate"] }
+chacha20poly1305 = "=0.10.1"
 libc = "=0.2.189"
 jsonschema = { version = "=0.58.6", default-features = false }
 syn = { version = "=2.0.119", features = ["full", "visit"] }
@@ -48,18 +49,13 @@ tc-agent-cli = { path = "crates/tc-agent-cli" }
 field_reassign_with_default = "allow"
 type_complexity = "allow"
 manual_clamp = "allow"
-if_same_then_else = "allow"
 while_let_loop = "allow"
-drop_non_drop = "allow"
-assertions_on_constants = "allow"
 cloned_ref_to_slice_refs = "allow"
 wrong_self_convention = "allow"
 nonminimal_bool = "allow"
 only_used_in_recursion = "allow"
 question_mark = "allow"
 needless_range_loop = "allow"
-neg_cmp_op_on_partial_ord = "allow"
-unnecessary_unwrap = "allow"
 redundant_locals = "allow"
 format_in_format_args = "allow"
 enum_variant_names = "allow"

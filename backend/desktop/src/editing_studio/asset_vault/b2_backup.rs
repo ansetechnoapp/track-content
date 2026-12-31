@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use chacha20poly1305::{
+    ChaCha20Poly1305, Nonce,
+    aead::{Aead, AeadCore, KeyInit, OsRng},
+};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -25,6 +29,42 @@ const MIN_UPLOAD_BYTES_PER_SEC: u64 = 64 * 1024;
 /// B2 demande une nouvelle adresse d'envoi après un 401, 408, 429 ou 503.
 const MAX_UPLOAD_ATTEMPTS: usize = 3;
 pub const MAX_BACKUP_BYTES: u64 = 512 * 1024 * 1024;
+pub const BACKUP_ENVELOPE_MAGIC: &[u8; 8] = b"TCB2ENC1";
+const BACKUP_NONCE_LEN: usize = 12;
+const BACKUP_TAG_LEN: usize = 16;
+
+/// Chiffre un flux de sauvegarde SQLite en enveloppe AEAD ChaCha20-Poly1305 :
+/// `TCB2ENC1 (8) || nonce (12) || ciphertext + tag (16)`.
+pub fn encrypt_backup_bytes(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = ChaCha20Poly1305::new(key.into());
+    let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+    let ciphertext = cipher
+        .encrypt(&nonce, plaintext)
+        .map_err(|_| "Chiffrement de la sauvegarde B2 impossible.".to_owned())?;
+    let mut envelope = Vec::with_capacity(BACKUP_ENVELOPE_MAGIC.len() + BACKUP_NONCE_LEN + ciphertext.len());
+    envelope.extend_from_slice(BACKUP_ENVELOPE_MAGIC);
+    envelope.extend_from_slice(&nonce);
+    envelope.extend_from_slice(&ciphertext);
+    Ok(envelope)
+}
+
+/// Déchiffre et authentifie une enveloppe AEAD `TCB2ENC1`.
+pub fn decrypt_backup_bytes(key: &[u8; 32], envelope: &[u8]) -> Result<Vec<u8>, String> {
+    let min_len = BACKUP_ENVELOPE_MAGIC.len() + BACKUP_NONCE_LEN + BACKUP_TAG_LEN;
+    if envelope.len() < min_len {
+        return Err("Enveloppe de sauvegarde B2 tronquée ou invalide.".to_owned());
+    }
+    if &envelope[..BACKUP_ENVELOPE_MAGIC.len()] != BACKUP_ENVELOPE_MAGIC {
+        return Err("Format d'enveloppe de sauvegarde B2 inconnu.".to_owned());
+    }
+    let nonce_start = BACKUP_ENVELOPE_MAGIC.len();
+    let body_start = nonce_start + BACKUP_NONCE_LEN;
+    let nonce = Nonce::from_slice(&envelope[nonce_start..body_start]);
+    let cipher = ChaCha20Poly1305::new(key.into());
+    cipher
+        .decrypt(nonce, &envelope[body_start..])
+        .map_err(|_| "Déchiffrement de la sauvegarde B2 refusé (clé incorrecte ou données altérées).".to_owned())
+}
 
 /// SHA-1 (RFC 3174), exigé par B2 comme simple contrôle d'intégrité du transfert.
 pub struct Sha1 {
@@ -165,6 +205,15 @@ pub fn backup_sqlite_from_conn(
     dir: &Path,
     epoch_sec: i64,
 ) -> Result<BackupSnapshot, String> {
+    backup_sqlite_from_conn_with_key(conn, dir, epoch_sec, None)
+}
+
+pub fn backup_sqlite_from_conn_with_key(
+    conn: &Connection,
+    dir: &Path,
+    epoch_sec: i64,
+    encryption_key: Option<&[u8; 32]>,
+) -> Result<BackupSnapshot, String> {
     let sql = |error: rusqlite::Error| format!("Copie de la base impossible : {error}");
     let pragma = |name: &str| -> Result<u64, String> {
         conn.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
@@ -173,8 +222,8 @@ pub fn backup_sqlite_from_conn(
     };
     ensure_backup_size(pragma("page_count")?.saturating_mul(pragma("page_size")?))?;
 
-    let path = dir.join("track-content.sqlite");
-    let mut copy = Connection::open(&path).map_err(sql)?;
+    let plain_path = dir.join("track-content.sqlite");
+    let mut copy = Connection::open(&plain_path).map_err(sql)?;
     rusqlite::backup::Backup::new(conn, &mut copy)
         .and_then(|backup| backup.run_to_completion(2_000, Duration::from_millis(2), None))
         .map_err(sql)?;
@@ -190,6 +239,20 @@ pub fn backup_sqlite_from_conn(
         return Err(format!("La copie de la base est invalide : {verdict}"));
     }
     copy.close().map_err(|(_, error)| sql(error))?;
+
+    let (path, file_name) = if let Some(key) = encryption_key {
+        let plaintext = std::fs::read(&plain_path)
+            .map_err(|error| format!("Lecture de la copie impossible : {error}"))?;
+        let envelope = encrypt_backup_bytes(key, &plaintext)?;
+        ensure_backup_size(envelope.len() as u64)?;
+        let enc_path = dir.join("track-content.sqlite.tcenc");
+        std::fs::write(&enc_path, &envelope)
+            .map_err(|error| format!("Écriture de la copie chiffrée impossible : {error}"))?;
+        let _ = std::fs::remove_file(&plain_path);
+        (enc_path, format!("{}.tcenc", backup_file_name(epoch_sec)))
+    } else {
+        (plain_path, backup_file_name(epoch_sec))
+    };
 
     let read = |error: std::io::Error| format!("Lecture de la copie impossible : {error}");
     let mut file = File::open(&path).map_err(read)?;
@@ -208,7 +271,7 @@ pub fn backup_sqlite_from_conn(
     ensure_backup_size(size_bytes)?;
     Ok(BackupSnapshot {
         path,
-        file_name: backup_file_name(epoch_sec),
+        file_name,
         size_bytes,
         sha256: format!("{:x}", sha256.finalize()),
         sha1: sha1.finalize_hex(),
@@ -322,11 +385,16 @@ pub fn upload_snapshot(
         )?)?;
         let file = File::open(&snapshot.path)
             .map_err(|error| format!("Lecture de la copie impossible : {error}"))?;
+        let content_type = if snapshot.file_name.ends_with(".tcenc") {
+            "application/octet-stream"
+        } else {
+            "application/x-sqlite3"
+        };
         let sent = uploader
             .post(&target.url)
             .header(AUTHORIZATION, &target.token)
             .header("X-Bz-File-Name", percent_encode_path(&snapshot.file_name))
-            .header(CONTENT_TYPE, "application/x-sqlite3")
+            .header(CONTENT_TYPE, content_type)
             .header("X-Bz-Content-Sha1", &snapshot.sha1)
             .header("X-Bz-Info-sha256", &snapshot.sha256)
             .body(reqwest::blocking::Body::sized(file, snapshot.size_bytes))
@@ -413,5 +481,60 @@ mod tests {
         }
         let denied = classify_b2_error(401, r#"{"code":"unauthorized","message":"cle-secrete"}"#);
         assert!(denied.contains("Accès refusé") && !denied.contains("cle-secrete"));
+    }
+
+    #[test]
+    fn b2_backup_aead_roundtrip_and_tamper_rejection() {
+        let key = [0x42_u8; 32];
+        let wrong_key = [0x24_u8; 32];
+        let plaintext = b"SQLite format 3\0donnees-sensibles-workspace";
+
+        let enc_a = encrypt_backup_bytes(&key, plaintext).expect("encrypt A");
+        let enc_b = encrypt_backup_bytes(&key, plaintext).expect("encrypt B");
+        assert!(enc_a.starts_with(BACKUP_ENVELOPE_MAGIC));
+        assert_ne!(enc_a, enc_b, "chaque sauvegarde doit utiliser un nonce unique");
+        assert_eq!(decrypt_backup_bytes(&key, &enc_a).expect("decrypt"), plaintext);
+        assert_eq!(
+            decrypt_backup_bytes(&key, &encrypt_backup_bytes(&key, b"").expect("empty")).expect("dec empty"),
+            b""
+        );
+
+        let mut tampered = enc_a.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(decrypt_backup_bytes(&key, &tampered).is_err());
+        assert!(decrypt_backup_bytes(&wrong_key, &enc_a).is_err());
+
+        let mut bad_magic = enc_a.clone();
+        bad_magic[0] ^= 0xFF;
+        assert!(decrypt_backup_bytes(&key, &bad_magic).is_err());
+        assert!(decrypt_backup_bytes(&key, &enc_a[..16]).is_err());
+    }
+
+    #[test]
+    fn backup_sqlite_from_conn_with_key_encrypts_and_roundtrips_snapshot() {
+        let key = [0xA5_u8; 32];
+        let src = Connection::open_in_memory().expect("in-memory sqlite");
+        src.execute_batch("CREATE TABLE secrets (v TEXT); INSERT INTO secrets VALUES ('protege');")
+            .expect("seed");
+        let temp_dir = std::env::temp_dir().join(format!("tc_b2_aead_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).expect("mkdir");
+        let snapshot = backup_sqlite_from_conn_with_key(&src, &temp_dir, 1_798_106_400, Some(&key))
+            .expect("encrypted backup");
+        assert!(snapshot.file_name.ends_with(".sqlite.tcenc"));
+        assert_eq!(std::fs::read_dir(&temp_dir).expect("readdir").count(), 1);
+        let encrypted = std::fs::read(&snapshot.path).expect("read enc");
+        assert!(encrypted.starts_with(BACKUP_ENVELOPE_MAGIC));
+        assert_eq!(snapshot.size_bytes, encrypted.len() as u64);
+        assert_eq!(snapshot.sha1, sha1_hex(&encrypted));
+        let decrypted = decrypt_backup_bytes(&key, &encrypted).expect("decrypt sqlite");
+        let plain_check = temp_dir.join("restored.sqlite");
+        std::fs::write(&plain_check, &decrypted).expect("write restored");
+        let restored: String = Connection::open(&plain_check)
+            .expect("open restored")
+            .query_row("SELECT v FROM secrets", [], |row| row.get(0))
+            .expect("query");
+        assert_eq!(restored, "protege");
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

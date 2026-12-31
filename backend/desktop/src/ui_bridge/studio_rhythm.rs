@@ -231,7 +231,9 @@ fn sequencer_create(project_id: &str, params: &Value) -> RpcResult {
         if !editor.create_image_sequencer_with_config(&asset_ids, layout, cadence_us) {
             return Err(editor.error.clone().unwrap_or_else(|| "Impossible de créer le séquenceur.".to_owned()));
         }
-        *composition = editor.active.unwrap();
+        *composition = editor.active.ok_or_else(|| {
+            "Composition active introuvable après création du séquenceur.".to_owned()
+        })?;
         composition.validate()
     })?;
     Ok(composition)

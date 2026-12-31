@@ -1,0 +1,5 @@
+# Minimal rustfmt configuration (STAB-4 - diff-only policy).
+# Do NOT run global `cargo fmt` across the repository (preserves git blame).
+edition = "2024"
+max_width = 100
+newline_style = "Unix"

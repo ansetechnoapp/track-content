@@ -105,14 +105,20 @@ impl PeakProfile {
         if bytes.len() < 12 || bytes[..4] != PEAK_MAGIC {
             return Err("Le profil de crêtes n’est pas dans un format connu.".into());
         }
-        let bucket_us = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as i64;
-        let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+        let bucket_bytes: [u8; 4] = bytes[4..8]
+            .try_into()
+            .map_err(|_| "En-tête du profil de crêtes invalide.".to_owned())?;
+        let count_bytes: [u8; 4] = bytes[8..12]
+            .try_into()
+            .map_err(|_| "Compteur du profil de crêtes invalide.".to_owned())?;
+        let bucket_us = u32::from_le_bytes(bucket_bytes) as i64;
+        let count = u32::from_le_bytes(count_bytes) as usize;
         if bucket_us <= 0 || bytes.len() != 12 + count.saturating_mul(4) {
             return Err("Le profil de crêtes est tronqué.".into());
         }
         let peaks = bytes[12..]
             .chunks_exact(4)
-            .map(|frame| f32::from_le_bytes(frame.try_into().unwrap()))
+            .map(|frame| f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]))
             .collect();
         Ok(Self { bucket_us, peaks })
     }
@@ -173,8 +179,8 @@ pub fn load_or_build(media_path: &Path, duration_us: i64) -> Result<PeakProfile,
     let cache = cache_path(&media_path);
     if let Ok(profile) = PeakProfile::read(&cache)
         && profile.bucket_us == bucket_us {
-            return Ok(profile);
-        }
+        return Ok(profile);
+    }
 
     let rate_hz = pcm_rate_hz_for(duration_us);
     let temp = cache.with_extension(format!("{}.pcm", uuid::Uuid::new_v4()));
@@ -279,7 +285,7 @@ fn fold_pcm_file(
         samples.extend(
             rest[..usable]
                 .chunks_exact(4)
-                .map(|frame| f32::from_le_bytes(frame.try_into().unwrap())),
+                .map(|frame| f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]])),
         );
         folder.push_chunk(&samples);
         let tail = &rest[usable..];

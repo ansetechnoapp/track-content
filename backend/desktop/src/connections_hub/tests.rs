@@ -408,7 +408,9 @@ fn save_oauth_clients_uses_unique_tmp_and_leaves_no_tmp_file() {
 #[test]
 fn pkce_loopback_timeout_is_below_ws_rpc_timeout() {
     assert_eq!(PKCE_LOOPBACK_TIMEOUT_SECS, 150);
-    assert!(PKCE_LOOPBACK_TIMEOUT_SECS < 180);
+    const {
+        assert!(PKCE_LOOPBACK_TIMEOUT_SECS < 180);
+    };
 }
 
 #[test]

@@ -182,7 +182,7 @@ impl SubBlockEnergy {
     /// LUFS BS.1770-4 d'une énergie moyenne par frame.
     fn lufs(&self) -> f32 {
         let energy = self.weighted_left + self.weighted_right;
-        if !(energy > 0.0) {
+        if energy.is_nan() || energy <= 0.0 {
             return f32::NEG_INFINITY;
         }
         -0.691 + 10.0 * energy.log10()
@@ -789,7 +789,7 @@ impl LoudnessMeter {
     /// annulés en mono.
     pub fn phase_correlation(&self) -> f32 {
         let denominator = (self.momentary.raw_left * self.momentary.raw_right).sqrt();
-        if !(denominator > 1e-12) {
+        if denominator.is_nan() || denominator <= 1e-12 {
             return 1.0;
         }
         (self.momentary.raw_cross / denominator).clamp(-1.0, 1.0)

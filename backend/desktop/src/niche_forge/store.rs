@@ -11,7 +11,6 @@ use crate::storage::Database;
 use crate::workspace_hub::{ChannelRecord, store::WorkspaceHubStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS niche_style_profiles (
@@ -128,9 +127,7 @@ impl NicheForgeStore {
         hub: WorkspaceHubStore,
         creators: CreatorsRadarStore,
     ) -> ForgeResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
             .map_err(database_error)?;
         let store = Self {
             database,

@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use crate::agent_registry::search::compute_action_availability;
 use crate::agent_registry::{RuntimeContext, build_headless_context};
 use crate::editing_studio::{
-    DesignStore, SkillSection, StudioStore, audio_skills_catalog, load_skill_catalogs,
-    motion_skills_catalog, video_montage_skills_catalog, visual_research_skills_catalog,
-    workflow_delivery_skills_catalog,
+    Composition, DesignStore, SkillSection, StudioStore, audio_skills_catalog,
+    load_skill_catalogs, motion_skills_catalog, video_montage_skills_catalog,
+    visual_research_skills_catalog, workflow_delivery_skills_catalog,
 };
 use crate::storage::Database;
 
@@ -116,12 +116,11 @@ fn read_setting_or(db: &Database, key: &str, default_val: Value) -> Value {
         .unwrap_or(default_val)
 }
 
-pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
-    let db = Database::open().map_err(|e| ("storage_error", e))?;
-    let appearance = read_setting_or(&db, "ui_appearance", json!("dark"));
-    let density = read_setting_or(&db, "ui_density", json!("standard"));
-    let browser_restore_tabs = read_setting_or(&db, "sites_browser_restore_tabs_v1", json!(true));
-    let compact_layout = read_setting_or(&db, "editing_studio_compact_layout", json!(false));
+fn build_settings_payload(db: &Database) -> Value {
+    let appearance = read_setting_or(db, "ui_appearance", json!("dark"));
+    let density = read_setting_or(db, "ui_density", json!("standard"));
+    let browser_restore_tabs = read_setting_or(db, "sites_browser_restore_tabs_v1", json!(true));
+    let compact_layout = read_setting_or(db, "editing_studio_compact_layout", json!(false));
     let layout_prefs = db
         .setting_value(crate::layout::LAYOUT_SETTING_KEY)
         .ok()
@@ -131,7 +130,7 @@ pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
         .unwrap_or_default();
     let layout = serde_json::to_value(layout_prefs).unwrap_or_else(|_| json!({}));
     let activity_bar = read_setting_or(
-        &db,
+        db,
         "ui_v2_activity_bar_v1",
         json!({
             "position": "bottom",
@@ -141,9 +140,9 @@ pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
         }),
     );
     let studio_view_overrides =
-        read_setting_or(&db, "ui_v2_studio_view_visibility_v1", json!({}));
+        read_setting_or(db, "ui_v2_studio_view_visibility_v1", json!({}));
 
-    let drive = match crate::google_drive::load_config(&db) {
+    let drive = match crate::google_drive::load_config(db) {
         Ok(cfg) => {
             let det = crate::google_drive::detect_environment(&cfg);
             json!({
@@ -154,7 +153,7 @@ pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
         Err(err) => json!({ "error": err }),
     };
 
-    Ok(json!({
+    json!({
         "schema_version": 1,
         "settings": {
             "appearance": appearance,
@@ -166,7 +165,12 @@ pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
         "activity_bar": activity_bar,
         "studio_view_overrides": studio_view_overrides,
         "drive": drive,
-    }))
+    })
+}
+
+pub fn handle_settings_show() -> Result<Value, (&'static str, String)> {
+    let db = Database::open().map_err(|e| ("storage_error", e))?;
+    Ok(build_settings_payload(&db))
 }
 
 pub fn build_human_gates(ctx: &RuntimeContext, browser_snapshot: Option<&Value>) -> Vec<Value> {
@@ -215,13 +219,18 @@ pub fn build_human_gates(ctx: &RuntimeContext, browser_snapshot: Option<&Value>)
     gates
 }
 
-pub fn build_timeline_and_studio_blocks(
+#[allow(clippy::too_many_arguments)]
+fn build_timeline_and_studio_blocks_with_shared(
     project_id: &str,
     ui_live: &Value,
     render_status: Value,
     subrender_status: Value,
     silence_summary: Value,
     active_view: &str,
+    shared_studio: Option<&StudioStore>,
+    comps: &[Composition],
+    capcut_base: Option<&Value>,
+    include_studio_details: bool,
 ) -> (Value, Value, Value, Value) {
     let live_comp_id = ui_live
         .pointer("/timeline/composition_id")
@@ -234,10 +243,7 @@ pub fn build_timeline_and_studio_blocks(
     let mut active_comp_id = live_comp_id.clone().unwrap_or_default();
     let mut text_clip_count = 0usize;
 
-    if !project_id.trim().is_empty()
-        && let Ok(store) = StudioStore::open()
-        && let Ok(comps) = store.list_compositions(project_id)
-    {
+    if !comps.is_empty() {
         let selected_idx = live_comp_id
             .as_deref()
             .and_then(|cid| comps.iter().position(|c| c.composition_id == cid))
@@ -286,9 +292,11 @@ pub fn build_timeline_and_studio_blocks(
         }
     }
 
-    let script_visuals = if !project_id.trim().is_empty() && !active_comp_id.is_empty() {
-        StudioStore::open()
-            .ok()
+    let script_visuals = if include_studio_details
+        && !project_id.trim().is_empty()
+        && !active_comp_id.is_empty()
+    {
+        shared_studio
             .and_then(|store| {
                 store
                     .load_script_visual_document_for_composition(project_id, Some(&active_comp_id))
@@ -337,35 +345,29 @@ pub fn build_timeline_and_studio_blocks(
         "error": live_tl.get("error").cloned().unwrap_or(Value::Null),
     });
 
-    let skills_counts = load_skill_catalogs()
-        .ok()
-        .map(|cat| {
-            json!({
-                "text_motion": cat.merge(SkillSection::TextMotion, motion_skills_catalog()).len(),
-                "video_montage": cat.merge(SkillSection::VideoMontage, video_montage_skills_catalog()).len(),
-                "audio": cat.merge(SkillSection::Audio, audio_skills_catalog()).len(),
-                "visual_research": cat.merge(SkillSection::VisualResearch, visual_research_skills_catalog()).len(),
-                "workflow_delivery": cat.merge(SkillSection::WorkflowDelivery, workflow_delivery_skills_catalog()).len(),
+    let skills_counts = if include_studio_details {
+        load_skill_catalogs()
+            .ok()
+            .map(|cat| {
+                json!({
+                    "text_motion": cat.merge(SkillSection::TextMotion, motion_skills_catalog()).len(),
+                    "video_montage": cat.merge(SkillSection::VideoMontage, video_montage_skills_catalog()).len(),
+                    "audio": cat.merge(SkillSection::Audio, audio_skills_catalog()).len(),
+                    "visual_research": cat.merge(SkillSection::VisualResearch, visual_research_skills_catalog()).len(),
+                    "workflow_delivery": cat.merge(SkillSection::WorkflowDelivery, workflow_delivery_skills_catalog()).len(),
+                })
             })
-        })
-        .unwrap_or_else(|| json!({}));
+            .unwrap_or_else(|| json!({}))
+    } else {
+        json!({})
+    };
 
-    let capcut_caption = Database::open()
-        .ok()
-        .and_then(|db| {
-            db.list_project_registry(false)
-                .ok()
-                .and_then(|rows| rows.into_iter().find(|r| r.project_id == project_id))
-        })
-        .map(|p| {
-            json!({
-                "linked_draft_id": p.draft_id,
-                "link_status": p.link_status,
-                "capcut_title": p.title,
-                "text_clip_count": text_clip_count,
-            })
-        })
-        .unwrap_or_else(|| json!({ "text_clip_count": text_clip_count }));
+    let mut capcut_caption = capcut_base
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if let Some(obj) = capcut_caption.as_object_mut() {
+        obj.insert("text_clip_count".to_owned(), json!(text_clip_count));
+    }
 
     let live_studio = ui_live.get("studio").cloned().unwrap_or_else(|| json!({}));
     let studio_block = json!({
@@ -390,7 +392,59 @@ pub fn build_timeline_and_studio_blocks(
     (active_comp_json, timeline_block, studio_block, json!({ "text_clip_count": text_clip_count }))
 }
 
-pub fn build_review_block(project_id: &str) -> Value {
+pub fn build_timeline_and_studio_blocks(
+    project_id: &str,
+    ui_live: &Value,
+    render_status: Value,
+    subrender_status: Value,
+    silence_summary: Value,
+    active_view: &str,
+) -> (Value, Value, Value, Value) {
+    let shared_studio = if !project_id.trim().is_empty() {
+        StudioStore::open().ok()
+    } else {
+        None
+    };
+    let comps = shared_studio
+        .as_ref()
+        .and_then(|store| store.list_compositions(project_id).ok())
+        .unwrap_or_default();
+    let capcut_base = if !project_id.trim().is_empty() {
+        Database::open()
+            .ok()
+            .and_then(|db| {
+                db.list_project_registry(false)
+                    .ok()
+                    .and_then(|rows| rows.into_iter().find(|r| r.project_id == project_id))
+            })
+            .map(|p| {
+                json!({
+                    "linked_draft_id": p.draft_id,
+                    "link_status": p.link_status,
+                    "capcut_title": p.title,
+                })
+            })
+    } else {
+        None
+    };
+    build_timeline_and_studio_blocks_with_shared(
+        project_id,
+        ui_live,
+        render_status,
+        subrender_status,
+        silence_summary,
+        active_view,
+        shared_studio.as_ref(),
+        &comps,
+        capcut_base.as_ref(),
+        true,
+    )
+}
+
+fn build_review_block_with_store(
+    project_id: &str,
+    shared_studio: Option<&StudioStore>,
+) -> Value {
     if project_id.trim().is_empty() {
         return json!({
             "design_review": { "exists": false },
@@ -411,8 +465,7 @@ pub fn build_review_block(project_id: &str) -> Value {
         })
         .unwrap_or_else(|| json!({ "exists": false }));
 
-    let video_review = StudioStore::open()
-        .ok()
+    let video_review = shared_studio
         .and_then(|s| s.list_renders(project_id, 0, 20).ok())
         .map(|renders| {
             let latest = renders.first();
@@ -430,11 +483,20 @@ pub fn build_review_block(project_id: &str) -> Value {
     })
 }
 
-pub fn build_drive_block(folder_id: &str, full: bool) -> Value {
-    let Ok(db) = Database::open() else {
+pub fn build_review_block(project_id: &str) -> Value {
+    let store = if !project_id.trim().is_empty() {
+        StudioStore::open().ok()
+    } else {
+        None
+    };
+    build_review_block_with_store(project_id, store.as_ref())
+}
+
+fn build_drive_block_with_db(db: Option<&Database>, folder_id: &str, full: bool) -> Value {
+    let Some(db) = db else {
         return json!({ "error": "Database unavailable" });
     };
-    let Ok(cfg) = crate::google_drive::load_config(&db) else {
+    let Ok(cfg) = crate::google_drive::load_config(db) else {
         return json!({ "error": "Drive config unavailable" });
     };
     let det = crate::google_drive::detect_environment(&cfg);
@@ -443,7 +505,7 @@ pub fn build_drive_block(folder_id: &str, full: bool) -> Value {
         "detection": det,
     });
     if full && !folder_id.trim().is_empty() {
-        let project_state = crate::google_drive::load_project_state(&db, folder_id).ok();
+        let project_state = crate::google_drive::load_project_state(db, folder_id).ok();
         let proposals_count =
             crate::google_drive::editing_bridge::list_project_proposals_for_folder(folder_id)
                 .map(|p| p.len())
@@ -459,6 +521,11 @@ pub fn build_drive_block(folder_id: &str, full: bool) -> Value {
         }
     }
     out
+}
+
+pub fn build_drive_block(folder_id: &str, full: bool) -> Value {
+    let db = Database::open().ok();
+    build_drive_block_with_db(db.as_ref(), folder_id, full)
 }
 
 pub fn build_dossiers_block(folder_id: &str) -> Value {
@@ -482,13 +549,13 @@ pub fn build_dossiers_block(folder_id: &str) -> Value {
     })
 }
 
-pub fn build_window_block(ui_live: &Value, synced: bool) -> Value {
+fn build_window_block_with_db(ui_live: &Value, synced: bool, db: Option<&Database>) -> Value {
     let mut prefs = ui_live
         .get("shell_preferences")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    if let Ok(db) = Database::open() {
+    if let Some(db) = db {
         for (k, db_key, def) in [
             ("appearance", "ui_appearance", json!("dark")),
             ("density", "ui_density", json!("standard")),
@@ -507,12 +574,17 @@ pub fn build_window_block(ui_live: &Value, synced: bool) -> Value {
     })
 }
 
-pub fn build_audio_block(project_id: &str, native_audio: Value) -> Value {
-    let (audio_clips_count, buses_count) = if !project_id.trim().is_empty()
-        && let Ok(store) = StudioStore::open()
-        && let Ok(comps) = store.list_compositions(project_id)
-        && let Some(comp) = comps.first()
-    {
+pub fn build_window_block(ui_live: &Value, synced: bool) -> Value {
+    let db = Database::open().ok();
+    build_window_block_with_db(ui_live, synced, db.as_ref())
+}
+
+fn build_audio_block_with_comps(
+    project_id: &str,
+    comps: &[Composition],
+    native_audio: Value,
+) -> Value {
+    let (audio_clips_count, buses_count) = if let Some(comp) = comps.first() {
         (
             comp.audio_clips.len(),
             serde_json::to_value(comp.text_audio.buses)
@@ -536,6 +608,18 @@ pub fn build_audio_block(project_id: &str, native_audio: Value) -> Value {
         "audio_clips_count": audio_clips_count,
         "project_results_count": project_results_count,
     })
+}
+
+pub fn build_audio_block(project_id: &str, native_audio: Value) -> Value {
+    let comps = if !project_id.trim().is_empty() {
+        StudioStore::open()
+            .ok()
+            .and_then(|store| store.list_compositions(project_id).ok())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    build_audio_block_with_comps(project_id, &comps, native_audio)
 }
 
 pub fn build_scripts_block(script_bridge_started: bool, full: bool) -> Value {
@@ -616,7 +700,7 @@ pub fn handle_settings_update_cli(args: &[String]) -> Result<serde_json::Value, 
         database.set_setting_value("editing_studio_compact_layout", &serde_json::json!(v))?;
     }
 
-    let updated = handle_settings_show().map_err(|(_, m)| m)?;
+    let updated = build_settings_payload(&database);
     crate::ui_bridge::cli_notify::notify_event(
         "app.refresh_requested",
         serde_json::json!({ "source": "cli" }),
@@ -627,27 +711,49 @@ pub fn handle_settings_update_cli(args: &[String]) -> Result<serde_json::Value, 
 pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String> {
     let runtime_ctx = build_headless_context(None);
     let pid = runtime_ctx.active_project_id.clone().unwrap_or_default();
+    let shared_db = Database::open().ok();
     let mut folder_id = String::new();
     let mut title = String::new();
     let mut draft_id = String::new();
+    let mut capcut_base: Option<Value> = None;
     if !pid.is_empty()
-        && let Ok(db) = Database::open()
+        && let Some(db) = shared_db.as_ref()
         && let Ok(rows) = db.list_project_registry(false)
         && let Some(p) = rows.into_iter().find(|r| r.project_id == pid)
     {
         folder_id = p.folder_id;
-        title = p.title;
-        draft_id = p.draft_id.unwrap_or_default();
+        title = p.title.clone();
+        draft_id = p.draft_id.clone().unwrap_or_default();
+        capcut_base = Some(json!({
+            "linked_draft_id": p.draft_id,
+            "link_status": p.link_status,
+            "capcut_title": p.title,
+        }));
     }
 
-    let (active_composition, timeline_block, studio_block, _) = build_timeline_and_studio_blocks(
-        &pid,
-        &json!({}),
-        json!({ "running": false }),
-        json!({ "pending": false, "active": false, "asset": null }),
-        json!({ "running": false, "status": "idle" }),
-        "montage_video",
-    );
+    let shared_studio = if !pid.is_empty() {
+        StudioStore::open().ok()
+    } else {
+        None
+    };
+    let comps = shared_studio
+        .as_ref()
+        .and_then(|store| store.list_compositions(&pid).ok())
+        .unwrap_or_default();
+
+    let (active_composition, timeline_block, studio_block, _) =
+        build_timeline_and_studio_blocks_with_shared(
+            &pid,
+            &json!({}),
+            json!({ "running": false }),
+            json!({ "pending": false, "active": false, "asset": null }),
+            json!({ "running": false, "status": "idle" }),
+            "montage_video",
+            shared_studio.as_ref(),
+            &comps,
+            capcut_base.as_ref(),
+            options.has_domain("studio"),
+        );
 
     let human_gates = build_human_gates(&runtime_ctx, None);
     let max_actions = if options.is_full() { 100 } else { 25 };
@@ -685,7 +791,10 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
 
     let obj = payload.as_object_mut().expect("object");
     if options.has_domain("window") {
-        obj.insert("window".to_owned(), build_window_block(&json!({}), false));
+        obj.insert(
+            "window".to_owned(),
+            build_window_block_with_db(&json!({}), false, shared_db.as_ref()),
+        );
     }
     if options.has_domain("timeline") {
         obj.insert("timeline".to_owned(), timeline_block);
@@ -694,13 +803,22 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
         obj.insert("studio".to_owned(), studio_block);
     }
     if options.has_domain("audio") {
-        obj.insert("audio".to_owned(), build_audio_block(&pid, json!({})));
+        obj.insert(
+            "audio".to_owned(),
+            build_audio_block_with_comps(&pid, &comps, json!({})),
+        );
     }
     if options.has_domain("review") {
-        obj.insert("review".to_owned(), build_review_block(&pid));
+        obj.insert(
+            "review".to_owned(),
+            build_review_block_with_store(&pid, shared_studio.as_ref()),
+        );
     }
     if options.has_domain("drive") {
-        obj.insert("drive".to_owned(), build_drive_block(&folder_id, options.is_full()));
+        obj.insert(
+            "drive".to_owned(),
+            build_drive_block_with_db(shared_db.as_ref(), &folder_id, options.is_full()),
+        );
     }
     if options.has_domain("scripts") {
         obj.insert("scripts".to_owned(), build_scripts_block(false, options.is_full()));
@@ -711,7 +829,10 @@ pub fn build_headless_inspect(options: &InspectOptions) -> Result<Value, String>
     if options.has_domain("settings") {
         obj.insert(
             "settings".to_owned(),
-            handle_settings_show().unwrap_or_else(|_| json!({})),
+            shared_db
+                .as_ref()
+                .map(build_settings_payload)
+                .unwrap_or_else(|| json!({})),
         );
     }
 

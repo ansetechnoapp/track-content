@@ -196,11 +196,10 @@ pub(crate) fn apply_move_clips(
         if is_main {
             touched_main_track = true;
         }
-        let final_track = if moving_into_fresh_track {
-            desired_track
-        } else if request.main_track_magnet
-            && is_main
-            && composition.image_sequencers.is_empty()
+        let final_track = if moving_into_fresh_track
+            || (request.main_track_magnet
+                && is_main
+                && composition.image_sequencers.is_empty())
         {
             desired_track
         } else {

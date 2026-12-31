@@ -16,7 +16,6 @@ use crate::workspace_hub::{ChannelDna, store::WorkspaceHubStore};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::time::Duration;
 use uuid::Uuid;
 
 pub(crate) const SCHEMA_SQL: &str = "
@@ -125,9 +124,7 @@ impl ChannelPlanStore {
         capability_lab: CapabilityLabStore,
         planner: ActivePlannerStore,
     ) -> PlanResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
             .map_err(database_error)?;
         let store = Self {
             database,
@@ -185,7 +182,7 @@ impl ChannelPlanStore {
             .connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('channel_pillars')
-                               WHERE name='default_style_variation_id')",
+                 WHERE name='default_style_variation_id')",
                 [],
                 |row| row.get(0),
             )
@@ -458,8 +455,8 @@ impl ChannelPlanStore {
                     .connection
                     .execute(
                         "UPDATE channel_pillars SET title=?1,description=?2,target_share_pct=?3,
-                             default_format=?4,priority=?5,archived=?6,updated_at_ms=?7,
-                             default_style_variation_id=COALESCE(?9,default_style_variation_id)
+                         default_format=?4,priority=?5,archived=?6,updated_at_ms=?7,
+                         default_style_variation_id=COALESCE(?9,default_style_variation_id)
                          WHERE pillar_id=?8",
                         params![
                             title,

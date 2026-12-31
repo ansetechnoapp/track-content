@@ -187,7 +187,9 @@ export function getMinCharacterZ(
   let minZ: number | null = null;
   const trackCount = comp.tracks.length;
   const trackOrder = new Map<string, number>();
-  comp.tracks.forEach((t, idx) => trackOrder.set(t.track_id, idx));
+  comp.tracks.forEach((t, idx) => {
+    trackOrder.set(t.track_id, idx);
+  });
   const check = (clipId: string, trackId: string, startUs: number, durationUs: number) => {
     if (comp.clip_stage_meta?.[clipId]?.role !== 'character') return;
     if (playheadUs < startUs || playheadUs > startUs + durationUs) return;
@@ -195,9 +197,15 @@ export function getMinCharacterZ(
     const z = Math.max(1, trackCount - idx + 2);
     if (minZ === null || z < minZ) minZ = z;
   };
-  comp.video_clips.forEach((c) => check(c.clip_id, c.track_id, c.start_us, c.duration_us));
-  comp.image_clips.forEach((c) => check(c.clip_id, c.track_id, c.start_us, c.duration_us));
-  comp.graphic_clips.forEach((c) => check(c.clip_id, c.track_id, c.start_us, c.duration_us));
+  comp.video_clips.forEach((c) => {
+    check(c.clip_id, c.track_id, c.start_us, c.duration_us);
+  });
+  comp.image_clips.forEach((c) => {
+    check(c.clip_id, c.track_id, c.start_us, c.duration_us);
+  });
+  comp.graphic_clips.forEach((c) => {
+    check(c.clip_id, c.track_id, c.start_us, c.duration_us);
+  });
   return minZ;
 }
 

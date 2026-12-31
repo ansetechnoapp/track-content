@@ -7,15 +7,14 @@ use crate::workspace_hub::{HubError, store::WorkspaceHubStore};
 use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Duration;
 use uuid::Uuid;
 
 const BLUEPRINT_SCHEMA: &str =
     include_str!("../../schemas/capability-blueprint-request.v1.schema.json");
 pub(super) const BLUEPRINT_COLUMNS: &str = "blueprint_id,account_id,channel_id,video_id,youtube_video_id,\
-    reference_title,creator_title,hook_analysis,pacing_avg_cut_sec,visual_density_score,\
-    motion_style,audio_design_notes,packaging_notes,required_capabilities_json,\
-    upgrade_opportunities_json,created_at_ms,updated_at_ms";
+reference_title,creator_title,hook_analysis,pacing_avg_cut_sec,visual_density_score,\
+motion_style,audio_design_notes,packaging_notes,required_capabilities_json,\
+upgrade_opportunities_json,created_at_ms,updated_at_ms";
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -60,9 +59,7 @@ impl CapabilityLabStore {
     }
 
     pub fn build(database: Database, hub: WorkspaceHubStore) -> LabResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
             .map_err(database_error)?;
         let store = Self { database, hub };
         store.initialize()?;
@@ -403,14 +400,14 @@ impl CapabilityLabStore {
                   upgrade_opportunities_json,created_at_ms,updated_at_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?16)
                  ON CONFLICT(channel_id,video_id) DO UPDATE SET
-                   youtube_video_id=excluded.youtube_video_id,
-                   reference_title=excluded.reference_title,creator_title=excluded.creator_title,
-                   hook_analysis=excluded.hook_analysis,pacing_avg_cut_sec=excluded.pacing_avg_cut_sec,
-                   visual_density_score=excluded.visual_density_score,motion_style=excluded.motion_style,
-                   audio_design_notes=excluded.audio_design_notes,packaging_notes=excluded.packaging_notes,
-                   required_capabilities_json=excluded.required_capabilities_json,
-                   upgrade_opportunities_json=excluded.upgrade_opportunities_json,
-                   updated_at_ms=excluded.updated_at_ms
+                    youtube_video_id=excluded.youtube_video_id,
+                    reference_title=excluded.reference_title,creator_title=excluded.creator_title,
+                    hook_analysis=excluded.hook_analysis,pacing_avg_cut_sec=excluded.pacing_avg_cut_sec,
+                    visual_density_score=excluded.visual_density_score,motion_style=excluded.motion_style,
+                    audio_design_notes=excluded.audio_design_notes,packaging_notes=excluded.packaging_notes,
+                    required_capabilities_json=excluded.required_capabilities_json,
+                    upgrade_opportunities_json=excluded.upgrade_opportunities_json,
+                    updated_at_ms=excluded.updated_at_ms
                  WHERE capability_blueprints.account_id=excluded.account_id",
                 params![
                     blueprint_id,

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "vcs": {
+    "enabled": false
+  },
+  "files": {
+    "includes": [
+      "src/**/*.ts",
+      "src/**/*.css",
+      "tests/**/*.ts",
+      "*.json",
+      "vite.config.ts",
+      "vitest.config.ts",
+      "!dist",
+      "!node_modules",
+      "!src/**/*.svelte",
+      "!pnpm-lock.yaml"
+    ]
+  },
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noExplicitAny": "error"
+      }
+    }
+  }
+}

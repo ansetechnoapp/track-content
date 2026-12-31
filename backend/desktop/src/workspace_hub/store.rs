@@ -8,7 +8,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 #[path = "store_accounts.rs"]
@@ -145,9 +145,7 @@ impl WorkspaceHubStore {
     }
 
     pub fn from_database(database: Database) -> HubResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
             .map_err(database_error)?;
         let mut store = Self {
             database,
@@ -224,8 +222,8 @@ impl WorkspaceHubStore {
                 .connection
                 .execute(
                     "INSERT INTO workspace_accounts
-                        (account_id,handle,display_name,email,avatar_color,pin_salt,pin_hash,
-                         collab_preferences_json,is_default,created_at_ms,updated_at_ms,last_login_at_ms)
+                     (account_id,handle,display_name,email,avatar_color,pin_salt,pin_hash,
+                      collab_preferences_json,is_default,created_at_ms,updated_at_ms,last_login_at_ms)
                      VALUES(?1,'principal','Créateur Principal','','#4E9AF1',NULL,NULL,?2,1,?3,?3,?3)",
                     params![DEFAULT_ACCOUNT_ID, preferences, now],
                 )
@@ -316,8 +314,8 @@ impl WorkspaceHubStore {
             .connection
             .execute(
                 "INSERT INTO workspace_channels
-                    (channel_id,account_id,slug,name,niche_topic,language,target_format,description,
-                     accent_color,dna_json,is_default,archived,created_at_ms,updated_at_ms)
+                 (channel_id,account_id,slug,name,niche_topic,language,target_format,description,
+                  accent_color,dna_json,is_default,archived,created_at_ms,updated_at_ms)
                  VALUES(?1,?2,'principale','Chaîne Principale','Général','fr','16:9','','#7AC8C5',?3,1,0,?4,?4)",
                 params![channel_id, account_id, dna, now],
             )

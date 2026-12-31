@@ -13,7 +13,6 @@ use crate::workspace_hub::ChannelRecord;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::Duration;
 
 #[path = "store_reach.rs"]
 mod store_reach;
@@ -123,10 +122,8 @@ impl ChannelAnalyticsStore {
     }
 
     fn from_database(database: Database) -> AnalyticsResult<Self> {
-        database
-            .connection
-            .busy_timeout(Duration::from_secs(2))
-            .map_err(db_err)?;
+        crate::sqlite_pragmas::apply_busy_timeout(&database.connection)
+            .map_err(db_str_err)?;
         for schema in [SCHEMA_SQL, store_reach::REACH_SCHEMA_SQL] {
             database.connection.execute_batch(schema).map_err(db_err)?;
         }
@@ -403,7 +400,7 @@ impl ChannelAnalyticsStore {
             .connection
             .execute(
                 "INSERT INTO analytics_probe_runs
-                    (run_id, account_id, channel_id, recipe_id, status, pulse_path, capture_paths_json, summary_json, created_at_ms)
+                 (run_id, account_id, channel_id, recipe_id, status, pulse_path, capture_paths_json, summary_json, created_at_ms)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
                 params![
                     run.run_id,

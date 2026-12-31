@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 pub const DEFAULT_CEF_IDLE_TIMEOUT_SECS: u64 = 180;
+/// Seuil d'alerte douce RAM (2,0 Gio) exposé dans la télémétrie CEF idle (STAB-4).
+pub const CEF_IDLE_SOFT_RAM_ALERT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Pendant un export, un navigateur masqué rend sa mémoire à FFmpeg plus tôt.
 const EXPORT_CEF_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MIN_CEF_IDLE_TIMEOUT_SECS: u64 = 15;
@@ -215,6 +217,7 @@ impl CefIdleReaper {
         json!({
             "timeoutSecs": self.timeout.map(|d| d.as_secs()),
             "totalReapedCount": self.total_reaped_count,
+            "softRamAlertBytes": CEF_IDLE_SOFT_RAM_ALERT_BYTES,
             "surfaces": surfaces_map,
         })
     }
@@ -356,5 +359,15 @@ mod tests {
             false,
             timeout,
         ));
+    }
+
+    #[test]
+    fn snapshot_exposes_two_gib_soft_ram_alert_threshold() {
+        let reaper = CefIdleReaper::default();
+        let snap = reaper.snapshot_json();
+        assert_eq!(
+            snap["softRamAlertBytes"],
+            json!(CEF_IDLE_SOFT_RAM_ALERT_BYTES)
+        );
     }
 }

@@ -16,7 +16,7 @@ use crate::storage::Database;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const SCHEMA_SQL: &str = "
@@ -173,10 +173,7 @@ impl AssistedGenerationStore {
         }
         let conn = Connection::open(path)
             .map_err(|e| format!("Ouverture assisted_generation.db impossible : {e}"))?;
-        conn.busy_timeout(Duration::from_secs(2))
-            .map_err(|e| format!("busy_timeout assisted_generation.db impossible : {e}"))?;
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        crate::sqlite_pragmas::configure_sqlite_connection(&conn)?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("Initialisation schéma assisted_generation.db impossible : {e}"))?;
         Ok(Self { conn })
@@ -221,14 +218,14 @@ impl AssistedGenerationStore {
                     anchor_image_path, expected_resolution, needs_upscale, recommended_upscaler,
                     needs_endcard_trim_ms, state, armed_page_id, armed_at_ms, delivered_path,
                     delivered_sha256, delivery_origin, notes, created_at_ms, updated_at_ms
-                 ) VALUES (
+                ) VALUES (
                     ?1, ?2, ?3, ?4, ?5, ?6,
                     ?7, ?8, ?9, ?10, ?11,
                     ?12, ?13, ?14, ?15, ?16,
                     ?17, ?18, ?19, ?20,
                     ?21, 'queued', NULL, NULL, NULL,
                     NULL, NULL, ?22, ?23, ?23
-                 )",
+                )",
                 params![
                     job_id,
                     req.project_id.trim(),
@@ -279,8 +276,8 @@ impl AssistedGenerationStore {
         let sql = format!(
             "SELECT {SELECT_JOB_COLS} FROM assisted_prompt_jobs
              ORDER BY
-               CASE state WHEN 'armed' THEN 0 WHEN 'queued' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END ASC,
-               COALESCE(armed_at_ms, created_at_ms) ASC
+                CASE state WHEN 'armed' THEN 0 WHEN 'queued' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END ASC,
+                COALESCE(armed_at_ms, created_at_ms) ASC
              LIMIT 200"
         );
         let mut stmt = self

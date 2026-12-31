@@ -88,10 +88,11 @@ export function entityKindShortLabel(kind: TcEntityKind): string {
 }
 
 export function buildEntityToken(kind: TcEntityKind, id: string): string {
-  const cleanId = id
-    .trim()
-    .replace(/[^a-zA-Z0-9._:-]/g, '_')
-    .slice(0, 32) || 'item';
+  const cleanId =
+    id
+      .trim()
+      .replace(/[^a-zA-Z0-9._:-]/g, '_')
+      .slice(0, 32) || 'item';
   return `[@${PREFIX_BY_KIND[kind]}:${cleanId}]`;
 }
 
@@ -284,14 +285,34 @@ function clearPillHoverTimer(): void {
   }
 }
 
+function onGlobalWindowBlur(): void {
+  cancelCanvasPointerDrag();
+}
+
+function onGlobalPointerCancel(): void {
+  cancelCanvasPointerDrag();
+}
+
+function onGlobalKeydown(ev: KeyboardEvent): void {
+  if (ev.key === 'Escape' && activeCanvasDrag) cancelCanvasPointerDrag();
+}
+
 function bindGlobalCancelGuardOnce(): void {
   if (cancelGuardBound || typeof window === 'undefined') return;
   cancelGuardBound = true;
-  window.addEventListener('blur', () => cancelCanvasPointerDrag());
-  window.addEventListener('pointercancel', () => cancelCanvasPointerDrag());
-  window.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && activeCanvasDrag) cancelCanvasPointerDrag();
-  });
+  window.addEventListener('blur', onGlobalWindowBlur);
+  window.addEventListener('pointercancel', onGlobalPointerCancel);
+  window.addEventListener('keydown', onGlobalKeydown);
+}
+
+/** Détache proprement les listeners globaux `window` (HMR / démontage / tests). */
+export function disposeCanvasPointerDragListeners(): void {
+  clearPillHoverTimer();
+  if (!cancelGuardBound || typeof window === 'undefined') return;
+  window.removeEventListener('blur', onGlobalWindowBlur);
+  window.removeEventListener('pointercancel', onGlobalPointerCancel);
+  window.removeEventListener('keydown', onGlobalKeydown);
+  cancelGuardBound = false;
 }
 
 function requestOpenChatPanel(): void {

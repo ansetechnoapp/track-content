@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const SCHEMA_SQL: &str = "
@@ -228,10 +228,7 @@ impl LocalChatStore {
         }
         let conn = Connection::open(path)
             .map_err(|e| format!("Ouverture local_chat.db impossible : {e}"))?;
-        conn.busy_timeout(Duration::from_secs(2))
-            .map_err(|e| format!("busy_timeout local_chat.db impossible : {e}"))?;
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        crate::sqlite_pragmas::configure_sqlite_connection(&conn)?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("Initialisation schéma local_chat.db impossible : {e}"))?;
         // Migrations idempotentes Lot A sur bases local_chat.db déjà existantes.
@@ -1084,5 +1081,27 @@ impl LocalChatStore {
             order: clean_order,
             allow_claude_oauth_probe: policy.allow_claude_oauth_probe,
         })
+    }
+}
+
+#[cfg(test)]
+mod pragma_tests {
+    use super::*;
+
+    #[test]
+    fn local_chat_store_uses_canonical_ten_second_busy_timeout() {
+        let dir = std::env::temp_dir().join(format!("tc-local-chat-pragma-{}", Uuid::new_v4()));
+        let db_path = dir.join("local_chat.db");
+        let store = LocalChatStore::open_at(&db_path).expect("open local_chat.db");
+        let timeout_ms: i64 = store
+            .conn
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .expect("query busy_timeout");
+        assert_eq!(
+            timeout_ms,
+            crate::sqlite_pragmas::DEFAULT_BUSY_TIMEOUT_MS as i64
+        );
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
