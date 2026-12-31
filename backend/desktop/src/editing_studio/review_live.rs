@@ -362,8 +362,10 @@ pub fn ensure_live_composition_version(
 pub fn is_composition_audio_only(comp: &Composition) -> bool {
     comp.video_clips.is_empty()
         && comp.image_clips.is_empty()
+        && comp.text_clips.is_empty()
         && comp.graphic_clips.is_empty()
         && comp.quiz_clips.is_empty()
+        && comp.image_sequencers.is_empty()
 }
 
 pub fn prepare_live_composition_proof(

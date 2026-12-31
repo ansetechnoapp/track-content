@@ -69,6 +69,13 @@ fn is_read_only(method: &str) -> bool {
         "studio.storyboard.animatic_plan",
         "studio.storyboard.drift",
         "studio.storyboard.render_sheet",
+        "studio.storyboard.export_zip",
+        "studio.storyboard.export_zip.pick_output",
+        "studio.storyboard.export_zip.start",
+        "studio.storyboard.export_zip.cancel",
+        "studio.storyboard.export_zip.status",
+        "studio.video_review.quick_share.cancel",
+        "studio.video_review.quick_share.status",
     ];
     READ_METHODS.contains(&method)
         || method.starts_with("studio.player.")
@@ -103,7 +110,9 @@ pub fn map_ui_rpc_to_write_scope(
         "artifacts.purge" | "studio.code_artefacts.purge" => {
             return Some((LeaseScopeKind::Cleanup, project_id));
         }
-        "studio.composition.export" | "studio.work_area.subrender" => {
+        "studio.composition.export"
+        | "studio.work_area.subrender"
+        | "studio.video_review.quick_share.start" => {
             return Some((LeaseScopeKind::Render, composition_id_or_star(params)));
         }
         "studio.motion.craft.update_clip"

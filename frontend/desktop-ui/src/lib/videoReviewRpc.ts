@@ -6,8 +6,11 @@ import type {
   CorrectionReview,
   FrameIndexSnapshot,
   PreparedProof,
+  QuickShareResolution,
+  QuickShareStatusSnapshot,
   RenderVersion,
   ReviewComment,
+  ReviewSourceMode,
   VideoReviewState,
 } from './videoReviewTypes';
 
@@ -52,6 +55,23 @@ export interface ExportCopyResult {
 export interface ShareInstantResult {
   clipboardText: string;
   folder: string;
+}
+
+export interface StartQuickShareResult {
+  ok?: boolean;
+  started?: boolean;
+  cancelled?: boolean;
+  runId?: string;
+  resolution?: number;
+  width?: number;
+  height?: number;
+  outputPath?: string;
+}
+
+export interface CancelQuickShareResult {
+  ok?: boolean;
+  cancelled: boolean;
+  message: string;
 }
 
 export function fetchVideoReviewState(params: {
@@ -222,4 +242,24 @@ export function fetchRenderThumbnailRpc(params: {
   versionId: string;
 }): Promise<{ path: string }> {
   return bridge.call<{ path: string }>('studio.video_review.render_thumbnail', params);
+}
+
+export function startQuickShareRpc(params: {
+  projectId: string;
+  resolution: QuickShareResolution;
+  sourceMode: ReviewSourceMode;
+  compositionId?: string;
+  versionId?: string;
+}): Promise<StartQuickShareResult> {
+  return bridge.call<StartQuickShareResult>('studio.video_review.quick_share.start', params);
+}
+
+export function cancelQuickShareRpc(): Promise<CancelQuickShareResult> {
+  return bridge.call<CancelQuickShareResult>('studio.video_review.quick_share.cancel', {});
+}
+
+export function fetchQuickShareStatusRpc(params: {
+  projectId: string;
+}): Promise<QuickShareStatusSnapshot> {
+  return bridge.call<QuickShareStatusSnapshot>('studio.video_review.quick_share.status', params);
 }

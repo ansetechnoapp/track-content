@@ -1,12 +1,15 @@
-//! Ce qui accompagne un rendu : taille d'aperçu, images ciblées et reçu.
+//! Ce qui accompagne un rendu : taille d'aperçu, images ciblées, transcodage léger et reçu.
 use super::base_filters::{EXACT_SCALE, TAG_SRGB};
-use super::process::ExportProcesses;
+use super::process::{CANCELLED, ExportProcesses, collect_stderr};
 use super::span_compiler::FrameGrid;
 use super::super::composition::Composition;
 use super::{ExportRuntime, NATIVE_ENGINE_VERSION, NativeRenderOutcome};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// Mise à l'échelle uniforme, sans agrandissement : petit côté plafonné par le profil, grand côté
 /// à 3840 px, sortie paire. Refuse les formats extrêmes qui ne tiendraient pas dans 2 px.
@@ -28,6 +31,107 @@ pub fn preview_size(width: u32, height: u32, max_short_side_px: u32) -> Result<(
         (((scaled / 2.0).round() * 2.0) as u32).min((source / 2) * 2)
     };
     Ok((even(scaled.0, width), even(scaled.1, height)))
+}
+
+/// Transcode un MP4 existant en version légère partageable (240p/360p) sous Job Object
+/// (`ExportProcesses`) : zéro processus `ffmpeg.exe` orphelin et zéro fichier `.log` sur disque.
+pub fn transcode_lightweight_mp4(
+    source_path: &Path,
+    temp_output: &Path,
+    out_w: u32,
+    out_h: u32,
+    resolution: u32,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(f32, &str),
+) -> Result<(), String> {
+    let runtime = ExportRuntime::locate()?;
+    let processes = ExportProcesses::new()?;
+
+    // Vérifie qu'un flux vidéo réel existe avant d'invoquer le filtre `scale`.
+    let mut probe_cmd = crate::system_command::background_command(&runtime.ffprobe);
+    probe_cmd
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(crate::runtime_paths::external_process_path(source_path));
+    let probed = processes.run(&mut probe_cmd, "Vérification du flux vidéo")?;
+    if !String::from_utf8_lossy(&probed.stdout)
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("video"))
+    {
+        return Err("Cette version ne contient aucun flux vidéo exploitable pour le partage rapide.".into());
+    }
+
+    let crf = if resolution <= 240 { "30" } else { "28" };
+    let msg = format!("Compression rapide en {resolution}p ({out_w}×{out_h})…");
+    on_progress(0.12, &msg);
+
+    let mut command = crate::system_command::background_command(runtime.ffmpeg());
+    command
+        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i"])
+        .arg(crate::runtime_paths::external_process_path(source_path))
+        .args(["-vf", &format!("scale={out_w}:{out_h}:flags=lanczos")])
+        .args([
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", crf, "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "64k", "-ac", "2", "-movflags", "+faststart",
+        ])
+        .arg(crate::runtime_paths::external_process_path(temp_output))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+
+    let mut child = processes.spawn(&mut command, "Compression rapide")?;
+    let diagnostics = collect_stderr(&mut child);
+
+    let started = Instant::now();
+    let mut last_tick = Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Acquire) {
+            processes.stop();
+            let _ = child.wait();
+            let _ = diagnostics.join();
+            return Err(CANCELLED.to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if last_tick.elapsed() >= Duration::from_millis(450) {
+                    last_tick = Instant::now();
+                    let elapsed = started.elapsed().as_secs_f32();
+                    let synthetic = (0.15 + 0.75 * (1.0 - (-elapsed / 12.0).exp())).min(0.92);
+                    on_progress(synthetic, &msg);
+                }
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            Err(error) => {
+                processes.stop();
+                let _ = diagnostics.join();
+                return Err(format!("Erreur de suivi FFmpeg : {error}"));
+            }
+        }
+    };
+
+    let stderr = diagnostics.join().unwrap_or_default();
+    if cancel.load(Ordering::Acquire) || processes.is_stopped() {
+        return Err(CANCELLED.to_owned());
+    }
+    if !status.success() {
+        let lines: Vec<&str> = stderr.lines().filter(|line| !line.trim().is_empty()).collect();
+        let tail = lines[lines.len().saturating_sub(4)..].join(" | ");
+        return Err(if tail.is_empty() {
+            format!("Échec de la compression {resolution}p (code {:?}).", status.code())
+        } else {
+            format!("Échec de la compression {resolution}p : {tail}")
+        });
+    }
+    Ok(())
 }
 
 /// Image extraite du MP4 rendu, à l'instant demandé du montage.

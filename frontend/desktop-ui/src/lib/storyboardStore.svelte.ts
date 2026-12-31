@@ -13,12 +13,21 @@ import type {
   StoryboardPlanView,
   StoryboardScopeKind,
   StoryboardWordRange,
+  StoryboardZipFinishedPayload,
+  StoryboardZipPickOutputResult,
+  StoryboardZipProgressPayload,
+  StoryboardZipStartResult,
+  StoryboardZipStatusSnapshot,
 } from './storyboardTypes';
 
 export class StoryboardStore {
   state = $state<StoryboardBoardState | null>(null);
   loading = $state(false);
   busy = $state(false);
+  exportingZip = $state(false);
+  exportZipDone = $state(0);
+  exportZipTotal = $state(0);
+  exportZipMessage = $state('');
   error = $state<string | null>(null);
 
   // Navigation 3 distances (Film -> Acte -> Plan) sur une seule page
@@ -107,6 +116,39 @@ export class StoryboardStore {
     if (this.eventSubscribed) return;
     this.eventSubscribed = true;
     bridge.onEvent((event, payload) => {
+      if (event === 'studio.storyboard.export_zip_progress') {
+        const msg = payload as StoryboardZipProgressPayload;
+        if (!msg.projectId || msg.projectId === app.activeProject.projectId) {
+          this.exportingZip = true;
+          this.exportZipDone = msg.donePlans ?? 0;
+          this.exportZipTotal = msg.totalPlans ?? 0;
+          this.exportZipMessage = msg.message || '';
+        }
+        return;
+      }
+      if (event === 'studio.storyboard.export_zip_finished') {
+        const msg = payload as StoryboardZipFinishedPayload;
+        if (!msg.projectId || msg.projectId === app.activeProject.projectId) {
+          this.exportingZip = false;
+          this.exportZipDone = 0;
+          this.exportZipTotal = 0;
+          this.exportZipMessage = '';
+          if (msg.ok && msg.outputPath) {
+            const fileName = msg.outputPath.split(/[\\/]/).pop() || 'storyboard.zip';
+            app.notify(
+              'success',
+              `${msg.imageCount ?? 0} image(s) du storyboard exportée(s) dans ${fileName}.`,
+            );
+          } else if (msg.cancelled) {
+            app.notify('info', 'Export ZIP du storyboard annulé.');
+          } else {
+            const err = msg.error || 'L’export ZIP du storyboard a échoué.';
+            this.error = err;
+            app.notify('error', err);
+          }
+        }
+        return;
+      }
       if (
         event !== 'studio.storyboard.updated' &&
         event !== 'studio.composition.updated' &&
@@ -161,6 +203,7 @@ export class StoryboardStore {
       if (this.activeKey === key) {
         this.state = result;
         this.syncSelectionToPlayhead(studio.playheadUs);
+        void this.syncExportZipStatus(pid);
       }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
@@ -403,6 +446,77 @@ export class StoryboardStore {
       app.notify('error', msg);
     } finally {
       this.busy = false;
+    }
+  }
+
+  async syncExportZipStatus(projectId = app.activeProject.projectId): Promise<void> {
+    if (!projectId) return;
+    try {
+      const snap = await bridge.call<StoryboardZipStatusSnapshot>(
+        'studio.storyboard.export_zip.status',
+        { projectId },
+      );
+      this.exportingZip = Boolean(snap.running);
+      this.exportZipDone = snap.running ? (snap.donePlans ?? 0) : 0;
+      this.exportZipTotal = snap.running ? (snap.totalPlans ?? 0) : 0;
+      this.exportZipMessage = snap.running ? (snap.message ?? '') : '';
+    } catch {
+      // Statut facultatif au chargement de la vue.
+    }
+  }
+
+  async exportImagesZip(): Promise<void> {
+    if (!this.state || this.exportingZip) return;
+    const actId = this.distance === 'act' ? (this.activeActId || undefined) : undefined;
+    this.error = null;
+    try {
+      const picked = await bridge.call<StoryboardZipPickOutputResult>(
+        'studio.storyboard.export_zip.pick_output',
+        {
+          projectId: this.state.projectId,
+          compositionId: this.state.compositionId,
+          actId,
+        },
+      );
+      if (picked.cancelled || !picked.outputPath) return;
+
+      const started = await bridge.call<StoryboardZipStartResult>(
+        'studio.storyboard.export_zip.start',
+        {
+          projectId: this.state.projectId,
+          compositionId: this.state.compositionId,
+          actId,
+          outputPath: picked.outputPath,
+          width: 960,
+        },
+      );
+      if (started.cancelled) return;
+      this.exportingZip = true;
+      this.exportZipDone = 0;
+      this.exportZipTotal = started.totalPlans ?? this.state.plans.length;
+      this.exportZipMessage = `Export ZIP (0/${this.exportZipTotal})…`;
+      app.notify('info', `Export ZIP de ${this.exportZipTotal} plan(s) démarré…`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.exportingZip = false;
+      this.error = msg;
+      app.notify('error', msg);
+    }
+  }
+
+  async cancelExportImagesZip(): Promise<void> {
+    if (!this.state || !this.exportingZip) return;
+    try {
+      const res = await bridge.call<{ cancelled?: boolean; message?: string }>(
+        'studio.storyboard.export_zip.cancel',
+        { projectId: this.state.projectId },
+      );
+      if (res.message) this.exportZipMessage = res.message;
+      if (!res.cancelled) this.exportingZip = false;
+    } catch (error) {
+      this.exportingZip = false;
+      const msg = error instanceof Error ? error.message : String(error);
+      this.error = msg;
     }
   }
 

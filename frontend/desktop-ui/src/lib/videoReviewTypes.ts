@@ -20,6 +20,9 @@ export type CommentStatus =
 /** Modes du lecteur (`Cadre` / `100 %`). */
 export type FitMode = 'fit' | 'actual';
 
+/** Résolution légère autorisée pour le Partage rapide (toujours au plus 360p). */
+export type QuickShareResolution = 240 | 360;
+
 export interface RenderVersion {
   version_id: string;
   render_id: string;
@@ -166,6 +169,56 @@ export interface ImportFinishedPayload {
   ok: boolean;
   version?: RenderVersion;
   error?: string;
+}
+
+export interface QuickShareProgressPayload {
+  projectId: string;
+  runId: string;
+  running: boolean;
+  resolution: QuickShareResolution | number;
+  progress: number;
+  message: string;
+  outputPath?: string;
+}
+
+export interface QuickShareFinishedPayload {
+  projectId: string;
+  runId: string;
+  running: boolean;
+  ok: boolean;
+  cancelled?: boolean;
+  resolution: QuickShareResolution | number;
+  width?: number;
+  height?: number;
+  outputPath?: string;
+  sizeBytes?: number;
+  durationMs?: number;
+  error?: string | null;
+}
+
+export interface QuickShareStatusSnapshot {
+  projectId: string;
+  activeProjectId?: string | null;
+  busyOtherProject?: boolean;
+  runId: string;
+  running: boolean;
+  resolution: number;
+  progress: number;
+  message: string;
+  outputPath: string | null;
+  sizeBytes: number | null;
+  error: string | null;
+}
+
+export interface QuickShareUiState {
+  running: boolean;
+  busyOtherProject: boolean;
+  resolution: QuickShareResolution;
+  progress: number;
+  message: string;
+  lastPath: string | null;
+  lastSizeBytes: number | null;
+  error: string | null;
 }
 
 export interface ShareInstantReceipt {

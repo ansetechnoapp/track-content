@@ -2,6 +2,8 @@
 
 #[path = "../studio_motion_craft.rs"]
 mod studio_motion_craft;
+#[path = "../studio_storyboard_export.rs"]
+mod studio_storyboard_export;
 
 use super::{BridgeContext, shell_handlers};
 use crate::ui_bridge::{
@@ -285,6 +287,18 @@ pub(super) fn dispatch(
             studio_frame_review::handle_design_dismiss_comment(pid, params)
         }
         "studio.design.approve_board" => studio_frame_review::handle_design_approve_board(pid),
+        "studio.storyboard.export_zip.pick_output" => {
+            studio_storyboard_export::handle_export_zip_pick_output(pid, params)
+        }
+        "studio.storyboard.export_zip.start" => {
+            studio_storyboard_export::handle_export_zip_start(pid, params, context)
+        }
+        "studio.storyboard.export_zip.cancel" => {
+            studio_storyboard_export::handle_export_zip_cancel(pid, params)
+        }
+        "studio.storyboard.export_zip.status" => {
+            studio_storyboard_export::handle_export_zip_status(pid, params)
+        }
         m if m.starts_with("studio.storyboard.") => {
             let res = studio_storyboard::dispatch(m, pid, params);
             if res.is_ok()

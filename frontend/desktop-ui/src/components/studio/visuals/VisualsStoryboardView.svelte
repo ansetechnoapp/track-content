@@ -170,6 +170,31 @@
       <button type="button" class="btn xs" disabled={storyboard.busy || plans.length === 0} onclick={() => void storyboard.exportContactSheets()}>
         Planches PNG
       </button>
+      <button
+        type="button"
+        class="btn xs"
+        disabled={storyboard.busy || storyboard.exportingZip || plans.length === 0}
+        title={storyboard.distance === 'act' && currentAct
+          ? `Exporter les images de « ${currentAct.actLabel} » dans une archive ZIP partageable`
+          : 'Exporter toutes les images du storyboard dans une archive ZIP partageable'}
+        onclick={() => void storyboard.exportImagesZip()}
+      >
+        {#if storyboard.exportingZip}
+          Export ZIP{storyboard.exportZipTotal > 0 ? ` (${storyboard.exportZipDone}/${storyboard.exportZipTotal})` : '…'}
+        {:else}
+          Exporter ZIP
+        {/if}
+      </button>
+      {#if storyboard.exportingZip}
+        <button
+          type="button"
+          class="btn xs"
+          title="Annuler l’export ZIP en cours"
+          onclick={() => void storyboard.cancelExportImagesZip()}
+        >
+          Annuler ZIP
+        </button>
+      {/if}
       {#if (boardState?.diffSinceVisitCount ?? 0) > 0}
         <button type="button" class="btn xs primary" onclick={() => void storyboard.openDiffSinceVisit()}>
           Modifiés ({boardState?.diffSinceVisitCount})

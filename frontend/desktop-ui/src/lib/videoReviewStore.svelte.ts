@@ -15,10 +15,15 @@ import {
 } from './videoReviewAnnotations';
 import {
   applyImportFinishedAction,
+  applyQuickShareFinishedAction,
+  applyQuickShareProgressAction,
   cancelImportAction,
+  cancelQuickShareAction,
   commentMutationAction,
   confirmImportAction,
   createBatchAction,
+  createQuickShareUiState,
+  dismissQuickShareBannerAction,
   ensureFrameIndexAction,
   ensureThumbnailsAction,
   exportCopyAction,
@@ -34,6 +39,8 @@ import {
   saveCommentEditAction,
   saveDraftAction,
   shareInstantAction,
+  startQuickShareAction,
+  syncQuickShareStatusAction,
   toggleBatchSelectionAction,
 } from './videoReviewActions';
 import { bridge } from './ipc';
@@ -58,6 +65,10 @@ import type {
   FrameIndexSnapshot,
   ImportFinishedPayload,
   PreparedProof,
+  QuickShareFinishedPayload,
+  QuickShareProgressPayload,
+  QuickShareResolution,
+  QuickShareUiState,
   RenderSummary,
   RenderVersion,
   ReviewAnnotationShape,
@@ -113,6 +124,7 @@ export class VideoReviewStore {
   importRenderName = $state('');
   importFeedback = $state<string | null>(null);
   importBusy = $state(false);
+  quickShare = $state<QuickShareUiState>(createQuickShareUiState());
   infoDialogVersionId = $state<string | null>(null);
   historyCommentId = $state<string | null>(null);
   historyRows = $state<CommentHistoryRow[]>([]);
@@ -321,6 +333,7 @@ export class VideoReviewStore {
       } else if (!studio.activeComp || !hasAnyTimelineContent(studio.activeComp)) {
         this.sourceMode = 'render';
       }
+      void syncQuickShareStatusAction(this);
     } catch (error) {
       this.error = reviewErrorMessage(error, 'Chargement de la revue impossible.');
     } finally {
@@ -884,12 +897,28 @@ export class VideoReviewStore {
     return shareInstantAction(this);
   }
 
+  startQuickShare(resolution: QuickShareResolution): Promise<void> {
+    return startQuickShareAction(this, resolution);
+  }
+
+  cancelQuickShare(): Promise<void> {
+    return cancelQuickShareAction(this);
+  }
+
+  dismissQuickShareBanner(): void {
+    dismissQuickShareBannerAction(this);
+  }
+
   init(): () => void {
     const unsubscribe = bridge.onEvent((event, payload) => {
       if (event === 'studio.video_review.frame_index_ready') {
         this.applyIndexReady(payload as FrameIndexReadyPayload);
       } else if (event === 'studio.video_review.import_finished') {
         void applyImportFinishedAction(this, payload as ImportFinishedPayload);
+      } else if (event === 'studio.video_review.quick_share_progress') {
+        applyQuickShareProgressAction(this, payload as QuickShareProgressPayload);
+      } else if (event === 'studio.video_review.quick_share_finished') {
+        applyQuickShareFinishedAction(this, payload as QuickShareFinishedPayload);
       }
     });
     void this.refresh();

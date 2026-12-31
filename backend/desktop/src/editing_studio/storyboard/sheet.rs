@@ -4,6 +4,8 @@
 //!   avec incrustation visuelle des modifications prévues (zoom/cadre, texte, GFX, ambiance).
 //! - Planches-contacts PNG paginées 4×3 multi-ratios (`16:9`, `9:16`, `1:1`) avec bandeau 64 px
 //!   et empreinte versionnée `hash8` pour l'auto-audit multimodal des agents.
+//! - Export ZIP autonome des images du storyboard (+ manifeste JSON) en streaming SHA-256,
+//!   noms ASCII sans `…`, nettoyage RAII et suivi de progression/annulation.
 //! - Construction du manifeste d'animatique sans modifier la `Composition`.
 
 use image::{Rgba, RgbaImage, imageops::FilterType};
@@ -11,14 +13,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     HOOK_WINDOW_US, StoryboardAnimaticPlan, StoryboardAnimaticSlide, StoryboardPlanView,
-    StoryboardVideoOverlaySpec, compute_plans_aggregate_hash, truncate_chars,
+    StoryboardVideoOverlaySpec, compute_plans_aggregate_hash, now_ms, truncate_chars,
 };
 use crate::editing_studio::{AudioClipKind, Composition, ScriptVisualDocument};
 
 pub const SHEET_LABEL_HEIGHT_PX: u32 = 64;
+pub const STORYBOARD_ZIP_CANCELLED: &str = "Export ZIP annulé.";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,22 +46,88 @@ pub struct StoryboardSheetReport {
     pub pages: Vec<StoryboardSheetPage>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryboardZipExportEntry {
+    pub sequence: u32,
+    pub plan_id: String,
+    pub act_id: String,
+    pub act_label: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub duration_sec: f64,
+    pub title: String,
+    pub format_id: String,
+    pub target_medium: String,
+    pub intent: String,
+    pub narration_excerpt: String,
+    pub on_screen_text: String,
+    pub approval_status: String,
+    pub image_entry: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoryboardZipExportReport {
+    pub project_id: String,
+    pub composition_id: String,
+    pub aspect_ratio: String,
+    pub plan_fingerprints_hash: String,
+    pub total_plans: usize,
+    pub image_count: usize,
+    pub output_path: String,
+    pub archive_size_bytes: u64,
+    pub sha256: String,
+}
+
 fn sanitize_filename_segment(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
         .chars()
         .map(|ch| {
-            if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
                 ch
             } else {
                 '_'
             }
         })
         .collect();
-    if cleaned.is_empty() {
+    let collapsed = cleaned.trim_matches('_');
+    if collapsed.is_empty() {
         "default".to_owned()
     } else {
-        cleaned
+        collapsed.to_owned()
+    }
+}
+
+/// Tronque un segment de nom de fichier en ASCII pur, sans jamais insérer `…` (`U+2026`).
+fn truncate_ascii_slug(raw: &str, max_len: usize) -> String {
+    let sanitized = sanitize_filename_segment(raw);
+    let truncated: String = sanitized.chars().take(max_len.max(1)).collect();
+    let trimmed = truncated.trim_matches(|ch| ch == '_' || ch == '-');
+    if trimmed.is_empty() {
+        "default".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+pub fn default_storyboard_zip_filename(
+    project_id: &str,
+    composition_id: &str,
+    act_filter: Option<&str>,
+) -> String {
+    let safe_project = truncate_ascii_slug(project_id, 28);
+    let safe_comp = truncate_ascii_slug(composition_id, 24);
+    match act_filter
+        .map(str::trim)
+        .filter(|act| !act.is_empty() && *act != "all")
+    {
+        Some(act) => {
+            let safe_act = truncate_ascii_slug(act, 20);
+            format!("storyboard_{safe_project}_{safe_comp}_{safe_act}.zip")
+        }
+        None => format!("storyboard_{safe_project}_{safe_comp}.zip"),
     }
 }
 
@@ -74,6 +144,26 @@ pub fn storyboard_cache_dir(project_id: &str) -> PathBuf {
     base
 }
 
+/// Dimensions exactes d'une vignette ou image exportée en respectant le ratio (`16:9`, `9:16`, `1:1`).
+pub fn preview_dimensions_for_aspect(image_width: u32, aspect_ratio: &str) -> (u32, u32) {
+    let w = image_width.clamp(160, 1920);
+    match aspect_ratio.trim() {
+        "9:16" => {
+            let capped_w = w.min(1080);
+            let h = ((f64::from(capped_w) * 16.0 / 9.0).round() as u32).clamp(240, 1920);
+            (capped_w, h)
+        }
+        "1:1" => {
+            let side = w.min(1440);
+            (side, side)
+        }
+        _ => {
+            let h = ((f64::from(w) * 9.0 / 16.0).round() as u32).clamp(90, 1080);
+            (w, h)
+        }
+    }
+}
+
 /// Rend ou récupère depuis le cache SHA-256 l'image statique composite d'un plan
 /// (y compris une frame A-roll / B-roll vidéo habillée de ses modifications visuelles,
 /// ou une carte d'intention dessinée nativement par Rust).
@@ -86,14 +176,14 @@ pub fn ensure_plan_composite_preview(
     let _ = fs::create_dir_all(cache_dir);
     let mut hasher = Sha256::new();
     hasher.update(plan.fingerprint.as_bytes());
-    hasher.update(format!("{width}x{height}:nonblack-v2").as_bytes());
+    hasher.update(format!("{width}x{height}:nonblack-v3").as_bytes());
     let key = format!("{:x}", hasher.finalize());
     let dest = cache_dir.join(format!("plan_{}_{}.png", plan.sequence, &key[..12]));
     if dest.is_file() {
         return Ok(dest);
     }
 
-    let img = render_plan_tile_image(plan, width.max(160), height.max(90));
+    let img = render_plan_tile_image(plan, width.max(160), height.max(90), Some(cache_dir));
     img.save(&dest)
         .map_err(|e| format!("Écriture vignette storyboard impossible : {e}"))?;
     Ok(dest)
@@ -105,6 +195,301 @@ fn tile_height_for_aspect(tile_w: u32, aspect_ratio: &str) -> u32 {
         "1:1" => tile_w.clamp(140, 560),
         _ => ((f64::from(tile_w) * 9.0 / 16.0).round() as u32).max(90),
     }
+}
+
+/// Exporte toutes les images du storyboard dans une archive `.zip` partageable
+/// (`images/001_<titre>.png`, ..., + `storyboard-manifest.json` à la racine).
+pub fn export_storyboard_images_zip(
+    cache_dir: &Path,
+    output_zip_path: &Path,
+    project_id: &str,
+    composition_id: &str,
+    aspect_ratio: &str,
+    plans: &[StoryboardPlanView],
+    image_width: u32,
+) -> Result<StoryboardZipExportReport, String> {
+    let mut noop = |_: usize, _: usize, _: u32| {};
+    export_storyboard_images_zip_with_progress(
+        cache_dir,
+        output_zip_path,
+        project_id,
+        composition_id,
+        aspect_ratio,
+        plans,
+        image_width,
+        None,
+        &mut noop,
+    )
+}
+
+/// Variante avec suivi de progression plan par plan et annulation coopérative.
+#[allow(clippy::too_many_arguments)]
+pub fn export_storyboard_images_zip_with_progress(
+    cache_dir: &Path,
+    output_zip_path: &Path,
+    project_id: &str,
+    composition_id: &str,
+    aspect_ratio: &str,
+    plans: &[StoryboardPlanView],
+    image_width: u32,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(usize, usize, u32),
+) -> Result<StoryboardZipExportReport, String> {
+    if plans.is_empty() {
+        return Err("Aucun plan disponible dans le storyboard à exporter.".to_owned());
+    }
+    let normalized_ratio = match aspect_ratio.trim() {
+        "9:16" => "9:16",
+        "1:1" => "1:1",
+        _ => "16:9",
+    };
+    let (tile_w, tile_h) = preview_dimensions_for_aspect(image_width.clamp(320, 1920), normalized_ratio);
+    let _ = fs::create_dir_all(cache_dir);
+    if let Some(parent) = output_zip_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Création du dossier d'export ZIP impossible : {e}"))?;
+    }
+
+    write_storyboard_zip_archive(
+        cache_dir,
+        output_zip_path,
+        project_id,
+        composition_id,
+        normalized_ratio,
+        plans,
+        tile_w,
+        tile_h,
+        cancel,
+        on_progress,
+    )
+}
+
+#[cfg(windows)]
+struct TempFileGuard {
+    path: PathBuf,
+    armed: bool,
+}
+
+#[cfg(windows)]
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+#[cfg(windows)]
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn unique_temp_sibling(dest: &Path) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("storyboard.zip");
+    parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()))
+}
+
+#[cfg(windows)]
+fn sha256_and_len_streaming(path: &Path) -> Result<(String, u64), String> {
+    use std::io::{BufReader, Read};
+    let file = fs::File::open(path)
+        .map_err(|e| format!("Vérification de l'archive ZIP exportée impossible : {e}"))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let read = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Lecture en flux de l'archive ZIP impossible : {e}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+        total = total.saturating_add(read as u64);
+    }
+    Ok((format!("{:x}", hasher.finalize()), total))
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn write_storyboard_zip_archive(
+    cache_dir: &Path,
+    output_zip_path: &Path,
+    project_id: &str,
+    composition_id: &str,
+    aspect_ratio: &str,
+    plans: &[StoryboardPlanView],
+    tile_w: u32,
+    tile_h: u32,
+    cancel: Option<&AtomicBool>,
+    on_progress: &mut dyn FnMut(usize, usize, u32),
+) -> Result<StoryboardZipExportReport, String> {
+    use std::collections::HashSet;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let mut temp_guard = TempFileGuard::new(unique_temp_sibling(output_zip_path));
+    let file = fs::File::create(temp_guard.path())
+        .map_err(|e| format!("Création de l'archive ZIP temporaire impossible : {e}"))?;
+    let mut archive = ZipWriter::new(file);
+
+    let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated_opts =
+        SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    let mut used_names = HashSet::with_capacity(plans.len());
+    let mut manifest_entries = Vec::with_capacity(plans.len());
+    let total = plans.len();
+
+    for (idx, plan) in plans.iter().enumerate() {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(STORYBOARD_ZIP_CANCELLED.to_owned());
+        }
+        let preview_path = ensure_plan_composite_preview(cache_dir, plan, tile_w, tile_h)?;
+        let png_bytes = fs::read(&preview_path).map_err(|e| {
+            format!(
+                "Lecture de la vignette du plan #{} impossible : {e}",
+                plan.sequence
+            )
+        })?;
+
+        let raw_slug = if !plan.title.trim().is_empty() {
+            plan.title.as_str()
+        } else {
+            plan.plan_id.as_str()
+        };
+        let slug = truncate_ascii_slug(raw_slug, 36);
+        let mut entry_name = format!("images/{:03}_{slug}.png", plan.sequence);
+        let mut collision_suffix = 2usize;
+        while !used_names.insert(entry_name.clone()) {
+            entry_name = format!("images/{:03}_{slug}_{collision_suffix}.png", plan.sequence);
+            collision_suffix += 1;
+        }
+
+        archive
+            .start_file(&entry_name, stored_opts)
+            .map_err(|e| format!("Ajout ZIP `{entry_name}` impossible : {e}"))?;
+        archive
+            .write_all(&png_bytes)
+            .map_err(|e| format!("Écriture ZIP `{entry_name}` impossible : {e}"))?;
+
+        manifest_entries.push(StoryboardZipExportEntry {
+            sequence: plan.sequence,
+            plan_id: plan.plan_id.clone(),
+            act_id: plan.act_id.clone(),
+            act_label: plan.act_label.clone(),
+            start_sec: (plan.start_us.max(0) as f64) / 1_000_000.0,
+            end_sec: (plan.end_us.max(0) as f64) / 1_000_000.0,
+            duration_sec: (plan.duration_us.max(0) as f64) / 1_000_000.0,
+            title: plan.title.clone(),
+            format_id: plan.format_id.clone(),
+            target_medium: plan.target_medium.clone(),
+            intent: plan.intent.clone(),
+            narration_excerpt: plan.narration_excerpt.clone(),
+            on_screen_text: plan.on_screen_text.clone(),
+            approval_status: plan.approval_status.clone(),
+            image_entry: entry_name,
+        });
+
+        on_progress(idx + 1, total, plan.sequence);
+    }
+
+    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(STORYBOARD_ZIP_CANCELLED.to_owned());
+    }
+
+    let plan_fingerprints_hash = compute_plans_aggregate_hash(plans, None);
+    let manifest_payload = serde_json::json!({
+        "schemaVersion": 1,
+        "exportedAtMs": now_ms(),
+        "projectId": project_id,
+        "compositionId": composition_id,
+        "aspectRatio": aspect_ratio,
+        "planFingerprintsHash": plan_fingerprints_hash,
+        "totalPlans": plans.len(),
+        "imageCount": manifest_entries.len(),
+        "plans": manifest_entries,
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest_payload)
+        .map_err(|e| format!("Sérialisation manifeste storyboard impossible : {e}"))?;
+
+    archive
+        .start_file("storyboard-manifest.json", deflated_opts)
+        .map_err(|e| format!("Ajout ZIP `storyboard-manifest.json` impossible : {e}"))?;
+    archive
+        .write_all(&manifest_bytes)
+        .map_err(|e| format!("Écriture ZIP `storyboard-manifest.json` impossible : {e}"))?;
+
+    let mut finished = archive
+        .finish()
+        .map_err(|e| format!("Finalisation de l'archive ZIP impossible : {e}"))?;
+    finished
+        .flush()
+        .map_err(|e| format!("Synchronisation disque de l'archive ZIP impossible : {e}"))?;
+    drop(finished);
+
+    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(STORYBOARD_ZIP_CANCELLED.to_owned());
+    }
+
+    if output_zip_path.exists() {
+        let _ = fs::remove_file(output_zip_path);
+    }
+    fs::rename(temp_guard.path(), output_zip_path)
+        .map_err(|e| format!("Enregistrement final de l'archive ZIP impossible : {e}"))?;
+    temp_guard.disarm();
+
+    let (sha256, archive_size_bytes) = sha256_and_len_streaming(output_zip_path)?;
+
+    Ok(StoryboardZipExportReport {
+        project_id: project_id.to_owned(),
+        composition_id: composition_id.to_owned(),
+        aspect_ratio: aspect_ratio.to_owned(),
+        plan_fingerprints_hash,
+        total_plans: plans.len(),
+        image_count: manifest_entries.len(),
+        output_path: output_zip_path.to_string_lossy().into_owned(),
+        archive_size_bytes,
+        sha256,
+    })
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
+fn write_storyboard_zip_archive(
+    _cache_dir: &Path,
+    _output_zip_path: &Path,
+    _project_id: &str,
+    _composition_id: &str,
+    _aspect_ratio: &str,
+    _plans: &[StoryboardPlanView],
+    _tile_w: u32,
+    _tile_h: u32,
+    _cancel: Option<&AtomicBool>,
+    _on_progress: &mut dyn FnMut(usize, usize, u32),
+) -> Result<StoryboardZipExportReport, String> {
+    let _ = now_ms();
+    let _ = Ordering::Acquire;
+    Err("L'export ZIP du storyboard est disponible uniquement sous Windows.".to_owned())
 }
 
 /// Génère des planches-contacts PNG paginées (par défaut 12 plans par page en grille 4×3)
@@ -151,7 +536,7 @@ pub fn render_storyboard_sheets(
             let x = gutter + col * (tile_w + gutter);
             let y = gutter + row * (tile_h + label_h + gutter);
 
-            let tile = render_plan_tile_image(plan, tile_w, tile_h);
+            let tile = render_plan_tile_image(plan, tile_w, tile_h, Some(cache_dir));
             image::imageops::overlay(&mut canvas, &tile, i64::from(x), i64::from(y));
 
             // Bandeau de métadonnées enrichi (64 px, 3 lignes lisibles) sous la tuile
@@ -298,9 +683,20 @@ pub fn build_animatic_plan(
         }
     }
 
+    let aspect_ratio = composition.map_or("16:9", |c| {
+        if c.height > c.width {
+            "9:16"
+        } else if c.width == c.height {
+            "1:1"
+        } else {
+            "16:9"
+        }
+    });
+    let (slide_w, slide_h) = preview_dimensions_for_aspect(640, aspect_ratio);
+
     let mut slides = Vec::with_capacity(plans.len());
     for plan in plans {
-        let preview = ensure_plan_composite_preview(cache_dir, plan, 640, 360)?;
+        let preview = ensure_plan_composite_preview(cache_dir, plan, slide_w, slide_h)?;
         let badges = plan
             .video_overlay
             .as_ref()
@@ -331,20 +727,42 @@ pub fn build_animatic_plan(
     })
 }
 
-fn render_plan_tile_image(plan: &StoryboardPlanView, w: u32, h: u32) -> RgbaImage {
+/// Détecte un PNG pré-composité du cache Storyboard afin de ne jamais le réutiliser comme source
+/// brute (évite double incrustation, upscaling 480→960 et double letterboxing 9:16/1:1).
+fn is_cached_storyboard_preview(path: &Path, cache_dir: Option<&Path>) -> bool {
+    if let Some(dir) = cache_dir
+        && path.starts_with(dir)
+    {
+        return true;
+    }
+    let name_looks_baked = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.starts_with("plan_") && name.ends_with(".png"));
+    if !name_looks_baked {
+        return false;
+    }
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|part| part.eq_ignore_ascii_case("storyboard") || part.eq_ignore_ascii_case("track-content-storyboard"))
+    })
+}
+
+fn render_plan_tile_image(
+    plan: &StoryboardPlanView,
+    w: u32,
+    h: u32,
+    cache_dir: Option<&Path>,
+) -> RgbaImage {
     let mut canvas = RgbaImage::from_pixel(w, h, Rgba([22, 27, 36, 255]));
     let mut has_base_image = false;
 
-    // 1. Si image fixe ou vidéo disponible sur disque -> charger en object-fit: contain.
+    // 1. Priorité aux médias sources bruts (image/vidéo) ; ignore tout aperçu déjà incrusté du cache.
     let mut candidates = Vec::new();
-    if let Some(p) = plan.preview_image_path.as_deref()
-        && !p.trim().is_empty()
-    {
-        candidates.push(p);
-    }
     if let Some(p) = plan.media_path.as_deref()
         && !p.trim().is_empty()
-        && !candidates.contains(&p)
     {
         candidates.push(p);
     }
@@ -354,6 +772,14 @@ fn render_plan_tile_image(plan: &StoryboardPlanView, w: u32, h: u32) -> RgbaImag
     {
         candidates.push(vo.video_path.as_str());
     }
+    if let Some(p) = plan.preview_image_path.as_deref()
+        && !p.trim().is_empty()
+        && !is_cached_storyboard_preview(Path::new(p), cache_dir)
+        && !candidates.contains(&p)
+    {
+        candidates.push(p);
+    }
+
     for path in candidates {
         let p = Path::new(path);
         if !p.is_file() {
@@ -737,5 +1163,184 @@ mod nonblack_tests {
         assert!(is_frame_nearly_black(&dark));
         let bright = RgbaImage::from_pixel(64, 36, Rgba([96, 110, 128, 255]));
         assert!(!is_frame_nearly_black(&bright));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod zip_export_tests {
+    use super::{
+        STORYBOARD_ZIP_CANCELLED, default_storyboard_zip_filename, ensure_plan_composite_preview,
+        export_storyboard_images_zip, export_storyboard_images_zip_with_progress,
+    };
+    use crate::editing_studio::storyboard::StoryboardPlanView;
+    use image::{Rgba, RgbaImage};
+    use std::io::Read;
+    use std::sync::atomic::AtomicBool;
+    use uuid::Uuid;
+
+    fn sample_plan(seq: u32, title: &str) -> StoryboardPlanView {
+        StoryboardPlanView {
+            plan_id: format!("plan-{seq:03}"),
+            sequence: seq,
+            act_id: "act-1".to_owned(),
+            act_label: "Acte 1".to_owned(),
+            passage_ids: vec![format!("p-{seq}")],
+            start_us: i64::from(seq.saturating_sub(1)) * 3_000_000,
+            end_us: i64::from(seq) * 3_000_000,
+            duration_us: 3_000_000,
+            title: title.to_owned(),
+            narration_excerpt: format!("Narration du plan {seq}"),
+            format_id: "broll".to_owned(),
+            target_medium: "motion_graphic".to_owned(),
+            intent: format!("Intention visuelle {seq}"),
+            focus: "Sujet principal".to_owned(),
+            on_screen_text: format!("Chiffre {seq}"),
+            motion_note: String::new(),
+            transition_out: String::new(),
+            sound_cue: String::new(),
+            hesitation_note: String::new(),
+            is_working_card: false,
+            candidate_id: None,
+            media_path: None,
+            media_sha256: None,
+            rights_declared: true,
+            preview_image_path: None,
+            timing_cues: Vec::new(),
+            keyframes: Vec::new(),
+            video_overlay: None,
+            fingerprint: format!("fp-{seq}"),
+            approval_status: "unreviewed".to_owned(),
+            human_approved: false,
+            human_opened: false,
+            open_comment_count: 0,
+            warning_codes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn export_storyboard_images_zip_writes_manifest_and_all_plan_pngs_ascii_only() {
+        let root = std::env::temp_dir().join(format!("tc-sb-zip-{}", Uuid::new_v4()));
+        let cache = root.join("cache");
+        let zip_name = default_storyboard_zip_filename(
+            "project_with_a_very_very_long_identifier_for_test",
+            "main_composition_with_very_long_name",
+            None,
+        );
+        assert!(zip_name.is_ascii() && !zip_name.contains('\u{2026}'));
+
+        let zip_path = root.join(zip_name);
+        let plans = vec![
+            sample_plan(1, "Hook 8675 avec un titre extrêmement long qui dépasse trente six caractères"),
+            sample_plan(1, "Hook 8675 avec un titre extrêmement long qui dépasse trente six caractères"),
+            sample_plan(1, "Hook 8675 avec un titre extrêmement long qui dépasse trente six caractères"),
+        ];
+
+        let report = export_storyboard_images_zip(
+            &cache, &zip_path, "proj-1", "main", "16:9", &plans, 480,
+        )
+        .unwrap();
+
+        assert_eq!(report.total_plans, 3);
+        assert_eq!(report.image_count, 3);
+        assert!(report.archive_size_bytes > 0);
+        assert_eq!(report.sha256.len(), 64);
+
+        let file = std::fs::File::open(&zip_path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        assert_eq!(archive.len(), 4);
+
+        let mut manifest_raw = String::new();
+        archive
+            .by_name("storyboard-manifest.json")
+            .unwrap()
+            .read_to_string(&mut manifest_raw)
+            .unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).unwrap();
+        assert_eq!(manifest["imageCount"], 3);
+        let entries: Vec<&str> = manifest["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["imageEntry"].as_str().unwrap())
+            .collect();
+        assert!(entries.iter().all(|name| name.is_ascii() && !name.contains('\u{2026}')));
+        assert_ne!(entries[0], entries[1]);
+        assert_ne!(entries[1], entries[2]);
+
+        let mut img_bytes = Vec::new();
+        archive
+            .by_name(entries[0])
+            .unwrap()
+            .read_to_end(&mut img_bytes)
+            .unwrap();
+        let decoded = image::load_from_memory(&img_bytes).unwrap();
+        assert_eq!(decoded.width(), 480);
+        assert_eq!(decoded.height(), 270);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn export_storyboard_zip_ignores_baked_cache_preview_and_cleans_temp_on_cancel() {
+        let root = std::env::temp_dir().join(format!("tc-sb-zip-b1-{}", Uuid::new_v4()));
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+
+        // Source brute verte 360x640 (9:16)
+        let raw_src = root.join("raw_vertical.png");
+        RgbaImage::from_pixel(360, 640, Rgba([18, 190, 90, 255]))
+            .save(&raw_src)
+            .unwrap();
+
+        let mut plan = sample_plan(1, "Vertical");
+        plan.media_path = Some(raw_src.to_string_lossy().into_owned());
+        // Pré-rendu 480x270 en cache (simule build_board_state)
+        let baked_480 = ensure_plan_composite_preview(&cache, &plan, 480, 270).unwrap();
+        plan.preview_image_path = Some(baked_480.to_string_lossy().into_owned());
+        plan.on_screen_text.clear();
+
+        let zip_path = root.join("vertical.zip");
+        export_storyboard_images_zip(&cache, &zip_path, "proj-1", "main", "9:16", &[plan.clone()], 360)
+            .unwrap();
+
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let mut png_bytes = Vec::new();
+        archive
+            .by_name("images/001_Vertical.png")
+            .unwrap()
+            .read_to_end(&mut png_bytes)
+            .unwrap();
+        let img = image::load_from_memory(&png_bytes).unwrap().to_rgba8();
+        assert_eq!(img.dimensions(), (360, 640));
+        // Le pixel central doit refléter le vert source (pas le letterbox sombre 480x270)
+        let center = img.get_pixel(180, 320);
+        assert!(center[1] > 150, "expected green source pixel, got {:?}", center);
+
+        // Vérifie nettoyage RAII du fichier .tmp en cas d'annulation
+        let cancelled_zip = root.join("cancelled.zip");
+        let cancel = AtomicBool::new(true);
+        let mut progress = |_: usize, _: usize, _: u32| {};
+        let err = export_storyboard_images_zip_with_progress(
+            &cache,
+            &cancelled_zip,
+            "proj-1",
+            "main",
+            "9:16",
+            &[plan],
+            360,
+            Some(&cancel),
+            &mut progress,
+        )
+        .unwrap_err();
+        assert_eq!(err, STORYBOARD_ZIP_CANCELLED);
+        assert!(!cancelled_zip.exists());
+        let residual_tmps: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(residual_tmps.is_empty(), "residual .tmp found: {:?}", residual_tmps);
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

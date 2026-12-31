@@ -7,6 +7,7 @@
 
 use serde_json::{Value, json};
 use std::fs;
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,8 @@ use crate::editing_studio::storyboard::check::{
     evaluate_storyboard_with_options,
 };
 use crate::editing_studio::storyboard::sheet::{
-    build_animatic_plan, render_storyboard_sheets, storyboard_cache_dir,
+    build_animatic_plan, default_storyboard_zip_filename, export_storyboard_images_zip,
+    render_storyboard_sheets, storyboard_cache_dir,
 };
 use crate::editing_studio::storyboard::store::StoryboardStore;
 use crate::editing_studio::storyboard::{
@@ -27,8 +29,9 @@ use crate::editing_studio::storyboard::{
 };
 use crate::editing_studio::{ScriptVisualDocument, StudioStore};
 use crate::ui_bridge::studio_storyboard::{
-    build_board_state, create_storyboard_review_decision, load_context,
-    pick_effective_composition, read_storyboard_pause_mode, write_storyboard_pause_mode,
+    build_board_state, build_board_state_without_previews, create_storyboard_review_decision,
+    load_context, pick_effective_composition, read_storyboard_pause_mode,
+    write_storyboard_pause_mode,
 };
 
 fn resolve_effective_composition_id(
@@ -52,6 +55,7 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio storyboard require-approved <project-id> [--composition-id <id>] [--act <act-id>]",
     "editing-studio storyboard audit-mark <project-id> [--composition-id <id>] [--act <act-id>] [--note <text>]",
     "editing-studio storyboard render-sheet <project-id> [--composition-id <id>] [--act <act-id>] [--per-page <n>] [--width <px>]",
+    "editing-studio storyboard export-zip <project-id> [--composition-id <id>] [--act <act-id>] [--out <path.zip>] [--width <px>]",
     "editing-studio storyboard animatic <project-id> [--composition-id <id>]",
     "editing-studio storyboard drift <project-id> [--composition-id <id>]",
     "editing-studio storyboard policy <project-id> [--pause <true|false>|--mode <off|hook_only|full_board>] [--user-authorization <raison>]",
@@ -73,6 +77,7 @@ pub fn handle(args: &[String]) -> Result<(), String> {
         }
         [cmd, project_id, rest @ ..] if cmd == "audit-mark" => cmd_audit_mark(project_id, rest),
         [cmd, project_id, rest @ ..] if cmd == "render-sheet" => cmd_render_sheet(project_id, rest),
+        [cmd, project_id, rest @ ..] if cmd == "export-zip" => cmd_export_zip(project_id, rest),
         [cmd, project_id, rest @ ..] if cmd == "animatic" => cmd_animatic(project_id, rest),
         [cmd, project_id, rest @ ..] if cmd == "drift" => cmd_drift(project_id, rest),
         [cmd, project_id, rest @ ..] if cmd == "policy" => cmd_policy(project_id, rest),
@@ -449,8 +454,9 @@ fn cmd_render_sheet(project_id: &str, args: &[String]) -> Result<(), String> {
     let width: u32 = flag_value(args, "--width")
         .and_then(|v| v.parse().ok())
         .unwrap_or(1920);
-    let state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
-        .map_err(|(_, msg)| msg)?;
+    let state =
+        build_board_state_without_previews(project_id, comp_id.as_deref(), act_id.as_deref())
+            .map_err(|(_, msg)| msg)?;
     let filtered: Vec<_> = state
         .plans
         .into_iter()
@@ -481,6 +487,60 @@ fn cmd_render_sheet(project_id: &str, args: &[String]) -> Result<(), String> {
         obj.insert("actScope".to_owned(), json!(rec.act_scope));
     }
     print_json(&out)
+}
+
+fn cmd_export_zip(project_id: &str, args: &[String]) -> Result<(), String> {
+    let comp_id = flag_value(args, "--composition-id");
+    let act_id = flag_value(args, "--act");
+    let width: u32 = match flag_value(args, "--width") {
+        Some(raw) => raw.parse::<u32>().map_err(|_| {
+            format!("Valeur --width invalide : {raw} (entier positif attendu entre 320 et 1920).")
+        })?,
+        None => 960,
+    };
+    let state =
+        build_board_state_without_previews(project_id, comp_id.as_deref(), act_id.as_deref())
+            .map_err(|(_, msg)| msg)?;
+    let filtered: Vec<_> = state
+        .plans
+        .into_iter()
+        .filter(|p| act_id.as_deref().is_none_or(|a| a == "all" || p.act_id == a))
+        .collect();
+    if filtered.is_empty() {
+        return Err(
+            "STORYBOARD_EMPTY: aucun plan disponible dans le storyboard à exporter.".to_owned(),
+        );
+    }
+    let cache_dir = storyboard_cache_dir(project_id);
+    let raw_output = match flag_value(args, "--out") {
+        Some(raw) => PathBuf::from(raw),
+        None => cache_dir.join(default_storyboard_zip_filename(
+            project_id,
+            &state.composition_id,
+            act_id.as_deref(),
+        )),
+    };
+    let output_path = if raw_output
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        raw_output
+    } else {
+        let mut os = raw_output.into_os_string();
+        os.push(".zip");
+        PathBuf::from(os)
+    };
+    let report = export_storyboard_images_zip(
+        &cache_dir,
+        &output_path,
+        project_id,
+        &state.composition_id,
+        &state.aspect_ratio,
+        &filtered,
+        width,
+    )?;
+    print_json(&report)
 }
 
 fn cmd_animatic(project_id: &str, args: &[String]) -> Result<(), String> {
@@ -586,9 +646,9 @@ mod tests {
     use super::{
         audit_mark_plans, parse_policy_change_authorization, validate_and_audit_mark_plans,
     };
+    use crate::editing_studio::storyboard::derive_plans_from_document;
     use crate::editing_studio::storyboard::sheet::render_storyboard_sheets;
     use crate::editing_studio::storyboard::store::StoryboardStore;
-    use crate::editing_studio::storyboard::derive_plans_from_document;
     use crate::editing_studio::{
         ScriptVisualDocument, ScriptVisualPassage, VisualBeatRole, VisualDecision,
         VisualTargetMedium, VisualTimingBasis,
@@ -782,7 +842,7 @@ mod tests {
     fn policy_change_requires_explicit_user_authorization() {
         let err = parse_policy_change_authorization("full_board", "off", None).unwrap_err();
         assert!(err.starts_with("USER_AUTHORIZATION_REQUIRED:"));
-        let err_empty = parse_policy_change_authorization("full_board", "off", Some("   ")).unwrap_err();
+        let err_empty = parse_policy_change_authorization("full_board", "off", Some(" ")).unwrap_err();
         assert!(err_empty.starts_with("USER_AUTHORIZATION_REQUIRED:"));
         assert!(
             parse_policy_change_authorization("full_board", "off", Some("Validé par l'utilisateur"))

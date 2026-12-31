@@ -203,6 +203,22 @@ pub fn cli_storyboard_commands() -> Vec<CommandDescriptor> {
             "track-content-desktop --compact editing-studio storyboard render-sheet proj-1 --per-page 12 --width 1920",
         ),
         sb_cli(
+            "cli.editing_studio.storyboard.export_zip",
+            Render,
+            "Exporter toutes les images du Storyboard en archive ZIP",
+            "Empaquette toutes les images des plans du storyboard (images/001_*.png...) et storyboard-manifest.json dans un ZIP partageable avant assemblage.",
+            "editing-studio storyboard export-zip <project-id> [--composition-id <id>] [--act <act-id>] [--out <path.zip>] [--width <px>]",
+            &[
+                "storyboard", "export-zip", "zip", "export", "partager", "images", "revue",
+            ],
+            None,
+            R::Render,
+            HumanGate::None,
+            Some("studio.storyboard.export_zip"),
+            &["cli.editing_studio.storyboard.present"],
+            "track-content-desktop --compact editing-studio storyboard export-zip proj-1 --width 960",
+        ),
+        sb_cli(
             "cli.editing_studio.storyboard.animatic",
             Render,
             "Construire le plan d'Animatique non destructif",
@@ -255,7 +271,7 @@ mod tests {
     #[test]
     fn storyboard_registry_entries_have_unique_ids_and_accurate_rpc_equivalents() {
         let items = cli_storyboard_commands();
-        assert_eq!(items.len(), 13);
+        assert_eq!(items.len(), 14);
         let mut ids = std::collections::HashSet::new();
         for item in &items {
             assert!(ids.insert(item.id.clone()), "duplicate id {}", item.id);
@@ -269,6 +285,10 @@ mod tests {
         assert_eq!(
             by_id("cli.editing_studio.storyboard.present").ui_rpc_equivalents,
             vec!["studio.storyboard.present"]
+        );
+        assert_eq!(
+            by_id("cli.editing_studio.storyboard.export_zip").ui_rpc_equivalents,
+            vec!["studio.storyboard.export_zip"]
         );
         assert!(by_id("cli.editing_studio.storyboard.events").ui_rpc_equivalents.is_empty());
         assert!(by_id("cli.editing_studio.storyboard.claim_next").ui_rpc_equivalents.is_empty());

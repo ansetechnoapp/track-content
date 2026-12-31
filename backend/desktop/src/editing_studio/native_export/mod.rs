@@ -20,6 +20,7 @@ mod span_job;
 pub use audio_master::AudioMode;
 pub use delivery::{
     CompletedRender, TargetFrame, completed_report, extract_target_frames, preview_size,
+    transcode_lightweight_mp4,
 };
 pub use process::CANCELLED;
 

@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use crate::active_planner::store::ActivePlannerStore;
 use crate::autopilot::store::AutopilotStore;
@@ -12,10 +13,11 @@ use crate::editing_studio::storyboard::{
         StoryboardCheckOptions, StoryboardGateMode, detect_montage_drift,
         evaluate_storyboard_with_options,
     },
-    derive_plans_from_document, normalize_storyboard_pause_mode,
-    compute_voice_duration_us, count_open_blocking_comments,
+    compute_voice_duration_us, count_open_blocking_comments, derive_plans_from_document,
+    normalize_storyboard_pause_mode,
     sheet::{
-        build_animatic_plan, ensure_plan_composite_preview, render_storyboard_sheets,
+        build_animatic_plan, default_storyboard_zip_filename, ensure_plan_composite_preview,
+        export_storyboard_images_zip, preview_dimensions_for_aspect, render_storyboard_sheets,
         storyboard_cache_dir,
     },
     store::{NewStoryboardComment, StoryboardStore},
@@ -54,6 +56,16 @@ pub fn pick_effective_composition(
         .or_else(|| explicit.map(str::to_owned))
         .unwrap_or_else(|| "main".to_owned());
     (active_comp, effective_comp_id)
+}
+
+/// Construit le nom de fichier ZIP par défaut pour la boîte de dialogue d'export UI.
+pub fn default_zip_filename_for_request(project_id: &str, params: &Value) -> String {
+    let comp_id_opt = opt_str(params, "compositionId", "composition_id");
+    let act_filter = opt_str(params, "actId", "act_id");
+    let effective_comp_id = load_context(project_id, comp_id_opt.as_deref())
+        .map(|(_, _, cid)| cid)
+        .unwrap_or_else(|_| comp_id_opt.unwrap_or_else(|| "main".to_owned()));
+    default_storyboard_zip_filename(project_id, &effective_comp_id, act_filter.as_deref())
 }
 
 pub fn read_storyboard_pause_mode(project_id: &str) -> String {
@@ -274,6 +286,25 @@ pub fn build_board_state(
     composition_id: Option<&str>,
     act_filter: Option<&str>,
 ) -> Result<StoryboardBoardState, (&'static str, String)> {
+    build_board_state_inner(project_id, composition_id, act_filter, true)
+}
+
+/// Construit l'état complet du Storyboard SANS pré-rendre les vignettes 480 px (pour `export_zip`
+/// et `render_sheet`, évitant double passe 480→960 et double overlay).
+pub fn build_board_state_without_previews(
+    project_id: &str,
+    composition_id: Option<&str>,
+    act_filter: Option<&str>,
+) -> Result<StoryboardBoardState, (&'static str, String)> {
+    build_board_state_inner(project_id, composition_id, act_filter, false)
+}
+
+fn build_board_state_inner(
+    project_id: &str,
+    composition_id: Option<&str>,
+    act_filter: Option<&str>,
+    hydrate_previews: bool,
+) -> Result<StoryboardBoardState, (&'static str, String)> {
     let (doc, comp, comp_id) = load_context(project_id, composition_id)?;
     let sb = StoryboardStore::open().map_err(|e| ("storyboard_store_failed", e))?;
     let meta = sb
@@ -297,18 +328,23 @@ pub fn build_board_state(
         &comments,
         &opened,
     );
-    let cache_dir = storyboard_cache_dir(project_id);
-    for plan in &mut plans {
-        let is_video = plan.video_overlay.is_some()
-            || matches!(plan.target_medium.as_str(), "video_clip" | "ai_video_clip");
-        let missing_preview = plan
-            .preview_image_path
-            .as_deref()
-            .is_none_or(|p| p.trim().is_empty());
-        if (is_video || missing_preview)
-            && let Ok(preview) = ensure_plan_composite_preview(&cache_dir, plan, 480, 270)
-        {
-            plan.preview_image_path = Some(preview.to_string_lossy().into_owned());
+    let aspect_ratio = aspect_ratio_of(comp.as_ref());
+    if hydrate_previews {
+        let cache_dir = storyboard_cache_dir(project_id);
+        let (preview_w, preview_h) = preview_dimensions_for_aspect(480, &aspect_ratio);
+        for plan in &mut plans {
+            let is_video = plan.video_overlay.is_some()
+                || matches!(plan.target_medium.as_str(), "video_clip" | "ai_video_clip");
+            let missing_preview = plan
+                .preview_image_path
+                .as_deref()
+                .is_none_or(|p| p.trim().is_empty());
+            if (is_video || missing_preview)
+                && let Ok(preview) =
+                    ensure_plan_composite_preview(&cache_dir, plan, preview_w, preview_h)
+            {
+                plan.preview_image_path = Some(preview.to_string_lossy().into_owned());
+            }
         }
     }
     let pause_mode = read_storyboard_pause_mode(project_id);
@@ -351,7 +387,7 @@ pub fn build_board_state(
         schema_version: STORYBOARD_SCHEMA_VERSION,
         project_id: project_id.to_owned(),
         composition_id: comp_id,
-        aspect_ratio: aspect_ratio_of(comp.as_ref()),
+        aspect_ratio,
         total_duration_us,
         unified_short_mode,
         pause_after_storyboard: pause_after,
@@ -688,7 +724,11 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
                 .get("width")
                 .and_then(Value::as_u64)
                 .unwrap_or(1920) as u32;
-            let state = build_board_state(project_id, comp_id_opt.as_deref(), act_filter.as_deref())?;
+            let state = build_board_state_without_previews(
+                project_id,
+                comp_id_opt.as_deref(),
+                act_filter.as_deref(),
+            )?;
             let filtered: Vec<_> = state
                 .plans
                 .into_iter()
@@ -717,6 +757,68 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
             .map_err(|e| ("storyboard_sheet_record_failed", e))?;
             serde_json::to_value(report).map_err(|e| ("serialization_failed", e.to_string()))
         }
+        "studio.storyboard.export_zip" => {
+            let act_filter = opt_str(params, "actId", "act_id");
+            let width = params
+                .get("width")
+                .and_then(Value::as_u64)
+                .unwrap_or(960) as u32;
+            let explicit_output = opt_str(params, "outputPath", "output_path");
+            let state = build_board_state_without_previews(
+                project_id,
+                comp_id_opt.as_deref(),
+                act_filter.as_deref(),
+            )?;
+            let filtered: Vec<_> = state
+                .plans
+                .into_iter()
+                .filter(|p| act_filter.as_deref().is_none_or(|a| a == "all" || p.act_id == a))
+                .collect();
+            if filtered.is_empty() {
+                return Err((
+                    "storyboard_empty",
+                    "Aucun plan disponible dans le storyboard à exporter.".to_owned(),
+                ));
+            }
+            let cache_dir = storyboard_cache_dir(project_id);
+            let raw_dest = if let Some(path_str) = explicit_output {
+                PathBuf::from(path_str)
+            } else {
+                cache_dir.join(default_storyboard_zip_filename(
+                    project_id,
+                    &state.composition_id,
+                    act_filter.as_deref(),
+                ))
+            };
+            let dest_path = if raw_dest
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+            {
+                raw_dest
+            } else {
+                let mut os = raw_dest.into_os_string();
+                os.push(".zip");
+                PathBuf::from(os)
+            };
+            let report = export_storyboard_images_zip(
+                &cache_dir,
+                &dest_path,
+                project_id,
+                &state.composition_id,
+                &state.aspect_ratio,
+                &filtered,
+                width,
+            )
+            .map_err(|e| ("storyboard_export_zip_failed", e))?;
+            let mut out =
+                serde_json::to_value(report).map_err(|e| ("serialization_failed", e.to_string()))?;
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("ok".to_owned(), json!(true));
+                obj.insert("cancelled".to_owned(), json!(false));
+            }
+            Ok(out)
+        }
         "studio.storyboard.diff_since_visit" => {
             let state = build_board_state(project_id, comp_id_opt.as_deref(), None)?;
             let sb = StoryboardStore::open().map_err(|e| ("storyboard_store_failed", e))?;
@@ -735,7 +837,7 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
         }
         "studio.storyboard.animatic_plan" => {
             let (doc, comp, comp_id) = load_context(project_id, comp_id_opt.as_deref())?;
-            let state = build_board_state(project_id, Some(&comp_id), None)?;
+            let state = build_board_state_without_previews(project_id, Some(&comp_id), None)?;
             let cache_dir = storyboard_cache_dir(project_id);
             let animatic = build_animatic_plan(
                 &cache_dir,
@@ -761,7 +863,7 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
 #[cfg(test)]
 mod approval_guard_tests {
     use super::validate_plans_approvable;
-    use crate::editing_studio::storyboard::{StoryboardPlanView};
+    use crate::editing_studio::storyboard::StoryboardPlanView;
 
     fn dummy_plan(seq: u32, working: bool, media: Option<&str>, rights: bool) -> StoryboardPlanView {
         StoryboardPlanView {

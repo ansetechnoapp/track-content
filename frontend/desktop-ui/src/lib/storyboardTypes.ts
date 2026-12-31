@@ -200,3 +200,71 @@ export interface StoryboardAnimaticPlan {
   voiceStartUs: number;
   slides: StoryboardAnimaticSlide[];
 }
+
+export interface StoryboardZipExportReport {
+  ok?: boolean;
+  cancelled?: boolean;
+  projectId?: string;
+  compositionId?: string;
+  aspectRatio?: string;
+  planFingerprintsHash?: string;
+  totalPlans?: number;
+  imageCount?: number;
+  outputPath?: string;
+  archiveSizeBytes?: number;
+  sha256?: string;
+}
+
+export interface StoryboardZipPickOutputResult {
+  ok?: boolean;
+  cancelled?: boolean;
+  outputPath?: string;
+}
+
+export interface StoryboardZipStartResult {
+  ok?: boolean;
+  started?: boolean;
+  cancelled?: boolean;
+  runId?: string;
+  totalPlans?: number;
+  outputPath?: string;
+}
+
+export interface StoryboardZipProgressPayload {
+  projectId: string;
+  runId: string;
+  running: boolean;
+  donePlans: number;
+  totalPlans: number;
+  message: string;
+  outputPath?: string;
+}
+
+export interface StoryboardZipFinishedPayload {
+  projectId: string;
+  runId: string;
+  running: boolean;
+  ok: boolean;
+  cancelled?: boolean;
+  totalPlans?: number;
+  imageCount?: number;
+  outputPath?: string;
+  archiveSizeBytes?: number;
+  sha256?: string;
+  error?: string | null;
+}
+
+export interface StoryboardZipStatusSnapshot {
+  projectId: string;
+  activeProjectId?: string | null;
+  busyOtherProject?: boolean;
+  runId: string;
+  running: boolean;
+  donePlans: number;
+  totalPlans: number;
+  message: string;
+  outputPath: string | null;
+  imageCount: number | null;
+  archiveSizeBytes: number | null;
+  error: string | null;
+}

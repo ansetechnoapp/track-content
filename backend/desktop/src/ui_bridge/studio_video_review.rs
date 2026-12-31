@@ -9,19 +9,30 @@
 
 use super::handlers::BridgeContext;
 use super::protocol::PushEvent;
+use crate::editing_studio::motion_craft::{
+    ensure_dirty_live_scenes_baked_with_progress, find_dirty_live_scene_clip_ids,
+};
+use crate::editing_studio::native_export::{
+    AudioMode, CANCELLED, NativeRenderRequest, execute_native_unified_render, preview_size,
+    transcode_lightweight_mp4,
+};
 use crate::editing_studio::targeted_edits::TargetedEditRequest;
 use crate::editing_studio::{
-    CommentDraft, FrameIndex, FramePoint, StudioStore, Version, import_request_cancellable,
-    inspect_media_cancellable, save_frame_proof,
+    CommentDraft, Composition, FrameIndex, FramePoint, StudioStore, Version,
+    import_request_cancellable, inspect_media_cancellable, save_frame_proof,
 };
+use crate::workspace_leases::scoped::ScopedZoneLease;
+use crate::workspace_leases::{LeaseAcquireRequest, LeaseOwnerKind, LeaseScopeKind};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    fs,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 type RpcResult = Result<Value, (&'static str, String)>;
@@ -905,7 +916,7 @@ pub fn handle_version_export_copy(project_id: &str, params: &Value) -> RpcResult
     else {
         return Ok(json!({ "cancelled": true }));
     };
-    std::fs::copy(&version.storage_path, &target).map_err(|error| {
+    fs::copy(&version.storage_path, &target).map_err(|error| {
         (
             "video_review.export",
             format!("La copie de la version a échoué : {error}"),
@@ -913,7 +924,7 @@ pub fn handle_version_export_copy(project_id: &str, params: &Value) -> RpcResult
     })?;
     let copied = crate::editing_studio::hash_file(&target).map_err(store_error("video_review.export"))?;
     if !copied.eq_ignore_ascii_case(&version.sha256) {
-        let _ = std::fs::remove_file(&target);
+        let _ = fs::remove_file(&target);
         return Err((
             "video_review.export",
             "La copie ne correspond pas au SHA-256 de la version présentée.".to_owned(),
@@ -938,6 +949,778 @@ fn sanitize_file_name(name: &str) -> String {
             }
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Partage rapide basse résolution (240p ou 360p au choix) pour revue rapide
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct QuickShareState {
+    project_id: String,
+    run_id: String,
+    running: bool,
+    resolution: u32,
+    progress: f32,
+    message: String,
+    output_path: Option<String>,
+    size_bytes: Option<u64>,
+    error: Option<String>,
+    cancel_flag: Option<Arc<AtomicBool>>,
+}
+
+impl QuickShareState {
+    fn to_json_for_project(&self, project_id: &str) -> Value {
+        let other_busy = self.running
+            && !self.project_id.is_empty()
+            && !project_id.is_empty()
+            && self.project_id != project_id;
+        if other_busy {
+            return json!({
+                "projectId": project_id,
+                "activeProjectId": self.project_id,
+                "busyOtherProject": true,
+                "runId": "",
+                "running": false,
+                "resolution": 0,
+                "progress": 0.0,
+                "message": "",
+                "outputPath": Value::Null,
+                "sizeBytes": Value::Null,
+                "error": Value::Null,
+            });
+        }
+        if !self.project_id.is_empty() && !project_id.is_empty() && self.project_id != project_id {
+            return json!({
+                "projectId": project_id,
+                "activeProjectId": Value::Null,
+                "busyOtherProject": false,
+                "runId": "",
+                "running": false,
+                "resolution": 0,
+                "progress": 0.0,
+                "message": "",
+                "outputPath": Value::Null,
+                "sizeBytes": Value::Null,
+                "error": Value::Null,
+            });
+        }
+        json!({
+            "projectId": self.project_id,
+            "activeProjectId": if self.running { json!(self.project_id) } else { Value::Null },
+            "busyOtherProject": false,
+            "runId": self.run_id,
+            "running": self.running,
+            "resolution": self.resolution,
+            "progress": self.progress,
+            "message": self.message,
+            "outputPath": self.output_path,
+            "sizeBytes": self.size_bytes,
+            "error": self.error,
+        })
+    }
+}
+
+fn quick_share_state() -> &'static Mutex<QuickShareState> {
+    static STATE: OnceLock<Mutex<QuickShareState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(QuickShareState::default()))
+}
+
+fn parse_quick_share_resolution(raw_value: Option<&Value>) -> Result<u32, (&'static str, String)> {
+    let raw = match raw_value {
+        None | Some(Value::Null) => return Ok(360),
+        Some(Value::Number(num)) => num.as_u64(),
+        Some(Value::String(text)) => text
+            .trim()
+            .trim_end_matches(['p', 'P'])
+            .parse::<u64>()
+            .ok(),
+        _ => None,
+    };
+    match raw {
+        Some(240) => Ok(240),
+        Some(360) => Ok(360),
+        _ => Err(invalid(
+            "Résolution de partage rapide invalide : choisissez 240p ou 360p.",
+        )),
+    }
+}
+
+fn parse_quick_share_source_mode(raw: Option<String>) -> Result<&'static str, (&'static str, String)> {
+    match raw.as_deref() {
+        None | Some("live") => Ok("live"),
+        Some("render") => Ok("render"),
+        Some(other) => Err(invalid(format!(
+            "Mode source invalide : '{other}' (attendu 'live' ou 'render')."
+        ))),
+    }
+}
+
+/// Validation stricte d'un segment de chemin identifiant un projet ou une composition,
+/// alignée sur `composition::safe_path_component` (`[A-Za-z0-9_-]{1,120}`).
+fn safe_path_component(value: &str) -> Result<String, String> {
+    if value.is_empty()
+        || value.len() > 120
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(
+            "L’identifiant du projet ou du montage ne peut pas former un chemin sûr.".into(),
+        );
+    }
+    Ok(value.to_owned())
+}
+
+fn quick_share_default_file_name(stem: &str, resolution: u32) -> String {
+    let cleaned = sanitize_file_name(stem);
+    let trimmed = cleaned.trim().trim_matches('.');
+    let base = if trimmed.is_empty() { "video" } else { trimmed };
+    format!("{base}_partage_{resolution}p.mp4")
+}
+
+fn ensure_mp4_extension(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+    {
+        path
+    } else {
+        let mut os = path.into_os_string();
+        os.push(".mp4");
+        PathBuf::from(os)
+    }
+}
+
+fn unique_temp_mp4_sibling(dest: &Path, run_id: &str) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("partage.mp4");
+    parent.join(format!(".{name}.{run_id}.tmp.mp4"))
+}
+
+struct TempMp4Guard {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempMp4Guard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempMp4Guard {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+enum QuickShareSource {
+    LiveComposition {
+        composition: Box<Composition>,
+        composition_root: PathBuf,
+        out_w: u32,
+        out_h: u32,
+    },
+    RenderedFile {
+        source_path: PathBuf,
+        out_w: u32,
+        out_h: u32,
+    },
+}
+
+fn broadcast_quick_share_progress(
+    hub: &Option<Arc<super::ws::EventHub>>,
+    project_id: &str,
+    run_id: &str,
+    resolution: u32,
+    progress: f32,
+    message: &str,
+    output_path: &Path,
+) {
+    let clamped = progress.clamp(0.0, 0.99);
+    if let Ok(mut guard) = quick_share_state().lock()
+        && guard.run_id == run_id
+    {
+        guard.progress = clamped;
+        guard.message = message.to_owned();
+    }
+    if let Some(event_hub) = hub {
+        event_hub.broadcast(&PushEvent::new(
+            "studio.video_review.quick_share_progress",
+            json!({
+                "projectId": project_id,
+                "runId": run_id,
+                "running": true,
+                "resolution": resolution,
+                "progress": clamped,
+                "message": message,
+                "outputPath": output_path.to_string_lossy(),
+            }),
+        ));
+    }
+}
+
+pub fn handle_quick_share_start(
+    project_id: &str,
+    params: &Value,
+    context: &BridgeContext,
+) -> RpcResult {
+    if project_id.trim().is_empty() {
+        return Err(("no_active_project", "Sélectionnez d’abord un projet actif.".to_owned()));
+    }
+    // Lecture directe dans `handle_quick_share_start` pour la détection statique `rpc-catalog.mjs`.
+    let resolution = parse_quick_share_resolution(params.get("resolution"))?;
+    let source_mode = parse_quick_share_source_mode(optional_str(params, "sourceMode"))?;
+    let explicit_output = optional_str(params, "outputPath");
+
+    if context.render_controller.is_running() {
+        return Err((
+            "quick_share_busy",
+            "Un export ou un rendu est déjà en cours dans le Studio. Attendez sa fin avant de lancer le partage rapide."
+                .to_owned(),
+        ));
+    }
+
+    if let Ok(guard) = quick_share_state().lock()
+        && guard.running
+    {
+        return Err((
+            "quick_share_busy",
+            "Un partage rapide est déjà en cours. Attendez sa fin ou annulez-le.".to_owned(),
+        ));
+    }
+
+    let store = open_store().map_err(store_error("video_review.quick_share"))?;
+    let (source, default_stem, out_w, out_h, lease_resource_id) = if source_mode == "render" {
+        let version_id = required_str(params, "versionId")?;
+        let version = version_in_project(&store, project_id, &version_id)
+            .map_err(store_error("video_review.quick_share"))?;
+        let src_path = PathBuf::from(&version.storage_path);
+        if !src_path.is_file() {
+            return Err((
+                "video_review.quick_share",
+                "Le fichier vidéo de cette version n’est plus disponible.".to_owned(),
+            ));
+        }
+        if version.width < 2 || version.height < 2 {
+            return Err((
+                "video_review.quick_share",
+                "Cette version ne contient pas de flux vidéo redimensionnable.".to_owned(),
+            ));
+        }
+        let render_name = store
+            .list_renders(project_id, 0, 100)
+            .map_err(store_error("video_review.quick_share"))?
+            .into_iter()
+            .find(|render| render.render_id == version.render_id)
+            .map(|render| render.name)
+            .unwrap_or_else(|| "rendu".to_owned());
+        let (w, h) = preview_size(version.width, version.height, resolution)
+            .map_err(store_error("video_review.quick_share"))?;
+        (
+            QuickShareSource::RenderedFile {
+                source_path: src_path,
+                out_w: w,
+                out_h: h,
+            },
+            format!("{render_name}_v{}", version.version_number),
+            w,
+            h,
+            version.version_id,
+        )
+    } else {
+        let comps = store
+            .list_compositions(project_id)
+            .map_err(store_error("video_review.quick_share"))?;
+        let requested_cid = optional_str(params, "compositionId");
+        let comp = if let Some(cid) = requested_cid {
+            comps
+                .into_iter()
+                .find(|c| c.composition_id == cid)
+                .ok_or((
+                    "video_review.quick_share",
+                    format!("Composition introuvable : {cid}"),
+                ))?
+        } else {
+            comps.into_iter().next().ok_or((
+                "video_review.quick_share",
+                "Aucune composition disponible dans ce projet.".to_owned(),
+            ))?
+        };
+        let has_visuals = !comp.video_clips.is_empty()
+            || !comp.image_clips.is_empty()
+            || !comp.text_clips.is_empty()
+            || !comp.graphic_clips.is_empty()
+            || !comp.quiz_clips.is_empty()
+            || !comp.image_sequencers.is_empty();
+        if !has_visuals {
+            return Err((
+                "video_review.quick_share",
+                "Ajoutez au moins un visuel ou un titre avant de lancer un partage rapide vidéo."
+                    .to_owned(),
+            ));
+        }
+        comp.validate()
+            .map_err(store_error("video_review.quick_share"))?;
+        let (w, h) = preview_size(comp.width.max(2), comp.height.max(2), resolution)
+            .map_err(store_error("video_review.quick_share"))?;
+        let desktop = crate::desktop_data::root()
+            .map_err(store_error("video_review.quick_share"))?;
+        let safe_pid =
+            safe_path_component(project_id).map_err(store_error("video_review.quick_share"))?;
+        let safe_cid = safe_path_component(&comp.composition_id)
+            .map_err(store_error("video_review.quick_share"))?;
+        let composition_root = desktop
+            .join("editing-studio")
+            .join(safe_pid)
+            .join("compositions")
+            .join(safe_cid);
+        let stem = comp.name.clone();
+        let resource_id = comp.composition_id.clone();
+        (
+            QuickShareSource::LiveComposition {
+                composition: Box::new(comp),
+                composition_root,
+                out_w: w,
+                out_h: h,
+            },
+            stem,
+            w,
+            h,
+            resource_id,
+        )
+    };
+
+    let suggested = quick_share_default_file_name(&default_stem, resolution);
+    let dest_path = if let Some(explicit) = explicit_output {
+        ensure_mp4_extension(PathBuf::from(explicit))
+    } else {
+        let Some(chosen) = rfd::FileDialog::new()
+            .set_title(format!("Enregistrer le partage rapide ({resolution}p)"))
+            .set_file_name(&suggested)
+            .add_filter("Vidéo MP4", &["mp4"])
+            .save_file()
+        else {
+            return Ok(json!({ "ok": true, "cancelled": true }));
+        };
+        ensure_mp4_extension(chosen)
+    };
+
+    if let Some(parent) = dest_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|e| {
+            (
+                "video_review.quick_share",
+                format!("Création du dossier de destination impossible : {e}"),
+            )
+        })?;
+    }
+
+    // Revérifie `render_controller` après le retour du dialogue OS et acquiert un bail `Render`.
+    if context.render_controller.is_running() {
+        return Err((
+            "quick_share_busy",
+            "Un export ou un rendu a démarré pendant le choix du fichier.".to_owned(),
+        ));
+    }
+    let lease_request = LeaseAcquireRequest {
+        account_id: None,
+        project_id: project_id.to_owned(),
+        scope_kind: Some(LeaseScopeKind::Render),
+        resource_id: Some(lease_resource_id),
+        owner_kind: Some(LeaseOwnerKind::BackgroundJob),
+        owner_id: "quick_share_worker".to_owned(),
+        owner_label: "Partage rapide".to_owned(),
+        owner_pid: None,
+        mode: None,
+        task_summary: format!("Partage rapide {resolution}p"),
+        ttl_ms: None,
+        progress_current: Some(0),
+        progress_total: Some(100),
+    };
+    let active_lease = ScopedZoneLease::acquire(lease_request, context.hub.clone(), false)
+        .map_err(|error| ("quick_share_busy", error.message))?;
+
+    let run_id = format!("qs_{}", uuid::Uuid::new_v4().simple());
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let initial_msg = format!("Préparation du partage rapide {resolution}p ({out_w}×{out_h})…");
+    {
+        let mut guard = quick_share_state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.running {
+            return Err((
+                "quick_share_busy",
+                "Un partage rapide est déjà en cours.".to_owned(),
+            ));
+        }
+        *guard = QuickShareState {
+            project_id: project_id.to_owned(),
+            run_id: run_id.clone(),
+            running: true,
+            resolution,
+            progress: 0.03,
+            message: initial_msg.clone(),
+            output_path: Some(dest_path.to_string_lossy().into_owned()),
+            size_bytes: None,
+            error: None,
+            cancel_flag: Some(Arc::clone(&cancel_flag)),
+        };
+    }
+
+    let hub = context.hub.clone();
+    let worker_project_id = project_id.to_owned();
+    let worker_run_id = run_id.clone();
+    let worker_dest = dest_path.clone();
+
+    std::thread::Builder::new()
+        .name("ui-v2-video-review-quick-share".to_owned())
+        .spawn(move || {
+            let mut active_lease = active_lease;
+            let started = Instant::now();
+            let mut temp_guard =
+                TempMp4Guard::new(unique_temp_mp4_sibling(&worker_dest, &worker_run_id));
+            broadcast_quick_share_progress(
+                &hub,
+                &worker_project_id,
+                &worker_run_id,
+                resolution,
+                0.05,
+                &initial_msg,
+                &worker_dest,
+            );
+
+            let exec_result: Result<(), String> = match source {
+                QuickShareSource::RenderedFile {
+                    source_path,
+                    out_w,
+                    out_h,
+                } => {
+                    let mut on_progress = |pct: f32, msg: &str| {
+                        let pct_u32 = (pct.clamp(0.0, 1.0) * 100.0).round() as u32;
+                        if active_lease.heartbeat_if_due(4_000, Some(pct_u32), Some(100), Some(msg))
+                        {
+                            cancel_flag.store(true, Ordering::Release);
+                        }
+                        broadcast_quick_share_progress(
+                            &hub,
+                            &worker_project_id,
+                            &worker_run_id,
+                            resolution,
+                            pct,
+                            msg,
+                            &worker_dest,
+                        );
+                    };
+                    transcode_lightweight_mp4(
+                        &source_path,
+                        temp_guard.path(),
+                        out_w,
+                        out_h,
+                        resolution,
+                        &cancel_flag,
+                        &mut on_progress,
+                    )
+                }
+                QuickShareSource::LiveComposition {
+                    mut composition,
+                    composition_root,
+                    out_w,
+                    out_h,
+                } => {
+                    let _ = fs::create_dir_all(&composition_root);
+                    let mut baked_any = false;
+                    let bake_res: Result<(), String> = (|| {
+                        let dirty =
+                            find_dirty_live_scene_clip_ids(&worker_project_id, &composition, None)?;
+                        if dirty.is_empty() {
+                            return Ok(());
+                        }
+                        baked_any = true;
+                        let mut bake_store = StudioStore::open()?;
+                        let summary = ensure_dirty_live_scenes_baked_with_progress(
+                            &mut bake_store,
+                            &worker_project_id,
+                            &mut composition,
+                            None,
+                            Some(&cancel_flag),
+                            |progress| {
+                                let frac = progress.index.saturating_sub(1) as f32
+                                    / progress.total.max(1) as f32;
+                                let pct = 0.05 + frac * 0.30;
+                                let msg = format!(
+                                    "Cuisson LiveScene {}/{} · {}…",
+                                    progress.index, progress.total, progress.component
+                                );
+                                let pct_u32 = (pct * 100.0).round() as u32;
+                                if active_lease.heartbeat_if_due(
+                                    4_000,
+                                    Some(pct_u32),
+                                    Some(100),
+                                    Some(msg.as_str()),
+                                ) {
+                                    cancel_flag.store(true, Ordering::Release);
+                                }
+                                broadcast_quick_share_progress(
+                                    &hub,
+                                    &worker_project_id,
+                                    &worker_run_id,
+                                    resolution,
+                                    pct,
+                                    &msg,
+                                    &worker_dest,
+                                );
+                            },
+                        )?;
+                        if !summary.baked_clip_ids.is_empty()
+                            && let Some(event_hub) = &hub
+                        {
+                            event_hub.broadcast(&PushEvent::new(
+                                "studio.composition.updated",
+                                json!({
+                                    "projectId": worker_project_id,
+                                    "composition": &composition,
+                                }),
+                            ));
+                        }
+                        if summary.cancelled || cancel_flag.load(Ordering::Acquire) {
+                            return Err(CANCELLED.to_owned());
+                        }
+                        Ok(())
+                    })();
+
+                    match bake_res {
+                        Err(err) => Err(err),
+                        Ok(()) => {
+                            let render_start = if baked_any { 0.35_f32 } else { 0.06_f32 };
+                            let request = NativeRenderRequest {
+                                composition: &composition,
+                                range_us: None,
+                                output: temp_guard.path(),
+                                composition_root: &composition_root,
+                                output_size: Some((out_w, out_h)),
+                                audio: AudioMode::Direct,
+                            };
+                            let mut last_pct = render_start;
+                            let mut last_emit = Instant::now() - Duration::from_secs(1);
+                            execute_native_unified_render(&request, &cancel_flag, &mut |step| {
+                                if let Some(step) = step {
+                                    let mut reached_end = false;
+                                    if let Some(done) = step.done {
+                                        if done >= 0.99 {
+                                            reached_end = true;
+                                        }
+                                        last_pct = (render_start
+                                            + done.clamp(0.0, 1.0) * (0.96 - render_start))
+                                            .min(0.96);
+                                    }
+                                    let pct_u32 = (last_pct * 100.0).round() as u32;
+                                    if active_lease.heartbeat_if_due(
+                                        4_000,
+                                        Some(pct_u32),
+                                        Some(100),
+                                        Some(step.message.as_str()),
+                                    ) {
+                                        cancel_flag.store(true, Ordering::Release);
+                                    }
+                                    if reached_end || last_emit.elapsed() >= Duration::from_millis(250)
+                                    {
+                                        last_emit = Instant::now();
+                                        broadcast_quick_share_progress(
+                                            &hub,
+                                            &worker_project_id,
+                                            &worker_run_id,
+                                            resolution,
+                                            last_pct,
+                                            &step.message,
+                                            &worker_dest,
+                                        );
+                                    }
+                                }
+                                Ok(())
+                            })
+                            .map(|_| ())
+                        }
+                    }
+                }
+            };
+
+            let final_result: Result<u64, (bool, String)> = match exec_result {
+                Ok(()) => {
+                    if cancel_flag.load(Ordering::Acquire) {
+                        Err((true, "Partage rapide annulé.".to_owned()))
+                    } else {
+                        if worker_dest.exists() {
+                            let _ = fs::remove_file(&worker_dest);
+                        }
+                        match fs::rename(temp_guard.path(), &worker_dest) {
+                            Ok(()) => {
+                                temp_guard.disarm();
+                                fs::metadata(&worker_dest)
+                                    .map(|meta| meta.len())
+                                    .map_err(|e| {
+                                        (
+                                            false,
+                                            format!(
+                                                "Vérification du fichier exporté impossible : {e}"
+                                            ),
+                                        )
+                                    })
+                            }
+                            Err(error) => Err((
+                                false,
+                                format!("Enregistrement final du MP4 impossible : {error}"),
+                            )),
+                        }
+                    }
+                }
+                Err(error) => {
+                    let was_cancelled =
+                        cancel_flag.load(Ordering::Acquire) || error == CANCELLED;
+                    Err((
+                        was_cancelled,
+                        if was_cancelled {
+                            "Partage rapide annulé.".to_owned()
+                        } else {
+                            error
+                        },
+                    ))
+                }
+            };
+
+            drop(active_lease);
+
+            let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let payload = match final_result {
+                Ok(size_bytes) => {
+                    if let Ok(mut guard) = quick_share_state().lock()
+                        && guard.run_id == worker_run_id
+                    {
+                        guard.running = false;
+                        guard.progress = 1.0;
+                        guard.message = format!("Partage {resolution}p prêt.");
+                        guard.size_bytes = Some(size_bytes);
+                        guard.error = None;
+                        guard.cancel_flag = None;
+                    }
+                    json!({
+                        "projectId": worker_project_id,
+                        "runId": worker_run_id,
+                        "running": false,
+                        "ok": true,
+                        "cancelled": false,
+                        "resolution": resolution,
+                        "width": out_w,
+                        "height": out_h,
+                        "outputPath": worker_dest.to_string_lossy(),
+                        "sizeBytes": size_bytes,
+                        "durationMs": duration_ms,
+                    })
+                }
+                Err((was_cancelled, message)) => {
+                    if let Ok(mut guard) = quick_share_state().lock()
+                        && guard.run_id == worker_run_id
+                    {
+                        guard.running = false;
+                        guard.progress = 0.0;
+                        guard.message = message.clone();
+                        guard.error = if was_cancelled { None } else { Some(message.clone()) };
+                        guard.cancel_flag = None;
+                    }
+                    json!({
+                        "projectId": worker_project_id,
+                        "runId": worker_run_id,
+                        "running": false,
+                        "ok": false,
+                        "cancelled": was_cancelled,
+                        "resolution": resolution,
+                        "width": out_w,
+                        "height": out_h,
+                        "outputPath": worker_dest.to_string_lossy(),
+                        "durationMs": duration_ms,
+                        "error": if was_cancelled { Value::Null } else { json!(message) },
+                    })
+                }
+            };
+            if let Some(event_hub) = hub {
+                event_hub.broadcast(&PushEvent::new(
+                    "studio.video_review.quick_share_finished",
+                    payload,
+                ));
+            }
+        })
+        .map_err(|error| {
+            if let Ok(mut guard) = quick_share_state().lock() {
+                guard.running = false;
+                guard.cancel_flag = None;
+            }
+            (
+                "quick_share_start_failed",
+                format!("Impossible de démarrer le partage rapide : {error}"),
+            )
+        })?;
+
+    Ok(json!({
+        "ok": true,
+        "started": true,
+        "cancelled": false,
+        "runId": run_id,
+        "resolution": resolution,
+        "width": out_w,
+        "height": out_h,
+        "outputPath": dest_path.to_string_lossy(),
+    }))
+}
+
+pub fn handle_quick_share_cancel(project_id: &str, _params: &Value) -> RpcResult {
+    let requested = quick_share_state()
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            let same_project =
+                project_id.trim().is_empty() || guard.project_id == project_id.trim();
+            if guard.running && same_project {
+                guard.cancel_flag.clone()
+            } else {
+                None
+            }
+        })
+        .is_some_and(|flag| {
+            flag.store(true, Ordering::Release);
+            true
+        });
+    Ok(json!({
+        "ok": true,
+        "cancelled": requested,
+        "message": if requested {
+            "Annulation du partage rapide en cours…"
+        } else {
+            "Aucun partage rapide en cours pour ce projet."
+        },
+    }))
+}
+
+pub fn handle_quick_share_status(project_id: &str, _params: &Value) -> RpcResult {
+    let guard = quick_share_state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Ok(guard.to_json_for_project(project_id.trim()))
 }
 
 pub fn handle_share_instant(project_id: &str, params: &Value) -> RpcResult {
@@ -1024,6 +1807,11 @@ pub fn dispatch(
         "studio.video_review.import.pick_file" => handle_import_pick_file(project_id, params),
         "studio.video_review.import.start" => handle_import_start(project_id, params, context),
         "studio.video_review.import.cancel" => handle_import_cancel(project_id, params),
+        "studio.video_review.quick_share.start" => {
+            handle_quick_share_start(project_id, params, context)
+        }
+        "studio.video_review.quick_share.cancel" => handle_quick_share_cancel(project_id, params),
+        "studio.video_review.quick_share.status" => handle_quick_share_status(project_id, params),
         "studio.video_review.version.export_copy" => handle_version_export_copy(project_id, params),
         "studio.video_review.share_instant" => handle_share_instant(project_id, params),
         _ => return None,
@@ -1033,11 +1821,59 @@ pub fn dispatch(
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_file_name;
+    use super::{
+        ensure_mp4_extension, parse_quick_share_resolution, parse_quick_share_source_mode,
+        quick_share_default_file_name, safe_path_component, sanitize_file_name,
+    };
+    use crate::editing_studio::native_export::preview_size;
+    use serde_json::json;
+    use std::path::PathBuf;
 
     #[test]
     fn export_file_names_strip_reserved_characters() {
         assert_eq!(sanitize_file_name("Rendu: final/v2"), "Rendu- final-v2");
         assert_eq!(sanitize_file_name("Clip *1*"), "Clip -1-");
+    }
+
+    #[test]
+    fn quick_share_resolution_and_source_mode_are_strictly_validated() {
+        assert_eq!(parse_quick_share_resolution(None).unwrap(), 360);
+        assert_eq!(parse_quick_share_resolution(Some(&json!(240))).unwrap(), 240);
+        assert_eq!(parse_quick_share_resolution(Some(&json!("360p"))).unwrap(), 360);
+        assert!(parse_quick_share_resolution(Some(&json!(720))).is_err());
+        assert!(parse_quick_share_resolution(Some(&json!(1080))).is_err());
+
+        assert_eq!(parse_quick_share_source_mode(None).unwrap(), "live");
+        assert_eq!(parse_quick_share_source_mode(Some("live".into())).unwrap(), "live");
+        assert_eq!(parse_quick_share_source_mode(Some("render".into())).unwrap(), "render");
+        assert!(parse_quick_share_source_mode(Some("rendr".into())).is_err());
+    }
+
+    #[test]
+    fn quick_share_safe_path_component_rejects_traversal() {
+        assert_eq!(safe_path_component("00000020").unwrap(), "00000020");
+        assert_eq!(safe_path_component("comp_main-1").unwrap(), "comp_main-1");
+        assert!(safe_path_component("..").is_err());
+        assert!(safe_path_component("../escape").is_err());
+        assert!(safe_path_component("").is_err());
+    }
+
+    #[test]
+    fn quick_share_dimensions_and_filenames_are_well_formed() {
+        assert_eq!(preview_size(1920, 1080, 240).unwrap(), (426, 240));
+        assert_eq!(preview_size(1920, 1080, 360).unwrap(), (640, 360));
+        assert_eq!(preview_size(1080, 1920, 360).unwrap(), (360, 640));
+        assert_eq!(
+            quick_share_default_file_name("EP01: Bench/Lab", 240),
+            "EP01- Bench-Lab_partage_240p.mp4"
+        );
+        assert_eq!(
+            ensure_mp4_extension(PathBuf::from("C:/tmp/revue")),
+            PathBuf::from("C:/tmp/revue.mp4")
+        );
+        assert_eq!(
+            ensure_mp4_extension(PathBuf::from("C:/tmp/revue.MP4")),
+            PathBuf::from("C:/tmp/revue.MP4")
+        );
     }
 }

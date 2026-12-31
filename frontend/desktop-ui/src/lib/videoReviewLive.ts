@@ -21,13 +21,20 @@ export interface ActiveTranscriptSegment {
   endUs: number;
 }
 
+function hasImageSequencers(comp: Composition): boolean {
+  const seq = (comp as { image_sequencers?: unknown[] }).image_sequencers;
+  return Array.isArray(seq) && seq.length > 0;
+}
+
 export function isCompositionAudioOnly(comp: Composition | null | undefined): boolean {
   if (!comp) return false;
   const hasVisual =
     (comp.video_clips?.length ?? 0) > 0 ||
     (comp.image_clips?.length ?? 0) > 0 ||
+    (comp.text_clips?.length ?? 0) > 0 ||
     (comp.graphic_clips?.length ?? 0) > 0 ||
-    (comp.quiz_clips?.length ?? 0) > 0;
+    (comp.quiz_clips?.length ?? 0) > 0 ||
+    hasImageSequencers(comp);
   return !hasVisual && (comp.audio_clips?.length ?? 0) > 0;
 }
 
@@ -39,7 +46,8 @@ export function hasAnyTimelineContent(comp: Composition | null | undefined): boo
     (comp.image_clips?.length ?? 0) > 0 ||
     (comp.text_clips?.length ?? 0) > 0 ||
     (comp.graphic_clips?.length ?? 0) > 0 ||
-    (comp.quiz_clips?.length ?? 0) > 0
+    (comp.quiz_clips?.length ?? 0) > 0 ||
+    hasImageSequencers(comp)
   );
 }
 
