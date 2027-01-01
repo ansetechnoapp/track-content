@@ -58,6 +58,7 @@ fn handle(
             let (detail, synced) = store.show_plan_with_sync(&project).map_err(rpc_error)?;
             if synced {
                 emit_active_planner(store, events)?;
+                emit_autopilot(store, events)?;
             }
             to_json(detail)
         }
@@ -68,6 +69,7 @@ fn handle(
                 .map_err(rpc_error)?;
             if synced {
                 emit_active_planner(store, events)?;
+                emit_autopilot(store, events)?;
             }
             to_json(packet)
         }
@@ -112,6 +114,9 @@ fn handle(
                 .skip_step(&project, &step, reason.as_deref())
                 .map_err(rpc_error)?;
             emit_active_planner(store, events)?;
+            if detail.plan.status == "waiting_human" {
+                emit_autopilot(store, events)?;
+            }
             if detail.plan.status == "completed" {
                 emit_channel_plan(events);
             }
@@ -201,6 +206,9 @@ fn handle(
                 .reopen_step(&project, &step, &payload)
                 .map_err(rpc_error)?;
             emit_active_planner(store, events)?;
+            if detail.plan.status == "waiting_human" {
+                emit_autopilot(store, events)?;
+            }
             emit_channel_plan(events);
             to_json(detail)
         }

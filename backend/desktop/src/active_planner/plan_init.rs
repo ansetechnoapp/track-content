@@ -143,7 +143,7 @@ impl ActivePlannerStore {
             now,
         );
         super::review_policy::apply_review_policy_to_steps(&mut steps, &effective_policy);
-        let plan = ActivePlanRecord {
+        let mut plan = ActivePlanRecord {
             plan_id: plan_id.clone(),
             account_id: context.account_id.clone(),
             channel_id: context.channel_id.clone(),
@@ -167,6 +167,16 @@ impl ActivePlannerStore {
             updated_at_ms: now,
         };
         self.insert_plan(&plan, &steps, existing_plan_id.as_deref())?;
+        if let Some(mut first_step) = steps.into_iter().next()
+            && first_step.requires_human_gate
+        {
+            let requested_by = plan.last_agent_id.clone();
+            let _ = self.ensure_human_gate_decision_for_step(
+                &mut plan,
+                &mut first_step,
+                &requested_by,
+            )?;
+        }
         self.show_plan(project_id)
     }
 

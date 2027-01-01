@@ -248,18 +248,37 @@ impl ActivePlannerStore {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| PlannerError::invalid("projectId requis pour scope=project."))?;
-                let plan = self.plan_in_scope(pid, &context)?;
-                let mut steps = self.steps_for(&plan.plan_id)?;
+                let mut plan = self.plan_in_scope(pid, &context)?;
+                let steps = self.steps_for(&plan.plan_id)?;
                 let mut editable: Vec<ActivePlanStepRecord> = steps
                     .iter()
-                    .filter(|s| matches!(s.status.as_str(), "pending" | "active"))
+                    .filter(|s| matches!(s.status.as_str(), "pending" | "active" | "waiting_human"))
                     .cloned()
+                    .collect();
+                let was_waiting_gates: std::collections::HashSet<String> = editable
+                    .iter()
+                    .filter(|s| s.status == "waiting_human" && s.requires_human_gate)
+                    .map(|s| s.step_id.clone())
                     .collect();
                 apply_review_policy_to_steps(&mut editable, &normalized);
 
                 let json_str = serde_json::to_string(&normalized)
                     .map_err(|e| PlannerError::invalid(e.to_string()))?;
                 let now = now_ms();
+                let mut pending_to_dismiss = Vec::new();
+                let mut unlocked_phase: Option<String> = None;
+                for step in &mut editable {
+                    if was_waiting_gates.contains(&step.step_id) && !step.requires_human_gate {
+                        if let Some(dec_id) = step.linked_decision_id.take() {
+                            pending_to_dismiss.push(dec_id);
+                        }
+                        step.status = "active".to_owned();
+                        step.updated_at_ms = now;
+                        if unlocked_phase.is_none() {
+                            unlocked_phase = Some(step.phase.clone());
+                        }
+                    }
+                }
                 self.database
                     .connection
                     .execute(
@@ -267,6 +286,8 @@ impl ActivePlannerStore {
                         params![json_str, now, plan.plan_id],
                     )
                     .map_err(database_error)?;
+                plan.review_policy = normalized.clone();
+                plan.updated_at_ms = now;
                 let pause_enabled = normalized.has_storyboard_pause();
                 self.database
                     .set_setting_value(
@@ -287,20 +308,67 @@ impl ActivePlannerStore {
                         .connection
                         .execute(
                             "UPDATE active_plan_steps
-                             SET requires_human_gate=?1, decision_kind=?2, objective=?3, auto_checks_json=?4, updated_at_ms=?5
-                             WHERE step_id=?6",
+                             SET requires_human_gate=?1, decision_kind=?2, objective=?3, auto_checks_json=?4,
+                                 status=?5, linked_decision_id=?6, updated_at_ms=?7
+                             WHERE step_id=?8",
                             params![
                                 if step.requires_human_gate { 1 } else { 0 },
                                 step.decision_kind,
                                 step.objective,
                                 checks_json,
+                                step.status,
+                                step.linked_decision_id,
                                 now,
                                 step.step_id,
                             ],
                         )
                         .map_err(database_error)?;
                 }
-                steps.clear();
+                for dec_id in &pending_to_dismiss {
+                    if let Err(err) = self.autopilot.dismiss_decision(
+                        dec_id,
+                        Some("Porte humaine désactivée par la politique de revue."),
+                    ) && !matches!(
+                        err.code,
+                        "decision_already_closed" | "decision_not_found"
+                    ) {
+                        return Err(super::from_autopilot(err));
+                    }
+                }
+                if unlocked_phase.is_some() && plan.status == "waiting_human" {
+                    let refreshed_steps = self.steps_for(&plan.plan_id)?;
+                    let still_waiting = refreshed_steps
+                        .iter()
+                        .any(|s| matches!(s.status.as_str(), "waiting_human" | "blocked"));
+                    if !still_waiting {
+                        self.database
+                            .connection
+                            .execute(
+                                "UPDATE active_plans SET status='active', updated_at_ms=?1 WHERE plan_id=?2",
+                                params![now, plan.plan_id],
+                            )
+                            .map_err(database_error)?;
+                        plan.status = "active".to_owned();
+                        if let Some(phase) = unlocked_phase.as_deref() {
+                            let _ = self.autopilot.sync_stage_from_planner(
+                                pid,
+                                phase,
+                                Some("running"),
+                            );
+                        }
+                    }
+                }
+                if plan.status == "active"
+                    && let Some(current_id) = plan.current_step_id.clone()
+                    && let Some(step) = editable.iter_mut().find(|s| {
+                        s.step_id == current_id
+                            && s.status == "active"
+                            && s.requires_human_gate
+                            && s.linked_decision_id.is_none()
+                    })
+                {
+                    self.ensure_human_gate_decision_for_step(&mut plan, step, "review_policy")?;
+                }
                 Ok(json!({
                     "ok": true,
                     "scope": "project",

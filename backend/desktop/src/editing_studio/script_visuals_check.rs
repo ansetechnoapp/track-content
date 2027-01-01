@@ -454,6 +454,10 @@ pub fn evaluate_script_visuals(
                 comp_counts.entry(key).or_default().push(clip.clip_id.clone());
             }
         }
+        // Regroupe les segments contigus d'un même rush vidéo découpé sur place (`split`)
+        // afin qu'une découpe continue (`source_in_us` enchaîné) compte pour 1 seul usage logique,
+        // tout en continuant de bloquer les vraies boucles (`source_in_us` redémarré).
+        let mut video_by_key_track: HashMap<(String, String), Vec<&super::VideoClip>> = HashMap::new();
         for clip in &comp.video_clips {
             if !comp.clip_is_disabled(&clip.clip_id)
                 && track_is_visible(comp, &clip.track_id)
@@ -464,7 +468,28 @@ pub fn evaluate_script_visuals(
                     .filter(|a| !a.sha256.is_empty())
                     .map(|a| format!("sha:{}", a.sha256.to_ascii_lowercase()))
                     .unwrap_or_else(|| format!("asset:{}", clip.asset_id));
-                comp_counts.entry(key).or_default().push(clip.clip_id.clone());
+                video_by_key_track
+                    .entry((key, clip.track_id.clone()))
+                    .or_default()
+                    .push(clip);
+            }
+        }
+        for ((key, _track), mut clips) in video_by_key_track {
+            clips.sort_by_key(|c| c.start_us);
+            let mut prev_end_us: Option<i64> = None;
+            let mut prev_src_end_us: Option<i64> = None;
+            for clip in clips {
+                let is_contiguous_split = prev_end_us.is_some_and(|pe| {
+                    let gap = clip.start_us.saturating_sub(pe);
+                    (-50_000..=50_000).contains(&gap)
+                }) && prev_src_end_us.is_some_and(|pse| {
+                    (clip.source_in_us - pse).abs() <= 100_000
+                });
+                if !is_contiguous_split {
+                    comp_counts.entry(key.clone()).or_default().push(clip.clip_id.clone());
+                }
+                prev_end_us = Some(clip.start_us.saturating_add(clip.duration_us));
+                prev_src_end_us = Some(clip.source_in_us.saturating_add(clip.duration_us));
             }
         }
         for (key, clip_ids) in comp_counts {
@@ -1021,8 +1046,8 @@ mod script_visuals_check_tests {
         CompositionAssetKind, CompositionKeyframe, GraphicClip, ImageClip, KeyframeInterpolation,
         ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualOrigin, ScriptVisualPassage,
         ScriptVisualPlacement, ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole,
-        ScriptVisualVoiceReference, TextClipBoxStyle, VisualBeatRole, VisualCandidateKind,
-        VisualDecision, VisualTargetMedium, VisualTimingBasis,
+        ScriptVisualVoiceReference, TextClipBoxStyle, VideoClip, VisualBeatRole,
+        VisualCandidateKind, VisualDecision, VisualTargetMedium, VisualTimingBasis,
     };
 
     fn uuid(n: u128) -> String {
@@ -1183,6 +1208,54 @@ mod script_visuals_check_tests {
                 .errors
                 .iter()
                 .any(|e| e.code == "STATIC_IMAGE_FORBIDDEN" && e.clip_ids.contains(&"img-static".to_owned()))
+        );
+    }
+
+    #[test]
+    fn split_contiguous_video_clip_counts_as_single_usage_while_real_loop_blocks() {
+        let doc = setup_timed_doc(1, 7_500_000);
+        let mut comp = Composition::blank("proj-check", "SplitVideo");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(CompositionAsset {
+            asset_id: "asset-vid".into(),
+            kind: CompositionAssetKind::Video,
+            name: "hook_motion.mp4".into(),
+            path: "C:/medias/hook_motion.mp4".into(),
+            sha256: sha('d'),
+            duration_us: 7_500_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        // 3 segments contigus issus d'un `split` (source_in_us enchaîné) -> 1 usage logique.
+        for i in 0..3 {
+            comp.video_clips.push(VideoClip {
+                clip_id: format!("v_seg_{i}"),
+                asset_id: "asset-vid".into(),
+                track_id: track_id.clone(),
+                start_us: i * 2_500_000,
+                duration_us: 2_500_000,
+                source_in_us: i * 2_500_000,
+            });
+        }
+        let split_rep = evaluate_script_visuals(&doc, Some(&comp), &[], Some("acte-01"), false);
+        assert!(
+            !split_rep.errors.iter().any(|e| e.code == "MEDIA_LOOP_OVER_LIMIT"),
+            "un split contigu ne doit pas être compté comme boucle : {:?}",
+            split_rep.errors
+        );
+
+        // Vraie boucle : même vidéo redémarrée 3 fois depuis source_in_us = 0 -> bloqué !
+        for clip in &mut comp.video_clips {
+            clip.source_in_us = 0;
+        }
+        let loop_rep = evaluate_script_visuals(&doc, Some(&comp), &[], Some("acte-01"), false);
+        assert!(
+            loop_rep.errors.iter().any(|e| e.code == "MEDIA_LOOP_OVER_LIMIT"),
+            "une vraie boucle 3x doit être bloquée"
         );
     }
 

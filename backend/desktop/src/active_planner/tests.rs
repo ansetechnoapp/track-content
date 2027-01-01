@@ -159,7 +159,10 @@ fn init_plan_auto_compiles_missing_niche_template_creates_19_steps_and_is_idempo
     let detail = store.init_plan("proj_init", None).expect("init");
     assert_eq!(detail.steps.len(), 19);
     assert_eq!(detail.plan.total_steps, 19);
-    assert_eq!(detail.steps[0].status, "active");
+    // Étape 1 (idea_angle_selection) est une porte humaine : HG-1 ouvre automatiquement la carte ◆.
+    assert_eq!(detail.steps[0].status, "waiting_human");
+    assert_eq!(detail.plan.status, "waiting_human");
+    assert!(detail.steps[0].linked_decision_id.is_some());
     assert_eq!(
         detail.plan.current_step_id.as_deref(),
         Some(detail.steps[0].step_id.as_str())
@@ -172,6 +175,15 @@ fn init_plan_auto_compiles_missing_niche_template_creates_19_steps_and_is_idempo
 
     let again = store.init_plan("proj_init", None).expect("idempotent");
     assert_eq!(again.plan.plan_id, detail.plan.plan_id);
+    assert_eq!(
+        again.steps[0].linked_decision_id,
+        detail.steps[0].linked_decision_id
+    );
+    let pending_after_again = store
+        .autopilot
+        .list_decisions(Some("proj_init"), Some("pending"))
+        .expect("pending decisions");
+    assert_eq!(pending_after_again.len(), 1);
 
     let reset = store
         .init_plan(
@@ -182,6 +194,8 @@ fn init_plan_auto_compiles_missing_niche_template_creates_19_steps_and_is_idempo
     assert_ne!(reset.plan.plan_id, detail.plan.plan_id);
     assert_eq!(reset.plan.title, "Nouveau plan");
     assert_eq!(reset.steps.len(), 19);
+    assert_eq!(reset.steps[0].status, "waiting_human");
+    assert!(reset.steps[0].linked_decision_id.is_some());
 
     store
         .database
@@ -561,6 +575,22 @@ fn resolving_human_decision_auto_resyncs_step_back_to_active_and_resets_attempts
             ],
         )],
     );
+    // HG-1 auto-ouvre la carte initiale : on la valide d'abord pour passer à la phase d'exécution.
+    let initial_packet = store.next_mission(Some("proj_resync")).expect("initial mission");
+    let initial_decision_id = initial_packet
+        .pending_human_decisions
+        .first()
+        .expect("initial auto-opened decision")
+        .decision_id
+        .clone();
+    store
+        .autopilot
+        .resolve_decision(
+            &initial_decision_id,
+            &json!({ "responseText": "Porte initiale validée" }),
+        )
+        .expect("initial resolved");
+
     let mut decision_id = None;
     for _ in 0..3 {
         let report = store
@@ -853,7 +883,7 @@ fn show_plan_and_next_mission_remain_readable_when_account_locked_and_report_syn
         vec![step(
             "write_hook",
             "script",
-            Some("review_segment"),
+            None,
             vec![check("non_empty_artifact", "exists", json!(true))],
         )],
     );
@@ -943,7 +973,7 @@ fn small_agent_loop_completes_custom_multi_step_plan_and_validates_all_four_v1_s
                 .autopilot
                 .resolve_decision(
                     &decision,
-                    &json!({ "selectedOptionId": "continue_with_adjustments" }),
+                    &json!({ "responseText": "Validé", "outcome": "approved" }),
                 )
                 .expect("resolved");
             continue;
@@ -1165,5 +1195,195 @@ fn skip_step_rejects_mandatory_step_without_human_decision_and_complete_enforces
         )
         .expect_err("cannot complete future pending step");
     assert_eq!(order_err.code, "step_out_of_order");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn complete_step_onto_human_gate_auto_creates_linked_decision_and_sets_waiting_human() {
+    let (mut store, root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_hg1_complete",
+        vec![
+            step("pacing_self_audit", "benchmark_audit", None, Vec::new()),
+            step("human_segment_review", "benchmark_audit", Some("review_segment"), Vec::new()),
+            step("final_export_and_archive", "delivery", Some("unlock_gate"), Vec::new()),
+        ],
+    );
+
+    let report = store
+        .complete_step(
+            "proj_hg1_complete",
+            "pacing_self_audit",
+            Some(&receipt("Audit rythme ok.", vec![], json!({}), json!({}))),
+        )
+        .expect("complete step");
+    assert!(report.passed);
+    assert!(report.escalated);
+    let decision_id = report.decision_id.clone().expect("auto-opened decision id");
+    assert_eq!(report.plan.status, "waiting_human");
+    let next_step = report.next_step.as_ref().expect("next step");
+    assert_eq!(next_step.step_key, "human_segment_review");
+    assert_eq!(next_step.status, "waiting_human");
+    assert_eq!(next_step.linked_decision_id.as_deref(), Some(decision_id.as_str()));
+
+    let pending = store
+        .autopilot
+        .list_decisions(Some("proj_hg1_complete"), Some("pending"))
+        .expect("pending decisions");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].decision_id, decision_id);
+    assert_eq!(pending[0].target_studio_view, "montage_video");
+    assert_eq!(pending[0].target_timecode_sec, Some(0.0));
+    assert!(pending[0].blocking);
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn block_step_on_auto_created_gate_updates_existing_card_without_duplicate() {
+    let (mut store, root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_hg1_enrich",
+        vec![
+            step("thumbnail_variants_creation", "delivery", Some("choice"), Vec::new()),
+            step("final_export_and_archive", "delivery", None, Vec::new()),
+        ],
+    );
+
+    let initial = store.show_plan("proj_hg1_enrich").expect("show");
+    let initial_id = initial.steps[0]
+        .linked_decision_id
+        .clone()
+        .expect("auto-created decision");
+    let initial_cards = store
+        .autopilot
+        .list_decisions(Some("proj_hg1_enrich"), Some("pending"))
+        .expect("pending before");
+    assert_eq!(initial_cards.len(), 1);
+    // Zéro option factice à l'ouverture automatique avant enrichissement agent.
+    assert_eq!(initial_cards[0].kind, "review_segment");
+    assert!(initial_cards[0].options.is_empty());
+    assert_eq!(initial_cards[0].target_studio_view, "frame_review");
+
+    // L'agent enrichit la carte existante avec les 3 vraies variantes de miniatures.
+    let enriched = store
+        .block_step(
+            "proj_hg1_enrich",
+            "thumbnail_variants_creation",
+            Some(&json!({
+                "reason": "Choisis la miniature finale parmi les 3 variantes générées.",
+                "agentId": "thumb-agent",
+                "requestDecision": true,
+                "decision": {
+                    "kind": "choice",
+                    "title": "Choix de miniature EP01",
+                    "prompt": "Sélectionne la variante retenue.",
+                    "options": [
+                        { "id": "thumb_a", "label": "LE VRAI PRIX" },
+                        { "id": "thumb_b", "label": "16 $ PIÈGE ?" },
+                        { "id": "thumb_c", "label": "10 000 UNITÉS" }
+                    ]
+                }
+            })),
+        )
+        .expect("enrich via block_step");
+    assert_eq!(enriched.decision_id.as_deref(), Some(initial_id.as_str()));
+
+    let after_cards = store
+        .autopilot
+        .list_decisions(Some("proj_hg1_enrich"), Some("pending"))
+        .expect("pending after");
+    assert_eq!(after_cards.len(), 1, "aucun doublon ne doit être créé");
+    assert_eq!(after_cards[0].decision_id, initial_id);
+    assert_eq!(after_cards[0].kind, "choice");
+    assert_eq!(after_cards[0].title, "Choix de miniature EP01");
+    assert_eq!(after_cards[0].options.len(), 3);
+    assert_eq!(after_cards[0].target_studio_view, "frame_review");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn show_plan_with_sync_self_heals_orphan_active_human_gate() {
+    let (mut store, root) = isolated();
+    plan_with_steps(
+        &mut store,
+        "proj_hg1_orphan",
+        vec![
+            step("pacing_self_audit", "benchmark_audit", None, Vec::new()),
+            step("human_segment_review", "benchmark_audit", Some("review_segment"), Vec::new()),
+            step("final_export_and_archive", "delivery", None, Vec::new()),
+        ],
+    );
+    let initial = store.show_plan("proj_hg1_orphan").expect("initial");
+    let gate_step_id = initial.steps[1].step_id.clone();
+
+    // Simule exactement l'état hérité d'EP01 BenchLab étape 16 : porte humaine active sans carte ◆.
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE active_plan_steps SET status='done' WHERE step_id=?1",
+            [&initial.steps[0].step_id],
+        )
+        .expect("done step 0");
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE active_plan_steps SET status='active', linked_decision_id=NULL WHERE step_id=?1",
+            [&gate_step_id],
+        )
+        .expect("orphan gate step 1");
+    store
+        .database
+        .connection
+        .execute(
+            "UPDATE active_plans SET status='active', current_step_id=?1 WHERE plan_id=?2",
+            rusqlite::params![gate_step_id, initial.plan.plan_id],
+        )
+        .expect("set plan active on orphan gate");
+
+    let (healed, synced) = store
+        .show_plan_with_sync("proj_hg1_orphan")
+        .expect("self-heal");
+    assert!(synced, "l'auto-réparation doit signaler une écriture");
+    assert_eq!(healed.plan.status, "waiting_human");
+    let healed_step = healed
+        .steps
+        .iter()
+        .find(|s| s.step_id == gate_step_id)
+        .expect("healed step");
+    assert_eq!(healed_step.status, "waiting_human");
+    let decision_id = healed_step
+        .linked_decision_id
+        .as_deref()
+        .expect("healed linked_decision_id");
+
+    let pending = store
+        .autopilot
+        .list_decisions(Some("proj_hg1_orphan"), Some("pending"))
+        .expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].decision_id, decision_id);
+    assert_eq!(pending[0].target_studio_view, "montage_video");
+    assert_eq!(pending[0].target_timecode_sec, Some(0.0));
+
+    // Un second appel doit être strictement idempotent (synced == false, toujours 1 seule carte).
+    let (_, synced_again) = store
+        .show_plan_with_sync("proj_hg1_orphan")
+        .expect("idempotent second sync");
+    assert!(!synced_again);
+    assert_eq!(
+        store
+            .autopilot
+            .list_decisions(Some("proj_hg1_orphan"), Some("pending"))
+            .expect("pending again")
+            .len(),
+        1
+    );
+
     let _ = std::fs::remove_dir_all(root);
 }

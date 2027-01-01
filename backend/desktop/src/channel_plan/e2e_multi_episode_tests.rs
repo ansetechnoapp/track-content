@@ -681,7 +681,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         assert!(pos_human < pos_niche, "human_decision must precede niche");
     }
 
-    // Boucle Petit Agent complète jusqu'à completed
+    // Boucle Petit Agent complète jusqu'à completed (gère les cartes auto-ouvertes HG-1)
     let artifact = write_artifact(&fx.root, "e2e-artifact.txt");
     let ep1_comp_id = save_clean_composition(&fx.store, "proj_ep1");
     seed_storyboard_for_ep1(&mut fx.store, "proj_ep1", &ep1_comp_id, &fx.root);
@@ -698,6 +698,16 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         );
         if packet.plan_status == "completed" {
             break;
+        }
+        if !packet.pending_human_decisions.is_empty() {
+            for pending in &packet.pending_human_decisions {
+                let _ = fx
+                    .store
+                    .planner
+                    .autopilot
+                    .resolve_decision(&pending.decision_id, &json!({ "responseText": "OK" }));
+            }
+            continue;
         }
         let step = packet.step.expect("active step");
         if let Some(dec_id) = step.linked_decision_id.as_deref() {
@@ -728,7 +738,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         .expect("ep1 in board");
     assert_eq!(ep1_board.status, "ready_to_publish");
 
-    // Reprise reopen_step après complétion
+    // Reprise reopen_step après complétion (HG-1 ouvre une nouvelle carte ◆ sur cette porte)
     let reopened = fx
         .store
         .planner
@@ -738,13 +748,14 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
             &json!({ "reason": "Corriger le générique de fin", "agentId": "e2e-agent" }),
         )
         .expect("reopen_step");
-    let reopened_step_id = reopened
+    let reopened_step = reopened
         .steps
         .iter()
         .find(|s| s.step_key == "final_export_and_archive")
-        .expect("reopened step")
-        .step_id
-        .clone();
+        .expect("reopened step");
+    let reopened_step_id = reopened_step.step_id.clone();
+    assert_eq!(reopened_step.status, "waiting_human");
+    assert!(reopened_step.linked_decision_id.is_some());
     assert!(
         reopened
             .receipts
@@ -769,7 +780,7 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
         "in_production"
     );
 
-    for _ in 0..5 {
+    for _ in 0..8 {
         let (packet, _) = fx
             .store
             .planner
@@ -777,6 +788,16 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
             .expect("next_mission reclose");
         if packet.plan_status == "completed" {
             break;
+        }
+        if !packet.pending_human_decisions.is_empty() {
+            for pending in &packet.pending_human_decisions {
+                let _ = fx
+                    .store
+                    .planner
+                    .autopilot
+                    .resolve_decision(&pending.decision_id, &json!({ "responseText": "OK" }));
+            }
+            continue;
         }
         let step = packet.step.expect("reopened step");
         if let Some(dec_id) = complete_current_step(
@@ -888,4 +909,3 @@ fn multi_episode_unified_loop_forge_to_episode2_inherits_promotions() {
 
     fx.cleanup();
 }
-

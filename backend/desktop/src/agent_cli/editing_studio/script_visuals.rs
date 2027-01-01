@@ -88,6 +88,43 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+/// Ré-hydrate automatiquement un `ScriptVisualDocument` pré-existant resté vide (`draft_text: ""`)
+/// à partir du script canonique et de la voix off de la composition cible (fix Bug #2 EP01).
+fn hydrate_empty_script_visual_document(
+    document: &mut crate::editing_studio::ScriptVisualDocument,
+    target_composition_id: Option<&str>,
+    compositions: &[Composition],
+    store: &StudioStore,
+) -> Result<(), String> {
+    if !document.script_text().trim().is_empty() {
+        return Ok(());
+    }
+    let resolved_cid = target_composition_id.or(document.composition_id.as_deref());
+    let source_comp = resolved_cid
+        .and_then(|cid| compositions.iter().find(|c| c.composition_id == cid))
+        .or_else(|| compositions.first());
+    if let Some(comp) = source_comp
+        && (!comp.text_audio.script.trim().is_empty() || !comp.text_audio.passages.is_empty())
+    {
+        crate::editing_studio::sync_script_visual_document_with_composition(document, comp);
+        return Ok(());
+    }
+    if resolved_cid.is_some()
+        && let Some(base_doc) = store.load_script_visual_document(&document.project_id)?
+        && !base_doc.script_text().trim().is_empty()
+    {
+        document.draft_text = base_doc.draft_text;
+        document.source = base_doc.source;
+        if document.voice_reference.is_none() {
+            document.voice_reference = base_doc.voice_reference;
+        }
+        if document.passages.is_empty() {
+            document.passages = base_doc.passages;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ImportRequest {
@@ -595,13 +632,19 @@ pub fn import(args: &[String]) -> Result<(), String> {
         target_composition_id.as_deref(),
     )?;
     let mut document = match existing_document {
-        Some(doc) => {
+        Some(mut doc) => {
             if request.expected_revision != doc.revision {
                 return Err(format!(
                     "Révision périmée : attendue {}, actuelle {}. Recharge Visuels du script avant de reconstruire la demande.",
                     request.expected_revision, doc.revision
                 ));
             }
+            hydrate_empty_script_visual_document(
+                &mut doc,
+                target_composition_id.as_deref(),
+                &compositions,
+                &store,
+            )?;
             doc
         }
         None => {
@@ -619,19 +662,7 @@ pub fn import(args: &[String]) -> Result<(), String> {
                 &request.project_id,
                 Some(cid),
             );
-            if let Some(comp) = compositions.iter().find(|c| c.composition_id == cid)
-                && (!comp.text_audio.script.trim().is_empty() || !comp.text_audio.passages.is_empty())
-            {
-                crate::editing_studio::sync_script_visual_document_with_composition(
-                    &mut fresh,
-                    comp,
-                );
-            } else if let Some(base_doc) = store.load_script_visual_document(&request.project_id)? {
-                fresh.draft_text = base_doc.draft_text;
-                fresh.source = base_doc.source;
-                fresh.voice_reference = base_doc.voice_reference;
-                fresh.passages = base_doc.passages;
-            }
+            hydrate_empty_script_visual_document(&mut fresh, Some(cid), &compositions, &store)?;
             fresh
         }
     };
@@ -2157,6 +2188,83 @@ mod tests {
             act_id: None,
             confirm,
         }
+    }
+
+    #[test]
+    fn hydrate_empty_existing_document_syncs_script_and_vo_reference_from_composition() {
+        let mut fixture = transfer_fixture();
+        let store = fixture.store.as_mut().unwrap();
+        let mut comp = store
+            .list_compositions(&fixture.project_id)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.composition_id == fixture.composition_id)
+            .unwrap();
+        comp.text_audio.script = "Dix mille tâches par mois sur Zapier, Make et n8n.".into();
+        comp.tracks.push(crate::editing_studio::CompositionTrack {
+            track_id: "track-audio".into(),
+            name: "Audio".into(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+        comp.assets.push(crate::editing_studio::CompositionAsset {
+            asset_id: "asset-vo".into(),
+            kind: crate::editing_studio::CompositionAssetKind::Audio,
+            name: "vo.wav".into(),
+            path: "fixture-vo.wav".into(),
+            sha256: "0".repeat(64),
+            duration_us: 10_000_000,
+            width: 0,
+            height: 0,
+            fps_num: 0,
+            fps_den: 0,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.audio_clips.push(crate::editing_studio::AudioClip {
+            clip_id: "vo_2ca0436292854cd0a1b21f90250ec953".into(),
+            track_id: "track-audio".into(),
+            asset_id: "asset-vo".into(),
+            source_in_us: 0,
+            duration_us: 10_000_000,
+            start_us: 0,
+            gain: 1.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+            narration_text: String::new(),
+            voiceover_generation: None,
+            kind: crate::editing_studio::AudioClipKind::Voiceover,
+        });
+        let comp = store.save_composition(&comp).unwrap();
+
+        let mut empty_existing = ScriptVisualDocument::new_for_composition(
+            &fixture.project_id,
+            Some(&comp.composition_id),
+        );
+        empty_existing.revision = 1;
+        empty_existing.draft_text = Some(String::new());
+
+        hydrate_empty_script_visual_document(
+            &mut empty_existing,
+            Some(&comp.composition_id),
+            &[comp.clone()],
+            store,
+        )
+        .unwrap();
+
+        assert_eq!(
+            empty_existing.script_text(),
+            "Dix mille tâches par mois sur Zapier, Make et n8n."
+        );
+        assert_eq!(
+            empty_existing
+                .voice_reference
+                .as_ref()
+                .map(|v| v.audio_clip_id.as_str()),
+            Some("vo_2ca0436292854cd0a1b21f90250ec953")
+        );
+        assert!(empty_existing.validate().is_ok());
     }
 
     #[test]

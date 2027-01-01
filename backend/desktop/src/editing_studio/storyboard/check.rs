@@ -5,9 +5,12 @@ use std::collections::HashMap;
 
 use super::{HOOK_WINDOW_US, StoryboardDriftItem, StoryboardPlanView, normalize_storyboard_pause_mode};
 use crate::editing_studio::Composition;
+use crate::editing_studio::retention_audit::contains_debug_card_marker;
 
 const MAX_TIMING_GAP_US: i64 = 500_000;
 const MAX_UNCOVERED_VOICE_RATIO: f64 = 0.05;
+const BODY_SLIDESHOW_MIN_TOTAL_US: i64 = 60_000_000;
+const BODY_SLIDESHOW_MIN_PLANS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,7 +99,7 @@ pub fn evaluate_storyboard(
 
 /// Évalue le Storyboard avec prise en charge complète Porte A / Porte B,
 /// mode de pause (`off | hook_only | full_board`), couverture voix, écarts temporels,
-/// planche fraîche et audit-mark frais.
+/// anti-diaporama corps, rejet des cartes debug, planche fraîche et audit-mark frais.
 pub fn evaluate_storyboard_with_options(
     plans: &mut [StoryboardPlanView],
     opts: &StoryboardCheckOptions<'_>,
@@ -137,6 +140,7 @@ pub fn evaluate_storyboard_with_options(
     }
 
     let mut working_card_ids = Vec::new();
+    let mut debug_label_ids = Vec::new();
     let mut missing_license_ids = Vec::new();
     let mut incomplete_intention_ids = Vec::new();
     let mut overlap_ids = Vec::new();
@@ -148,6 +152,8 @@ pub fn evaluate_storyboard_with_options(
     let mut hesitant_hook_ids = Vec::new();
     let mut unaudited_ids = Vec::new();
     let mut covered_duration_us: i64 = 0;
+    let mut body_plan_ids = Vec::new();
+    let mut body_motion_plan_count = 0usize;
 
     let mut prev_end_us: Option<i64> = None;
     let mut repeat_run: Vec<String> = Vec::new();
@@ -158,6 +164,18 @@ pub fn evaluate_storyboard_with_options(
         p.warning_codes.clear();
         let in_hook = p.start_us < HOOK_WINDOW_US;
         covered_duration_us += (p.end_us - p.start_us).max(0);
+
+        if !in_hook {
+            body_plan_ids.push(p.plan_id.clone());
+            let is_motion = p.video_overlay.is_some()
+                || matches!(
+                    p.target_medium.as_str(),
+                    "video_clip" | "ai_video_clip" | "motion_graphic" | "screencast" | "live_scene"
+                );
+            if is_motion {
+                body_motion_plan_count += 1;
+            }
+        }
 
         if p.approval_status == "hesitant" {
             hesitant_ids.push(p.plan_id.clone());
@@ -177,6 +195,18 @@ pub fn evaluate_storyboard_with_options(
         if p.is_working_card {
             working_card_ids.push(p.plan_id.clone());
             p.warning_codes.push("WORKING_CARD".to_owned());
+            if in_hook {
+                hook_issue_ids.push(p.plan_id.clone());
+            }
+        }
+        if contains_debug_card_marker(&p.title)
+            || contains_debug_card_marker(&p.on_screen_text)
+            || p.media_path
+                .as_deref()
+                .is_some_and(contains_debug_card_marker)
+        {
+            debug_label_ids.push(p.plan_id.clone());
+            p.warning_codes.push("DEBUG_CARD_LABEL".to_owned());
             if in_hook {
                 hook_issue_ids.push(p.plan_id.clone());
             }
@@ -318,6 +348,43 @@ pub fn evaluate_storyboard_with_options(
                 working_card_ids.len()
             ),
             plan_ids: working_card_ids.clone(),
+        };
+        if strict_illustrated {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
+    }
+
+    if !debug_label_ids.is_empty() {
+        let diag = StoryboardDiagnostic {
+            code: "DEBUG_CARD_LABEL_BLOCKED".to_owned(),
+            severity: if strict_illustrated { "error" } else { "warning" }.to_owned(),
+            message: format!(
+                "{} plan(s) portent un libellé de travail/debug (AUDIT # / PLAN # / WORKING_CARD) : interdit au montage.",
+                debug_label_ids.len()
+            ),
+            plan_ids: debug_label_ids,
+        };
+        if strict_illustrated {
+            errors.push(diag);
+        } else {
+            warnings.push(diag);
+        }
+    }
+
+    if covered_duration_us >= BODY_SLIDESHOW_MIN_TOTAL_US
+        && body_plan_ids.len() >= BODY_SLIDESHOW_MIN_PLANS
+        && body_motion_plan_count == 0
+    {
+        let diag = StoryboardDiagnostic {
+            code: "STORYBOARD_BODY_SLIDESHOW_BLOCKED".to_owned(),
+            severity: if strict_illustrated { "error" } else { "warning" }.to_owned(),
+            message: format!(
+                "Corps du storyboard après 00:30 composé uniquement d'images fixes ({} plans sans scène animée 30 fps ni vidéo) : intégrer des plans motion_graphic / video_clip.",
+                body_plan_ids.len()
+            ),
+            plan_ids: body_plan_ids,
         };
         if strict_illustrated {
             errors.push(diag);
@@ -570,4 +637,89 @@ pub fn detect_montage_drift(
         }
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StoryboardCheckOptions, StoryboardGateMode, evaluate_storyboard_with_options};
+    use crate::editing_studio::storyboard::StoryboardPlanView;
+
+    fn plan_at(seq: u32, start_s: i64, end_s: i64, title: &str, medium: &str) -> StoryboardPlanView {
+        StoryboardPlanView {
+            plan_id: format!("plan-{seq:03}"),
+            sequence: seq,
+            act_id: if start_s < 30 { "act-1" } else { "act-2" }.to_owned(),
+            act_label: if start_s < 30 { "Hook" } else { "Corps" }.to_owned(),
+            passage_ids: vec![format!("p-{seq}")],
+            start_us: start_s * 1_000_000,
+            end_us: end_s * 1_000_000,
+            duration_us: (end_s - start_s) * 1_000_000,
+            title: title.to_owned(),
+            narration_excerpt: "Narration".to_owned(),
+            format_id: format!("fmt_{}", seq % 2),
+            target_medium: medium.to_owned(),
+            intent: "Intention".to_owned(),
+            focus: "Foyer".to_owned(),
+            on_screen_text: String::new(),
+            motion_note: String::new(),
+            transition_out: String::new(),
+            sound_cue: String::new(),
+            hesitation_note: String::new(),
+            is_working_card: false,
+            candidate_id: None,
+            media_path: Some("visuals/scene.png".to_owned()),
+            media_sha256: None,
+            rights_declared: true,
+            preview_image_path: None,
+            timing_cues: Vec::new(),
+            keyframes: Vec::new(),
+            video_overlay: None,
+            fingerprint: format!("fp-{seq}"),
+            approval_status: "agent_audited".to_owned(),
+            human_approved: false,
+            human_opened: false,
+            open_comment_count: 0,
+            warning_codes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn storyboard_gate_b_blocks_debug_labels_and_png_only_body() {
+        let mut plans = vec![
+            plan_at(1, 0, 15, "Hook ouverture", "motion_graphic"),
+            plan_at(2, 15, 30, "Hook duel", "video_clip"),
+            plan_at(3, 30, 40, "AUDIT #01 — Make", "local_image"),
+            plan_at(4, 40, 50, "Carte 2", "local_image"),
+            plan_at(5, 50, 60, "Carte 3", "local_image"),
+            plan_at(6, 60, 70, "Carte 4", "local_image"),
+        ];
+        let report = evaluate_storyboard_with_options(
+            &mut plans,
+            &StoryboardCheckOptions {
+                gate_mode: StoryboardGateMode::IllustratedGateB,
+                has_fresh_sheet: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(!report.passed);
+        assert!(report.errors.iter().any(|e| e.code == "DEBUG_CARD_LABEL_BLOCKED"));
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.code == "STORYBOARD_BODY_SLIDESHOW_BLOCKED")
+        );
+
+        plans[2].title = "Comparatif Make".to_owned();
+        plans[3].target_medium = "motion_graphic".to_owned();
+        let fixed = evaluate_storyboard_with_options(
+            &mut plans,
+            &StoryboardCheckOptions {
+                gate_mode: StoryboardGateMode::IllustratedGateB,
+                has_fresh_sheet: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(fixed.passed, "erreurs restantes : {:?}", fixed.errors);
+    }
 }

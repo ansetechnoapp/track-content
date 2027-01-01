@@ -301,8 +301,8 @@ pub(super) fn dispatch(
         }
         m if m.starts_with("studio.storyboard.") => {
             let res = studio_storyboard::dispatch(m, pid, params);
-            if res.is_ok()
-                && matches!(
+            if let Ok(ref value) = res {
+                if matches!(
                     m,
                     "studio.storyboard.upsert_plans"
                         | "studio.storyboard.mark_opened"
@@ -316,17 +316,43 @@ pub(super) fn dispatch(
                         | "studio.storyboard.approve_all"
                         | "studio.storyboard.set_pause_policy"
                         | "studio.storyboard.mark_visit"
-                )
-            {
-                events.push(PushEvent::new(
-                    "studio.storyboard.updated",
-                    json!({ "projectId": pid, "method": m }),
-                ));
-                if m == "studio.storyboard.set_pause_policy" {
+                ) {
                     events.push(PushEvent::new(
-                        "active_planner.updated",
-                        json!({ "projectId": pid, "source": "storyboard.set_pause_policy" }),
+                        "studio.storyboard.updated",
+                        json!({ "projectId": pid, "method": m }),
                     ));
+                    if m == "studio.storyboard.set_pause_policy" {
+                        events.push(PushEvent::new(
+                            "active_planner.updated",
+                            json!({ "projectId": pid, "source": "storyboard.set_pause_policy" }),
+                        ));
+                    }
+                }
+                let governance_touched = (matches!(
+                    m,
+                    "studio.storyboard.approve_act" | "studio.storyboard.approve_all"
+                ) && value
+                    .get("resolvedDecisionId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty()))
+                    || (m == "studio.storyboard.present"
+                        && value
+                            .get("decisionId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| !id.is_empty()));
+                if governance_touched {
+                    if let Ok(ap) = crate::autopilot::store::AutopilotStore::open()
+                        && let Ok(summary) = ap.status(None)
+                        && let Ok(payload) = serde_json::to_value(summary)
+                    {
+                        events.push(PushEvent::new("autopilot.updated", payload));
+                    }
+                    if let Ok(planner) = crate::active_planner::store::ActivePlannerStore::open()
+                        && let Ok(summary) = planner.status(None)
+                        && let Ok(payload) = serde_json::to_value(summary)
+                    {
+                        events.push(PushEvent::new("active_planner.updated", payload));
+                    }
                 }
             }
             res

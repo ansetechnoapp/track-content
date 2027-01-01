@@ -51,26 +51,32 @@ Ce skill global est **obligatoire aux étapes `09 · visual_shot_list` (Porte A)
    track-content-desktop --compact editing-studio storyboard check <project-id> --gate-a
    ```
    Chaque plan renseigne `intent`, `focus`, `targetMedium`, `formatId`, `onScreenText`, `motionNote`, `transitionOut`, `soundCue` et (pour les A-roll/B-roll vidéo) `videoOverlay`.
+3. **Verrou Anti-Diaporama sur TOUTE la vidéo (Hook `0–30 s` ET Corps `00:30+`) :**
+   - Ne jamais réserver les animations 30 fps au seul Hook `0–30 s` puis remplir le reste de l'épisode avec des PNG fixes.
+   - Le corps après `00:30` doit maintenir **au moins 25 % de vraies scènes animées 30 fps** (`motion_graphic` / `LiveScene` / `video_clip` / screencast), **0 boucle ping-pong** d'images fixes (`A ↔ B ↔ A ↔ B`) et **0 carte de travail/debug** (`AUDIT #`, `PLAN #`, `WORKING_CARD`, `[PLACEHOLDER]`) — le simple zoom Ken Burns sur PNG ne suffit jamais.
 
 ---
 
-## Phase 2 — Porte B : Storyboard Illustré & Triple Auto-Audit (Étape 11 · Avant Montage)
+## Phase 2 — Porte B : Storyboard Illustré, Logos Officiels & Triple Auto-Audit (Étape 11)
 
 Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / captures ciblées → LiveScene v1 8 composants + `custom_html` HTML/SVG/GSAP/Three.js annoté `data-tc-id` → présence humaine → IA générative `<= 25 %`) :
 
-1. **Contrôle structurel strict (0 carte de travail, 0 licence manquante, Hook 0–30 s propre) :**
+1. **Logos officiels & identité de marque obligatoires :**
+   - Toute marque, logiciel, plateforme ou institution citée à l'écran (ex. Zapier, Make, n8n, OpenAI, Stripe, Notion…) doit afficher son **vrai logo officiel haute définition** (SVG/PNG sourcé proprement en citation éditoriale ou fourni par l'utilisateur).
+   - Interdiction absolue des pastilles texte génériques, monogrammes improvisés ou logos approximatifs dessinés à la volée à la place d'un vrai logo.
+2. **Contrôle structurel strict (0 carte de travail, 0 libellé debug, 0 corps 100 % PNG, 0 licence manquante, Hook 0–30 s propre) :**
    ```text
    track-content-desktop --compact editing-studio storyboard check <project-id> --gate-b --for-transfer
    ```
-2. **Génération des planches-contacts PNG paginées (multi-ratios `16:9` / `9:16` / `1:1`, bandeau 64 px) :**
+3. **Génération des planches-contacts PNG paginées (multi-ratios `16:9` / `9:16` / `1:1`, bandeau 64 px) :**
    ```text
    track-content-desktop --compact editing-studio storyboard render-sheet <project-id> --per-page 12 --width 1920
    ```
-3. **Triple Auto-Audit Visuel sur les PNG (exhaustif sur le Hook `0–30 s`, puis ≥ 1 plan / 4) :**
-   - **Test Muet :** sans écouter la voix, la séquence d'images et de textes à l'écran rend-elle l'argument et les chiffres clés immédiatement compréhensibles ? (0 carte de travail, 0 écran noir, 0 texte tronqué, 1 seul point focal principal à l'écran).
-   - **Courbe de Rythme & Variété :** alternance réelle entre plans preuves (archives/UI), mécanismes (schémas/LiveScene/2.5D) et respirations ; 0 série de ≥ 3 formats identiques.
+4. **Triple Auto-Audit Visuel sur les PNG (exhaustif sur le Hook `0–30 s`, puis ≥ 1 plan / 4 sur tout le corps) :**
+   - **Test Muet :** sans écouter la voix, la séquence d'images et de textes à l'écran rend-elle l'argument et les chiffres clés immédiatement compréhensibles ? (0 carte de travail, 0 libellé `AUDIT #`/`PLAN #`, 0 écran noir, 0 texte tronqué, vrais logos officiels lisibles, 1 seul point focal principal à l'écran).
+   - **Courbe de Rythme & Variété :** alternance réelle entre plans preuves (archives/UI), mécanismes animés 30 fps (`LiveScene` / 2.5D / vidéo) et respirations ; 0 série de ≥ 3 formats identiques et 0 ping-pong d'images fixes.
    - **Calibrage Lookbook Niche :** cohérence avec `DesignTokens` (`prefer_faceless_references`, `whitespace_min_pct`, `allow_neon_glow`, `canvas_bg_hex`) et les patterns des 3 vidéos de référence de la niche.
-4. **Enregistrement de l'audit agent (refusé par Rust sans planche PNG fraîche) :**
+5. **Enregistrement de l'audit agent (refusé par Rust sans planche PNG fraîche) :**
    ```text
    track-content-desktop --compact editing-studio storyboard audit-mark <project-id> --note "Muet:OK Rythme:OK Lookbook:OK"
    track-content-desktop --compact editing-studio storyboard present <project-id>
@@ -80,11 +86,13 @@ Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / c
 
 ---
 
-## Phase 3 — Règle d'Or Natif vs LiveScene, Three.js & Contrôle d'Écart (`drift`)
+## Phase 3 — Natif vs LiveScene, Sous-titres 16:9 Sans Brûlage & Contrôle d'Écart (`drift`)
 
 - **Séparation stricte en 2 familles (règle d'opacité) :**
   - **Habillage transparent par-dessus un B-roll** *(titre court, lower-third, badge, annotation)* → poser **directement en clips natifs** (`TextClip` / `GraphicClip` / `VectorRig`) et les structurer via **`linked_clip_groups` (`Grouper Ctrl+G`)**. Ne jamais emballer un titre simple sur B-roll dans une `LiveScene` (qui est cuite en H.264 opaque).
-  - **Scène motion plein cadre** *(data-viz, barres, schémas, UI zoom, cartes, matrices, chapitres, `custom_html`, éventuellement avec `params.backdrop`)* → utiliser **`LiveScene` (`editing-studio motion craft-render`)**, avec un budget sain d'environ **8 à 20 `LiveScene`s par vidéo longue**. Ne jamais tenter d'« éclater » une `LiveScene` : l'humain l'édite directement à la souris dans l'aperçu et ouvre sa sous-timeline sur place d'un double-clic.
+  - **Scène motion plein cadre** *(data-viz, barres, schémas, UI zoom, cartes, matrices, chapitres, `custom_html`, éventuellement avec `params.backdrop`)* → utiliser **`LiveScene` (`editing-studio motion craft-render`)**, avec un budget sain d'environ **8 à 20 `LiveScene`s réparties sur le Hook ET le corps** (ne jamais découper artificiellement une `LiveScene` 30 fps avec `split` : le vérificateur reconnaît son mouvement natif). Ne jamais tenter d'« éclater » une `LiveScene` : l'humain l'édite directement à la souris dans l'aperçu et ouvre sa sous-timeline sur place d'un double-clic.
+- **Sous-titres propres en 16:9 long-form (`>= 90 s`) :**
+  - Ne jamais brûler une piste `Légendes Auto` en bas d'écran sur un format long `16:9` (alerte `BURNED_CAPTIONS_ON_LANDSCAPE_16X9`) : réserver le texte incrusté aux titres/données éditoriales et livrer un fichier `.srt` natif YouTube corrigé avec le glossaire exact des noms propres, marques et devises.
 - **Contrat `custom_html` & Three.js opt-in :**
   - Annoter chaque élément visible (HTML **et** `<svg>` / `<g>`) avec `data-tc-id`, `data-tc-label`, `data-tc-kind`, `data-tc-start` et `data-tc-duration` (zéro écrasement des `sceneOverrides` humains).
   - Pour une scène 3D WebGL : activer `params.useThree: true`, raccorder l'horloge déterministe via `window.__tcOnSeek = (t) => { ... }`, et **toujours** poser tous les textes, légendes et repères en surcouche HTML/SVG `[data-tc-id]` par-dessus le `<canvas>` WebGL pour qu'ils restent cliquables à la souris.

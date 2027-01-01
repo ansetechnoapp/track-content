@@ -15,6 +15,17 @@ const OPENING_VISUAL_START_LIMIT_US: i64 = 1_500_000;
 const SLOW_OPENING_HOOK_PENALTY: u8 = 10;
 const SLIDESHOW_HOOK_MIN_IMAGES: usize = 2;
 const SLIDESHOW_HOOK_PENALTY: u8 = 25;
+/// Contrôle anti-diaporama sur le corps après le Hook (`00:30+`).
+const BODY_SLIDESHOW_MIN_DURATION_US: i64 = 30_000_000;
+const BODY_SLIDESHOW_MIN_IMAGES: usize = 4;
+const MIN_BODY_MOTION_SHARE: f64 = 0.25;
+const SLIDESHOW_BODY_PENALTY: u8 = 35;
+const PING_PONG_WINDOW_US: i64 = 25_000_000;
+const PING_PONG_PENALTY: u8 = 20;
+const DEBUG_CARD_PENALTY: u8 = 25;
+const BURNED_CAPTIONS_16X9_MIN_DURATION_SEC: f64 = 90.0;
+const BURNED_CAPTIONS_16X9_MIN_CLIPS: usize = 6;
+const BURNED_CAPTIONS_16X9_PENALTY: u8 = 20;
 const CAPTIONS_OCCLUDED_PENALTY: u8 = 20;
 const MIN_VISUAL_GAP_US: i64 = 500_000;
 const VISUAL_GAP_PENALTY: u8 = 15;
@@ -65,6 +76,25 @@ pub struct RetentionDashboardReport {
     pub hotspots: Vec<RetentionHotspot>,
 }
 
+/// Indique si `clip_id` est une scène vidéo 30 fps issue de Motion Craft / LiveScene.
+pub fn is_motion_craft_animated_video_clip(comp: &Composition, clip_id: &str) -> bool {
+    super::motion_craft_recipes::is_motion_craft_video_clip(comp, clip_id)
+}
+
+/// Détecte les marqueurs de cartes de travail / debug (`AUDIT #`, `PLAN #`, `WORKING_CARD`, etc.)
+/// qui ne doivent jamais fuiter dans un montage ni un storyboard illustré.
+pub fn contains_debug_card_marker(raw: &str) -> bool {
+    let upper = raw.to_ascii_uppercase();
+    upper.contains("AUDIT #")
+        || upper.contains("AUDIT#")
+        || upper.contains("PLAN #")
+        || upper.contains("PLAN#")
+        || upper.contains("WORKING_CARD")
+        || upper.contains("WORKING CARD")
+        || upper.contains("DEBUG_CARD")
+        || upper.contains("[PLACEHOLDER]")
+}
+
 pub fn load_channel_retention_config_from_db(project_id: &str) -> RetentionAuditConfig {
     let Ok(db) = crate::storage::Database::open() else {
         return RetentionAuditConfig::default();
@@ -100,7 +130,304 @@ fn has_clip_motion_or_fx(comp: &Composition, clip_id: &str) -> bool {
     comp.keyframes.iter().any(|k| k.clip_id == clip_id)
         || comp.stage_actions.iter().any(|a| a.target_clip_id == clip_id)
         || comp.clip_effects.get(clip_id).is_some_and(|e| !e.is_empty())
-        || super::motion_craft_recipes::is_motion_craft_video_clip(comp, clip_id)
+        || is_motion_craft_animated_video_clip(comp, clip_id)
+}
+
+fn overlap_after_cutoff(start_us: i64, duration_us: i64, cutoff_us: i64) -> i64 {
+    let end_us = start_us.saturating_add(duration_us);
+    if end_us <= cutoff_us {
+        0
+    } else {
+        end_us.saturating_sub(start_us.max(cutoff_us))
+    }
+}
+
+fn detect_body_slideshow_no_motion(
+    comp: &Composition,
+    visible_tracks: &HashSet<&str>,
+    hook_window_us: i64,
+    total_us: i64,
+    hotspots: &mut Vec<RetentionHotspot>,
+    pacing_score: &mut u8,
+) {
+    let mut body_image_count = 0usize;
+    let mut body_image_us = 0i64;
+    for im in &comp.image_clips {
+        if !visible_tracks.contains(im.track_id.as_str())
+            || comp.disabled_clip_ids.contains(&im.clip_id)
+        {
+            continue;
+        }
+        let ov = overlap_after_cutoff(im.start_us, im.duration_us, hook_window_us);
+        if ov > 0 {
+            body_image_count += 1;
+            body_image_us = body_image_us.saturating_add(ov);
+        }
+    }
+
+    let mut body_video_us = 0i64;
+    for v in &comp.video_clips {
+        if !visible_tracks.contains(v.track_id.as_str())
+            || comp.disabled_clip_ids.contains(&v.clip_id)
+        {
+            continue;
+        }
+        body_video_us =
+            body_video_us.saturating_add(overlap_after_cutoff(v.start_us, v.duration_us, hook_window_us));
+    }
+
+    let mut body_animated_graphic_us = 0i64;
+    for g in &comp.graphic_clips {
+        if !visible_tracks.contains(g.track_id.as_str())
+            || comp.disabled_clip_ids.contains(&g.clip_id)
+        {
+            continue;
+        }
+        if g.box_style.vector_rig.is_some() || g.box_style.code_motion.is_some() {
+            body_animated_graphic_us = body_animated_graphic_us
+                .saturating_add(overlap_after_cutoff(g.start_us, g.duration_us, hook_window_us));
+        }
+    }
+
+    let body_stage_action_count = comp
+        .stage_actions
+        .iter()
+        .filter(|a| overlap_after_cutoff(a.start_us, a.duration_us, hook_window_us) > 0)
+        .count();
+
+    let body_total_us = body_image_us
+        .saturating_add(body_video_us)
+        .saturating_add(body_animated_graphic_us);
+    if body_total_us < BODY_SLIDESHOW_MIN_DURATION_US || body_image_count < BODY_SLIDESHOW_MIN_IMAGES
+    {
+        return;
+    }
+
+    let body_motion_us = body_video_us.saturating_add(body_animated_graphic_us);
+    let motion_share = body_motion_us as f64 / body_total_us as f64;
+    if motion_share < MIN_BODY_MOTION_SHARE && body_stage_action_count == 0 {
+        let still_pct = ((1.0 - motion_share) * 100.0).round();
+        let motion_pct = (motion_share * 100.0).round();
+        hotspots.push(RetentionHotspot {
+            code: "SLIDESHOW_BODY_NO_MOTION".to_string(),
+            severity: "error".to_string(),
+            start_us: hook_window_us,
+            duration_us: total_us.saturating_sub(hook_window_us),
+            message: format!(
+                "Corps après 00:30 en diaporama fixe ({still_pct:.0} % d'images PNG, seulement {motion_pct:.0} % de scènes animées 30 fps / vidéo ; minimum 25 % requis — le zoom Ken Burns sur PNG ne suffit pas)."
+            ),
+            suggested_command: "editing-studio motion craft-render <request.json>".to_string(),
+        });
+        *pacing_score = pacing_score.saturating_sub(SLIDESHOW_BODY_PENALTY).max(20);
+    }
+}
+
+fn detect_image_ping_pong_loop(
+    comp: &Composition,
+    visible_tracks: &HashSet<&str>,
+    hotspots: &mut Vec<RetentionHotspot>,
+    pacing_score: &mut u8,
+) {
+    let asset_keys: HashMap<&str, String> = comp
+        .assets
+        .iter()
+        .map(|asset| {
+            let key = if !asset.sha256.trim().is_empty() {
+                asset.sha256.trim().to_ascii_lowercase()
+            } else if !asset.path.trim().is_empty() {
+                asset.path.trim().to_ascii_lowercase().replace('\\', "/")
+            } else {
+                asset.asset_id.clone()
+            };
+            (asset.asset_id.as_str(), key)
+        })
+        .collect();
+
+    let mut by_track: HashMap<&str, Vec<(&str, i64, i64, String)>> = HashMap::new();
+    for im in &comp.image_clips {
+        if !visible_tracks.contains(im.track_id.as_str())
+            || comp.disabled_clip_ids.contains(&im.clip_id)
+        {
+            continue;
+        }
+        let key = asset_keys
+            .get(im.asset_id.as_str())
+            .cloned()
+            .unwrap_or_else(|| im.asset_id.clone());
+        by_track.entry(im.track_id.as_str()).or_default().push((
+            im.clip_id.as_str(),
+            im.start_us,
+            im.start_us.saturating_add(im.duration_us),
+            key,
+        ));
+    }
+
+    let mut found: Option<(i64, i64, String)> = None;
+    for clips in by_track.values_mut() {
+        clips.sort_by_key(|(_, start_us, _, _)| *start_us);
+        // Compacte les découpes contiguës d'une même image fixe (A, A, A -> A)
+        // pour ne cibler que les vraies alternances ping-pong ou retours répétés.
+        let mut runs: Vec<(&str, i64, i64, String)> = Vec::with_capacity(clips.len());
+        for (clip_id, start_us, end_us, key) in clips.iter() {
+            if let Some(last) = runs.last_mut()
+                && last.3 == *key
+                && start_us.saturating_sub(last.2) <= 50_000
+            {
+                last.2 = last.2.max(*end_us);
+            } else {
+                runs.push((*clip_id, *start_us, *end_us, key.clone()));
+            }
+        }
+        for win in runs.windows(4) {
+            if win[0].3 == win[2].3 && win[1].3 == win[3].3 && win[0].3 != win[1].3 {
+                let start = win[0].1;
+                let end = win[3].2;
+                let msg = format!(
+                    "Boucle ping-pong d'images fixes détectée ({} ↔ {}) : remplacer l'alternance répétitive par de vraies scènes animées.",
+                    win[0].0, win[1].0
+                );
+                found = Some((start, end.saturating_sub(start), msg));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+        for start_idx in 0..runs.len() {
+            let win_start = runs[start_idx].1;
+            let mut counts: HashMap<&str, usize> = HashMap::new();
+            let mut win_end = runs[start_idx].2;
+            for item in &runs[start_idx..] {
+                if item.2.saturating_sub(win_start) > PING_PONG_WINDOW_US {
+                    break;
+                }
+                win_end = win_end.max(item.2);
+                let count = counts.entry(item.3.as_str()).or_insert(0);
+                *count += 1;
+                if *count >= 3 {
+                    let msg = "Répétition excessive d'une même image fixe (3+ retours en moins de 25 s) : varier les scènes visuelles.".to_string();
+                    found = Some((win_start, win_end.saturating_sub(win_start), msg));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+
+    if let Some((start_us, duration_us, message)) = found {
+        hotspots.push(RetentionHotspot {
+            code: "IMAGE_PING_PONG_LOOP".to_string(),
+            severity: "error".to_string(),
+            start_us,
+            duration_us,
+            message,
+            suggested_command: "editing-studio motion craft-catalog".to_string(),
+        });
+        *pacing_score = pacing_score.saturating_sub(PING_PONG_PENALTY).max(20);
+    }
+}
+
+fn detect_debug_card_in_timeline(
+    comp: &Composition,
+    visible_tracks: &HashSet<&str>,
+    track_names: &HashMap<&str, &str>,
+    hotspots: &mut Vec<RetentionHotspot>,
+    pacing_score: &mut u8,
+) {
+    let assets_by_id: HashMap<&str, (&str, &str)> = comp
+        .assets
+        .iter()
+        .map(|a| (a.asset_id.as_str(), (a.name.as_str(), a.path.as_str())))
+        .collect();
+
+    let mut flagged: Option<(i64, i64, String)> = None;
+    for t in &comp.text_clips {
+        if !visible_tracks.contains(t.track_id.as_str())
+            || comp.disabled_clip_ids.contains(&t.clip_id)
+        {
+            continue;
+        }
+        let track_name = track_names.get(t.track_id.as_str()).copied().unwrap_or("");
+        if track_name.eq_ignore_ascii_case("Script") {
+            continue;
+        }
+        if contains_debug_card_marker(&t.text) {
+            flagged = Some((
+                t.start_us,
+                t.duration_us,
+                format!("Carte de travail / debug détectée sur le texte visible '{}'.", t.clip_id),
+            ));
+            break;
+        }
+    }
+
+    if flagged.is_none() {
+        for (clip_id, track_id, asset_id, start_us, duration_us) in comp
+            .image_clips
+            .iter()
+            .map(|c| {
+                (
+                    c.clip_id.as_str(),
+                    c.track_id.as_str(),
+                    c.asset_id.as_str(),
+                    c.start_us,
+                    c.duration_us,
+                )
+            })
+            .chain(comp.video_clips.iter().map(|c| {
+                (
+                    c.clip_id.as_str(),
+                    c.track_id.as_str(),
+                    c.asset_id.as_str(),
+                    c.start_us,
+                    c.duration_us,
+                )
+            }))
+        {
+            if !visible_tracks.contains(track_id) || comp.disabled_clip_ids.contains(clip_id) {
+                continue;
+            }
+            if let Some(&(name, path)) = assets_by_id.get(asset_id)
+                && (contains_debug_card_marker(name) || contains_debug_card_marker(path))
+            {
+                flagged = Some((
+                    start_us,
+                    duration_us,
+                    format!(
+                        "Média provisoire / carte de debug détecté sur le clip '{}' ({name}).",
+                        clip_id
+                    ),
+                ));
+                break;
+            }
+        }
+    }
+
+    if let Some((start_us, duration_us, message)) = flagged {
+        hotspots.push(RetentionHotspot {
+            code: "DEBUG_CARD_IN_TIMELINE".to_string(),
+            severity: "error".to_string(),
+            start_us,
+            duration_us,
+            message,
+            suggested_command: "editing-studio timeline edit <request.json>".to_string(),
+        });
+        *pacing_score = pacing_score.saturating_sub(DEBUG_CARD_PENALTY).max(20);
+    }
+}
+
+fn is_caption_track_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("légende")
+        || lower.contains("legende")
+        || lower.contains("caption")
+        || lower.contains("sous-titre")
+        || lower.contains("subtitle")
 }
 
 fn collect_effective_static_image_spans(
@@ -246,6 +573,11 @@ pub fn audit_composition_retention_with_config(
         .filter(|t| t.visible)
         .map(|t| t.track_id.as_str())
         .collect();
+    let track_names: HashMap<&str, &str> = comp
+        .tracks
+        .iter()
+        .map(|t| (t.track_id.as_str(), t.name.as_str()))
+        .collect();
 
     let mut hotspots = Vec::new();
     let total_us = comp
@@ -273,7 +605,7 @@ pub fn audit_composition_retention_with_config(
         {
             has_visual_hook = true;
             hook_visual_ids.insert(c.clip_id.as_str());
-            if super::motion_craft_recipes::is_motion_craft_video_clip(comp, &c.clip_id) {
+            if is_motion_craft_animated_video_clip(comp, &c.clip_id) {
                 hook_motion_craft_count += 1;
             }
         }
@@ -441,6 +773,23 @@ pub fn audit_composition_retention_with_config(
     }
     let mut pacing_score = (100usize.saturating_sub(static_count * 25)).max(20) as u8;
 
+    detect_body_slideshow_no_motion(
+        comp,
+        &visible_tracks,
+        hook_window_us,
+        total_us,
+        &mut hotspots,
+        &mut pacing_score,
+    );
+    detect_image_ping_pong_loop(comp, &visible_tracks, &mut hotspots, &mut pacing_score);
+    detect_debug_card_in_timeline(
+        comp,
+        &visible_tracks,
+        &track_names,
+        &mut hotspots,
+        &mut pacing_score,
+    );
+
     if let Some(mono) = detect_livescene_format_monotony(comp, &visible_tracks) {
         hotspots.push(RetentionHotspot {
             code: "LIVESCENE_FORMAT_MONOTONY".to_string(),
@@ -595,6 +944,39 @@ pub fn audit_composition_retention_with_config(
         100
     };
 
+    if is_landscape_16x9 && total_duration_sec >= BURNED_CAPTIONS_16X9_MIN_DURATION_SEC {
+        let burned_caption_clips: Vec<&super::composition::TextClip> = comp
+            .text_clips
+            .iter()
+            .filter(|t| {
+                visible_tracks.contains(t.track_id.as_str())
+                    && !comp.disabled_clip_ids.contains(&t.clip_id)
+                    && track_names
+                        .get(t.track_id.as_str())
+                        .is_some_and(|name| is_caption_track_name(name))
+            })
+            .collect();
+        if burned_caption_clips.len() >= BURNED_CAPTIONS_16X9_MIN_CLIPS {
+            let first_start = burned_caption_clips
+                .iter()
+                .map(|c| c.start_us)
+                .min()
+                .unwrap_or(0);
+            hotspots.push(RetentionHotspot {
+                code: "BURNED_CAPTIONS_ON_LANDSCAPE_16X9".to_string(),
+                severity: "warning".to_string(),
+                start_us: first_start,
+                duration_us: total_us.saturating_sub(first_start),
+                message: format!(
+                    "{} sous-titres brûlés sur un format long 16:9 : masquer la piste Légendes Auto et exporter un fichier .srt natif YouTube corrigé par glossaire.",
+                    burned_caption_clips.len()
+                ),
+                suggested_command: "editing-studio captions export-srt".to_string(),
+            });
+            captions_score = captions_score.saturating_sub(BURNED_CAPTIONS_16X9_PENALTY);
+        }
+    }
+
     let track_index: HashMap<&str, (usize, &str)> = comp
         .tracks
         .iter()
@@ -655,8 +1037,11 @@ pub fn audit_composition_retention_with_config(
     let cr = audit_composition_copyright(comp);
     let monetization_score = cr.monetization_score as i32;
     let retention_score = ((hook_score as u16 + pacing_score as u16 + audio_score as u16 + captions_score as u16) / 4) as u8;
+    let has_quality_blocker = hotspots.iter().any(|h| h.severity == "error");
     let verdict = if cr.blocker_count > 0 {
         "Bloqué monétisation — corriger les droits d'auteur".to_string()
+    } else if has_quality_blocker {
+        "Bloqué qualité visuelle — corriger les défauts bloquants".to_string()
     } else if retention_score >= 80 {
         "Prêt pour publication".to_string()
     } else if retention_score >= 60 {
@@ -668,7 +1053,7 @@ pub fn audit_composition_retention_with_config(
     let avg_cut_interval_sec = total_duration_sec / (visual_count as f64);
 
     RetentionDashboardReport {
-        ok: cr.blocker_count == 0 && retention_score >= 75,
+        ok: cr.blocker_count == 0 && !has_quality_blocker && retention_score >= 75,
         retention_score,
         verdict,
         hook_score,
@@ -1133,5 +1518,232 @@ mod tests {
         // Un bruitage désactivé ne compte pas.
         comp.disabled_clip_ids.insert("sfx".to_owned());
         assert_eq!(audit_composition_retention(&comp).audio_score, 85);
+    }
+
+    #[test]
+    fn retention_audit_blocks_body_slideshow_even_with_ken_burns_keyframes() {
+        let mut comp = Composition::blank("proj_body_slide", "BodySlide");
+        let track_id = comp.tracks[0].track_id.clone();
+        // Hook 0–30 s en vidéo 30 fps (conforme).
+        comp.assets.push(CompositionAsset {
+            asset_id: "a_hook".to_owned(),
+            kind: CompositionAssetKind::Video,
+            name: "hook_motion.mp4".to_owned(),
+            path: "medias/x/motion_craft/hook_motion.mp4".to_owned(),
+            sha256: "h".repeat(64),
+            duration_us: 30_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "v_hook".to_owned(),
+            asset_id: "a_hook".to_owned(),
+            track_id: track_id.clone(),
+            start_us: 0,
+            duration_us: 30_000_000,
+            source_in_us: 0,
+        });
+        // Corps 30–90 s composé uniquement de 20 PNG fixes avec zoom Ken Burns (doit bloquer !).
+        for i in 0..20 {
+            let cid = format!("im_body_{i}");
+            let aid = format!("a_body_{i}");
+            comp.assets.push(CompositionAsset {
+                asset_id: aid.clone(),
+                kind: CompositionAssetKind::Image,
+                name: format!("Slide {i}"),
+                path: format!("visuals/slide_{i}.png"),
+                sha256: format!("{i:064}"),
+                duration_us: 3_000_000,
+                width: 1920,
+                height: 1080,
+                fps_num: 0,
+                fps_den: 1,
+                waveform_path: None,
+                source_path: None,
+            });
+            comp.image_clips.push(
+                serde_json::from_value(serde_json::json!({
+                    "clip_id": cid,
+                    "track_id": track_id,
+                    "asset_id": aid,
+                    "start_us": 30_000_000 + i * 3_000_000,
+                    "duration_us": 3_000_000
+                }))
+                .unwrap(),
+            );
+            comp.keyframes.push(
+                serde_json::from_value(serde_json::json!({
+                    "keyframe_id": format!("kf_{i}_0"),
+                    "clip_id": format!("im_body_{i}"),
+                    "property": "scale_x",
+                    "frame": 0,
+                    "value": 1.0
+                }))
+                .unwrap(),
+            );
+            comp.keyframes.push(
+                serde_json::from_value(serde_json::json!({
+                    "keyframe_id": format!("kf_{i}_1"),
+                    "clip_id": format!("im_body_{i}"),
+                    "property": "scale_x",
+                    "frame": 60,
+                    "value": 1.05
+                }))
+                .unwrap(),
+            );
+        }
+
+        let blocked = audit_composition_retention(&comp);
+        assert!(!blocked.ok, "un corps 100 % diaporama PNG doit bloquer ok");
+        assert!(
+            blocked
+                .hotspots
+                .iter()
+                .any(|h| h.code == "SLIDESHOW_BODY_NO_MOTION" && h.severity == "error"),
+            "{:?}",
+            blocked.hotspots
+        );
+
+        // Ajout de 20 s de scènes vidéo 30 fps sur le corps (>= 25 %) -> lève SLIDESHOW_BODY_NO_MOTION.
+        comp.video_clips.push(VideoClip {
+            clip_id: "v_body_motion".to_owned(),
+            asset_id: "a_hook".to_owned(),
+            track_id,
+            start_us: 30_000_000,
+            duration_us: 25_000_000,
+            source_in_us: 0,
+        });
+        let unblocked = audit_composition_retention(&comp);
+        assert!(
+            !unblocked
+                .hotspots
+                .iter()
+                .any(|h| h.code == "SLIDESHOW_BODY_NO_MOTION")
+        );
+    }
+
+    #[test]
+    fn retention_audit_blocks_ping_pong_loop_debug_cards_and_warns_burned_16x9_captions() {
+        use crate::editing_studio::composition::CompositionTrack;
+
+        let mut comp = Composition::blank("proj_qg_body", "QGBody");
+        comp.width = 1920;
+        comp.height = 1080;
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.tracks.push(CompositionTrack {
+            track_id: "cap_1".to_owned(),
+            name: "Légendes Auto".to_owned(),
+            locked: false,
+            visible: true,
+            muted: false,
+        });
+
+        for (aid, name) in [("a_a", "AUDIT #04 — Make"), ("a_b", "Scene B")] {
+            comp.assets.push(CompositionAsset {
+                asset_id: aid.to_owned(),
+                kind: CompositionAssetKind::Image,
+                name: name.to_owned(),
+                path: format!("visuals/{aid}.png"),
+                sha256: format!("{aid:0<64}"),
+                duration_us: 3_000_000,
+                width: 1920,
+                height: 1080,
+                fps_num: 0,
+                fps_den: 1,
+                waveform_path: None,
+                source_path: None,
+            });
+        }
+        // Ping-pong A -> B -> A -> B + durée totale 100 s pour tester les sous-titres brûlés 16:9.
+        for (idx, aid) in ["a_a", "a_b", "a_a", "a_b"].iter().enumerate() {
+            comp.image_clips.push(
+                serde_json::from_value(serde_json::json!({
+                    "clip_id": format!("pp_{idx}"),
+                    "track_id": track_id,
+                    "asset_id": aid,
+                    "start_us": (idx as i64) * 3_000_000,
+                    "duration_us": 3_000_000
+                }))
+                .unwrap(),
+            );
+        }
+        comp.video_clips.push(VideoClip {
+            clip_id: "v_long".to_owned(),
+            asset_id: "a_vid".to_owned(),
+            track_id: track_id.clone(),
+            start_us: 12_000_000,
+            duration_us: 90_000_000,
+            source_in_us: 0,
+        });
+        for i in 0..6 {
+            comp.text_clips.push(
+                serde_json::from_value(serde_json::json!({
+                    "clip_id": format!("cap_txt_{i}"),
+                    "track_id": "cap_1",
+                    "start_us": (i as i64) * 5_000_000,
+                    "duration_us": 4_000_000,
+                    "text": "Sous-titre brûlé sur 16:9",
+                    "font_size_px": 42.0,
+                    "color_hex": "#FFFFFF",
+                    "x_percent": 50.0,
+                    "y_percent": 88.0,
+                    "alignment": "center",
+                    "bold": true
+                }))
+                .unwrap(),
+            );
+        }
+
+        let rep = audit_composition_retention(&comp);
+        assert!(!rep.ok);
+        assert!(rep.hotspots.iter().any(|h| h.code == "IMAGE_PING_PONG_LOOP"));
+        assert!(rep.hotspots.iter().any(|h| h.code == "DEBUG_CARD_IN_TIMELINE"));
+        assert!(
+            rep.hotspots
+                .iter()
+                .any(|h| h.code == "BURNED_CAPTIONS_ON_LANDSCAPE_16X9")
+        );
+    }
+
+    #[test]
+    fn contiguous_same_image_splits_do_not_trigger_false_ping_pong_loop() {
+        let mut comp = Composition::blank("proj_contiguous_split", "ContiguousSplit");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(CompositionAsset {
+            asset_id: "a_same".to_owned(),
+            kind: CompositionAssetKind::Image,
+            name: "Scene.png".to_owned(),
+            path: "visuals/scene.png".to_owned(),
+            sha256: "a".repeat(64),
+            duration_us: 3_000_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 0,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        for i in 0..6 {
+            comp.image_clips.push(
+                serde_json::from_value(serde_json::json!({
+                    "clip_id": format!("c_{i}"),
+                    "track_id": track_id,
+                    "asset_id": "a_same",
+                    "start_us": i * 500_000,
+                    "duration_us": 500_000
+                }))
+                .unwrap(),
+            );
+        }
+        let rep = audit_composition_retention(&comp);
+        assert!(
+            !rep.hotspots.iter().any(|h| h.code == "IMAGE_PING_PONG_LOOP"),
+            "des découpes contiguës identiques ne sont pas un ping-pong : {:?}",
+            rep.hotspots
+        );
     }
 }

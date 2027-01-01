@@ -597,7 +597,7 @@ impl ActivePlannerStore {
     }
 
     /// Resynchronise les décisions humaines seulement si le compte est déverrouillé.
-    pub(crate) fn sync_decisions_if_unlocked(
+    pub fn sync_decisions_if_unlocked(
         &mut self,
         project_id: &str,
     ) -> PlannerResult<bool> {
@@ -607,12 +607,13 @@ impl ActivePlannerStore {
         self.sync_decisions_for_project(project_id)
     }
 
-    /// Débloque automatiquement les étapes dont la décision humaine est fermée.
+    /// Débloque automatiquement les étapes dont la décision humaine est fermée,
+    /// et auto-répare toute porte humaine active orpheline (`linked_decision_id == None`).
     pub fn sync_decisions_for_project(&mut self, project_id: &str) -> PlannerResult<bool> {
         self.ensure_unlocked()?;
         let project_id = valid_project_id(project_id)?;
         let context = self.active_context()?;
-        let plan = self.plan_in_scope(project_id, &context)?;
+        let mut plan = self.plan_in_scope(project_id, &context)?;
         let decisions = self
             .autopilot
             .list_decisions(Some(project_id), Some("all"))
@@ -648,23 +649,37 @@ impl ActivePlannerStore {
             }
             changed = true;
         }
-        if !changed {
-            return Ok(false);
+        if changed {
+            let steps = self.steps_for(&plan.plan_id)?;
+            let remaining = steps
+                .iter()
+                .any(|step| matches!(step.status.as_str(), "waiting_human" | "blocked"));
+            if !remaining {
+                plan.status = "active".to_owned();
+                plan.current_step_id = first_unlocked_step
+                    .map(|(_, step_id)| step_id)
+                    .or(plan.current_step_id);
+                plan.updated_at_ms = now_ms();
+                self.save_plan(&plan)?;
+            }
         }
-        let steps = self.steps_for(&plan.plan_id)?;
-        let remaining = steps
-            .iter()
-            .any(|step| matches!(step.status.as_str(), "waiting_human" | "blocked"));
-        if !remaining {
-            let mut plan = plan;
-            plan.status = "active".to_owned();
-            plan.current_step_id = first_unlocked_step
-                .map(|(_, step_id)| step_id)
-                .or(plan.current_step_id);
-            plan.updated_at_ms = now_ms();
-            self.save_plan(&plan)?;
+        if plan.status == "active"
+            && let Some(current_id) = plan.current_step_id.clone()
+            && let Some(mut current_step) = self.step_by_id(&current_id)?
+            && current_step.status == "active"
+            && current_step.requires_human_gate
+            && current_step.linked_decision_id.is_none()
+            && self
+                .ensure_human_gate_decision_for_step(
+                    &mut plan,
+                    &mut current_step,
+                    "active_planner",
+                )?
+                .is_some()
+        {
+            changed = true;
         }
-        Ok(true)
+        Ok(changed)
     }
 }
 

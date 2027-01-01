@@ -388,11 +388,24 @@ pub(super) fn evaluate_quality_check(
                 .iter()
                 .any(|hotspot| hotspot.code == "SLIDESHOW_HOOK_NO_MOTION")
                 && hook_has_still_image(comp, report.hook_window_sec);
+            let quality_blockers: Vec<&str> = report
+                .hotspots
+                .iter()
+                .filter(|hotspot| hotspot.severity == "error")
+                .map(|hotspot| hotspot.code.as_str())
+                .collect();
+            let has_quality_blocker = !quality_blockers.is_empty();
             let passed = !has_slideshow_blocker
+                && !has_quality_blocker
                 && compare(measured, &check.operator, expected).unwrap_or(false);
             let detail = if has_slideshow_blocker {
                 "Hook diaporama sans mouvement détecté (SLIDESHOW_HOOK_NO_MOTION) : remplacer les PNG fixes par des scènes LiveScene 30 fps ou clips animés."
                     .to_owned()
+            } else if has_quality_blocker {
+                format!(
+                    "Bloqueur(s) qualité visuelle détecté(s) ({}) : corriger le corps du montage avant de clôturer.",
+                    quality_blockers.join(", ")
+                )
             } else {
                 format!(
                     "Score de rétention {}/100 (seuil {}, maxStaticSpanSec={} s).",
@@ -414,6 +427,7 @@ pub(super) fn evaluate_quality_check(
                     "monetizationScore": report.monetization_score,
                     "hotspotCount": report.hotspots.len(),
                     "slideshowHookBlocker": has_slideshow_blocker,
+                    "qualityBlockers": quality_blockers,
                 }),
                 detail,
             ))
@@ -1091,6 +1105,47 @@ mod tests {
         let animated = check(&comp);
         assert_eq!(animated.measured["slideshowHookBlocker"], false);
         assert!(animated.passed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn min_retention_score_blocks_body_slideshow_after_30s_even_with_30fps_hook() {
+        let (dir, store, plan) = temp_store_and_plan("body_slideshow");
+        let mut comp = Composition::blank("proj-qrm1", "BodyDiaporama");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(serde_json::from_value(json!({
+            "asset_id": "a_hook", "kind": "video", "name": "hook_30fps.mp4",
+            "path": "medias/x/motion_craft/hook_30fps.mp4", "sha256": "h".repeat(64),
+            "duration_us": 30_000_000, "width": 1920, "height": 1080, "fps_num": 30, "fps_den": 1
+        })).unwrap());
+        comp.video_clips.push(serde_json::from_value(json!({
+            "clip_id": "v_hook", "track_id": track_id, "asset_id": "a_hook",
+            "start_us": 0, "duration_us": 30_000_000, "source_in_us": 0
+        })).unwrap());
+        for i in 0..16 {
+            let cid = format!("im_body_{i}");
+            let aid = format!("a_body_{i}");
+            comp.assets.push(serde_json::from_value(json!({
+                "asset_id": aid, "kind": "image", "name": format!("Slide {i}"),
+                "path": format!("visuals/slide_{i}.png"), "sha256": format!("{i:064}"),
+                "duration_us": 3_000_000, "width": 1920, "height": 1080
+            })).unwrap());
+            comp.image_clips.push(serde_json::from_value(json!({
+                "clip_id": cid, "track_id": track_id, "asset_id": format!("a_body_{i}"),
+                "start_us": 30_000_000 + i * 3_000_000, "duration_us": 3_000_000
+            })).unwrap());
+        }
+
+        let res = evaluate_quality_check(
+            &store,
+            &plan,
+            &req_with_flags(serde_json::Map::new()),
+            Some(&comp),
+            &spec("min_retention_score", "gte", json!(1)),
+        )
+        .expect("contrôle évalué");
+        assert!(!res.passed, "le corps diaporama doit bloquer min_retention_score");
+        assert!(res.message.contains("SLIDESHOW_BODY_NO_MOTION"), "{}", res.message);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

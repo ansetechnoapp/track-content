@@ -161,6 +161,66 @@ pub fn validate_plans_approvable(
     Ok(())
 }
 
+/// Garde stricte de correspondance pour la synchro Storyboard -> Décision `◆` (`HG-1`).
+/// Ne matche QUE les cartes explicitement taguées `storyboard:*` et cohérentes avec `act_id`.
+fn storyboard_decision_matches_act(expected_asset_kind: &str, act_id: Option<&str>) -> bool {
+    if !expected_asset_kind.starts_with("storyboard:") {
+        return false;
+    }
+    let Some(target_act) = act_id.map(str::trim).filter(|a| !a.is_empty() && *a != "all") else {
+        return true;
+    };
+    let mut parts = expected_asset_kind.split(':');
+    let _prefix = parts.next();
+    let _mode = parts.next();
+    parts.next() == Some(target_act)
+}
+
+fn resolve_matching_storyboard_decision_in_store(
+    autopilot: &mut AutopilotStore,
+    project_id: &str,
+    act_id: Option<&str>,
+    note: &str,
+) -> Option<String> {
+    let pending = autopilot.list_decisions(Some(project_id), Some("pending")).ok()?;
+    let matched = pending.into_iter().find(|card| {
+        card.stage == "visuals"
+            && card.kind == "review_segment"
+            && storyboard_decision_matches_act(&card.expected_asset_kind, act_id)
+    })?;
+    let response_text = if !note.trim().is_empty() {
+        note.trim().to_owned()
+    } else if let Some(aid) = act_id.map(str::trim).filter(|a| !a.is_empty() && *a != "all") {
+        format!("Acte {aid} du Storyboard validé dans le Studio.")
+    } else {
+        "Storyboard validé dans le Studio.".to_owned()
+    };
+    autopilot
+        .resolve_decision(
+            &matched.decision_id,
+            &json!({
+                "outcome": "approved",
+                "responseText": response_text,
+            }),
+        )
+        .ok()?;
+    Some(matched.decision_id)
+}
+
+fn resolve_matching_storyboard_decision(
+    project_id: &str,
+    act_id: Option<&str>,
+    note: &str,
+) -> Option<String> {
+    let mut autopilot = AutopilotStore::open().ok()?;
+    let resolved_id =
+        resolve_matching_storyboard_decision_in_store(&mut autopilot, project_id, act_id, note)?;
+    if let Ok(mut planner) = ActivePlannerStore::open() {
+        let _ = planner.sync_decisions_if_unlocked(project_id);
+    }
+    Some(resolved_id)
+}
+
 /// Crée une carte de décision `review_segment` dans la Boîte de Décisions (`autopilot_decisions`)
 /// pour ramener l'utilisateur directement sur le Storyboard / l'Animatique au bon timecode.
 pub fn create_storyboard_review_decision(
@@ -627,7 +687,14 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
                 recorded += 1;
             }
             let _ = sb.record_visit_snapshot(project_id, &state.composition_id, &state.plans);
-            Ok(json!({ "ok": true, "actId": act_id, "recordedCount": recorded }))
+            let resolved_decision_id =
+                resolve_matching_storyboard_decision(project_id, Some(&act_id), &note);
+            Ok(json!({
+                "ok": true,
+                "actId": act_id,
+                "recordedCount": recorded,
+                "resolvedDecisionId": resolved_decision_id,
+            }))
         }
         "studio.storyboard.approve_all" => {
             let note = opt_str(params, "note", "note").unwrap_or_default();
@@ -650,7 +717,12 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
                 recorded += 1;
             }
             let _ = sb.record_visit_snapshot(project_id, &state.composition_id, &state.plans);
-            Ok(json!({ "ok": true, "recordedCount": recorded }))
+            let resolved_decision_id = resolve_matching_storyboard_decision(project_id, None, &note);
+            Ok(json!({
+                "ok": true,
+                "recordedCount": recorded,
+                "resolvedDecisionId": resolved_decision_id,
+            }))
         }
         "studio.storyboard.present" => {
             let act_id = opt_str(params, "actId", "act_id");
@@ -862,8 +934,15 @@ pub fn dispatch(method: &str, project_id: &str, params: &Value) -> RpcResult {
 
 #[cfg(test)]
 mod approval_guard_tests {
-    use super::validate_plans_approvable;
+    use super::{
+        resolve_matching_storyboard_decision_in_store, storyboard_decision_matches_act,
+        validate_plans_approvable,
+    };
+    use crate::autopilot::store::AutopilotStore;
     use crate::editing_studio::storyboard::StoryboardPlanView;
+    use crate::storage::Database;
+    use crate::workspace_hub::store::WorkspaceHubStore;
+    use serde_json::json;
 
     fn dummy_plan(seq: u32, working: bool, media: Option<&str>, rights: bool) -> StoryboardPlanView {
         StoryboardPlanView {
@@ -916,5 +995,78 @@ mod approval_guard_tests {
         let lic_plan = dummy_plan(3, false, Some("C:/unlicensed.png"), false);
         let (code2, _) = validate_plans_approvable(&[&ok_plan, &lic_plan]).unwrap_err();
         assert_eq!(code2, "missing_license_approval_blocked");
+    }
+
+    #[test]
+    fn storyboard_decision_sync_resolves_only_matching_storyboard_cards() {
+        assert!(storyboard_decision_matches_act("storyboard:animatic:all", None));
+        assert!(storyboard_decision_matches_act("storyboard:animatic:act-1", Some("act-1")));
+        assert!(!storyboard_decision_matches_act("storyboard:animatic:act-2", Some("act-1")));
+        assert!(!storyboard_decision_matches_act("storyboard:animatic:all", Some("act-1")));
+        assert!(!storyboard_decision_matches_act("montage:review", None));
+
+        let dir = std::env::temp_dir().join(format!(
+            "tc_sb_dec_sync_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let open = || Database::open_at(&dir).expect("db");
+        let hub = WorkspaceHubStore::from_database(open()).expect("hub");
+        let mut autopilot = AutopilotStore::build(open(), hub).expect("autopilot");
+
+        let other = autopilot
+            .request_decision(
+                "proj_sb_sync",
+                &json!({
+                    "stage": "visuals",
+                    "kind": "review_segment",
+                    "title": "Autre carte visuelle",
+                    "prompt": "Ne doit pas être fermée par approve_all.",
+                    "expectedAssetKind": "custom_visual",
+                    "blocking": true
+                }),
+            )
+            .expect("other card");
+        let sb_card = autopilot
+            .request_decision(
+                "proj_sb_sync",
+                &json!({
+                    "stage": "visuals",
+                    "kind": "review_segment",
+                    "title": "Relecture Storyboard",
+                    "prompt": "Valider les plans.",
+                    "expectedAssetKind": "storyboard:animatic:act-1",
+                    "blocking": true
+                }),
+            )
+            .expect("storyboard card");
+
+        // Mauvais acte : rien n'est résolu.
+        assert_eq!(
+            resolve_matching_storyboard_decision_in_store(
+                &mut autopilot,
+                "proj_sb_sync",
+                Some("act-2"),
+                ""
+            ),
+            None
+        );
+
+        // approve_all (act_id = None) résout la carte storyboard:* et laisse la carte non-storyboard pending.
+        let resolved = resolve_matching_storyboard_decision_in_store(
+            &mut autopilot,
+            "proj_sb_sync",
+            None,
+            "OK visuel",
+        );
+        assert_eq!(resolved.as_deref(), Some(sb_card.decision_id.as_str()));
+
+        let remaining = autopilot
+            .list_decisions(Some("proj_sb_sync"), Some("pending"))
+            .expect("pending");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].decision_id, other.decision_id);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

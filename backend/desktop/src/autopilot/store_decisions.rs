@@ -86,6 +86,46 @@ pub struct DecisionResolution {
     pub resolved_outcome: String,
 }
 
+fn validate_decision_payload(request: &DecisionRequest) -> AutopilotResult<()> {
+    validate_decision_request(request)?;
+    if !DECISION_KINDS.contains(&request.kind.as_str()) {
+        return Err(AutopilotError::new("invalid_kind", "Type de décision inconnu."));
+    }
+    if request.title.trim().is_empty() || request.prompt.trim().is_empty() {
+        return Err(AutopilotError::new(
+            "invalid_decision",
+            "Le titre et la question de la décision sont requis.",
+        ));
+    }
+    if request.kind == "choice" && !(2..=6).contains(&request.options.len()) {
+        return Err(AutopilotError::new(
+            "invalid_options",
+            "Une décision de type choice exige de 2 à 6 options.",
+        ));
+    }
+    let mut option_ids = std::collections::HashSet::new();
+    if request.options.iter().any(|option| {
+        option.id.trim().is_empty()
+            || option.label.trim().is_empty()
+            || !option_ids.insert(option.id.to_lowercase())
+    }) {
+        return Err(AutopilotError::new(
+            "invalid_options",
+            "Chaque option doit avoir un identifiant unique et un libellé.",
+        ));
+    }
+    if request
+        .target_timecode_sec
+        .is_some_and(|time| !time.is_finite() || time < 0.0)
+    {
+        return Err(AutopilotError::new(
+            "invalid_timecode",
+            "Le timecode doit être un nombre positif fini.",
+        ));
+    }
+    Ok(())
+}
+
 impl AutopilotStore {
     pub fn list_decisions(
         &self,
@@ -114,44 +154,7 @@ impl AutopilotStore {
         self.ensure_unlocked()?;
         let project_id = valid_project_id(project_id)?;
         let request: DecisionRequest = parse_payload(payload)?;
-        validate_decision_request(&request)?;
-        if !DECISION_KINDS.contains(&request.kind.as_str()) {
-            return Err(AutopilotError::new("invalid_kind", "Type de décision inconnu."));
-        }
-        if request.title.trim().is_empty() || request.prompt.trim().is_empty() {
-            return Err(AutopilotError::new(
-                "invalid_decision",
-                "Le titre et la question de la décision sont requis.",
-            ));
-        }
-        if request.kind == "choice"
-            && !(2..=6).contains(&request.options.len())
-        {
-            return Err(AutopilotError::new(
-                "invalid_options",
-                "Une décision de type choice exige de 2 à 6 options.",
-            ));
-        }
-        let mut option_ids = std::collections::HashSet::new();
-        if request.options.iter().any(|option| {
-            option.id.trim().is_empty()
-                || option.label.trim().is_empty()
-                || !option_ids.insert(option.id.to_lowercase())
-        }) {
-            return Err(AutopilotError::new(
-                "invalid_options",
-                "Chaque option doit avoir un identifiant unique et un libellé.",
-            ));
-        }
-        if request
-            .target_timecode_sec
-            .is_some_and(|time| !time.is_finite() || time < 0.0)
-        {
-            return Err(AutopilotError::new(
-                "invalid_timecode",
-                "Le timecode doit être un nombre positif fini.",
-            ));
-        }
+        validate_decision_payload(&request)?;
         let context = self.active_context(None)?;
         let run = self.start_or_resume_run(project_id, &json!({}))?;
         ensure_run_scope(&run, &context)?;
@@ -216,6 +219,74 @@ impl AutopilotStore {
                 decision_from_row,
             )
             .map_err(database_error)
+    }
+
+    /// Enrichit en place une carte `pending` existante (idempotence `HG-1`, zéro doublon).
+    pub fn update_pending_decision(
+        &mut self,
+        decision_id: &str,
+        payload: &Value,
+    ) -> AutopilotResult<HumanDecisionCard> {
+        self.ensure_unlocked()?;
+        let request: DecisionRequest = parse_payload(payload)?;
+        validate_decision_payload(&request)?;
+        let context = self.active_context(None)?;
+        let existing = self.decision_in_context(decision_id, &context)?;
+        if existing.status != "pending" {
+            return Err(AutopilotError::new(
+                "decision_already_closed",
+                "Cette décision a déjà été résolue ou ignorée.",
+            ));
+        }
+        let stage = request.stage.unwrap_or_else(|| existing.stage.clone());
+        if !AUTOPILOT_STAGES.contains(&stage.as_str()) {
+            return Err(AutopilotError::new("invalid_stage", "Étape de décision inconnue."));
+        }
+        let options_json =
+            serde_json::to_string(&request.options).map_err(serialization_error)?;
+        let audio_session_ids_json =
+            serde_json::to_string(&request.audio_session_ids).map_err(serialization_error)?;
+        let now = now_ms();
+        self.database
+            .connection
+            .execute(
+                "UPDATE autopilot_decisions
+                 SET stage=?1,kind=?2,title=?3,prompt=?4,options_json=?5,
+                     target_screen=?6,target_studio_view=?7,target_timecode_sec=?8,
+                     expected_asset_kind=?9,blocking=?10,requested_by_agent=?11,
+                     updated_at_ms=?12,audio_session_ids_json=?13
+                 WHERE decision_id=?14 AND account_id=?15 AND channel_id=?16 AND status='pending'",
+                params![
+                    stage,
+                    request.kind,
+                    request.title.trim(),
+                    request.prompt.trim(),
+                    options_json,
+                    request.target_screen,
+                    request.target_studio_view,
+                    request.target_timecode_sec,
+                    request.expected_asset_kind,
+                    i64::from(request.blocking),
+                    request.requested_by_agent,
+                    now,
+                    audio_session_ids_json,
+                    decision_id,
+                    context.account_id,
+                    context.channel_id
+                ],
+            )
+            .map_err(database_error)?;
+        if request.blocking {
+            self.database
+                .connection
+                .execute(
+                    "UPDATE autopilot_runs SET status='waiting_human',updated_at_ms=?1
+                     WHERE run_id=?2 AND account_id=?3 AND channel_id=?4",
+                    params![now, existing.run_id, context.account_id, context.channel_id],
+                )
+                .map_err(database_error)?;
+        }
+        self.decision_in_context(decision_id, &context)
     }
 
     pub fn resolve_decision(
@@ -395,7 +466,7 @@ impl AutopilotStore {
                 .map_err(database_error)?;
         }
         let _ = ();
-    Ok(())
+        Ok(())
     }
 
     fn remember_directive(

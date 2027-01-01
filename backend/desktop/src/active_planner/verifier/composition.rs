@@ -4,6 +4,8 @@ use super::CompleteStepRequest;
 use crate::editing_studio::Composition;
 use serde_json::{Value, json};
 
+const MOTION_CRAFT_INTERNAL_TICK_US: i64 = 2_000_000;
+
 pub(super) fn load_composition(
     store: &ActivePlannerStore,
     plan: &ActivePlanRecord,
@@ -121,6 +123,8 @@ fn merge_static_image_splits(
 }
 
 /// Écart maximal entre deux ruptures visuelles couvert par un clip visuel.
+/// Les clips vidéo 30 fps issus de Motion Craft / LiveScene possèdent un mouvement
+/// natif continu et ne doivent pas imposer de découpe artificielle (`split`).
 pub(crate) fn max_static_span_sec(composition: &Composition) -> Option<f64> {
     let disabled = &composition.disabled_clip_ids;
     let visible_tracks: std::collections::HashSet<&str> = composition
@@ -183,6 +187,22 @@ pub(crate) fn max_static_span_sec(composition: &Composition) -> Option<f64> {
     for (start, duration) in &spans {
         breakpoints.push(*start);
         breakpoints.push(start.saturating_add(*duration));
+    }
+    for clip in &composition.video_clips {
+        if disabled.contains(&clip.clip_id) || !visible_tracks.contains(clip.track_id.as_str()) {
+            continue;
+        }
+        if crate::editing_studio::retention_audit::is_motion_craft_animated_video_clip(
+            composition,
+            &clip.clip_id,
+        ) {
+            let end_us = clip.start_us.saturating_add(clip.duration_us);
+            let mut tick = clip.start_us.saturating_add(MOTION_CRAFT_INTERNAL_TICK_US);
+            while tick < end_us {
+                breakpoints.push(tick);
+                tick = tick.saturating_add(MOTION_CRAFT_INTERNAL_TICK_US);
+            }
+        }
     }
     for keyframe in &composition.keyframes {
         if disabled.contains(&keyframe.clip_id) {
@@ -288,6 +308,16 @@ pub(crate) fn motion_animations_count(composition: &Composition) -> usize {
     for ((clip_id, _), vals) in kf_values {
         if vals.len() >= 2 {
             animated.insert(clip_id);
+        }
+    }
+    for clip in &composition.video_clips {
+        if active_visual_ids.contains(clip.clip_id.as_str())
+            && crate::editing_studio::retention_audit::is_motion_craft_animated_video_clip(
+                composition,
+                &clip.clip_id,
+            )
+        {
+            animated.insert(clip.clip_id.as_str());
         }
     }
     for action in &composition.stage_actions {
@@ -468,4 +498,45 @@ pub(super) fn clip_overlaps(composition: &Composition) -> Vec<Value> {
         }
     }
     overlaps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{max_static_span_sec, motion_animations_count};
+    use crate::editing_studio::{Composition, CompositionAsset, CompositionAssetKind, VideoClip};
+
+    #[test]
+    fn motion_craft_30fps_video_clip_passes_max_static_span_without_artificial_split() {
+        let mut comp = Composition::blank("proj_mc_span", "MC Span");
+        let track_id = comp.tracks[0].track_id.clone();
+        comp.assets.push(CompositionAsset {
+            asset_id: "a_mc_hook".to_owned(),
+            kind: CompositionAssetKind::Video,
+            name: "kinetic_stat_hero_hook.mp4".to_owned(),
+            path: "medias/00000020/01_sources/motion_craft/kinetic_stat_hero_hook.mp4".to_owned(),
+            sha256: "m".repeat(64),
+            duration_us: 7_370_000,
+            width: 1920,
+            height: 1080,
+            fps_num: 30,
+            fps_den: 1,
+            waveform_path: None,
+            source_path: None,
+        });
+        comp.video_clips.push(VideoClip {
+            clip_id: "mc_hook_1".to_owned(),
+            asset_id: "a_mc_hook".to_owned(),
+            track_id,
+            start_us: 0,
+            duration_us: 7_370_000,
+            source_in_us: 0,
+        });
+
+        let span = max_static_span_sec(&comp).expect("span");
+        assert!(
+            span <= 2.5,
+            "une vidéo Motion Craft 30 fps ne doit pas exiger de split artificiel (got {span}s)"
+        );
+        assert_eq!(motion_animations_count(&comp), 1);
+    }
 }

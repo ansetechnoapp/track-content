@@ -15,6 +15,17 @@ fn one() -> u32 {
     1
 }
 
+/// Accepte les UUID standards ainsi que les identifiants de clips préfixés natifs
+/// du Studio (ex. `vo_2ca0436292854cd0a1b21f90250ec953`, `voice-1`).
+fn is_valid_clip_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualTimingBasis {
@@ -474,20 +485,20 @@ impl ScriptVisualDocument {
                 || source.script_sha256 != script_sha256(&source.text)
                 || source.composition_revision > i64::MAX as u64
                 || source.script_revision > i64::MAX as u64)
-            {
-                return Err("La référence de script source est invalide.".into());
-            }
+        {
+            return Err("La référence de script source est invalide.".into());
+        }
         if let Some(voice) = &self.voice_reference
             && (uuid::Uuid::parse_str(&voice.composition_id).is_err()
-                || uuid::Uuid::parse_str(&voice.audio_clip_id).is_err()
+                || !is_valid_clip_id(&voice.audio_clip_id)
                 || voice.composition_revision > i64::MAX as u64
                 || voice.start_us < 0
                 || voice.end_us <= voice.start_us
                 || voice.end_us > MAX_COMPOSITION_DURATION_US
                 || voice.label.chars().count() > 240)
-            {
-                return Err("La référence de voix est invalide ou hors durée.".into());
-            }
+        {
+            return Err("La référence de voix est invalide ou hors durée.".into());
+        }
 
         let mut passage_ids = HashSet::with_capacity(self.passages.len());
         let script = self.script_text();
@@ -838,23 +849,7 @@ pub fn sync_script_visual_document_with_composition(
         .iter()
         .find(|c| c.kind == super::AudioClipKind::Voiceover)
     {
-        let start =
-            composition.effective_audio_clip_start_us(&voice_clip.clip_id, voice_clip.start_us);
-        doc.voice_reference = Some(ScriptVisualVoiceReference {
-            composition_id: composition.composition_id.clone(),
-            composition_revision: composition.revision,
-            audio_clip_id: voice_clip.clip_id.clone(),
-            label: composition
-                .asset(&voice_clip.asset_id)
-                .map(|a| a.name.clone())
-                .unwrap_or_else(|| "Voix off".into()),
-            asset_id: voice_clip.asset_id.clone(),
-            asset_sha256: String::new(),
-            track_id: voice_clip.track_id.clone(),
-            source_in_us: voice_clip.source_in_us,
-            start_us: start,
-            end_us: start + voice_clip.duration_us,
-        });
+        doc.voice_reference = Some(build_voice_reference(composition, voice_clip));
     }
 
     let mut script_search_byte_cursor = 0usize;
@@ -1081,6 +1076,30 @@ mod tests {
     }
 
     #[test]
+    fn validate_accepts_prefixed_voiceover_clip_ids_like_vo_hex() {
+        let mut document = valid_document_with_timed_word_cue();
+        document.voice_reference = Some(ScriptVisualVoiceReference {
+            composition_id: "00000000-0000-0000-0000-000000000010".into(),
+            composition_revision: 1,
+            audio_clip_id: "vo_2ca0436292854cd0a1b21f90250ec953".into(),
+            label: "Voix Duo Kore/Fenrir".into(),
+            asset_id: "asset_vo_1".into(),
+            asset_sha256: String::new(),
+            track_id: "track-audio".into(),
+            source_in_us: 0,
+            start_us: 0,
+            end_us: 558_860_000,
+        });
+        assert!(document.validate().is_ok());
+
+        document.voice_reference.as_mut().unwrap().audio_clip_id = "../escape".into();
+        assert!(document.validate().is_err());
+
+        document.voice_reference.as_mut().unwrap().audio_clip_id = String::new();
+        assert!(document.validate().is_err());
+    }
+
+    #[test]
     fn validate_rejects_word_cue_with_incomplete_timing() {
         let mut document = valid_document_with_timed_word_cue();
         assert!(document.validate().is_ok());
@@ -1304,6 +1323,7 @@ mod tests {
         let voice = doc.voice_reference.as_ref().unwrap();
         assert_eq!(voice.audio_clip_id, "voice-1");
         assert_eq!(voice.start_us, 500_000);
+        assert!(doc.validate().is_ok());
 
         // User makes a visual decision in Visuels du script
         doc.passages[0].decision = VisualDecision::KeepCurrent;

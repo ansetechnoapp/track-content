@@ -333,10 +333,10 @@ fn insert_video(
     connection
         .execute(
             "INSERT INTO radar_videos (video_id,account_id,channel_id,creator_id,youtube_video_id,
-                creator_title,title,description,thumbnail_url,video_url,published_at_ms,duration_sec,
-                is_short,view_count,like_count,comment_count,outlier_ratio,discovery_ratio,
-                source_kind,status,watched,user_notes,sponsors_json,synced_at_ms,created_at_ms,
-                updated_at_ms)
+              creator_title,title,description,thumbnail_url,video_url,published_at_ms,duration_sec,
+              is_short,view_count,like_count,comment_count,outlier_ratio,discovery_ratio,
+              source_kind,status,watched,user_notes,sponsors_json,synced_at_ms,created_at_ms,
+              updated_at_ms)
              VALUES(?1,?2,?3,?4,?5,'Créateur',?6,'','','',1000,?7,0,?8,0,0,?9,0,'rss','inbox',0,'','[]',1,1,1)",
             params![
                 video_id,
@@ -358,8 +358,8 @@ fn insert_pattern(database: &Path, account_id: &str, channel_id: &str, video_id:
     connection
         .execute(
             "INSERT INTO radar_video_patterns (pattern_id,account_id,channel_id,video_id,
-                start_sec,end_sec,category,title,technique_notes,target_capability,
-                created_at_ms,updated_at_ms)
+              start_sec,end_sec,category,title,technique_notes,target_capability,
+              created_at_ms,updated_at_ms)
              VALUES(?1,?2,?3,?4,0,5,'hook','Accroche courte','Coupe dès la première seconde','',1,1)",
             params![
                 format!("pat_{video_id}"),
@@ -506,19 +506,12 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
             break;
         }
         let step_view = packet.step.expect("étape active");
-        if step_view.requires_human_gate && step_view.linked_decision_id.is_none() {
-            store
-                .block_step(
-                    project_id,
-                    &step_view.step_key,
-                    Some(&json!({
-                        "reason": "Validation humaine requise pour cette étape.",
-                        "requestDecision": true
-                    })),
-                )
-                .expect("blocage humain");
-            continue;
-        }
+        // HG-1 : aucune porte humaine ne doit plus atteindre la boucle active sans carte liée.
+        assert!(
+            !(step_view.requires_human_gate && step_view.linked_decision_id.is_none()),
+            "HG-1 : l'étape {} doit déjà avoir une carte de décision liée",
+            step_view.step_key
+        );
 
         let mut metrics = json!({});
         match step_view.step_key.as_str() {
@@ -563,8 +556,7 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
     assert_eq!(detail.plan.completed_steps, 19);
     assert_eq!(detail.steps.len(), 19);
     assert!(detail.steps.iter().all(|step| step.status == "done"));
-    // 5 décisions humaines, une par étape `decision_kind` de STEP_SEEDS : angle (01),
-    // voix après audition (06), revue de segment, miniatures, verrou d'export final.
+    // 5 décisions humaines, toutes ouvertes automatiquement par HG-1 sans appel manuel à block_step.
     assert_eq!(human_resolutions, 5);
     let receipts = store.list_receipts(project_id, None, 64).expect("receipts");
     assert_eq!(

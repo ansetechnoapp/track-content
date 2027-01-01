@@ -17,6 +17,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HumanGateTarget {
+    pub studio_view: Option<&'static str>,
+    pub expected_asset_kind: Option<&'static str>,
+    pub timecode_sec: Option<f64>,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct BlockRequest {
@@ -169,6 +176,137 @@ fn activate_following_step_in_conn(
 }
 
 impl ActivePlannerStore {
+    /// Garantit qu'une étape `requires_human_gate == true` possède une carte `HumanDecisionCard`
+    /// liée dans Gouvernance & Décisions. Toujours appelée HORS transaction SQLite ouverte sur
+    /// `self.database.connection` (évite tout `SQLITE_BUSY` avec la connexion `self.autopilot`).
+    pub(crate) fn ensure_human_gate_decision_for_step(
+        &mut self,
+        plan: &mut ActivePlanRecord,
+        step: &mut ActivePlanStepRecord,
+        requested_by: &str,
+    ) -> PlannerResult<Option<String>> {
+        if !step.requires_human_gate || matches!(step.status.as_str(), "done" | "skipped") {
+            return Ok(None);
+        }
+
+        if let Some(existing_id) = step.linked_decision_id.clone() {
+            let decisions = self
+                .autopilot
+                .list_decisions(Some(&plan.project_id), Some("all"))
+                .map_err(from_autopilot)?;
+            if let Some(card) = decisions
+                .into_iter()
+                .find(|decision| decision.decision_id == existing_id)
+            {
+                if card.status == "pending" {
+                    let needs_sync = step.status != "waiting_human"
+                        || plan.status != "waiting_human"
+                        || plan.current_step_id.as_deref() != Some(step.step_id.as_str());
+                    if needs_sync {
+                        let now = now_ms();
+                        step.status = "waiting_human".to_owned();
+                        step.updated_at_ms = now;
+                        plan.status = "waiting_human".to_owned();
+                        plan.current_step_id = Some(step.step_id.clone());
+                        plan.updated_at_ms = now;
+                        let tx = self
+                            .database
+                            .connection
+                            .transaction_with_behavior(TransactionBehavior::Immediate)
+                            .map_err(database_error)?;
+                        save_step_in_conn(&tx, step)?;
+                        save_plan_in_conn(&tx, plan)?;
+                        tx.commit().map_err(database_error)?;
+                        let _ = self.autopilot.sync_stage_from_planner(
+                            &plan.project_id,
+                            &step.phase,
+                            Some("waiting_human"),
+                        );
+                    }
+                    return Ok(Some(existing_id));
+                }
+                if matches!(card.status.as_str(), "resolved" | "dismissed") {
+                    return Ok(None);
+                }
+            }
+        }
+
+        let raw_kind = step.decision_kind.as_deref().unwrap_or("review_segment");
+        // Zéro option factice avant enrichissement explicite via `block_step`.
+        let auto_kind = if raw_kind == "choice" {
+            "review_segment"
+        } else {
+            raw_kind
+        };
+        let target = default_decision_target_for_step(&step.step_key, &step.phase, raw_kind);
+        let title = format!("Validation requise : {}", clip(&step.title, 110));
+        let prompt = if !step.objective.trim().is_empty() {
+            clip(step.objective.trim(), 4000)
+        } else {
+            format!(
+                "Vérifiez l'étape « {} » dans l'espace dédié puis validez ou demandez une retouche.",
+                clip(&step.title, 120)
+            )
+        };
+        let agent = if !requested_by.trim().is_empty() {
+            clip(requested_by.trim(), 120)
+        } else if !plan.last_agent_id.trim().is_empty() {
+            clip(plan.last_agent_id.trim(), 120)
+        } else {
+            "active_planner".to_owned()
+        };
+
+        let mut body = json!({
+            "stage": step.phase,
+            "kind": auto_kind,
+            "title": title,
+            "prompt": prompt,
+            "requestedByAgent": agent,
+            "blocking": true,
+        });
+        if let Some(view) = target.studio_view {
+            body["targetStudioView"] = json!(view);
+        }
+        if let Some(asset_kind) = target.expected_asset_kind {
+            body["expectedAssetKind"] = json!(asset_kind);
+        }
+        if let Some(timecode) = target.timecode_sec {
+            body["targetTimecodeSec"] = json!(timecode);
+        }
+
+        let decision = self
+            .autopilot
+            .request_decision(&plan.project_id, &body)
+            .map_err(from_autopilot)?;
+
+        let now = now_ms();
+        step.status = "waiting_human".to_owned();
+        step.linked_decision_id = Some(decision.decision_id.clone());
+        step.updated_at_ms = now;
+        plan.status = "waiting_human".to_owned();
+        plan.current_step_id = Some(step.step_id.clone());
+        plan.updated_at_ms = now;
+
+        {
+            let tx = self
+                .database
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(database_error)?;
+            save_step_in_conn(&tx, step)?;
+            save_plan_in_conn(&tx, plan)?;
+            tx.commit().map_err(database_error)?;
+        }
+
+        let _ = self.autopilot.sync_stage_from_planner(
+            &plan.project_id,
+            &step.phase,
+            Some("waiting_human"),
+        );
+
+        Ok(Some(decision.decision_id))
+    }
+
     pub fn complete_step(
         &mut self,
         project_id: &str,
@@ -218,7 +356,7 @@ impl ActivePlannerStore {
             step.preview_meta = request.preview_meta.clone();
             let receipt = build_receipt(&plan, &step, attempt, "passed", &request, &check_results, now);
 
-            let next = {
+            let mut next = {
                 let tx = self
                     .database
                     .connection
@@ -232,12 +370,22 @@ impl ActivePlannerStore {
                 next
             };
 
-            if let Some(ref next_step) = next {
-                let _ = self.autopilot.sync_stage_from_planner(
-                    &plan.project_id,
-                    &next_step.phase,
-                    Some("running"),
-                );
+            let mut created_decision_id = None;
+            if let Some(ref mut next_step) = next {
+                if next_step.requires_human_gate {
+                    created_decision_id = self.ensure_human_gate_decision_for_step(
+                        &mut plan,
+                        next_step,
+                        &request.agent_id,
+                    )?;
+                }
+                if created_decision_id.is_none() {
+                    let _ = self.autopilot.sync_stage_from_planner(
+                        &plan.project_id,
+                        &next_step.phase,
+                        Some("running"),
+                    );
+                }
             } else if plan.status == "completed" {
                 let _ = self.autopilot.sync_stage_from_planner(
                     &plan.project_id,
@@ -248,8 +396,8 @@ impl ActivePlannerStore {
 
             Ok(StepCompletionReport {
                 passed: true,
-                escalated: false,
-                decision_id: None,
+                escalated: created_decision_id.is_some(),
+                decision_id: created_decision_id,
                 step,
                 next_step: next,
                 plan,
@@ -362,8 +510,15 @@ impl ActivePlannerStore {
             ]);
         }
 
-        if let Some(view) = default_studio_view_for_step(&step.phase, &kind) {
+        let target = default_decision_target_for_step(&step.step_key, &step.phase, &kind);
+        if let Some(view) = target.studio_view {
             body["targetStudioView"] = json!(view);
+        }
+        if let Some(asset_kind) = target.expected_asset_kind {
+            body["expectedAssetKind"] = json!(asset_kind);
+        }
+        if let Some(timecode) = target.timecode_sec {
+            body["targetTimecodeSec"] = json!(timecode);
         }
 
         self.autopilot
@@ -410,11 +565,19 @@ impl ActivePlannerStore {
 
         if request.request_decision || request.decision.is_some() {
             let payload = request.decision.unwrap_or_default();
-            let kind = payload
-                .kind
+            let explicit_kind = payload.kind.clone();
+            let raw_kind = explicit_kind
                 .clone()
                 .or_else(|| step.decision_kind.clone())
                 .unwrap_or_else(|| "review_segment".to_owned());
+            let kind = if raw_kind == "choice"
+                && payload.options.is_empty()
+                && explicit_kind.is_none()
+            {
+                "review_segment".to_owned()
+            } else {
+                raw_kind.clone()
+            };
             let mut body = json!({
                 "stage": step.phase,
                 "kind": kind,
@@ -452,38 +615,71 @@ impl ActivePlannerStore {
                 .target_screen
                 .as_deref()
                 .is_some_and(|screen| !screen.trim().is_empty());
+            let explicit_studio_view = payload
+                .target_studio_view
+                .as_deref()
+                .filter(|view| !view.trim().is_empty());
+            let default_target =
+                default_decision_target_for_step(&step.step_key, &step.phase, &raw_kind);
 
             if let Some(screen) = payload.target_screen {
                 body["targetScreen"] = json!(clip(&screen, 128));
             }
 
-            if let Some(view) = payload
-                .target_studio_view
-                .as_deref()
-                .filter(|view| !view.trim().is_empty())
-                .or_else(|| {
-                    if has_target_screen {
-                        None
-                    } else {
-                        default_studio_view_for_step(&step.phase, &kind)
-                    }
-                })
-            {
+            if let Some(view) = explicit_studio_view.or(if has_target_screen {
+                None
+            } else {
+                default_target.studio_view
+            }) {
                 body["targetStudioView"] = json!(clip(view, 128));
             }
 
-            if let Some(timecode) = payload.target_timecode_sec {
+            if let Some(timecode) = payload.target_timecode_sec.or_else(|| {
+                if has_target_screen || explicit_studio_view.is_some() {
+                    None
+                } else {
+                    default_target.timecode_sec
+                }
+            }) {
                 body["targetTimecodeSec"] = json!(timecode);
             }
 
-            if let Some(asset) = payload.expected_asset_kind {
-                body["expectedAssetKind"] = json!(clip(&asset, 128));
+            if let Some(asset) = payload
+                .expected_asset_kind
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| {
+                    if has_target_screen || explicit_studio_view.is_some() {
+                        None
+                    } else {
+                        default_target.expected_asset_kind
+                    }
+                })
+            {
+                body["expectedAssetKind"] = json!(clip(asset, 128));
             }
 
-            let decision = self
-                .autopilot
-                .request_decision(&plan.project_id, &body)
-                .map_err(from_autopilot)?;
+            let existing_pending_id = step.linked_decision_id.as_deref().and_then(|id| {
+                self.autopilot
+                    .list_decisions(Some(&plan.project_id), Some("pending"))
+                    .ok()
+                    .and_then(|pending| {
+                        pending
+                            .into_iter()
+                            .find(|card| card.decision_id == id && card.status == "pending")
+                            .map(|card| card.decision_id)
+                    })
+            });
+
+            let decision = if let Some(existing_id) = existing_pending_id {
+                self.autopilot
+                    .update_pending_decision(&existing_id, &body)
+                    .map_err(from_autopilot)?
+            } else {
+                self.autopilot
+                    .request_decision(&plan.project_id, &body)
+                    .map_err(from_autopilot)?
+            };
 
             step.status = "waiting_human".to_owned();
             step.linked_decision_id = Some(decision.decision_id.clone());
@@ -656,7 +852,7 @@ impl ActivePlannerStore {
                       last_check_results_json,last_error,artifact_summary,artifact_paths_json,
                       preview_meta_json,started_at_ms,updated_at_ms)
                      VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'pending',?11,?12,?13,?14,?15,0,?16,
-                      '[]','','','[]','{}',NULL,?17)",
+                            '[]','','','[]','{}',NULL,?17)",
                     params![
                         steps[position + 1].step_id,
                         steps[position + 1].plan_id,
@@ -745,6 +941,7 @@ impl ActivePlannerStore {
 
         let now = now_ms();
         let was_current = plan.current_step_id.as_deref() == Some(step.step_id.as_str());
+        let was_paused = plan.status == "paused";
         step.status = "skipped".to_owned();
         step.completed_at_ms = Some(now);
         step.last_error = clip(reason_trimmed, 1000);
@@ -767,7 +964,7 @@ impl ActivePlannerStore {
             created_at_ms: now,
         };
 
-        {
+        let next_activated = {
             let tx = self
                 .database
                 .connection
@@ -775,46 +972,43 @@ impl ActivePlannerStore {
                 .map_err(database_error)?;
             save_step_in_conn(&tx, &step)?;
             insert_receipt_in_conn(&tx, &receipt)?;
-
-            if was_current {
-                let steps = steps_for_in_conn(&tx, &plan.plan_id)?;
-                let next = steps
-                    .into_iter()
-                    .filter(|candidate| {
-                        candidate.step_id != step.step_id && candidate.status == "pending"
-                    })
-                    .min_by_key(|candidate| candidate.order_index);
-                match next {
-                    Some(mut next) => {
-                        next.status = "active".to_owned();
-                        next.started_at_ms.get_or_insert(now);
-                        next.updated_at_ms = now;
-                        save_step_in_conn(&tx, &next)?;
-                        plan.current_step_id = Some(next.step_id.clone());
-                        if plan.status != "paused" {
-                            plan.status = "active".to_owned();
-                        }
-                    }
-                    None => {
-                        plan.status = "completed".to_owned();
-                        plan.current_step_id = None;
-                    }
-                }
-            }
-
             recount_completed_steps_in_conn(&tx, &mut plan)?;
-            plan.updated_at_ms = now;
-            save_plan_in_conn(&tx, &plan)?;
-            if plan.status == "completed" {
-                sync_channel_plan_item_status_in_conn(
-                    &tx,
-                    &plan,
-                    "in_production",
-                    "ready_to_publish",
-                    now,
-                )?;
-            }
+            let next = if was_current {
+                let next = activate_following_step_in_conn(&tx, &mut plan, &step, now)?;
+                if was_paused && plan.status == "active" {
+                    plan.status = "paused".to_owned();
+                    save_plan_in_conn(&tx, &plan)?;
+                }
+                next
+            } else {
+                plan.updated_at_ms = now;
+                save_plan_in_conn(&tx, &plan)?;
+                None
+            };
             tx.commit().map_err(database_error)?;
+            next
+        };
+
+        if let Some(mut next_step) = next_activated {
+            if next_step.requires_human_gate {
+                let _ = self.ensure_human_gate_decision_for_step(
+                    &mut plan,
+                    &mut next_step,
+                    "active_planner",
+                )?;
+            } else if plan.status == "active" {
+                let _ = self.autopilot.sync_stage_from_planner(
+                    &plan.project_id,
+                    &next_step.phase,
+                    Some("running"),
+                );
+            }
+        } else if plan.status == "completed" {
+            let _ = self.autopilot.sync_stage_from_planner(
+                &plan.project_id,
+                "delivery",
+                Some("completed"),
+            );
         }
 
         self.show_plan(&plan.project_id)
@@ -914,21 +1108,89 @@ fn validate_complete_request(request: &CompleteStepRequest) -> PlannerResult<()>
     Ok(())
 }
 
-fn default_studio_view_for_step(phase: &str, kind: &str) -> Option<&'static str> {
+/// Source unique de routage d'inspection d'une porte humaine (`step_key` prioritaire, repli `phase`).
+pub(crate) fn default_decision_target_for_step(
+    step_key: &str,
+    phase: &str,
+    kind: &str,
+) -> HumanGateTarget {
+    let key = step_key.trim();
+    if key == "idea_angle_selection" {
+        return HumanGateTarget {
+            studio_view: Some("text_audio_workshop"),
+            expected_asset_kind: None,
+            timecode_sec: None,
+        };
+    }
+    if matches!(key, "visual_shot_list" | "visual_coverage_check") || key.contains("storyboard") {
+        return HumanGateTarget {
+            studio_view: Some("script_visuals"),
+            expected_asset_kind: Some("storyboard:animatic:all"),
+            timecode_sec: Some(0.0),
+        };
+    }
+    if key == "human_segment_review" {
+        return HumanGateTarget {
+            studio_view: Some("montage_video"),
+            expected_asset_kind: None,
+            timecode_sec: Some(0.0),
+        };
+    }
+    if key == "thumbnail_variants_creation" {
+        return HumanGateTarget {
+            studio_view: Some("frame_review"),
+            expected_asset_kind: None,
+            timecode_sec: None,
+        };
+    }
+    if matches!(key, "final_export_gate" | "final_export_and_archive") {
+        return HumanGateTarget {
+            studio_view: Some("video_review"),
+            expected_asset_kind: None,
+            timecode_sec: None,
+        };
+    }
     match phase {
-        "ideation" | "script" => Some("text_audio_workshop"),
-        "audio" => Some("audio_workshop"),
-        "visuals" => Some("script_visuals"),
-        "assembly" | "benchmark_audit" => Some("montage_video"),
-        "delivery" => {
-            if kind == "choice" {
+        "ideation" | "script" => HumanGateTarget {
+            studio_view: Some("text_audio_workshop"),
+            expected_asset_kind: None,
+            timecode_sec: None,
+        },
+        "audio" => HumanGateTarget {
+            studio_view: Some("audio_workshop"),
+            expected_asset_kind: None,
+            timecode_sec: None,
+        },
+        "visuals" => HumanGateTarget {
+            studio_view: Some("script_visuals"),
+            expected_asset_kind: None,
+            timecode_sec: None,
+        },
+        "assembly" | "benchmark_audit" => HumanGateTarget {
+            studio_view: Some("montage_video"),
+            expected_asset_kind: None,
+            timecode_sec: Some(0.0),
+        },
+        "delivery" => HumanGateTarget {
+            studio_view: if kind == "choice" {
                 Some("frame_review")
             } else {
                 Some("video_review")
-            }
-        }
-        _ => None,
+            },
+            expected_asset_kind: None,
+            timecode_sec: None,
+        },
+        _ => HumanGateTarget {
+            studio_view: None,
+            expected_asset_kind: None,
+            timecode_sec: None,
+        },
     }
+}
+
+#[cfg(test)]
+fn default_studio_view_for_step(phase: &str, kind: &str) -> Option<&'static str> {
+    default_decision_target_for_step("", phase, kind).studio_view
 }
 
 /// Vérifie qu'une demande d'insertion bâtie par un autre module garde la forme attendue ici.
@@ -940,7 +1202,7 @@ pub(crate) fn check_insert_step_payload(payload: &Value) -> PlannerResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::default_studio_view_for_step;
+    use super::{default_decision_target_for_step, default_studio_view_for_step};
 
     #[test]
     fn default_studio_view_for_step_maps_phases_and_kinds() {
@@ -977,5 +1239,34 @@ mod tests {
             Some("video_review")
         );
         assert_eq!(default_studio_view_for_step("unknown", "choice"), None);
+    }
+
+    #[test]
+    fn default_decision_target_for_step_maps_step_keys_to_exact_studio_views() {
+        let angle = default_decision_target_for_step("idea_angle_selection", "ideation", "choice");
+        assert_eq!(angle.studio_view, Some("text_audio_workshop"));
+        assert_eq!(angle.expected_asset_kind, None);
+
+        let gate_b =
+            default_decision_target_for_step("visual_coverage_check", "visuals", "review_segment");
+        assert_eq!(gate_b.studio_view, Some("script_visuals"));
+        assert_eq!(gate_b.expected_asset_kind, Some("storyboard:animatic:all"));
+        assert_eq!(gate_b.timecode_sec, Some(0.0));
+
+        let seg = default_decision_target_for_step(
+            "human_segment_review",
+            "benchmark_audit",
+            "review_segment",
+        );
+        assert_eq!(seg.studio_view, Some("montage_video"));
+        assert_eq!(seg.timecode_sec, Some(0.0));
+
+        let thumb =
+            default_decision_target_for_step("thumbnail_variants_creation", "delivery", "review_segment");
+        assert_eq!(thumb.studio_view, Some("frame_review"));
+
+        let export =
+            default_decision_target_for_step("final_export_and_archive", "delivery", "unlock_gate");
+        assert_eq!(export.studio_view, Some("video_review"));
     }
 }
