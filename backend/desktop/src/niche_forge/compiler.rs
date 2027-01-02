@@ -195,6 +195,8 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
             "editing-studio skills show visual_research visual_production_director",
             "editing-studio visual-formats recommend --intent <intent> --domain <domain>",
             "editing-studio visual-formats list",
+            "editing-studio script-visuals edit <request.json>",
+            "editing-studio voice-image check <project-id>",
             "editing-studio storyboard upsert-plans <request.json>",
             "editing-studio storyboard check <project-id> --gate-a",
             "editing-studio storyboard state <project-id>",
@@ -219,6 +221,7 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
     if step_key == "timeline_rough_cut" {
         return [
             "editing-studio timeline preview <request.json>",
+            "editing-studio voice-image check <project-id>",
             "editing-studio storyboard drift <project-id>",
             "vision ensure <request.json>",
             "vision show <mission-id> --section hook",
@@ -241,6 +244,8 @@ fn default_commands(step_key: &str, phase: &str) -> Vec<String> {
     if step_key == "pacing_and_style_self_audit" {
         return [
             "benchmark summary",
+            "editing-studio voice-image look <project-id>",
+            "editing-studio voice-image check <project-id>",
             "editing-studio storyboard drift <project-id>",
             "vision ensure <request.json>",
             "vision show <mission-id> --section corrections",
@@ -375,18 +380,6 @@ fn thresholds(channel: &ChannelRecord, style: Option<&NicheStyleProfile>) -> Thr
 
 fn style_checks(step_key: &str, limits: &Thresholds) -> Vec<AutoCheckSpec> {
     match step_key {
-        "visual_shot_list" => vec![check(
-            "storyboard_intention_ready",
-            "eq",
-            json!(true),
-            "Porte A : Storyboard d'intention prêt (plans, matières, voix ≥ 95 %)",
-        )],
-        "visual_coverage_check" => vec![check(
-            "storyboard_illustrated_audited",
-            "eq",
-            json!(true),
-            "Porte B : Storyboard illustré, 0 carte de travail, planche PNG & audit-mark frais",
-        )],
         "timeline_rough_cut" => vec![check(
             "max_static_span_sec",
             "lte",
@@ -526,6 +519,7 @@ fn compile_auto(
                     checks.push(extra);
                 }
             }
+            let mut checks = super::mandatory_checks::with_mandatory_checks(key, checks);
             if effective_gate.is_some()
                 && !checks.iter().any(|c| c.kind == "human_decision_resolved")
             {

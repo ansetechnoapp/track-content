@@ -1,0 +1,127 @@
+{
+  "component": "split_verdict_matrix",
+  "durationSec": 16.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "columns": [
+      {
+        "logoSlug": "n8n",
+        "name": "n8n"
+      },
+      {
+        "logoSlug": "make",
+        "name": "Make"
+      },
+      {
+        "logoSlug": "zapier",
+        "name": "Zapier"
+      }
+    ],
+    "featureHeader": "Critère",
+    "organicMotion": true,
+    "rows": [
+      {
+        "cells": [
+          {
+            "status": "neutral",
+            "text": "50 €/mois (ann.)"
+          },
+          {
+            "status": "check",
+            "text": "16 $/mois"
+          },
+          {
+            "status": "cross",
+            "text": "129 $/mois (ann.)"
+          }
+        ],
+        "feature": "Prix 10k affiché",
+        "revealAtSec": 0.6
+      },
+      {
+        "cells": [
+          {
+            "status": "check",
+            "text": "Exécution"
+          },
+          {
+            "status": "neutral",
+            "text": "Crédit / module"
+          },
+          {
+            "status": "cross",
+            "text": "Tâche / action"
+          }
+        ],
+        "feature": "Unité facturée",
+        "revealAtSec": 2.8
+      },
+      {
+        "cells": [
+          {
+            "status": "check",
+            "text": "×1 unité"
+          },
+          {
+            "status": "cross",
+            "text": "×5 crédits"
+          },
+          {
+            "status": "cross",
+            "text": "×5 tâches"
+          }
+        ],
+        "feature": "Flux 5 étapes",
+        "revealAtSec": 5.2
+      },
+      {
+        "cells": [
+          {
+            "status": "neutral",
+            "text": "Plafonné (n/a)"
+          },
+          {
+            "status": "neutral",
+            "text": "Lots 1k/10k (n/a)"
+          },
+          {
+            "status": "cross",
+            "text": "1,25× / 2,5×"
+          }
+        ],
+        "feature": "Dépassement",
+        "revealAtSec": 7.6
+      },
+      {
+        "cells": [
+          {
+            "status": "check",
+            "text": "Oui (VPS)"
+          },
+          {
+            "status": "cross",
+            "text": "Cloud seul"
+          },
+          {
+            "status": "cross",
+            "text": "Cloud seul"
+          }
+        ],
+        "feature": "Auto-hébergement",
+        "revealAtSec": 10
+      }
+    ],
+    "title": "Verdict Comparatif 2026 (10 000 unités)"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls15_verdict_matrix.mp4",
+  "cacheKey": "96f1b4dcf2d9ed88f1a3936ae0c6977cc87a04c082ef999298dd959bb4c5fcfc",
+  "updatedAtMs": 1798786798794,
+  "mp4Dirty": false
+}

@@ -905,7 +905,10 @@ pub fn run_job_under_shared_scheduler(job_id: &str) -> Result<(), String> {
                 executable.display()
             )
         })?;
-    let node = root.join("runtime/node.exe");
+    // Même dossier que les autres moteurs : dans le dépôt, Node vit sous backend/desktop/runtime.
+    let node = crate::runtime_paths::resolve_runtime_dir(root)
+        .unwrap_or_else(|| root.join("runtime"))
+        .join("node.exe");
     let mut command = if node.is_file() {
         crate::system_command::background_command(node)
     } else if cfg!(debug_assertions) {

@@ -17,7 +17,15 @@ track-content-desktop --compact vision list [--state ready_chat|accepted]
 track-content-desktop --compact vision show <mission-id> [--video <video-ref>] --section summary|hook|plans|son|corrections|surpass [--from <ms> --to <ms>]
 track-content-desktop --compact vision apply <mission-id> [--user-authorization "<mots exacts>"]
 track-content-desktop --compact vision poll-inbox [--force]
+track-content-desktop --compact vision outbox push [--mission-id <id>] [--project-id <id>] [--resolution <240|360>] [--no-storyboard] [--force]
+track-content-desktop --compact vision outbox status [--project-id <id>]
+track-content-desktop --compact vision outbox purge (--project-id <id> | --all)
 ```
+
+## Boîte d'envoi autonome `_vision_outbox/` (Lot V6 · multi-projets & quota Drive)
+
+- **Cloud Review Pack autonome :** `vision outbox push` publie dans `_vision_outbox/<projectId>/` un dossier fixe écrasé en place contenant `preview.mp4` (240p ultra-léger ou 360p équilibré, avec bande de contrôle 24 px), `storyboard.zip` (si exporté), `INSTRUCTIONS.md` (auto-porteur pour tout chat Cloud vierge) et `manifest.json` (`status: "ready"`), puis met à jour `_vision_outbox/INDEX.json` en dernier.
+- **Protection du quota Drive (10+ projets actifs) :** plafond dur de **4 projets** avec binaires lourds simultanés et **180 Mio** cumulés, éviction LRU automatique (missions acceptées → expirées > 48 h → plus anciennes), politique anti-corbeille (`DELETE` permanent API v3 / troncature 0 o Drive Desktop), et purge automatique des binaires dès qu'un rapport est accepté par `_vision_inbox/`.
 
 ## Cadence en 3 temps (sans alourdir les épisodes courants)
 

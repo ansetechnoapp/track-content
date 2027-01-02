@@ -1,0 +1,24 @@
+{
+  "component": "chapter_card_clean",
+  "durationSec": 10.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "accentColorHex": "#F59E0B",
+    "chapterLabel": "ACTE 5 · VERDICT",
+    "chapterNumber": "05",
+    "organicMotion": true,
+    "subtitle": "Aucun titre « 10× moins cher » sans test réel mesuré",
+    "title": "Quel outil choisir & quelles limites ?"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls14_chap_verdict.mp4",
+  "cacheKey": "a4145e28ba7cfd140fe769e951dc28f255b747e781018c522adbc1e9c6bf5604",
+  "updatedAtMs": 1798786676965,
+  "mp4Dirty": false
+}

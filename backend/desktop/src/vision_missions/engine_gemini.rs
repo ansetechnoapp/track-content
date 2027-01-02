@@ -259,25 +259,8 @@ pub fn call_gemini_free_for_part(
         ));
     }
 
-    let model = req
-        .model_override
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            std::env::var("VISION_GEMINI_MODEL")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        })
-        .unwrap_or_else(|| DEFAULT_VISION_VIDEO_MODEL.to_owned());
-
-    assert_free_vision_model(&model)
-        .map_err(|msg| VisionError::new("billing_blocked", msg))?;
-
-    let now_sec = now_ms() / 1_000;
-    quota
-        .can_call_api(now_sec)
-        .map_err(|msg| VisionError::new("quota_exhausted", msg))?;
+    let model = free_model(req.model_override)?;
+    check_quota(quota, now_ms() / 1_000)?;
 
     let api_key = read_api_key()?;
     let client = build_http_client()?;
@@ -318,6 +301,70 @@ pub fn call_gemini_free_for_part(
     );
     parts.push(json!({ "text": prompt }));
 
+    let yt_sec = if req.video.source_kind == SourceKind::YoutubePublic {
+        ((req.range_end_ms - req.range_start_ms).max(0) / 1_000) as u64
+    } else {
+        0
+    };
+    let raw_text = post_parts(&client, &api_key, &model, &parts, yt_sec, quota)?;
+    let cleaned = strip_json_wrapping(&raw_text);
+
+    Ok(GeminiPartCallOutcome {
+        raw_json: stamp_identity(cleaned, req, &model, fps)?,
+        model_used: model,
+        used_file_api,
+    })
+}
+
+fn free_model(requested: Option<&str>) -> VisionResult<String> {
+    let model = requested
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            std::env::var("VISION_GEMINI_MODEL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_else(|| DEFAULT_VISION_VIDEO_MODEL.to_owned());
+    assert_free_vision_model(&model).map_err(|msg| VisionError::new("billing_blocked", msg))?;
+    Ok(model)
+}
+
+fn check_quota(quota: &mut VisionQuotaState, now_sec: i64) -> VisionResult<()> {
+    quota
+        .can_call_api(now_sec)
+        .map_err(|msg| VisionError::new("quota_exhausted", msg))
+}
+
+/// Envoie des morceaux (texte, images) au modèle gratuit et rend le JSON reçu avec le modèle.
+pub(crate) fn generate_free_json(
+    parts: Vec<Value>,
+    policy: &VisionPolicy,
+    quota: &mut VisionQuotaState,
+) -> VisionResult<(String, String)> {
+    if !policy.gemini_api_consent {
+        return Err(VisionError::new(
+            "consent_required",
+            "Accord opt-in requis avant d'envoyer des images sur l'API Gemini gratuite (Paramètres / File Cloud).",
+        ));
+    }
+    let model = free_model(None)?;
+    check_quota(quota, now_ms() / 1_000)?;
+    let raw = post_parts(&build_http_client()?, &read_api_key()?, &model, &parts, 0, quota)?;
+    Ok((strip_json_wrapping(&raw).to_owned(), model))
+}
+
+/// Appel HTTP unique : reprise sur surcharge, quota tenu à jour, texte JSON de la réponse.
+fn post_parts(
+    client: &Client,
+    api_key: &str,
+    model: &str,
+    parts: &[Value],
+    youtube_sec: u64,
+    quota: &mut VisionQuotaState,
+) -> VisionResult<String> {
+    let now_sec = now_ms() / 1_000;
     let url = format!("{GEMINI_V1BETA_BASE}/models/{model}:generateContent");
     let body = json!({
         "contents": [{ "parts": parts }],
@@ -331,7 +378,7 @@ pub fn call_gemini_free_for_part(
         &mut || {
             let resp = client
                 .post(&url)
-                .header("x-goog-api-key", &api_key)
+                .header("x-goog-api-key", api_key)
                 .json(&body)
                 .send()
                 .map_err(|e| {
@@ -377,12 +424,7 @@ pub fn call_gemini_free_for_part(
         ));
     }
 
-    let yt_sec = if req.video.source_kind == SourceKind::YoutubePublic {
-        ((req.range_end_ms - req.range_start_ms).max(0) / 1_000) as u64
-    } else {
-        0
-    };
-    quota.record_success(now_sec, yt_sec);
+    quota.record_success(now_sec, youtube_sec);
     quota.save_default();
 
     let envelope: Value = serde_json::from_str(&text_body)
@@ -391,13 +433,7 @@ pub fn call_gemini_free_for_part(
         .pointer("/candidates/0/content/parts/0/text")
         .and_then(Value::as_str)
         .ok_or_else(|| VisionError::new("parse_error", "Texte JSON absent de la réponse Gemini."))?;
-    let cleaned = strip_json_wrapping(raw_text);
-
-    Ok(GeminiPartCallOutcome {
-        raw_json: stamp_identity(cleaned, req, &model, fps)?,
-        model_used: model,
-        used_file_api,
-    })
+    Ok(raw_text.to_owned())
 }
 
 struct HttpReply {

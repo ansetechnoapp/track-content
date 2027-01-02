@@ -1,0 +1,70 @@
+{
+  "component": "workflow_pipeline_flow",
+  "durationSec": 14.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "conclusionAtSec": 9.8,
+    "conclusionBanner": "Sur 5 étapes, Make et Zapier dépassent le palier 10k",
+    "counters": [
+      {
+        "logoSlug": "n8n",
+        "mode": "fixed_one",
+        "name": "n8n",
+        "unit": "10 000 exéc."
+      },
+      {
+        "logoSlug": "zapier",
+        "mode": "per_step",
+        "name": "Zapier",
+        "unit": "40–50k tâches"
+      },
+      {
+        "colorHex": "#C4B5FD",
+        "logoSlug": "make",
+        "mode": "per_step",
+        "name": "Make",
+        "unit": "50 000 crédits"
+      }
+    ],
+    "nodes": [
+      {
+        "label": "Entrée",
+        "stepTimeSec": 0.4,
+        "sublabel": "Trigger"
+      },
+      {
+        "label": "Parse",
+        "stepTimeSec": 2,
+        "sublabel": "Étape 1"
+      },
+      {
+        "label": "IA",
+        "stepTimeSec": 3.6,
+        "sublabel": "Étape 2"
+      },
+      {
+        "label": "CRM",
+        "stepTimeSec": 5.2,
+        "sublabel": "Étape 3"
+      },
+      {
+        "label": "Notify",
+        "stepTimeSec": 6.8,
+        "sublabel": "Étape 4"
+      }
+    ],
+    "organicMotion": true,
+    "title": "Cas concret : 10 000× un flux de 5 étapes"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls11_case_5steps.mp4",
+  "cacheKey": "f1e5a7ca1c8a75721a0be102cdac816b5bc824c85135be6887272a7ab301aa3f",
+  "updatedAtMs": 1798787078359,
+  "mp4Dirty": false
+}

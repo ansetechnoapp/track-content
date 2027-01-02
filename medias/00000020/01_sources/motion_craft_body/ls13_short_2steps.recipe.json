@@ -1,0 +1,49 @@
+{
+  "component": "proportional_bar_duel",
+  "durationSec": 12.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "items": [
+      {
+        "colorHex": "#C4B5FD",
+        "displayValue": "20 000 crédits",
+        "logoSlug": "make",
+        "name": "Make",
+        "note": "2 modules × 10 000",
+        "revealAtSec": 0.8,
+        "value": 20
+      },
+      {
+        "displayValue": "10–20k tâches",
+        "logoSlug": "zapier",
+        "name": "Zapier",
+        "note": "1 à 2 actions réussies",
+        "revealAtSec": 3.2,
+        "value": 15
+      },
+      {
+        "displayValue": "10 000 exéc.",
+        "logoSlug": "n8n",
+        "name": "n8n",
+        "note": "Inchangé quel que soit le flux",
+        "revealAtSec": 5.6,
+        "value": 10
+      }
+    ],
+    "organicMotion": true,
+    "sourceTag": "Calcul selon règles officielles",
+    "subtitle": "Volume d'unités consommées estimé",
+    "title": "Scénario court : 2 étapes × 10 000 / mois"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls13_short_2steps.mp4",
+  "cacheKey": "2f40a30adb71c494d47bf9b9bc46b537bb6207444211da6cb0e4b2c433d89e71",
+  "updatedAtMs": 1798787068071,
+  "mp4Dirty": false
+}

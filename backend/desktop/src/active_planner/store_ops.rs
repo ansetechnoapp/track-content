@@ -931,7 +931,8 @@ impl ActivePlannerStore {
         let has_mandatory_checks = step
             .auto_checks
             .iter()
-            .any(|check| check.kind != "non_empty_artifact");
+            .any(|check| check.kind != "non_empty_artifact")
+            || !crate::niche_forge::mandatory_checks::mandatory_checks(&step.step_key).is_empty();
         if has_mandatory_checks && !self.gate_resolved(&plan, &step)? {
             return Err(PlannerError::new(
                 "mandatory_step_cannot_be_skipped",

@@ -170,6 +170,74 @@ pub fn build_chat_batch_prompt(
 }
 
 /// Construit un micro-prompt ciblé uniquement sur les plages manquantes ou rejetées.
+/// Construit le fichier `INSTRUCTIONS.md` autonome déposé dans `_vision_outbox/<projectId>/`
+/// pour que n'importe quel chat Cloud vierge comprenne immédiatement le protocole complet
+/// (lecture vidéo + storyboard + grille anti-rapport creux + dépôt dans `_vision_inbox/`).
+pub fn build_outbox_instructions_markdown(
+    mission_id: &str,
+    project_id: &str,
+    project_title: &str,
+    mission_kind: MissionKind,
+    resolution_px: u32,
+    has_storyboard_zip: bool,
+    rubric: &BuiltRubric,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "# Cloud Review Pack · `{project_title}` (`{project_id}`)
+
+"
+    ));
+    out.push_str("## Mode d'emploi autonome (pour tout agent Cloud, même dans un chat vierge)
+");
+    out.push_str(&format!(
+        "- **Mission :** `{mission_id}` (`{}`)
+",
+        mission_kind.as_str()
+    ));
+    out.push_str(&format!(
+        "- **Rubric SHA-256 :** `{}` (`{RUBRIC_VERSION}`)
+",
+        rubric.sha256
+    ));
+    out.push_str(&format!(
+        "- **Fichiers présents dans ce dossier `_vision_outbox/{project_id}/` :**
+"
+    ));
+    out.push_str(&format!(
+        "  1. `preview.mp4` — aperçu léger `{resolution_px}p` (15 ips, audio mono 64 kbit/s) avec bande de preuve 24 px incrustée toutes les 10 s.
+"
+    ));
+    if has_storyboard_zip {
+        out.push_str("  2. `storyboard.zip` — planches haute netteté frame par frame + manifeste des plans (pour vérifier textes fins, cadrages et synchro voix/image).
+");
+    } else {
+        out.push_str("  2. *(Pas de `storyboard.zip` joint sur cet envoi — s'appuyer sur `preview.mp4`.)*
+");
+    }
+    out.push_str("  3. `manifest.json` — métadonnées exactes (durée, révision, empreintes SHA-256, statut `ready`).
+
+");
+    out.push_str("## Où déposer votre rapport de retour (boucle fermée automatique)
+");
+    out.push_str("- Déposez **un fichier `.json` valide** (ou une archive `.zip` de `.json`) directement dans le dossier Google Drive **`_vision_inbox/`**.
+");
+    out.push_str(&format!(
+        "- Nom de fichier attendu : `{mission_id}__<videoRef>__<partKey>.json`.
+"
+    ));
+    out.push_str("- Ne modifiez jamais `missionId`, `videoRef` ni `rubricSha256`.
+");
+    out.push_str("- Dès que Track Content Desktop ingère et accepte le rapport, il purge automatiquement les binaires lourds de `_vision_outbox/` pour préserver le quota Google Drive.
+
+");
+    out.push_str("---
+
+");
+    out.push_str(&rubric.markdown);
+    out
+}
+
 pub fn build_targeted_retry_prompt(
     mission_id: &str,
     video_ref: &str,

@@ -27,14 +27,14 @@ use crate::editing_studio::storyboard::{
     compute_voice_duration_us, count_open_blocking_comments, normalize_storyboard_pause_mode,
     storyboard_pause_mode_from_bool,
 };
-use crate::editing_studio::{ScriptVisualDocument, StudioStore};
+use crate::editing_studio::{ScriptVisualDocument, StudioStore, voice_image};
 use crate::ui_bridge::studio_storyboard::{
     build_board_state, build_board_state_without_previews, create_storyboard_review_decision,
     load_context, pick_effective_composition, read_storyboard_pause_mode,
     write_storyboard_pause_mode,
 };
 
-fn resolve_effective_composition_id(
+pub(super) fn resolve_effective_composition_id(
     project_id: &str,
     composition_id: Option<&str>,
 ) -> Result<String, String> {
@@ -110,7 +110,7 @@ pub fn storyboard_bypass_warning(project_id: &str) -> Option<Value> {
     }))
 }
 
-fn flag_value(args: &[String], flag: &str) -> Option<String> {
+pub(super) fn flag_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
         .find(|w| w[0] == flag)
         .map(|w| w[1].trim().to_owned())
@@ -417,12 +417,30 @@ pub(crate) fn validate_and_audit_mark_plans(
     Ok((marked, expected_hash, sheet_render.render_id))
 }
 
+/// Une note « OK » ne vaut rien si les phrases ne disent pas ce qu'elles montrent.
+fn refuse_audit_without_contracts(project_id: &str, composition_id: &str) -> Result<(), String> {
+    let document = StudioStore::open()?
+        .load_script_visual_document_for_composition(project_id, Some(composition_id))?
+        .unwrap_or_else(|| {
+            ScriptVisualDocument::new_for_composition(project_id, Some(composition_id))
+        });
+    let findings = voice_image::contract::check_contracts(&document);
+    if findings.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "VOICE_IMAGE_CONTRACT_REQUIRED: {}",
+        voice_image::summarize(&findings)
+    ))
+}
+
 fn cmd_audit_mark(project_id: &str, args: &[String]) -> Result<(), String> {
     let comp_id = flag_value(args, "--composition-id");
     let act_id = flag_value(args, "--act");
     let note = flag_value(args, "--note").unwrap_or_default();
     let mut state = build_board_state(project_id, comp_id.as_deref(), act_id.as_deref())
         .map_err(|(_, msg)| msg)?;
+    refuse_audit_without_contracts(project_id, &state.composition_id)?;
     let mut sb = StoryboardStore::open()?;
     let (marked, expected_hash, sheet_render_id) = validate_and_audit_mark_plans(
         &mut sb,
@@ -681,6 +699,7 @@ mod tests {
                 needs_review: false,
                 timing_needs_review: false,
                 linked_text_passage_id: None,
+                contract: Default::default(),
             });
         }
         doc

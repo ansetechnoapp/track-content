@@ -997,6 +997,7 @@ mod tests {
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: None,
+            contract: Default::default(),
         });
         doc
     }

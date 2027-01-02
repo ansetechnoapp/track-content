@@ -1,0 +1,747 @@
+1
+00:00:30,500 --> 00:00:34,026
+le même scénario avec les règles de chaque outil. Et moi, je regarde
+
+2
+00:00:34,026 --> 00:00:34,600
+le portefeuille.
+
+3
+00:00:34,600 --> 00:00:37,541
+Combien ça coûte à quelqu'un qui automatise pour de vrai ? Parce qu'il
+
+4
+00:00:37,541 --> 00:00:38,220
+brille en haut
+
+5
+00:00:38,220 --> 00:00:41,420
+de la page. Et quand un chiffre manque sur la page, on n'invente pas.
+
+6
+00:00:41,420 --> 00:00:46,016
+- Exact, ces chiffres viennent des pages publiques, lues le 21 décembre
+
+7
+00:00:46,016 --> 00:00:46,400
+2026.
+
+8
+00:00:46,400 --> 00:00:50,055
+Ni capture de mon compte, ni tarif négocié. - Et comme les prix bougent
+
+9
+00:00:50,055 --> 00:00:51,100
+tout le temps, chaque
+
+10
+00:00:51,100 --> 00:00:54,450
+chiffre garde sa date, son mode de facturation, et son unité.
+
+11
+00:00:54,450 --> 00:00:59,034
+- Parlons de l'unité, chez n8n on facture des exécutions de workflow,
+
+12
+00:00:59,034 --> 00:01:00,180
+qu'il ait trois
+
+13
+00:01:00,180 --> 00:01:05,544
+étapes ou 20 étapes, ça reste une seule exécution. - Une exécution pour
+
+14
+00:01:05,544 --> 00:01:06,370
+20 étapes.
+
+15
+00:01:06,370 --> 00:01:09,847
+Le compteur ne bouge même pas, quelle que soit la complexité. Et chez
+
+16
+00:01:09,847 --> 00:01:10,650
+Zapier, c'est pareil.
+
+17
+00:01:10,650 --> 00:01:14,901
+- Et chez Zapier, on compte des tâches. Une tâche, c'est une action
+
+18
+00:01:14,901 --> 00:01:16,210
+réussie dans un Zap.
+
+19
+00:01:16,210 --> 00:01:19,739
+Le déclencheur ne compte pas, mais chaque étap réussit consomme une
+
+20
+00:01:19,739 --> 00:01:20,060
+tâche.
+
+21
+00:01:20,060 --> 00:01:23,982
+- Donc plus le scénario s'allonge, plus le compteur grimpe. Et chaque
+
+22
+00:01:23,982 --> 00:01:25,290
+étap ajouté finit par
+
+23
+00:01:25,290 --> 00:01:30,398
+se payer. Il reste Make. - Make compte des crédits. Chaque action
+
+24
+00:01:30,398 --> 00:01:31,250
+d'un module
+
+25
+00:01:31,250 --> 00:01:35,786
+en consomme un. La page officielle ne parle désormais que de crédits. Les
+
+26
+00:01:35,786 --> 00:01:36,110
+anciennes
+
+27
+00:01:36,110 --> 00:01:39,650
+opérations apparaissent plus que dans la FAQ et dans un lien d'aide.
+
+28
+00:01:39,650 --> 00:01:43,000
+- Les opérations je les croise encore dans de vieux articles.
+
+29
+00:01:43,000 --> 00:01:47,312
+- Attention, ces opérations c'est une autre unité. Si on mélange, la
+
+30
+00:01:47,312 --> 00:01:48,390
+comparaison devient fausse.
+
+31
+00:01:48,390 --> 00:01:52,358
+Avant de comparer des prix, il faut comparer des compteurs. Une même
+
+32
+00:01:52,358 --> 00:01:53,350
+automatisation ne consomme
+
+33
+00:01:53,350 --> 00:01:57,114
+pas du tout le même volume selon l'outil. - Un prix d'appel d'un côté,
+
+34
+00:01:57,114 --> 00:01:58,190
+un compteur de l'autre,
+
+35
+00:01:58,190 --> 00:02:01,694
+tant que je ne connais pas la règle du compteur, le prix ne me dit rien.
+
+36
+00:02:01,694 --> 00:02:02,570
+Et cette écart là
+
+37
+00:02:02,570 --> 00:02:05,300
+pèse plus lourd que l'étiquette affichée en haut de la page.
+
+38
+00:02:05,300 --> 00:02:09,810
+- Regardons les prix officiels, toujours pour 10 000 unités par mois.
+
+39
+00:02:09,810 --> 00:02:14,694
+- Chez n8n, le plan Pro affiche 50 €/mois, facturé à l'année
+
+40
+00:02:14,694 --> 00:02:16,090
+pour 10 000 exécutions.
+
+41
+00:02:16,090 --> 00:02:19,200
+- Facturé à l'année. Et en mensuel, c'est combien ?
+
+42
+00:02:19,200 --> 00:02:22,878
+- La page officielle lue n'affiche que le tarif annuel. Le mensuel on ne
+
+43
+00:02:22,878 --> 00:02:23,930
+peut pas le publier
+
+44
+00:02:23,930 --> 00:02:27,340
+sans nouvelle vérification. Et les agrégats tiers ne comptent pas comme
+
+45
+00:02:27,340 --> 00:02:27,650
+source.
+
+46
+00:02:27,650 --> 00:02:31,362
+Et sur cette même page pour les dépassements. Elle indique un plafond
+
+47
+00:02:31,362 --> 00:02:32,600
+sur Starter et Pro,
+
+48
+00:02:32,600 --> 00:02:36,192
+mais aucun tarif unitaire pour l'excédent. C'est ça la limite chez n8n
+
+49
+00:02:36,192 --> 00:02:37,390
+et je refuse d'inventer
+
+50
+00:02:37,390 --> 00:02:40,100
+une règle. - Zapier lui publie clairement
+
+51
+00:02:40,100 --> 00:02:43,898
+sa règle de dépassements. Le plan Professional couvre 10 000 tâches,
+
+52
+00:02:43,898 --> 00:02:45,280
+129 $/mois
+
+53
+00:02:45,280 --> 00:02:51,255
+en annuel et 193,50 $/mois en mensuel. - Attends, quoi ? Le plan team
+
+54
+00:02:51,255 --> 00:02:52,450
+au même palier
+
+55
+00:02:52,450 --> 00:02:59,170
+est à 169 $ en annuel. - 129 $ contre 193,50 $. Et si on dépasse le
+
+56
+00:02:59,170 --> 00:03:00,430
+palier, quel est
+
+57
+00:03:00,430 --> 00:03:06,669
+l'écart entre annuel et mensuel ? - 1,25 fois le tarif de base en annuel
+
+58
+00:03:06,669 --> 00:03:07,770
+et 2,5 fois
+
+59
+00:03:07,770 --> 00:03:12,758
+en mensuel avec un paiement à l'usage plafonné à 3 fois l'abonnement. -
+
+60
+00:03:12,758 --> 00:03:13,910
+2,5 fois en
+
+61
+00:03:13,910 --> 00:03:18,250
+mensuel. Là on le voit bien le défaut concret de Zapier. Si votre volume
+
+62
+00:03:18,250 --> 00:03:18,870
+gonfle, passez
+
+63
+00:03:18,870 --> 00:03:24,100
+en annuel, affiché à moins 33 %, ou surveillez le compteur chaque mois. - Du
+
+64
+00:03:24,100 --> 00:03:25,710
+côté de Make maintenant.
+
+65
+00:03:25,710 --> 00:03:31,226
+Le plan Pro affiche 16 $/mois. Et la page affiche aussi 1,60 $
+
+66
+00:03:31,226 --> 00:03:32,330
+les mille crédits.
+
+67
+00:03:32,330 --> 00:03:36,742
+10 000 crédits à ce tarif donne 16 $. Attention, ça c'est un
+
+68
+00:03:36,742 --> 00:03:38,100
+calcul. La page n'écrit
+
+69
+00:03:38,100 --> 00:03:42,010
+pas ce total. - 16 $ affichés sur la carte, un total
+
+70
+00:03:42,010 --> 00:03:47,453
+recalculé à côté, et la remise de 15% qu'on voit en badge. - 15%
+
+71
+00:03:47,453 --> 00:03:48,620
+affichés, mais impossible
+
+72
+00:03:48,620 --> 00:03:51,651
+de confirmer le mode de facturation par défaut à partir de la page lue.
+
+73
+00:03:51,651 --> 00:03:52,950
+- Et si on a besoin
+
+74
+00:03:52,950 --> 00:03:57,321
+de crédits en plus, Make les vend par lots de 1 000 ou de 10 000 à un
+
+75
+00:03:57,321 --> 00:03:58,350
+prix fixe que la
+
+76
+00:03:58,350 --> 00:04:02,535
+page ne montre pas. - Pas très transparent. - Voilà le défaut de Make.
+
+77
+00:04:02,535 --> 00:04:04,030
+On ne peut pas chiffrer
+
+78
+00:04:04,030 --> 00:04:08,387
+l'excédent. - Un constat chiffré mais bien calculé celui-là. En annuel,
+
+79
+00:04:08,387 --> 00:04:09,180
+Zapier pro
+
+80
+00:04:09,180 --> 00:04:14,935
+coûte plus de 8 fois le plan Pro affiché par Make. 129 divisé par 16
+
+81
+00:04:14,935 --> 00:04:16,470
+dollars. 8 fois, oui,
+
+82
+00:04:16,470 --> 00:04:21,920
+on n'achète pas la même chose. 10 000 tâches, 10 000 crédits et 10 000
+
+83
+00:04:21,920 --> 00:04:23,010
+exécutions. - Exactement,
+
+84
+00:04:23,010 --> 00:04:27,040
+10 000 de quoi? Comparer des montants sans comparer les unités mènent à
+
+85
+00:04:27,040 --> 00:04:27,970
+une réponse fausse.
+
+86
+00:04:27,970 --> 00:04:32,170
+Et deuxième rappel de méthode, une page de prix bouge vite. Celle que je
+
+87
+00:04:32,170 --> 00:04:33,070
+lis aujourd'hui peut
+
+88
+00:04:33,070 --> 00:04:36,670
+déjà changer dans 6 mois. - 6 mois ça passe vite. Si vous reprenez ces
+
+89
+00:04:36,670 --> 00:04:37,390
+chiffres plus tard,
+
+90
+00:04:37,390 --> 00:04:41,891
+relisez d'abord trois choses. La date, le mode de facturation, et le nom
+
+91
+00:04:41,891 --> 00:04:42,930
+exact de l'unité.
+
+92
+00:04:42,930 --> 00:04:48,194
+- Passons à un cas concret. Imaginez un scénario de 5 étapes qui tourne 10
+
+93
+00:04:48,194 --> 00:04:50,450
+000 fois par mois où chaque
+
+94
+00:04:50,450 --> 00:04:54,512
+étape réussit. Attention, c'est un calcul tiré des règles publiées, pas
+
+95
+00:04:54,512 --> 00:04:55,990
+une mesure en réel.
+
+96
+00:04:55,990 --> 00:05:00,379
+- Pas une mesure, c'est clair. Donc aucun test chronométré ici et aucun
+
+97
+00:05:00,379 --> 00:05:01,730
+calcul déguisé en résultat.
+
+98
+00:05:01,730 --> 00:05:05,640
+- Sur le papier chez n8n, le scénario compte 10 000 exécutions.
+
+99
+00:05:05,640 --> 00:05:07,270
+Les 5 étapes ne changent
+
+100
+00:05:07,270 --> 00:05:11,658
+rien au compteur. Le plan Pro suffit à 50 €/mois en annuel. - 50
+
+101
+00:05:11,658 --> 00:05:13,030
+euros par mois avec le
+
+102
+00:05:13,030 --> 00:05:16,728
+plafond côté dépassements. - Chaque étape réussie consomme une
+
+103
+00:05:16,728 --> 00:05:18,410
+tâche. Comme le déclencheur ne
+
+104
+00:05:18,410 --> 00:05:23,070
+compte pas, ça fait environ 4 à 5 tâches par exécution soit 40 à 50 000
+
+105
+00:05:23,070 --> 00:05:25,400
+tâches par mois. - 40 à 50 000
+
+106
+00:05:25,400 --> 00:05:30,144
+contre 10 000, ça fait 4 à 5 fois le palier. Donc la facture grimpe vite
+
+107
+00:05:30,144 --> 00:05:31,330
+vers les paliers supérieurs
+
+108
+00:05:31,330 --> 00:05:36,109
+et chez Make. - chez Make, chaque action de module consomme un crédit.
+
+109
+00:05:36,109 --> 00:05:37,580
+Avec 5 modules par
+
+110
+00:05:37,580 --> 00:05:41,178
+exécution, on tourne autour de 50 000 crédits par mois. Le palier de 10
+
+111
+00:05:41,178 --> 00:05:42,720
+000 ne suffit plus du tout.
+
+112
+00:05:42,720 --> 00:05:46,205
+- Il faut donc racheter les crédits en plus, un prix que la page ne
+
+113
+00:05:46,205 --> 00:05:47,600
+montre pas. - Un prix inconnue.
+
+114
+00:05:47,600 --> 00:05:51,413
+Et ce n'est même pas tout. D'après ma lecture, les routeurs et les
+
+115
+00:05:51,413 --> 00:05:52,880
+outils consomment aussi des crédits,
+
+116
+00:05:52,880 --> 00:05:58,098
+donc le total réel peut dépasser 50 000. Ce calcul ne mesure ni le temps
+
+117
+00:05:58,098 --> 00:05:59,490
+passé, ni les erreurs,
+
+118
+00:05:59,490 --> 00:06:02,755
+ni le coût des relances. Il montre juste comment chaque compteur
+
+119
+00:06:02,755 --> 00:06:04,240
+réagit quand le scénario grandit.
+
+120
+00:06:04,240 --> 00:06:08,545
+- Quand le scénario grandit, c'est là que revient la vraie question.
+
+121
+00:06:08,545 --> 00:06:10,340
+Qu'est-ce qui coûte le moins
+
+122
+00:06:10,340 --> 00:06:14,488
+cher pour votre volume et votre façon de construire ? - Plus un scénario
+
+123
+00:06:14,488 --> 00:06:15,970
+empile d'étapes, plus l'écart se
+
+124
+00:06:15,970 --> 00:06:19,600
+creuse entre un compteur d'exécution et un compteur par action. Un
+
+125
+00:06:19,600 --> 00:06:21,250
+scénario court resserre cet écart,
+
+126
+00:06:21,250 --> 00:06:25,667
+un scénario long le multiplie. - Et un scénario court, ça donne quoi en
+
+127
+00:06:25,667 --> 00:06:26,310
+chiffre ?
+
+128
+00:06:26,310 --> 00:06:29,720
+Prenons deux étapes. - Deux étapes, 10 000 fois par mois.
+
+129
+00:06:29,720 --> 00:06:33,744
+chez n8n, rien ne bouge. 10 000 exécutions, toujours le même plan
+
+130
+00:06:33,744 --> 00:06:34,080
+pro.
+
+131
+00:06:34,080 --> 00:06:38,586
+- chez Zapier, une à deux tâches par exécution, donc 10 à 20 000 tâches chez
+
+132
+00:06:38,586 --> 00:06:40,840
+Make deux modules environ 20 000 crédits.
+
+133
+00:06:40,840 --> 00:06:45,910
+10 à 20 000 chez Zapier, le palier peut encore tenir. chez Make, 20 000
+
+134
+00:06:45,910 --> 00:06:47,600
+crédits, c'est déjà le double.
+
+135
+00:06:47,600 --> 00:06:50,929
+- Le double oui, l'écart se réduit sans disparaître parce que la règle
+
+136
+00:06:50,929 --> 00:06:52,210
+de comptage reste la même.
+
+137
+00:06:52,210 --> 00:06:56,305
+Au fond ce qui fait la facture, c'est le produit de trois éléments. Le
+
+138
+00:06:56,305 --> 00:06:56,890
+nombre d'exécutions,
+
+139
+00:06:56,890 --> 00:07:01,555
+le nombre d'étapes qui réussissent et l'unité facturée. - Trois chiffres
+
+140
+00:07:01,555 --> 00:07:01,980
+multipliés,
+
+141
+00:07:01,980 --> 00:07:06,132
+pas juste un prix à lire. - Voici ce que je retiens de ce calcul, en
+
+142
+00:07:06,132 --> 00:07:07,240
+obtenant uniquement assez page.
+
+143
+00:07:07,240 --> 00:07:11,010
+Si vous payez au nombre d'exécutions et que vos scénarios sont longs,
+
+144
+00:07:11,010 --> 00:07:15,320
+n8n garde l'avantage du compteur. - Avec sa limite bien connue.
+
+145
+00:07:15,320 --> 00:07:17,310
+Le plafond sans tarif d'excédent affiché.
+
+146
+00:07:17,310 --> 00:07:22,798
+Et le plan business à 667 euros alors ? - 667 euros par mois en annuel,
+
+147
+00:07:22,798 --> 00:07:24,170
+mais réservé à l'auto-hébergement.
+
+148
+00:07:24,170 --> 00:07:27,620
+Ce n'est pas un plan cloud, donc il ne règle pas la question du palier.
+
+149
+00:07:27,620 --> 00:07:29,460
+- Pas de plan cloud de ce côté.
+
+150
+00:07:29,460 --> 00:07:32,496
+Pour des scénarios courts avec beaucoup de connecteurs, Zapier reste à
+
+151
+00:07:32,496 --> 00:07:34,980
+mon avis, la prise en main la plus simple.
+
+152
+00:07:34,980 --> 00:07:38,020
+Et je précise bien que c'est un avis d'usage, pas un chiffre de la page.
+
+153
+00:07:38,020 --> 00:07:42,653
+Son défaut, lui, reste le dépassement mensuel à 2,5 fois, le tarif de
+
+154
+00:07:42,653 --> 00:07:43,010
+base.
+
+155
+00:07:43,010 --> 00:07:47,010
+Côté tarif pur, Make affiche le prix d'entrée le plus bas des trois.
+
+156
+00:07:47,010 --> 00:07:50,650
+A condition de garder la main sur le nombre de modules dans chaque
+
+157
+00:07:50,650 --> 00:07:50,930
+scénario.
+
+158
+00:07:50,930 --> 00:07:53,060
+Et son défaut, c'est l'unité.
+
+159
+00:07:53,060 --> 00:07:56,889
+Les crédits enflent avec la structure du scénario, et les loups
+
+160
+00:07:56,889 --> 00:07:58,630
+supplémentaires sont vendus à impris,
+
+161
+00:07:58,630 --> 00:08:03,025
+qu'on ne voit pas sur la page. - Et reste la promesse de départ, le
+
+162
+00:08:03,025 --> 00:08:04,490
+fameux 10 fois moins cher.
+
+163
+00:08:04,490 --> 00:08:07,240
+Les pages officielles ne démontrent pas ce ratio.
+
+164
+00:08:07,240 --> 00:08:11,069
+Donc, je refuse de l'afficher à l'écran sans preuve. Entre mailles et
+
+165
+00:08:11,069 --> 00:08:14,310
+Zapier, les cartes et d'environ 8 fois sur les plans affichés,
+
+166
+00:08:14,310 --> 00:08:16,910
+et ils dépendent de la règle de comptage de chacun.
+
+167
+00:08:16,910 --> 00:08:21,964
+Le vrai ratio se mesurera dans un test réel. D'ici là, cette vidéo pose
+
+168
+00:08:21,964 --> 00:08:23,770
+des chiffres datés et sourcés.
+
+169
+00:08:23,770 --> 00:08:26,530
+Mais si vous hésitez demain, vous faites quelques calculs.
+
+170
+00:08:26,530 --> 00:08:31,747
+Vous prenez quatre éléments. Le nombre d'exécutions par mois, le nombre
+
+171
+00:08:31,747 --> 00:08:33,170
+d'étapes qui réussissent,
+
+172
+00:08:33,170 --> 00:08:38,477
+l'unité facturée, et le palier qui couvre ce total, en annuel, puits
+
+173
+00:08:38,477 --> 00:08:38,920
+mensuel.
+
+174
+00:08:38,920 --> 00:08:41,330
+Et si vous tombez juste en dessous d'un palier ?
+
+175
+00:08:41,330 --> 00:08:45,552
+Si le palier est serré, ajoutez 10 à 15 % de marge pour les relances et
+
+176
+00:08:45,552 --> 00:08:46,080
+les erreurs.
+
+177
+00:08:46,080 --> 00:08:48,670
+Attention, cette marge ne vient pas des pages officielles.
+
+178
+00:08:48,670 --> 00:08:52,890
+C'est une précaution de méthode à vérifier sur votre propre historique.
+
+179
+00:08:52,890 --> 00:08:56,620
+Des pages officielles et une transparence totale.
+
+180
+00:08:56,620 --> 00:09:01,069
+Cette vidéo ne contient aucun lien affilié et aucun sponsor n'a été
+
+181
+00:09:01,069 --> 00:09:01,440
+sollicité.
+
+182
+00:09:01,440 --> 00:09:05,430
+Si vous avez un scénario précis en tête, donnez-moi son nombre d'étapes
+
+183
+00:09:05,430 --> 00:09:06,760
+et son volume mensuel.
+
+184
+00:09:06,760 --> 00:09:10,550
+Je refais le même calcul sur les trois outils dans une prochaine vidéo.
+
+185
+00:09:10,550 --> 00:09:15,054
+Et si ce comparatif vous évite une mauvaise surprise sur votre facture,
+
+186
+00:09:15,054 --> 00:09:16,180
+dites-le en commentaire.
+
+187
+00:09:16,180 --> 00:09:18,880
+C'est le meilleur signal pour choisir notre prochain sujet.

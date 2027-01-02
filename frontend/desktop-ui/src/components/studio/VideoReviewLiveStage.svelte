@@ -18,8 +18,12 @@
   let comp = $derived(studio.activeComp);
   let compWidth = $derived(comp?.width || 1920);
   let compHeight = $derived(comp?.height || 1080);
+  let isActual = $derived(videoReview.fitMode === 'actual');
 
   let boxDims = $derived.by(() => {
+    if (isActual) {
+      return { w: Math.max(160, Math.round(compWidth)), h: Math.max(90, Math.round(compHeight)) };
+    }
     const ratio = compWidth / Math.max(1, compHeight);
     let w = stageWidth;
     let h = w / ratio;
@@ -120,6 +124,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div
   class="vr-live-stage"
+  class:is-actual={isActual}
   bind:this={stageEl}
   onclick={handleStageClick}
   ondblclick={() => videoReview.toggleStageFullscreen()}
@@ -178,14 +183,19 @@
     justify-content: center;
     position: relative;
     overflow: hidden;
-    background: var(--bg-canvas);
+    background: var(--player-bg, #0d0f14);
+  }
+  .vr-live-stage.is-actual {
+    overflow: auto;
+    align-items: flex-start;
+    justify-content: flex-start;
   }
   .vr-live-box {
     position: relative;
     overflow: hidden;
     border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-md);
-    background: var(--bg-surface);
+    box-shadow: 0 0 0 1px var(--border-subtle);
+    background: var(--player-bg, #0d0f14);
   }
   .vr-live-media {
     position: absolute;
@@ -198,7 +208,8 @@
   .vr-live-text {
     position: absolute;
     transform: translate(-50%, -50%);
-    color: var(--text-primary);
+    color: var(--yt-dark-text, #f1f1f1);
+    text-shadow: 0 1px 4px var(--preview-vignette);
     font-weight: 700;
     font-size: 1.15rem;
     text-align: center;
@@ -206,7 +217,7 @@
     z-index: 3;
   }
   .vr-live-empty {
-    color: var(--text-muted);
+    color: var(--yt-dark-muted, #aaaaaa);
     font-size: 0.9rem;
   }
 </style>

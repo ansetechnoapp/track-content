@@ -1177,6 +1177,132 @@ impl DriveSyncBackend for GoogleDriveApiV3Backend {
         }
         Ok(())
     }
+
+    fn read_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let segments = parse_mailbox_segments(relative_path)?;
+        let (file_name, parent_segments) = segments
+            .split_last()
+            .ok_or_else(|| format!("Chemin boîte aux lettres vide : {relative_path}"))?;
+        let token = self.access_token()?;
+        let Some(mailbox_folder_id) =
+            self.resolve_project_folder_id(&token, folder_name, false)?
+        else {
+            return Ok(None);
+        };
+        let mut parent_id = mailbox_folder_id;
+        for segment in parent_segments {
+            let Some(next_id) = self.find_child_folder(&token, &parent_id, segment)? else {
+                return Ok(None);
+            };
+            parent_id = next_id;
+        }
+        let Some(existing) = self.find_existing_file_in_parent(&token, &parent_id, file_name)?
+        else {
+            return Ok(None);
+        };
+        let bytes = self.download_regular_file(&token, &existing.id)?;
+        Ok(Some(bytes))
+    }
+
+    fn write_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let segments = parse_mailbox_segments(relative_path)?;
+        let (file_name, parent_segments) = segments
+            .split_last()
+            .ok_or_else(|| format!("Chemin boîte aux lettres vide : {relative_path}"))?;
+        let token = self.access_token()?;
+        let mailbox_folder_id = self
+            .resolve_project_folder_id(&token, folder_name, true)?
+            .ok_or_else(|| format!("Dossier boîte Drive `{folder_name}` introuvable."))?;
+        let parent_id =
+            self.ensure_nested_parent_folder(&token, &mailbox_folder_id, parent_segments)?;
+        let content_type = guess_mime_type(relative_path);
+
+        if let Some(existing) = self.find_existing_file_in_parent(&token, &parent_id, file_name)? {
+            self.update_existing_file(&token, &existing.id, content_type, bytes)?;
+            return Ok(());
+        }
+        let _ = self.create_new_file(&token, &parent_id, file_name, content_type, bytes)?;
+        Ok(())
+    }
+
+    fn delete_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<bool, String> {
+        let segments = parse_mailbox_segments(relative_path)?;
+        let (file_name, parent_segments) = segments
+            .split_last()
+            .ok_or_else(|| format!("Chemin boîte aux lettres vide : {relative_path}"))?;
+        let token = self.access_token()?;
+        let Some(mailbox_folder_id) =
+            self.resolve_project_folder_id(&token, folder_name, false)?
+        else {
+            return Ok(false);
+        };
+        let mut parent_id = mailbox_folder_id;
+        for segment in parent_segments {
+            let Some(next_id) = self.find_child_folder(&token, &parent_id, segment)? else {
+                return Ok(false);
+            };
+            parent_id = next_id;
+        }
+        let Some(existing) = self.find_existing_file_in_parent(&token, &parent_id, file_name)?
+        else {
+            return Ok(false);
+        };
+        let url = format!("{}/files/{}", self.api_base_url, existing.id);
+        let response = self
+            .http
+            .delete(&url)
+            .bearer_auth(&token)
+            .send()
+            .map_err(|error| {
+                format!("Suppression définitive Drive ({relative_path}) échouée : {error}")
+            })?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        if !status.is_success() {
+            let body = response.text().unwrap_or_default();
+            return Err(Self::parse_api_error(
+                status,
+                &body,
+                &format!("Suppression définitive Drive « {relative_path} »"),
+            ));
+        }
+        if let Ok(mut cache) = self.cache.lock()
+            && let Some(project_map) = cache.files_by_project.get_mut(folder_name)
+        {
+            project_map.remove(relative_path);
+        }
+        Ok(true)
+    }
+}
+
+fn parse_mailbox_segments(relative_path: &str) -> Result<Vec<&str>, String> {
+    let trimmed = relative_path.trim();
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.contains('\\') {
+        return Err(format!("Chemin boîte aux lettres Drive invalide : {relative_path}"));
+    }
+    let segments: Vec<&str> = trimmed.split('/').collect();
+    if segments
+        .iter()
+        .any(|seg| seg.is_empty() || *seg == "." || *seg == "..")
+    {
+        return Err(format!("Chemin boîte aux lettres Drive invalide : {relative_path}"));
+    }
+    Ok(segments)
 }
 
 fn escape_drive_query_literal(value: &str) -> String {

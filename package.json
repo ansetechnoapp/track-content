@@ -51,6 +51,7 @@
     "video:setup-otio": "powershell -ExecutionPolicy Bypass -File tools/setup-otio.ps1",
     "video:check": "powershell -ExecutionPolicy Bypass -File tools/check-video-tools.ps1",
     "typecheck": "tsc --noEmit",
+    "build": "pnpm --dir frontend/desktop-ui build",
     "check": "pnpm run scripts:doctor && pnpm run typecheck && pnpm test",
     "preinstall": "node -e \"if(!String(process.env.npm_execpath||'').toLowerCase().includes('pnpm')){console.error('Use pnpm instead of npm/bun/yarn.');process.exit(1)}\"",
     "test": "node --test-concurrency=1 --import tsx/esm --test tests/*.test.mjs tests/*.test.ts",

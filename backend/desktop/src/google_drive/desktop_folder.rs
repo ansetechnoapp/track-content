@@ -70,6 +70,35 @@ impl DesktopFolderBackend {
         }
         Ok(current)
     }
+
+    fn resolve_mailbox_file_path(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<PathBuf, String> {
+        let mailbox_root = self.project_folder_path(folder_name)?;
+        let normalized = relative_path.replace('\\', "/");
+        if normalized.trim().is_empty() || normalized.starts_with('/') {
+            return Err(format!("Chemin boîte aux lettres invalide : {relative_path}"));
+        }
+        let mut current = mailbox_root;
+        for segment in normalized.split('/') {
+            if segment.is_empty() || segment == "." || segment == ".." {
+                return Err(format!("Chemin boîte aux lettres invalide : {relative_path}"));
+            }
+            validate_folder_name(segment)?;
+            current.push(segment);
+            if let Ok(meta) = fs::symlink_metadata(&current)
+                && meta.file_type().is_symlink()
+            {
+                return Err(format!(
+                    "Lien symbolique interdit dans la boîte aux lettres Drive : {}",
+                    current.display()
+                ));
+            }
+        }
+        Ok(current)
+    }
 }
 
 impl DriveSyncBackend for DesktopFolderBackend {
@@ -246,6 +275,60 @@ impl DriveSyncBackend for DesktopFolderBackend {
         }
         fs::read(&path)
             .map_err(|error| format!("Lecture entrée boîte Drive ({entry_id}) impossible : {error}"))
+    }
+
+    fn read_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let path = self.resolve_mailbox_file_path(folder_name, relative_path)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Lecture métadonnées boîte Drive ({relative_path}) : {error}"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!("Fichier boîte Drive invalide : {relative_path}"));
+        }
+        fs::read(&path)
+            .map(Some)
+            .map_err(|error| format!("Lecture boîte Drive ({relative_path}) impossible : {error}"))
+    }
+
+    fn write_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let _ = self.ensure_project_folder(folder_name)?;
+        let path = self.resolve_mailbox_file_path(folder_name, relative_path)?;
+        write_bytes_atomic(&path, bytes)
+    }
+
+    fn delete_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<bool, String> {
+        let path = self.resolve_mailbox_file_path(folder_name, relative_path)?;
+        if !path.exists() {
+            return Ok(false);
+        }
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|error| format!("Suppression boîte Drive ({relative_path}) : {error}"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!("Cible de suppression boîte Drive invalide : {relative_path}"));
+        }
+        // Politique anti-corbeille Drive Desktop : tronquer à 0 octet avant suppression
+        // pour éviter qu'un binaire multi-Mo ne reste facturé dans la Corbeille Drive.
+        if let Ok(file) = fs::OpenOptions::new().write(true).truncate(true).open(&path) {
+            let _ = file.sync_data();
+        }
+        fs::remove_file(&path)
+            .map_err(|error| format!("Suppression boîte Drive ({relative_path}) impossible : {error}"))?;
+        Ok(true)
     }
 }
 

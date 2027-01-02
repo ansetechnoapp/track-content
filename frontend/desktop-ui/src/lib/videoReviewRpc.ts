@@ -263,3 +263,29 @@ export function fetchQuickShareStatusRpc(params: {
 }): Promise<QuickShareStatusSnapshot> {
   return bridge.call<QuickShareStatusSnapshot>('studio.video_review.quick_share.status', params);
 }
+
+export interface PushVisionOutboxResult {
+  started?: boolean;
+  message?: string;
+  missionId?: string;
+  projectId?: string;
+  projectSlot?: string;
+  backendUsed?: string;
+  deduplicated?: boolean;
+  resolution?: number;
+  previewBytes?: number;
+  storyboardBytes?: number;
+  totalBinaryBytes?: number;
+  evictedProjects?: string[];
+  warnings?: string[];
+}
+
+export function pushVisionOutboxRpc(params: {
+  projectId: string;
+  compositionId?: string;
+  resolution: QuickShareResolution;
+  includeStoryboard?: boolean;
+  force?: boolean;
+}): Promise<PushVisionOutboxResult> {
+  return bridge.call<PushVisionOutboxResult>('vision.outbox.push', params);
+}

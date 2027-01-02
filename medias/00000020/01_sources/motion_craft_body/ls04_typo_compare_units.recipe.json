@@ -1,0 +1,27 @@
+{
+  "component": "clean_typo_punch",
+  "durationSec": 12.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "accentColorHex": "#3B82F6",
+    "accentWord": "compteurs.",
+    "kicker": "RÈGLE N° 1",
+    "lines": [
+      "Avant de comparer",
+      "des prix, comparez",
+      "des compteurs."
+    ],
+    "organicMotion": true
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls04_typo_compare_units.mp4",
+  "cacheKey": "72b7bafb302c971d404b3b2c5b089b76531ced98485d3a74424152f1be39a47b",
+  "updatedAtMs": 1798786423631,
+  "mp4Dirty": false
+}

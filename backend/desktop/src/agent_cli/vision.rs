@@ -6,9 +6,14 @@ use crate::vision_missions::batch_queue::{
 use crate::vision_missions::contract::MissionState;
 use crate::vision_missions::inbox_watcher::check_vision_inbox_now;
 use crate::vision_missions::niche_cache::compute_niche_freshness;
+use crate::vision_missions::outbox::{
+    OutboxPushRequest, outbox_status, purge_all_outbox_binaries, purge_project_outbox_binaries,
+    push_mission_to_outbox,
+};
 use crate::vision_missions::policy::{
     VisionPolicyPatch, resolve_effective_policy, update_policy_scope,
 };
+use crate::vision_missions::preview::VISION_PREVIEW_SHORT_SIDE_PX;
 use crate::vision_missions::runner::{apply_accepted_report, run_mission_with_api};
 use crate::vision_missions::store::{EnsureMissionRequest, VisionMissionStore};
 use crate::vision_missions::{default_reports_dir, ensure_workspace_unlocked, sha256_hex};
@@ -152,6 +157,7 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 hook_audit_mode: opt_value(rest, "--hook-mode").map(str::to_owned),
                 max_auto_fix_cycles: opt_value(rest, "--max-cycles")
                     .and_then(|v| v.parse::<u32>().ok()),
+                auto_push_outbox_on_human_gate: opt_bool(rest, "--auto-push-outbox")?,
             };
             let words = user_authorization(rest)?;
             if enables_automation(&patch) {
@@ -173,8 +179,42 @@ pub(super) fn dispatch(args: &[String]) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             print(&status)
         }
+        ["outbox", "push", rest @ ..] => {
+            let resolution = opt_value(rest, "--resolution")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(VISION_PREVIEW_SHORT_SIDE_PX);
+            let req = OutboxPushRequest {
+                mission_id: opt_value(rest, "--mission-id").map(str::to_owned),
+                project_id: opt_value(rest, "--project-id").map(str::to_owned),
+                composition_id: opt_value(rest, "--composition-id").map(str::to_owned),
+                resolution,
+                include_storyboard: !rest.contains(&"--no-storyboard"),
+                force: rest.contains(&"--force"),
+                storyboard_zip_path: opt_value(rest, "--storyboard-zip").map(str::to_owned),
+            };
+            let receipt = push_mission_to_outbox(&mut store, &req).map_err(|e| e.to_string())?;
+            notify_queue_changed(&receipt.mission_id);
+            print(&receipt)
+        }
+        ["outbox", "status", rest @ ..] => {
+            let project_id = opt_value(rest, "--project-id");
+            let report = outbox_status(&store, project_id).map_err(|e| e.to_string())?;
+            print(&report)
+        }
+        ["outbox", "purge", rest @ ..] => {
+            let report = if rest.contains(&"--all") {
+                purge_all_outbox_binaries(&store).map_err(|e| e.to_string())?
+            } else if let Some(pid) = opt_value(rest, "--project-id") {
+                purge_project_outbox_binaries(&store, pid).map_err(|e| e.to_string())?
+            } else {
+                return Err(
+                    "vision outbox purge exige --project-id <id> ou --all.".to_owned(),
+                );
+            };
+            print(&report)
+        }
         _ => Err(
-            "Commande vision invalide. Sous-commandes : ensure, list, show, run, copy-batch, release, attach-mp4, import, apply, poll-inbox, policy get|set, cache-status."
+            "Commande vision invalide. Sous-commandes : ensure, list, show, run, copy-batch, release, attach-mp4, import, apply, poll-inbox, policy get|set, cache-status, outbox push|status|purge."
                 .to_owned(),
         ),
     }
@@ -206,6 +246,7 @@ fn enables_automation(patch: &VisionPolicyPatch) -> bool {
         patch.gemini_api_consent,
         patch.auto_continue_after_report,
         patch.cloud_replaces_step16,
+        patch.auto_push_outbox_on_human_gate,
     ]
     .contains(&Some(true))
 }

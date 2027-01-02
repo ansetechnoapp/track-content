@@ -134,7 +134,7 @@ async function captureSingleFrames(cdp, frames) {
       expression: `window.__tcSeek(${frame.sec.toFixed(6)}); true;`,
       returnByValue: true,
     });
-    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, optimizeForSpeed: true });
     fs.mkdirSync(path.dirname(path.resolve(frame.outPng)), { recursive: true });
     fs.writeFileSync(frame.outPng, Buffer.from(shot.data, 'base64'));
   }
@@ -302,6 +302,7 @@ async function main() {
       const shot = await cdp.send('Page.captureScreenshot', {
         format: 'png',
         fromSurface: true,
+        optimizeForSpeed: true, // PNG sans perte mais moins compressé : FFmpeg le relit aussitôt.
       });
       const buf = Buffer.from(shot.data, 'base64');
       if (!ff.stdin.write(buf)) {

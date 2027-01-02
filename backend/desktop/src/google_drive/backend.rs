@@ -61,4 +61,38 @@ pub trait DriveSyncBackend {
         let _ = (folder_name, entry_id);
         Err("Lecture de boîte aux lettres non prise en charge sur ce moteur.".to_owned())
     }
+
+    /// Lit un fichier dans un dossier boîte aux lettres dédié (ex. `_vision_outbox`).
+    /// Retourne `Ok(None)` si le dossier ou le fichier n'existe pas encore.
+    fn read_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let _ = (folder_name, relative_path);
+        Err("Lecture boîte aux lettres ciblée non prise en charge sur ce moteur.".to_owned())
+    }
+
+    /// Écrit ou met à jour en place un fichier dans un dossier boîte aux lettres dédié
+    /// (ex. `_vision_outbox/<projectId>/preview.mp4`), sans créer de doublon.
+    fn write_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let _ = (folder_name, relative_path, bytes);
+        Err("Écriture boîte aux lettres ciblée non prise en charge sur ce moteur.".to_owned())
+    }
+
+    /// Supprime définitivement un fichier d'un dossier boîte aux lettres (politique anti-corbeille).
+    /// Retourne `Ok(true)` si supprimé, `Ok(false)` s'il était déjà absent.
+    fn delete_mailbox_file(
+        &self,
+        folder_name: &str,
+        relative_path: &str,
+    ) -> Result<bool, String> {
+        let _ = (folder_name, relative_path);
+        Err("Suppression boîte aux lettres ciblée non prise en charge sur ce moteur.".to_owned())
+    }
 }

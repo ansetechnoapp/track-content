@@ -277,6 +277,7 @@ fn seed_storyboard_for_ep1(
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: None,
+            contract: Default::default(),
         });
         cursor += len;
         meta_inputs.push(StoryboardPlanMetaInput {
@@ -294,11 +295,18 @@ fn seed_storyboard_for_ep1(
             ..Default::default()
         });
     }
+    crate::editing_studio::voice_image::test_support::fill_contracts(&mut doc);
     let _ = store
         .planner
         .studio
         .save_script_visual_document(&doc)
         .expect("save doc ep1");
+    let doc = crate::editing_studio::voice_image::test_support::link_and_look(
+        &mut store.planner.studio,
+        root,
+        project_id,
+        composition_id,
+    );
     let mut sb = StoryboardStore::open_at(root).expect("sb store ep1");
     sb.upsert_plans(project_id, composition_id, &meta_inputs)
         .expect("upsert ep1 plans");

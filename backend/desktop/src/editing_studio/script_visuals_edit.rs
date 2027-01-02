@@ -18,7 +18,7 @@ use super::{
     ScriptVisualPlacementReviewState, ScriptVisualRecommendationRole, StudioStore,
     VisualBeatRole, VisualCandidateKind, VisualTargetMedium, VisualTimingBasis, char_slice,
     script_sha256, script_visuals::refresh_voice_reference_in_document,
-    sync_script_visual_document_with_composition,
+    sync_script_visual_document_with_composition, voice_image::VoiceImageContract,
 };
 
 const MAX_EDIT_BATCH: usize = 64;
@@ -123,6 +123,9 @@ pub enum ScriptVisualEdit {
         recommended_skill: Option<String>,
         #[serde(default)]
         visual_brief: Option<String>,
+        /// What the screen shows during this sentence; replaces the whole contract.
+        #[serde(default)]
+        contract: Option<VoiceImageContract>,
     },
     /// Split one long narrative passage into shorter visual beats (e.g. 3-6 s each).
     SplitPassageIntoBeats {
@@ -212,6 +215,7 @@ pub fn apply_script_visual_edit(
             target_medium,
             recommended_skill,
             visual_brief,
+            contract,
         } => set_passage_visual_spec(
             document,
             passage_id,
@@ -221,6 +225,7 @@ pub fn apply_script_visual_edit(
             *target_medium,
             recommended_skill.as_deref(),
             visual_brief.as_deref(),
+            contract.as_ref(),
         )?,
         ScriptVisualEdit::SplitPassageIntoBeats { passage_id, splits } => {
             split_passage_into_beats(document, passage_id, splits)?
@@ -555,6 +560,7 @@ fn set_passage_visual_spec(
     target_medium: Option<VisualTargetMedium>,
     recommended_skill: Option<&str>,
     visual_brief: Option<&str>,
+    contract: Option<&VoiceImageContract>,
 ) -> Result<(), String> {
     let passage = document
         .passages
@@ -590,6 +596,10 @@ fn set_passage_visual_spec(
             return Err("visual_brief dépasse la limite de 4 000 caractères.".into());
         }
         passage.visual_brief = value.trim().to_owned();
+    }
+    if let Some(value) = contract {
+        value.validate_bounds()?;
+        passage.contract = value.clone();
     }
     Ok(())
 }
@@ -724,6 +734,7 @@ fn split_passage_into_beats(
             needs_review: parent.needs_review,
             timing_needs_review: parent.timing_needs_review,
             linked_text_passage_id: None,
+            contract: Default::default(),
         });
         previous_end_char = split.end_char;
         previous_end_us = Some(split.end_us);
@@ -929,6 +940,7 @@ mod tests {
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: None,
+            contract: Default::default(),
         }
     }
 
@@ -1146,6 +1158,7 @@ mod tests {
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: None,
+            contract: Default::default(),
         });
 
         apply_script_visual_edit(
@@ -1158,6 +1171,7 @@ mod tests {
                 target_medium: Some(VisualTargetMedium::LocalImage),
                 recommended_skill: Some("search_wikimedia_archives".into()),
                 visual_brief: Some("Photo actuelle du parking du Martinet".into()),
+                contract: None,
             },
             None,
         )

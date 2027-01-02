@@ -20,6 +20,11 @@
     loopWindow ? Math.max(0.5, ((loopWindow.endSec - loopWindow.startSec) / durationSec) * 100) : 0,
   );
   const hoverSec = $derived(hoverRatio !== null ? hoverRatio * durationSec : 0);
+  const hoverFrameNum = $derived(
+    videoReview.sourceMode === 'live'
+      ? Math.floor(hoverSec * videoReview.effectiveFps) + 1
+      : videoReview.frameForTime(hoverSec) + 1,
+  );
   const tipPct = $derived(hoverRatio !== null ? Math.max(8, Math.min(92, hoverRatio * 100)) : 50);
 
   function ratioFromClientX(clientX: number): number {
@@ -27,6 +32,15 @@
     const rect = trackEl.getBoundingClientRect();
     if (rect.width <= 0) return 0;
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  }
+
+  function seekToSeconds(targetSec: number): void {
+    const clamped = Math.max(0, Math.min(durationSec, targetSec));
+    if (videoReview.sourceMode === 'live') {
+      studio.seek(Math.round(clamped * 1_000_000));
+    } else {
+      videoReview.seekSeconds(clamped);
+    }
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -37,19 +51,14 @@
     } catch {
       // ignore
     }
-    const targetSec = ratioFromClientX(e.clientX) * durationSec;
-    if (videoReview.sourceMode === 'live') {
-      studio.seek(Math.round(targetSec * 1_000_000));
-    } else {
-      videoReview.seekSeconds(targetSec);
-    }
+    seekToSeconds(ratioFromClientX(e.clientX) * durationSec);
   }
 
   function onPointerMove(e: PointerEvent) {
     const r = ratioFromClientX(e.clientX);
     hoverRatio = r;
     if (dragging) {
-      videoReview.seekSeconds(r * durationSec);
+      seekToSeconds(r * durationSec);
     }
   }
 
@@ -66,10 +75,10 @@
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      videoReview.seekSeconds(videoReview.currentTimeSeconds - (e.shiftKey ? 5 : 1));
+      seekToSeconds(currentSec - (e.shiftKey ? 5 : 1));
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      videoReview.seekSeconds(videoReview.currentTimeSeconds + (e.shiftKey ? 5 : 1));
+      seekToSeconds(currentSec + (e.shiftKey ? 5 : 1));
     } else if (e.key === 'Home') {
       e.preventDefault();
       videoReview.goFirst();
@@ -88,7 +97,7 @@
     aria-label="Barre de lecture de revue"
     aria-valuemin={0}
     aria-valuemax={durationSec}
-    aria-valuenow={videoReview.currentTimeSeconds}
+    aria-valuenow={currentSec}
     bind:this={trackEl}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
@@ -151,7 +160,7 @@
 
     {#if hoverRatio !== null && !hoveredComment}
       <div class="vr-scrubber-tip mono" style="left:{tipPct}%">
-        {formatTimestamp(hoverSec)} · img {videoReview.frameForTime(hoverSec) + 1}
+        {formatTimestamp(hoverSec)} · img {hoverFrameNum}
       </div>
     {/if}
 

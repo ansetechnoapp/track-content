@@ -56,6 +56,7 @@ fn sample_passage(id: &str, start_s: i64, end_s: i64, role: VisualBeatRole) -> S
         needs_review: false,
         timing_needs_review: false,
         linked_text_passage_id: None,
+        contract: Default::default(),
     }
 }
 

@@ -30,6 +30,7 @@ fn is_read_only(method: &str) -> bool {
         "vision.show",
         "vision.policy.get",
         "vision.cache_status",
+        "vision.outbox.status",
         "connections.guide",
         "studio.bootstrap",
         "studio.motion.craft.catalog",
@@ -107,12 +108,13 @@ pub fn map_ui_rpc_to_write_scope(
     }
     let project_id = pid.trim().to_owned();
     match method {
-        "artifacts.purge" | "studio.code_artefacts.purge" => {
+        "artifacts.purge" | "studio.code_artefacts.purge" | "vision.outbox.purge" => {
             return Some((LeaseScopeKind::Cleanup, project_id));
         }
         "studio.composition.export"
         | "studio.work_area.subrender"
-        | "studio.video_review.quick_share.start" => {
+        | "studio.video_review.quick_share.start"
+        | "vision.outbox.push" => {
             return Some((LeaseScopeKind::Render, composition_id_or_star(params)));
         }
         "studio.motion.craft.update_clip"

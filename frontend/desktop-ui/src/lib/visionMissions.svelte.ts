@@ -79,6 +79,74 @@ export interface VisionPolicy {
   cloudReplacesStep16: boolean;
   hookAuditMode: 'off' | 'auto' | 'require';
   maxAutoFixCycles: number;
+  autoPushOutboxOnHumanGate: boolean;
+}
+
+export interface VisionOutboxEntry {
+  projectId: string;
+  projectSlot: string;
+  projectTitle: string;
+  missionId: string;
+  missionKind: VisionMissionKind;
+  status: string;
+  resolution: number;
+  pushedAtMs: number;
+  expiresAtMs: number;
+  binariesPresent: boolean;
+  totalBinaryBytes: number;
+  dedupFingerprint: string;
+  manifestPath: string;
+  instructionsPath: string;
+}
+
+export interface VisionOutboxJob {
+  jobId: string;
+  projectId: string;
+  compositionId?: string | null;
+  compositionName: string;
+  resolution: number;
+  running: boolean;
+  stage: 'queued' | 'rendering' | 'transcoding' | 'packaging' | 'uploading' | 'done' | 'cancelled' | 'error' | string;
+  progress: number;
+  message: string;
+  projectSlot?: string | null;
+  totalBinaryBytes?: number | null;
+  deduplicated: boolean;
+  evictedProjects: string[];
+  error?: string | null;
+}
+
+export interface VisionOutboxStatus {
+  backendUsed: string;
+  driveDisconnected: boolean;
+  activeBinaryProjects: number;
+  maxBinaryProjects: number;
+  totalBinaryBytes: number;
+  maxTotalBytes: number;
+  projects: VisionOutboxEntry[];
+  warnings: string[];
+  activeJob?: VisionOutboxJob | null;
+}
+
+export interface VisionOutboxPushReceipt {
+  missionId: string;
+  projectId: string;
+  projectSlot: string;
+  backendUsed: string;
+  deduplicated: boolean;
+  resolution: number;
+  previewBytes: number;
+  storyboardBytes: number;
+  totalBinaryBytes: number;
+  evictedProjects: string[];
+  warnings: string[];
+}
+
+export interface VisionOutboxPurgeReport {
+  backendUsed: string;
+  purgedProjects: string[];
+  freedBytes: number;
+  warnings: string[];
 }
 
 export interface NicheInspirationFreshness {
@@ -126,8 +194,11 @@ class VisionMissionsStore {
     cloudReplacesStep16: false,
     hookAuditMode: 'auto',
     maxAutoFixCycles: 2,
+    autoPushOutboxOnHumanGate: false,
   });
   freshness = $state<NicheInspirationFreshness | null>(null);
+  outboxStatus = $state<VisionOutboxStatus | null>(null);
+  outboxJob = $state<VisionOutboxJob | null>(null);
   driveConnected = $state(true);
   loading = $state(false);
   busyAction = $state<string | null>(null);
@@ -475,11 +546,134 @@ class VisionMissionsStore {
     this.selectedReportSummary = null;
   }
 
+  async refreshOutboxStatus(projectId?: string): Promise<void> {
+    try {
+      const res = await bridge.call<VisionOutboxStatus>('vision.outbox.status', {
+        projectId: projectId || undefined,
+      });
+      this.outboxStatus = res;
+      if (res.activeJob !== undefined) {
+        this.outboxJob = res.activeJob ?? null;
+      }
+      if (res.driveDisconnected) this.driveConnected = false;
+    } catch {
+      // Statut outbox facultatif.
+    }
+  }
+
+  async pushToOutbox(opts: {
+    missionId?: string;
+    projectId?: string;
+    compositionId?: string;
+    resolution?: 240 | 360;
+    includeStoryboard?: boolean;
+    force?: boolean;
+  }): Promise<VisionOutboxPushReceipt | null> {
+    this.busyAction = `outbox:${opts.missionId ?? opts.projectId ?? 'active'}`;
+    try {
+      const res = await bridge.call<
+        VisionOutboxPushReceipt & { started?: boolean; job?: VisionOutboxJob; message?: string }
+      >('vision.outbox.push', {
+        missionId: opts.missionId,
+        projectId: opts.projectId,
+        compositionId: opts.compositionId,
+        resolution: opts.resolution ?? 360,
+        includeStoryboard: opts.includeStoryboard ?? true,
+        force: opts.force ?? false,
+      });
+      if (res.started && res.job) {
+        this.outboxJob = res.job;
+        const msg =
+          res.message ||
+          `Envoi Cloud lancé pour « ${res.job.compositionName} » (${res.job.resolution}p).`;
+        this.feedback = { ok: true, text: msg };
+        app.notify('info', msg);
+        return null;
+      }
+      const mb = (res.totalBinaryBytes / (1024 * 1024)).toFixed(1);
+      const evictedText =
+        res.evictedProjects.length > 0
+          ? ` (${res.evictedProjects.length} ancien(s) projet(s) purgé(s) par quota LRU)`
+          : '';
+      const text = res.deduplicated
+        ? `Déjà à jour dans _vision_outbox/${res.projectSlot}/ (${res.resolution}p · ${mb} Mo).`
+        : `Pack Cloud publié dans _vision_outbox/${res.projectSlot}/ (${res.resolution}p · ${mb} Mo)${evictedText}.`;
+      this.feedback = { ok: true, text };
+      app.notify('success', text);
+      await Promise.all([this.refresh(), this.refreshOutboxStatus()]);
+      return res;
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      this.feedback = { ok: false, text };
+      app.notify('error', text);
+      return null;
+    } finally {
+      this.busyAction = null;
+    }
+  }
+
+  async cancelOutboxPush(): Promise<void> {
+    try {
+      await bridge.call('vision.outbox.purge', { cancel: true });
+      app.notify('info', 'Annulation de l’envoi Cloud demandée…');
+    } catch (error) {
+      app.notify('error', error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  dismissOutboxJob(): void {
+    if (this.outboxJob && !this.outboxJob.running) {
+      this.outboxJob = null;
+    }
+  }
+
+  async purgeOutbox(opts: { projectId?: string; all?: boolean }): Promise<void> {
+    this.busyAction = opts.all ? 'outbox_purge:all' : `outbox_purge:${opts.projectId ?? 'active'}`;
+    try {
+      const res = await bridge.call<VisionOutboxPurgeReport>('vision.outbox.purge', opts);
+      const mb = (res.freedBytes / (1024 * 1024)).toFixed(1);
+      this.feedback = {
+        ok: true,
+        text:
+          res.purgedProjects.length > 0
+            ? `${res.purgedProjects.length} projet(s) purgé(s) de _vision_outbox/ (${mb} Mo libérés).`
+            : 'Aucun binaire à purger dans _vision_outbox/.',
+      };
+      await this.refreshOutboxStatus();
+    } catch (error) {
+      this.feedback = {
+        ok: false,
+        text: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      this.busyAction = null;
+    }
+  }
+
   applyPush(payload: unknown): void {
-    const message = (payload as { message?: string | null } | null)?.message;
+    const data = payload as {
+      message?: string | null;
+      outboxJob?: VisionOutboxJob | null;
+    } | null;
+    if (data?.outboxJob) {
+      const job = data.outboxJob;
+      this.outboxJob = job;
+      if (job.running) {
+        return;
+      }
+      const text = job.error || job.message;
+      const ok = job.stage === 'done';
+      this.feedback = { ok, text };
+      app.notify(ok ? 'success' : job.stage === 'cancelled' ? 'info' : 'error', text);
+      void this.refresh();
+      void this.refreshOutboxStatus();
+      return;
+    }
+    const message = data?.message;
     if (message) this.feedback = { ok: true, text: message };
     void this.refresh();
     void this.refreshFreshness();
+    void this.refreshOutboxStatus();
   }
 }
 

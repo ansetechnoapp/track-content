@@ -1,0 +1,49 @@
+{
+  "component": "proportional_bar_duel",
+  "durationSec": 14.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "items": [
+      {
+        "displayValue": "129 $ / mois",
+        "logoSlug": "zapier",
+        "name": "Zapier Pro",
+        "note": "10 000 tâches (annuel)",
+        "revealAtSec": 0.8,
+        "value": 129
+      },
+      {
+        "displayValue": "50 € / mois",
+        "logoSlug": "n8n",
+        "name": "n8n Cloud Pro",
+        "note": "10 000 exécutions (annuel)",
+        "revealAtSec": 3.4,
+        "value": 54
+      },
+      {
+        "colorHex": "#C4B5FD",
+        "displayValue": "16 $ / mois",
+        "logoSlug": "make",
+        "name": "Make Pro",
+        "note": "10 000 crédits (calculé 1,60 $/1k)",
+        "revealAtSec": 6,
+        "value": 16
+      }
+    ],
+    "organicMotion": true,
+    "sourceTag": "Pages officielles · 21–23.12.2026",
+    "subtitle": "Attention : unités différentes (tâches ≠ exécutions ≠ crédits)",
+    "title": "Prix affichés à 10 000 unités / mois"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls10_price_duel_10k.mp4",
+  "cacheKey": "8370c3dc04c682847c00bd208653c31c169b2a4010667adaa002aef17de5dc8a",
+  "updatedAtMs": 1798786965677,
+  "mp4Dirty": false
+}

@@ -1,5 +1,6 @@
 use super::read_json;
 use crate::agent_cli::print_json;
+use crate::editing_studio::voice_image::VoiceImageContract;
 use crate::editing_studio::{
     Composition, CompositionAssetKind, CompositionAssetMediaMetadata, ScriptVisualCandidate,
     ScriptVisualEdit, ScriptVisualOrigin, ScriptVisualPassage, ScriptVisualPlacement,
@@ -218,6 +219,8 @@ struct PassageInput {
     recommended_skill: String,
     #[serde(default)]
     visual_brief: String,
+    #[serde(default)]
+    contract: VoiceImageContract,
     #[serde(default)]
     word_cues: Vec<WordCueInput>,
     #[serde(default)]
@@ -631,6 +634,9 @@ pub fn import(args: &[String]) -> Result<(), String> {
         &request.project_id,
         target_composition_id.as_deref(),
     )?;
+    let had_passages = existing_document
+        .as_ref()
+        .is_some_and(|doc| !doc.passages.is_empty());
     let mut document = match existing_document {
         Some(mut doc) => {
             if request.expected_revision != doc.revision {
@@ -666,6 +672,10 @@ pub fn import(args: &[String]) -> Result<(), String> {
             fresh
         }
     };
+    // Le découpage de l'agent remplace les morceaux de sous-titres hydratés, il ne s'y ajoute pas.
+    if !had_passages && !request.passages.is_empty() {
+        document.passages.clear();
+    }
     if document.script_text().trim().is_empty() && request.passages.is_empty() {
         return Err(
             "Le document Visuels du script ne contient pas de script canonique à illustrer.".into(),
@@ -1600,6 +1610,7 @@ fn import_passage(input: &PassageInput, script: &str) -> Result<ScriptVisualPass
         needs_review: false,
         timing_needs_review: timed,
         linked_text_passage_id: None,
+        contract: input.contract.clone(),
     })
 }
 
@@ -2519,6 +2530,7 @@ mod tests {
                 needs_review: false,
                 timing_needs_review: true,
                 linked_text_passage_id: None,
+                contract: Default::default(),
             });
         let input = PlacementInput {
             placement_id: uuid::Uuid::new_v4().to_string(),
@@ -2632,6 +2644,7 @@ mod tests {
                     needs_review: false,
                     timing_needs_review: true,
                     linked_text_passage_id: None,
+                    contract: Default::default(),
                 });
         }
         let candidate = ScriptVisualCandidate {
@@ -2791,6 +2804,7 @@ mod tests {
             text: "autre".into(),
             meaning: String::new(),
             intent: String::new(),
+            contract: Default::default(),
             word_cues: vec![],
             act_id: String::new(),
             act_label: String::new(),
@@ -2819,6 +2833,7 @@ mod tests {
             target_medium: VisualTargetMedium::Unspecified,
             recommended_skill: String::new(),
             visual_brief: String::new(),
+            contract: Default::default(),
             word_cues: vec![WordCueInput {
                 start_char: 0,
                 end_char: 7,

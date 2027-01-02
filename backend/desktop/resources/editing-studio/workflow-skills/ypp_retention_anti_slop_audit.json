@@ -11,5 +11,5 @@
     "ypp_retention_anti_slop_audit.json",
     "ypp_retention_anti_slop_audit.md"
   ],
-  "prompt_template_fr": "Exécuter editing-studio storyboard check <id> --for-transfer et editing-studio storyboard drift <id>, puis la capture ciblée du Hook 0–30 s (editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30), l'audit rétention (0 SLIDESHOW_HOOK_NO_MOTION, 0 CAPTIONS_OCCLUDED_BY_VISUAL, 0 VISUAL_GAP_DETECTED) et l'audit copyright (blocker_count == 0) avant livraison."
+  "prompt_template_fr": "Exécuter editing-studio storyboard check <id> --for-transfer et editing-studio storyboard drift <id>, editing-studio voice-image look <id> (l'écran montre ce que la voix dit), puis la capture ciblée du Hook 0–30 s (editing-studio preview capture --project-id <id> --composition-id <id> --contact-sheet 12 --start-sec 0 --end-sec 30), l'audit rétention (0 SLIDESHOW_HOOK_NO_MOTION, 0 CAPTIONS_OCCLUDED_BY_VISUAL, 0 VISUAL_GAP_DETECTED) et l'audit copyright (blocker_count == 0) avant livraison."
 }

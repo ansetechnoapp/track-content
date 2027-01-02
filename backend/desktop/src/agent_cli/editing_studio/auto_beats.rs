@@ -1,7 +1,7 @@
 //! Macro native `editing-studio pipeline auto-beats` :
 //! Découpe automatiquement les passages longs (> max_beat_sec) sur la ponctuation
-//! et les pauses détectées de la voix off, puis répartit de façon équilibrée les
-//! spécifications visuelles (plafond Google Flow, anti-monotonie des médiums).
+//! et les pauses détectées de la voix off. Ce qui est montré se décide phrase par phrase
+//! dans le contrat voix-image, jamais par rotation de formats.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -11,6 +11,10 @@ use uuid::Uuid;
 
 use super::timeline::find_composition;
 use super::{MAX_REQUEST_BYTES, SCHEMA_VERSION, print_json, read_json};
+use crate::editing_studio::voice_image::{
+    requires_visual,
+    words::{cited_brands, cites_key_figure},
+};
 use crate::editing_studio::{
     Composition, PassageBeatSplitInput, ScriptVisualDocument, ScriptVisualEdit, StudioStore,
     VisualBeatRole, VisualTargetMedium, apply_script_visual_edit, char_slice,
@@ -37,6 +41,7 @@ pub struct AutoBeatsRequest {
     pub assign_visual_specs: bool,
     #[serde(default)]
     pub overwrite_specs: bool,
+    /// Accepté pour les requêtes existantes ; plus aucun format n'est réparti automatiquement.
     #[serde(default = "default_max_flow_ratio")]
     pub max_flow_ratio: f64,
     #[serde(default)]
@@ -68,37 +73,11 @@ pub struct AutoBeatsOutcome {
     pub skipped_with_placements: Vec<String>,
     pub medium_distribution: BTreeMap<String, usize>,
     pub flow_ratio: f64,
+    /// Phrases sans contrat voix-image : la Porte A reste fermée tant qu'il en reste.
+    pub passages_to_decide: usize,
     pub voice_pauses_used: usize,
     pub next_recommended_commands: Vec<String>,
 }
-
-const EDITORIAL_PATTERNS: [(VisualBeatRole, VisualTargetMedium, &str); 5] = [
-    (
-        VisualBeatRole::BrollAction,
-        VisualTargetMedium::VideoClip,
-        "search_stock_video_public",
-    ),
-    (
-        VisualBeatRole::ArchiveProof,
-        VisualTargetMedium::LocalImage,
-        "search_wikimedia_archives",
-    ),
-    (
-        VisualBeatRole::SchemaMotion,
-        VisualTargetMedium::MotionGraphic,
-        "search_svg_vectors_icons",
-    ),
-    (
-        VisualBeatRole::KineticTypography,
-        VisualTargetMedium::TextGraphic,
-        "text_audio",
-    ),
-    (
-        VisualBeatRole::FlowIllustration,
-        VisualTargetMedium::FlowImage,
-        "google_flow_images",
-    ),
-];
 
 fn validate_request(req: &AutoBeatsRequest) -> Result<(), String> {
     if !req.max_beat_sec.is_finite() || !(2.0..=15.0).contains(&req.max_beat_sec) {
@@ -216,43 +195,14 @@ fn split_char_boundaries(slice: &str, target_segments: usize) -> Vec<usize> {
     Vec::new()
 }
 
-fn build_brief_preview(text: &str) -> String {
-    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    compact.chars().take(120).collect()
-}
-
-fn choose_editorial_spec(
-    idx: usize,
-    prev_two: (Option<VisualTargetMedium>, Option<VisualTargetMedium>),
-    flow_count: usize,
-    total_passages: usize,
-    max_flow_ratio: f64,
-) -> (VisualBeatRole, VisualTargetMedium, &'static str) {
-    let candidate = EDITORIAL_PATTERNS[idx % EDITORIAL_PATTERNS.len()];
-    let flow_allowed = total_passages > 0
-        && ((flow_count + 1) as f64 / total_passages as f64) <= max_flow_ratio;
-    let same_as_prev_two = |m: VisualTargetMedium| {
-        prev_two.0 == Some(m) && prev_two.1 == Some(m)
-    };
-    let same_as_prev = |m: VisualTargetMedium| prev_two.1 == Some(m);
-
-    if candidate.1 == VisualTargetMedium::FlowImage && !flow_allowed {
-        for fallback in &EDITORIAL_PATTERNS[..3] {
-            if !same_as_prev(fallback.1) && !same_as_prev_two(fallback.1) {
-                return *fallback;
-            }
-        }
-        return EDITORIAL_PATTERNS[0];
-    }
-
-    if same_as_prev_two(candidate.1) {
-        for fallback in &EDITORIAL_PATTERNS[..4] {
-            if fallback.1 != candidate.1 {
-                return *fallback;
-            }
-        }
-    }
-    candidate
+/// Rôle visuel déduit du sens, ou rien. La position de la phrase ne dit pas quoi montrer :
+/// tout ce qui n'est pas évident reste à décider par l'agent.
+fn spec_from_meaning(text: &str) -> Option<(VisualBeatRole, VisualTargetMedium, &'static str)> {
+    (!cited_brands(text).is_empty() || cites_key_figure(text)).then_some((
+        VisualBeatRole::SchemaMotion,
+        VisualTargetMedium::MotionGraphic,
+        "search_svg_vectors_icons",
+    ))
 }
 
 pub fn plan_and_apply_auto_beats(
@@ -380,14 +330,6 @@ pub fn plan_and_apply_auto_beats(
     let mut specs_assigned_count = 0usize;
     let total_passages = working.passages.len();
     if request.assign_visual_specs {
-        let mut flow_count = working
-            .passages
-            .iter()
-            .filter(|p| p.target_medium == VisualTargetMedium::FlowImage)
-            .count();
-        let mut prev_two: (Option<VisualTargetMedium>, Option<VisualTargetMedium>) = (None, None);
-        let mut rotation_idx = 0usize;
-
         let ids: Vec<String> = working
             .passages
             .iter()
@@ -406,27 +348,10 @@ pub fn plan_and_apply_auto_beats(
                 || (p.visual_role == VisualBeatRole::Unspecified
                     && p.target_medium == VisualTargetMedium::Unspecified);
             if !in_scope || !needs_spec {
-                prev_two = (prev_two.1, Some(p.target_medium));
                 continue;
             }
-            if request.overwrite_specs && p.target_medium == VisualTargetMedium::FlowImage {
-                flow_count = flow_count.saturating_sub(1);
-            }
-            let (role, medium, skill) = choose_editorial_spec(
-                rotation_idx,
-                prev_two,
-                flow_count,
-                total_passages,
-                request.max_flow_ratio,
-            );
-            rotation_idx += 1;
-            if medium == VisualTargetMedium::FlowImage {
-                flow_count += 1;
-            }
-            let brief = if p.visual_brief.trim().is_empty() {
-                Some(build_brief_preview(&p.text))
-            } else {
-                None
+            let Some((role, medium, skill)) = spec_from_meaning(&p.text) else {
+                continue;
             };
             apply_script_visual_edit(
                 &mut working,
@@ -437,12 +362,12 @@ pub fn plan_and_apply_auto_beats(
                     visual_role: Some(role),
                     target_medium: Some(medium),
                     recommended_skill: Some(skill.to_owned()),
-                    visual_brief: brief,
+                    visual_brief: None,
+                    contract: None,
                 },
                 comp,
             )?;
             specs_assigned_count += 1;
-            prev_two = (prev_two.1, Some(medium));
         }
     }
 
@@ -462,6 +387,12 @@ pub fn plan_and_apply_auto_beats(
         0.0
     };
 
+    let passages_to_decide = working
+        .passages
+        .iter()
+        .filter(|p| requires_visual(p) && p.contract.is_empty())
+        .count();
+
     if !request.dry_run {
         *doc = working;
     }
@@ -471,6 +402,8 @@ pub fn plan_and_apply_auto_beats(
             "editing-studio script-visuals show {} > show.json",
             request.project_id
         ),
+        "editing-studio script-visuals edit <request.json> (op set_passage_visual_spec, champ contract : ce que chaque phrase montre)".to_owned(),
+        format!("editing-studio voice-image check {}", request.project_id),
         "node tools/script-visuals-orchestrator.mjs execute-route --show-json show.json --folder-id <folderId> --download".to_owned(),
     ];
 
@@ -485,6 +418,7 @@ pub fn plan_and_apply_auto_beats(
         skipped_with_placements,
         medium_distribution,
         flow_ratio,
+        passages_to_decide,
         voice_pauses_used,
         next_recommended_commands,
     })
@@ -596,6 +530,7 @@ mod tests {
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: None,
+            contract: Default::default(),
         });
         doc
     }
@@ -625,18 +560,20 @@ mod tests {
         assert_eq!(out.split_passage_count, 1);
         assert!(out.total_passages >= 3);
         assert!(out.voice_pauses_used >= 1);
-        assert!(out.flow_ratio <= 0.25 + f64::EPSILON);
+        assert_eq!(out.specs_assigned_count, 0);
+        assert_eq!(out.passages_to_decide, out.total_passages);
         let mut cursor = 0i64;
         for p in &doc.passages {
             assert_eq!(p.start_us, Some(cursor));
             cursor = p.end_us.unwrap();
-            assert_ne!(p.target_medium, VisualTargetMedium::Unspecified);
+            assert_eq!(p.target_medium, VisualTargetMedium::Unspecified);
+            assert!(p.visual_brief.is_empty());
         }
         assert_eq!(cursor, 15_000_000);
     }
 
     #[test]
-    fn assigns_balanced_mediums_respecting_flow_cap_and_skipping_placed_passages() {
+    fn skips_placed_passages() {
         let mut doc = sample_doc_with_long_passage();
         let pid = doc.passages[0].passage_id.clone();
         doc.candidates.push(ScriptVisualCandidate {
@@ -685,6 +622,14 @@ mod tests {
         assert_eq!(out.split_passage_count, 0);
         assert_eq!(out.skipped_with_placements, vec![pid]);
         assert!(out.flow_ratio <= 0.25 + f64::EPSILON);
+    }
+
+    #[test]
+    fn specs_follow_meaning_not_position() {
+        let medium = |text: &str| spec_from_meaning(text).map(|spec| spec.1);
+        assert_eq!(medium("Et avec Make, quinze pour cent de remise."), Some(VisualTargetMedium::MotionGraphic));
+        assert_eq!(medium("Un camion roule dans la nuit."), None);
+        assert_eq!(medium("Il se met à courir."), None);
     }
 
     #[test]

@@ -690,7 +690,13 @@ impl StudioStore {
             "DELETE FROM studio_compositions WHERE composition_id = ?1 AND project_id = ?2",
             params![composition_id, project_id],
         )
-        .map_err(|error| format!("Impossible de supprimer la chronologie : {error}"))?;
+        .map_err(|error| {
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) {
+                return "Cette chronologie garde l’historique des images posées depuis « Visuels du script » : elle ne peut pas être supprimée. Renomme-la ou place-la en dernier."
+                    .to_owned();
+            }
+            format!("Impossible de supprimer la chronologie : {error}")
+        })?;
         let order_key = composition_order_setting_key(project_id);
         let saved_order: Option<String> = tx
             .query_row(

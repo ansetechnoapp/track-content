@@ -9,7 +9,8 @@ use super::{
     media::hash_file,
     script_visuals::{
         ScriptVisualCandidate, ScriptVisualDocument, ScriptVisualPlacement,
-        ScriptVisualPlacementReviewState, ScriptVisualVoiceReference, VisualCandidateKind,
+        ScriptVisualPlacementReviewState, ScriptVisualVoiceReference, SOURCE_ROUNDING_US,
+        VisualCandidateKind,
         VisualTimingBasis, is_sha256, now_ms, script_sha256,
     },
     script_visuals_store::{
@@ -302,7 +303,7 @@ pub fn validate_script_visual_transfer_request(
         && (candidate.media_duration_us <= 0
             || applied_source_in_us
                 .checked_add(duration_us)
-                .is_none_or(|end| end > candidate.media_duration_us))
+                .is_none_or(|end| end > candidate.media_duration_us + SOURCE_ROUNDING_US))
     {
         return Err("La plage source arrondie dépasse la durée de la vidéo.".into());
     }
@@ -535,7 +536,7 @@ pub fn transfer_script_visual_placement_with_store(
         && (candidate.media_duration_us <= 0
             || applied_source_in_us
                 .checked_add(requested_duration)
-                .is_none_or(|end| end > candidate.media_duration_us))
+                .is_none_or(|end| end > candidate.media_duration_us + SOURCE_ROUNDING_US))
     {
         return Err("La plage source arrondie dépasse la durée de la vidéo.".into());
     }
@@ -636,11 +637,12 @@ pub fn transfer_script_visual_placement_with_store(
                 if operation
                     .applied_source_in_us
                     .checked_add(requested_duration)
-                    .is_none_or(|end| end > asset.duration_us)
+                    .is_none_or(|end| end > asset.duration_us + SOURCE_ROUNDING_US)
                 {
                     return Err("La plage du placement dépasse la durée restante de la vidéo source. Ajuste l’entrée ou la fin avant le transfert.".into());
                 }
-                requested_duration
+                // Le clip reste borné à la source : la tolérance ne fait que l'arrondi.
+                requested_duration.min(asset.duration_us - operation.applied_source_in_us)
             }
             VisualCandidateKind::Idea | VisualCandidateKind::Reference => unreachable!(),
         };

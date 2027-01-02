@@ -1,0 +1,31 @@
+{
+  "component": "ui_zoom_spotlight",
+  "durationSec": 14.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "organicMotion": true,
+    "slides": [
+      {
+        "durationSec": 14,
+        "handNote": "129 $/mois annuel · 193,50 $ mensuel",
+        "highlightStyle": "hand_drawn",
+        "imagePath": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/ui_captures_v2/zapier_10k.png",
+        "label": "zapier.com/pricing · Plan Professional 10 000 tâches",
+        "sourceDate": "23.12.2026",
+        "startSec": 0,
+        "zoomScale": 1.18
+      }
+    ]
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls07_proof_zapier.mp4",
+  "cacheKey": "d908fab57656d8ecacbee8c5e8740e1bd0786bb8472891f9171a2e08711c527d",
+  "updatedAtMs": 1798786567283,
+  "mp4Dirty": false
+}

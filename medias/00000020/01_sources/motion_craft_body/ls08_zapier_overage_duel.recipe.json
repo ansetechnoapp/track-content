@@ -1,0 +1,48 @@
+{
+  "component": "proportional_bar_duel",
+  "durationSec": 12.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "items": [
+      {
+        "displayValue": "193,50 $/mois",
+        "logoSlug": "zapier",
+        "name": "Mensuel",
+        "note": "Dépassement 2,5× (plafond 3×)",
+        "revealAtSec": 0.8,
+        "value": 193.5
+      },
+      {
+        "displayValue": "129 $/mois",
+        "logoSlug": "zapier",
+        "name": "Annuel (-33%)",
+        "note": "Dépassement 1,25×",
+        "revealAtSec": 3.2,
+        "value": 129
+      },
+      {
+        "displayValue": "169 $/mois",
+        "logoSlug": "zapier",
+        "name": "Team Annuel",
+        "note": "Même palier 10k tâches",
+        "revealAtSec": 5.8,
+        "value": 169
+      }
+    ],
+    "organicMotion": true,
+    "sourceTag": "zapier.com/pricing · 21–23.12.2026",
+    "subtitle": "10 000 tâches / mois · Dépassements publiés",
+    "title": "Zapier Pro : Annuel vs Mensuel"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls08_zapier_overage_duel.mp4",
+  "cacheKey": "d8fac63a7257ee3639346d1eac60ef72eccd8490e171bdd2b770aee637d51192",
+  "updatedAtMs": 1798786535320,
+  "mp4Dirty": false
+}

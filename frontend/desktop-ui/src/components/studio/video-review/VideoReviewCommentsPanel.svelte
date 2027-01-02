@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '../../Icon.svelte';
   import { bridge, rpc } from '../../../lib/ipc';
   import { studio } from '../../../lib/studio.svelte';
@@ -11,6 +12,14 @@
     type TcDragEntity,
   } from '../../../lib/dragEntity';
   import type { ReviewComment, ReviewFilter } from '../../../lib/videoReviewTypes';
+
+  interface Props {
+    isDrawer?: boolean;
+    isFullOverlay?: boolean;
+    onClose?: () => void;
+  }
+
+  let { isDrawer = false, isFullOverlay = false, onClose }: Props = $props();
 
   function proofUrl(path: string): string {
     return path ? bridge.mediaUrl(path) : '';
@@ -135,17 +144,94 @@
     }
   }
 
+  function startVoiceDictation(): void {
+    const SR = (window as unknown as Record<string, unknown>).SpeechRecognition ??
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    if (typeof SR !== 'function') {
+      videoReview.notice = 'Dictée vocale non supportée par ce navigateur.';
+      return;
+    }
+    const rec = new (SR as new () => {
+      lang: string;
+      interimResults: boolean;
+      onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      start: () => void;
+    })();
+    rec.lang = 'fr-FR';
+    rec.interimResults = true;
+    rec.onresult = (e) => {
+      const txt = Array.from(e.results)
+        .map((r) => r[0]?.transcript ?? '')
+        .join(' ')
+        .trim();
+      if (txt) {
+        videoReview.draftText = txt;
+        videoReview.markDraftChanged();
+      }
+    };
+    rec.start();
+  }
+
+  let lastDictationNonce = untrack(() => videoReview.voiceDictationNonce);
+  $effect(() => {
+    const nonce = videoReview.voiceDictationNonce;
+    if (nonce === lastDictationNonce) return;
+    lastDictationNonce = nonce;
+    if (videoReview.composing) {
+      untrack(() => startVoiceDictation());
+    }
+  });
+
   const selectedCount = $derived(videoReview.selectedForBatch.length);
   const chatSendCount = $derived(Math.min(selectedCount, MAX_CHAT_ENTITIES_PER_TURN));
   const editing = $derived(videoReview.editingComment);
-  const currentTimecodeLabel = $derived(formatTimestamp(studio.playheadUs / 1_000_000));
+  const currentTimecodeLabel = $derived(formatTimestamp(videoReview.effectiveTimeSeconds));
+  const activeContextLabel = $derived(
+    videoReview.sourceMode === 'live'
+      ? (studio.activeComp?.name ?? 'Montage en direct')
+      : videoReview.currentRender
+        ? `${videoReview.currentRender.name}${videoReview.currentVersion ? ` · v${videoReview.currentVersion.version_number}` : ''}`
+        : 'Aucun rendu sélectionné',
+  );
+  const showEmptyCenter = $derived(
+    videoReview.comments.length === 0 && !videoReview.composing && !videoReview.correctionReview,
+  );
 </script>
 
 <section class="vr-review-panel">
   <header class="vr-review-head">
-    <h2>Commentaires</h2>
-    <span class="vr-count mono">{videoReview.comments.length}</span>
+    <div class="vr-review-head-left">
+      {#if isFullOverlay && onClose}
+        <button
+          type="button"
+          class="vr-btn xs vr-back-btn"
+          onclick={onClose}
+          title="Revenir à l’aperçu (Échap)"
+        >
+          <Icon name="chevronLeft" size={12} />
+          <span>Aperçu</span>
+        </button>
+      {/if}
+      <h2>Commentaires</h2>
+      <span class="vr-count mono">{videoReview.comments.length}</span>
+    </div>
+    {#if isDrawer && !isFullOverlay && onClose}
+      <button
+        type="button"
+        class="vr-close-btn"
+        aria-label="Fermer les commentaires"
+        title="Fermer (Échap)"
+        onclick={onClose}
+      >
+        <Icon name="close" size={13} />
+      </button>
+    {/if}
   </header>
+
+  <div class="vr-context-line" title={activeContextLabel}>
+    <Icon name={videoReview.sourceMode === 'live' ? 'timeline' : 'film'} size={11} />
+    <span class="vr-context-name">{activeContextLabel}</span>
+  </div>
 
   {#if videoReview.error}
     <div class="vr-inline-error" role="alert">{videoReview.error}</div>
@@ -167,7 +253,7 @@
     {/each}
   </nav>
 
-  <div class="vr-review-body">
+  <div class="vr-review-body" class:is-empty-center={showEmptyCenter}>
     {#if videoReview.correctionReview}
       <div class="vr-correction-card">
         <div class="vr-correction-head">
@@ -217,14 +303,24 @@
           </button>
         </div>
       </div>
-    {:else}
-      {#if videoReview.comments.length === 0}
+    {:else if showEmptyCenter}
+      <div class="vr-empty-state">
+        <div class="vr-empty-icon" aria-hidden="true">
+          <Icon name="comment" size={18} />
+        </div>
         <p class="vr-empty">
           {videoReview.hasActiveSource
             ? 'Aucun commentaire pour cette source.'
             : 'Ajoute du contenu dans la timeline ou ouvre un rendu pour rédiger des remarques.'}
         </p>
-      {:else if videoReview.visibleComments.length === 0}
+        {#if videoReview.hasActiveSource}
+          <button type="button" class="vr-btn primary" onclick={() => videoReview.beginComment()}>
+            ＋ Commenter à <span class="mono">{currentTimecodeLabel}</span> · C
+          </button>
+        {/if}
+      </div>
+    {:else}
+      {#if videoReview.comments.length > 0 && videoReview.visibleComments.length === 0}
         <p class="vr-empty">Aucune remarque ne correspond à ce filtre.</p>
       {/if}
 
@@ -391,188 +487,178 @@
           </div>
         </article>
       {/each}
-    {/if}
 
-    {#if videoReview.composing}
-      <div class="vr-composer">
-        <h3>{videoReview.draftAnchor ? 'Ajouter un commentaire' : 'Préparer l’image de référence'}</h3>
-        {#if videoReview.proofLoading}
-          <div class="vr-inline-status"><i class="vr-spinner" aria-hidden="true"></i> Préparation de l’image exacte…</div>
-        {:else if videoReview.draftAnchor}
-          <p class="vr-caption mono">
-            Ancrage figé · {formatTimestamp(videoReview.draftAnchor.timestampUs / 1_000_000)} · image
-            {videoReview.draftAnchor.frameIndex + 1}
-          </p>
-          <img class="vr-proof-large" src={proofUrl(videoReview.draftAnchor.proofPath)} alt="Preuve exacte" />
-          <button type="button" class="vr-btn xs ghost" onclick={() => void videoReview.useCurrentFrameImage()}>
-            Utiliser l’image courante
-          </button>
-        {:else if videoReview.proofError}
-          <p class="vr-inline-error" role="alert">{videoReview.proofError}</p>
-        {/if}
-        <div class="vr-cat-chips">
-          {#each [
-            { id: 'visual', label: 'Visuel' },
-            { id: 'audio', label: 'Audio/Voix' },
-            { id: 'pacing', label: 'Rythme/Cut' },
-            { id: 'text', label: 'Texte' },
-            { id: 'motion', label: 'Motion' },
-            { id: 'fact_check', label: 'Fact-check' },
-          ] as cat (cat.id)}
+      {#if videoReview.composing}
+        <div class="vr-composer">
+          <div class="vr-composer-head">
+            <h3>{videoReview.draftAnchor ? 'Ajouter un commentaire' : 'Préparer l’image de référence'}</h3>
+            <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.cancelComposer()}>
+              Annuler
+            </button>
+          </div>
+          {#if videoReview.proofLoading}
+            <div class="vr-inline-status"><i class="vr-spinner" aria-hidden="true"></i> Préparation de l’image exacte…</div>
+          {:else if videoReview.draftAnchor}
+            <p class="vr-caption mono">
+              Ancrage figé · {formatTimestamp(videoReview.draftAnchor.timestampUs / 1_000_000)} · image
+              {videoReview.draftAnchor.frameIndex + 1}
+            </p>
+            <img class="vr-proof-large" src={proofUrl(videoReview.draftAnchor.proofPath)} alt="Preuve exacte" />
+            <button type="button" class="vr-btn xs ghost" onclick={() => void videoReview.useCurrentFrameImage()}>
+              Utiliser l’image courante
+            </button>
+          {:else if videoReview.proofError}
+            <p class="vr-inline-error" role="alert">{videoReview.proofError}</p>
+          {/if}
+          <div class="vr-cat-chips">
+            {#each [
+              { id: 'visual', label: 'Visuel' },
+              { id: 'audio', label: 'Audio/Voix' },
+              { id: 'pacing', label: 'Rythme/Cut' },
+              { id: 'text', label: 'Texte' },
+              { id: 'motion', label: 'Motion' },
+              { id: 'fact_check', label: 'Fact-check' },
+            ] as cat (cat.id)}
+              <button
+                type="button"
+                class="vr-btn xs"
+                class:primary={videoReview.draftCategoryTag === cat.id}
+                onclick={() =>
+                  (videoReview.draftCategoryTag =
+                    videoReview.draftCategoryTag === cat.id ? null : (cat.id as typeof videoReview.draftCategoryTag))}
+              >
+                {cat.label}
+              </button>
+            {/each}
+          </div>
+          <label class="vr-global-toggle">
+            <input type="checkbox" bind:checked={videoReview.draftIsGlobal} />
+            <span>Note globale (sans timecode)</span>
+          </label>
+          {#if videoReview.draftTargetClip}
+            <div class="vr-composer-proof">
+              <span>Clip ciblé : {videoReview.draftTargetClip.label}</span>
+              <button type="button" class="vr-btn xs ghost" onclick={() => (videoReview.draftTargetClip = null)}>
+                ×
+              </button>
+            </div>
+          {/if}
+          {#if videoReview.draftTranscriptExcerpt}
+            <p class="vr-caption">Extrait : « {videoReview.draftTranscriptExcerpt} »</p>
+          {/if}
+          <textarea
+            rows="3"
+            placeholder="Écris ta remarque sur cette image…"
+            aria-label="Nouveau commentaire"
+            bind:value={videoReview.draftText}
+            disabled={videoReview.mutationPending}
+            oninput={() => videoReview.markDraftChanged()}
+            onkeydown={(event) => {
+              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                event.preventDefault();
+                void videoReview.saveComment();
+              }
+            }}
+          ></textarea>
+          {#if videoReview.draftShapes.length > 0}
+            <div class="vr-composer-proof">
+              <span>{plural(videoReview.draftShapes.length, 'annotation')} prête{videoReview.draftShapes.length > 1 ? 's' : ''}</span>
+              <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.undoLastShape()}>
+                Annuler trait
+              </button>
+              <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.clearDraftAnnotation()}>
+                Effacer
+              </button>
+            </div>
+          {/if}
+          <div class="vr-composer-actions">
             <button
               type="button"
               class="vr-btn xs"
-              class:primary={videoReview.draftCategoryTag === cat.id}
-              onclick={() =>
-                (videoReview.draftCategoryTag =
-                  videoReview.draftCategoryTag === cat.id ? null : (cat.id as typeof videoReview.draftCategoryTag))}
+              title="Dictée vocale (V)"
+              onclick={startVoiceDictation}
             >
-              {cat.label}
+              <Icon name="mic" size={12} />
+              <span>Dictée (V)</span>
             </button>
-          {/each}
-        </div>
-        <label class="vr-global-toggle">
-          <input type="checkbox" bind:checked={videoReview.draftIsGlobal} />
-          <span>Note globale (sans timecode)</span>
-        </label>
-        {#if videoReview.draftTargetClip}
-          <div class="vr-composer-proof">
-            <span>Clip ciblé : {videoReview.draftTargetClip.label}</span>
-            <button type="button" class="vr-btn xs ghost" onclick={() => (videoReview.draftTargetClip = null)}>
-              ×
+            <button
+              type="button"
+              class="vr-btn primary"
+              disabled={!videoReview.canSaveComment}
+              onclick={() => void videoReview.saveComment()}
+            >
+              Enregistrer
             </button>
+            {#if videoReview.draftSaveError}
+              <span class="vr-inline-error">
+                Échec : {videoReview.draftSaveError}
+              </span>
+              <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.retryDraftSave()}>Réessayer</button>
+            {:else if videoReview.draftSaving}
+              <span class="vr-caption">Sauvegarde…</span>
+            {:else if videoReview.draftDirty}
+              <span class="vr-caption">À sauvegarder…</span>
+            {:else if videoReview.draftAnchor}
+              <span class="vr-caption">Brouillon à jour.</span>
+            {/if}
           </div>
-        {/if}
-        {#if videoReview.draftTranscriptExcerpt}
-          <p class="vr-caption">Extrait : « {videoReview.draftTranscriptExcerpt} »</p>
-        {/if}
-        <textarea
-          rows="3"
-          placeholder="Écris ta remarque sur cette image…"
-          aria-label="Nouveau commentaire"
-          bind:value={videoReview.draftText}
-          disabled={videoReview.mutationPending}
-          oninput={() => videoReview.markDraftChanged()}
-          onkeydown={(event) => {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-              event.preventDefault();
-              void videoReview.saveComment();
-            }
-          }}
-        ></textarea>
-        {#if videoReview.draftShapes.length > 0}
-          <div class="vr-composer-proof">
-            <span>{plural(videoReview.draftShapes.length, 'annotation')} prête{videoReview.draftShapes.length > 1 ? 's' : ''}</span>
-            <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.undoLastShape()}>
-              Annuler trait
-            </button>
-            <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.clearDraftAnnotation()}>
-              Effacer
-            </button>
-          </div>
-        {/if}
-        <div class="vr-composer-actions">
-          <button
-            type="button"
-            class="vr-btn xs"
-            title="Dictée vocale (V)"
-            onclick={() => {
-              const SR = (window as unknown as Record<string, unknown>).SpeechRecognition ??
-                (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
-              if (typeof SR !== 'function') {
-                videoReview.notice = 'Dictée vocale non supportée par ce navigateur.';
-                return;
-              }
-              const rec = new (SR as new () => {
-                lang: string;
-                interimResults: boolean;
-                onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-                start: () => void;
-              })();
-              rec.lang = 'fr-FR';
-              rec.interimResults = true;
-              rec.onresult = (e) => {
-                const txt = Array.from(e.results)
-                  .map((r) => r[0]?.transcript ?? '')
-                  .join(' ')
-                  .trim();
-                if (txt) {
-                  videoReview.draftText = txt;
-                  videoReview.markDraftChanged();
-                }
-              };
-              rec.start();
-            }}
-          >
-            <Icon name="mic" size={12} />
-            <span>Dictée (V)</span>
-          </button>
-          <button
-            type="button"
-            class="vr-btn primary"
-            disabled={!videoReview.canSaveComment}
-            onclick={() => void videoReview.saveComment()}
-          >
-            Enregistrer
-          </button>
-          {#if videoReview.draftSaveError}
-            <span class="vr-inline-error">
-              Échec : {videoReview.draftSaveError}
-            </span>
-            <button type="button" class="vr-btn xs ghost" onclick={() => videoReview.retryDraftSave()}>Réessayer</button>
-          {:else if videoReview.draftSaving}
-            <span class="vr-caption">Sauvegarde…</span>
-          {:else if videoReview.draftDirty}
-            <span class="vr-caption">À sauvegarder…</span>
-          {:else if videoReview.draftAnchor}
-            <span class="vr-caption">Brouillon à jour.</span>
-          {/if}
         </div>
-      </div>
-    {:else if videoReview.hasActiveSource}
-      <button type="button" class="vr-btn primary composer-trigger" onclick={() => videoReview.beginComment()}>
-        ＋ Commenter à <span class="mono">{currentTimecodeLabel}</span> · C
-      </button>
+      {:else if videoReview.hasActiveSource}
+        <button type="button" class="vr-btn primary composer-trigger" onclick={() => videoReview.beginComment()}>
+          ＋ Commenter à <span class="mono">{currentTimecodeLabel}</span> · C
+        </button>
+      {/if}
     {/if}
   </div>
 
-  <footer class="vr-batch">
-    <h3>Demande groupée</h3>
-    <p class="vr-caption">
-      {selectedCount <= 1 ? `${selectedCount} remarque sélectionnée` : `${selectedCount} remarques sélectionnées`} pour cette version
-    </p>
-    <button
-      type="button"
-      class="vr-btn primary"
-      disabled={selectedCount === 0}
-      onclick={() => (videoReview.batchDialogOpen = true)}
-    >
-      Demander les corrections →
-    </button>
-    {#if selectedCount > 0}
+  <footer class="vr-batch" class:is-minimal={videoReview.comments.length === 0}>
+    {#if videoReview.comments.length === 0}
+      <div class="vr-batch-minimal">
+        <span>Demande groupée</span>
+        <span class="vr-caption">0 sélectionnée</span>
+      </div>
+    {:else}
+      <div class="vr-batch-head">
+        <h3>Demande groupée</h3>
+        <span class="vr-caption">
+          {selectedCount <= 1 ? `${selectedCount} sélectionnée` : `${selectedCount} sélectionnées`}
+        </span>
+      </div>
       <button
         type="button"
-        class="vr-btn"
-        title="Pré-remplir le brouillon du Chat Copilote (mode Studio, max 12 remarques par tour)"
-        onclick={sendSelectedToChat}
+        class="vr-btn primary"
+        disabled={selectedCount === 0}
+        onclick={() => (videoReview.batchDialogOpen = true)}
       >
-        ✦ Envoyer au Chat ({chatSendCount}{selectedCount > MAX_CHAT_ENTITIES_PER_TURN ? `/${selectedCount}` : ''})
+        Demander les corrections →
       </button>
-      <button
-        type="button"
-        class="vr-btn"
-        disabled={planBatchBusy}
-        onclick={() => void sendToPlanAndSkills()}
-      >
-        Envoyer au Plan &amp; Skills ({selectedCount})
-      </button>
-      <p class="vr-caption">Chaque lot fige le texte et les preuves de cette version.</p>
-    {/if}
-    {#if chatBatchNotice}
-      <p class="vr-caption">{chatBatchNotice}</p>
-    {/if}
-    {#if planBatchSummary}
-      <p class="vr-caption">{planBatchSummary}</p>
+      {#if selectedCount > 0}
+        <div class="vr-batch-secondary">
+          <button
+            type="button"
+            class="vr-btn"
+            title="Pré-remplir le brouillon du Chat Copilote (mode Studio, max 12 remarques par tour)"
+            onclick={sendSelectedToChat}
+          >
+            ✦ Envoyer au Chat ({chatSendCount}{selectedCount > MAX_CHAT_ENTITIES_PER_TURN ? `/${selectedCount}` : ''})
+          </button>
+          <button
+            type="button"
+            class="vr-btn"
+            disabled={planBatchBusy}
+            onclick={() => void sendToPlanAndSkills()}
+          >
+            Envoyer au Plan &amp; Skills ({selectedCount})
+          </button>
+        </div>
+        <p class="vr-caption">Chaque lot fige le texte et les preuves de cette version.</p>
+      {/if}
+      {#if chatBatchNotice}
+        <p class="vr-caption">{chatBatchNotice}</p>
+      {/if}
+      {#if planBatchSummary}
+        <p class="vr-caption">{planBatchSummary}</p>
+      {/if}
     {/if}
   </footer>
 </section>
@@ -580,11 +666,11 @@
 <style>
   .vr-review-panel {
     flex: 1;
-    min-width: 220px;
+    min-width: 240px;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
     padding: 12px 14px;
     background: var(--bg-panel);
     box-shadow: var(--shadow-island);
@@ -599,27 +685,73 @@
     justify-content: space-between;
     gap: 8px;
   }
+  .vr-review-head-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
   .vr-review-head h2 {
     margin: 0;
-    font-size: 14.5px;
+    font-size: 14px;
     font-weight: 700;
   }
+  .vr-back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .vr-close-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .vr-close-btn:hover {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
   .vr-count {
-    padding: 2px 9px;
+    padding: 1px 8px;
     border-radius: 6px;
     background: var(--accent-soft);
     color: var(--accent);
     font-size: 11px;
     font-weight: 700;
   }
+  .vr-context-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    min-width: 0;
+  }
+  .vr-context-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .vr-filters {
     display: flex;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 3px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
     border-bottom: 1px solid var(--separator);
     padding-bottom: 7px;
   }
+  .vr-filters::-webkit-scrollbar {
+    display: none;
+  }
   .vr-filter {
+    flex: 0 0 auto;
     height: 24px;
     padding: 0 8px;
     font-size: 11px;
@@ -627,6 +759,7 @@
     border-radius: var(--radius-pill);
     background: transparent;
     color: var(--text-secondary);
+    white-space: nowrap;
     cursor: pointer;
   }
   .vr-filter:hover {
@@ -647,6 +780,27 @@
     flex-direction: column;
     gap: 8px;
     padding-right: 2px;
+  }
+  .vr-review-body.is-empty-center {
+    justify-content: center;
+  }
+  .vr-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+    padding: 16px 10px;
+  }
+  .vr-empty-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
   .vr-comment-card {
     border: 1px solid var(--border-subtle);
@@ -709,7 +863,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: 5px;
     overflow: hidden;
-    background: var(--bg-canvas);
+    background: var(--player-bg, #0d0f14);
     cursor: pointer;
   }
   .vr-proof img {
@@ -800,12 +954,18 @@
     gap: 7px;
     background: var(--bg-surface);
   }
+  .vr-composer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
   .vr-composer h3 {
     margin: 0;
     font-size: 12.5px;
   }
   .vr-proof-large {
-    max-width: 320px;
+    max-width: 100%;
     max-height: 140px;
     object-fit: contain;
     align-self: flex-start;
@@ -860,11 +1020,32 @@
     padding-top: 8px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
   }
-  .vr-batch h3 {
+  .vr-batch.is-minimal {
+    padding-top: 7px;
+  }
+  .vr-batch-minimal,
+  .vr-batch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+  .vr-batch-head h3 {
     margin: 0;
     font-size: 12px;
+    color: var(--text-primary);
+  }
+  .vr-batch-secondary {
+    display: flex;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .vr-batch-secondary .vr-btn {
+    flex: 1 1 auto;
   }
   .vr-route-chips {
     display: flex;

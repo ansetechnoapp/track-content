@@ -7,6 +7,7 @@ use crate::editing_studio::native_export::{
     AudioMode, CompletedRender, NativeRenderRequest, completed_report,
     execute_native_unified_render, extract_target_frames, preview_size,
 };
+use crate::editing_studio::voice_image::plan_gate;
 use crate::editing_studio::write_guard::notify_agent_write;
 use crate::editing_studio::{
     AudioClipKind, Composition, CompositionAspectRatio, CompositionAsset, CompositionAssetKind,
@@ -59,6 +60,9 @@ struct EditRequest {
     /// Narrative-ordering mutations, applied after `operations` in one commit.
     #[serde(default)]
     sequence_operations: Vec<SequenceEdit>,
+    /// Raison donnée par la personne pour poser des images avant la Porte B.
+    #[serde(default)]
+    user_authorization: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -551,6 +555,12 @@ pub fn edit(request_path: &str) -> Result<(), String> {
             .apply_sequence_edit(operation)
             .map_err(|error| format!("Opération séquence {} refusée : {error}", index + 1))?;
     }
+    plan_gate::refuse_early_visuals(
+        &crate::storage::Database::open()?,
+        &before,
+        &composition,
+        request.user_authorization.as_deref(),
+    )?;
 
     // All edits are validated in memory first. The store performs one
     // revision-checked SQLite transaction for the complete batch.

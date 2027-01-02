@@ -50,6 +50,7 @@
         "target_medium": {"enum": ["unspecified", "video_clip", "local_image", "motion_graphic", "flow_image", "text_graphic", "audio_only"], "default": "unspecified"},
         "recommended_skill": {"type": "string", "maxLength": 240, "default": ""},
         "visual_brief": {"type": "string", "maxLength": 4000, "default": ""},
+        "contract": {"type": "object", "additionalProperties": false, "description": "Ce que l'écran montre pendant la phrase.", "properties": {"mode": {"enum": ["unspecified", "literal_subject", "action", "brand_or_ui", "data_diagram", "metaphor", "typography", "continuation"]}, "key_idea": {"type": "string", "maxLength": 400}, "shown": {"type": "string", "maxLength": 1000, "description": "Image décrite concrètement, pas la phrase recopiée."}, "must_show": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}, "description": "Éléments à reconnaître sans le son ; synonymes séparés par |."}, "trigger_word": {"type": "string", "maxLength": 80, "description": "Mot de la phrase sur lequel l'image arrive."}, "rationale": {"type": "string", "maxLength": 600}}},
         "word_cues": {
           "type": "array",
           "maxItems": 50000,

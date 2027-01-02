@@ -28,6 +28,7 @@ mod script_visuals;
 mod skills;
 pub mod stage_director;
 pub mod storyboard;
+pub mod voice_image;
 pub mod frame_studio;
 pub mod vault;
 pub mod visual_formats;
@@ -272,6 +273,10 @@ pub const COMMANDS: &[&str] = &[
     "editing-studio storyboard animatic <project-id> [--composition-id <id>]",
     "editing-studio storyboard drift <project-id> [--composition-id <id>]",
     "editing-studio storyboard policy <project-id> [--pause <true|false>]",
+    "editing-studio voice-image check <project-id> [--composition-id <id>]",
+    "editing-studio voice-image look <project-id> [--composition-id <id>]",
+    "editing-studio voice-image capture <project-id> [--composition-id <id>]",
+    "editing-studio voice-image observe <request.json>",
 ];
 
 pub fn frame_review_thumbnail_export(

@@ -45,6 +45,22 @@ fn register_project(store: &ChannelPlanStore, project_id: &str) {
             rusqlite::params![project_id, format!("Projet {project_id}")],
         )
         .expect("project fixture");
+    store
+        .database
+        .connection
+        .execute(
+            "INSERT OR IGNORE INTO project_registry
+             (folder_id,project_id,title,draft_id,archived,link_status,
+              observed_capcut_title,link_issue,source_fingerprint,updated_at_ms)
+             VALUES(?1,?2,?3,NULL,0,'missing',NULL,NULL,?4,1)",
+            rusqlite::params![
+                format!("folder-{project_id}"),
+                project_id,
+                format!("Projet {project_id}"),
+                "0".repeat(64)
+            ],
+        )
+        .expect("project_registry fixture");
 }
 
 fn launch(

@@ -7,6 +7,7 @@
 pub mod bootstrap;
 pub mod compiler;
 pub mod golden_examples;
+pub mod mandatory_checks;
 pub mod store;
 pub mod store_skills;
 pub use bootstrap::NicheBootstrapReport;
@@ -27,7 +28,7 @@ pub use store_skills::{
 
 pub const STYLE_STATUSES: [&str; 3] = ["draft", "ready", "needs_refresh"];
 pub const SFX_DENSITIES: [&str; 3] = ["low", "medium", "high"];
-pub const AUTO_CHECK_KINDS: [&str; 26] = [
+pub const AUTO_CHECK_KINDS: [&str; 29] = [
     "non_empty_artifact",
     "file_exists",
     "max_static_span_sec",
@@ -54,6 +55,9 @@ pub const AUTO_CHECK_KINDS: [&str; 26] = [
     "packaging_audit_ready",
     "storyboard_intention_ready",
     "storyboard_illustrated_audited",
+    "voice_image_contract_ready",
+    "voice_image_on_screen",
+    "voice_image_seen",
 ];
 pub const AUTO_CHECK_OPERATORS: [&str; 5] = ["eq", "lte", "gte", "range", "exists"];
 pub const MAX_BATCH_ENTRIES: usize = 30;

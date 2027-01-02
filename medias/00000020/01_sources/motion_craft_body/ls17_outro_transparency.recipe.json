@@ -1,0 +1,27 @@
+{
+  "component": "clean_typo_punch",
+  "durationSec": 12.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "accentColorHex": "#22C55E",
+    "accentWord": "datés.",
+    "kicker": "TRANSPARENCE TOTALE",
+    "lines": [
+      "0 lien affilié.",
+      "0 sponsor.",
+      "100 % chiffres datés."
+    ],
+    "organicMotion": true
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls17_outro_transparency.mp4",
+  "cacheKey": "531dd626bf1328f1a7bdb3f69f60b9878cc95d5c83b5e77b19aec072526b5e1f",
+  "updatedAtMs": 1798786804228,
+  "mp4Dirty": false
+}

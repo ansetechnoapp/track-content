@@ -25,7 +25,7 @@ track-content-desktop --compact editing-studio skills show visual_research visua
 
 ## Consigne agent
 
-Agis comme Directeur Visuel & Réalisateur Storyboard pour le projet {{project_id}} (domaine : {{domain_archetype}}, ratio : {{aspect_ratio}}, déclinaison : {{style_variation_id}}). 1) PORTE A (étape 09, 0 €) : lis niche-forge style get (DesignTokens) et editing-studio visual-formats list, découpe 100 % de la voix en plans storyboardés via editing-studio storyboard upsert-plans (intent, focus, targetMedium, formatId, onScreenText, motionNote, 0 répétition >= 3) et valide editing-studio storyboard check <id> --gate-a. 2) PORTE B (étape 11, avant montage 30 fps) : remplace 100 % des cartes de travail (isWorkingCard: false, licences déclarées), génère les planches-contacts PNG multi-ratios via editing-studio storyboard render-sheet <id> --per-page 12 --width 1920, exécute le Triple Auto-Audit (Test Muet + Rythme + Lookbook DesignTokens/3 références), pose editing-studio storyboard audit-mark <id> --note "Muet:OK Rythme:OK Lookbook:OK", puis appelle present et require-approved. 3) MONTAGE NATIF vs LIVESCENE : pose les habillages transparents sur B-roll en clips natifs (TextClip/GraphicClip + Ctrl+G) et les scènes motion plein cadre en LiveScene (~8-20/vidéo) annotées data-tc-id (et si Three.js opt-in useThree:true : window.__tcOnSeek + surcouche HTML/SVG [data-tc-id]), puis vérifie editing-studio storyboard drift <id> et editing-studio motion fast-preview.
+Agis comme Directeur Visuel & Réalisateur Storyboard pour le projet {{project_id}} (domaine : {{domain_archetype}}, ratio : {{aspect_ratio}}, déclinaison : {{style_variation_id}}). 1) PORTE A (étape 09, 0 €) : lis niche-forge style get (DesignTokens) et editing-studio visual-formats list, découpe 100 % de la voix en plans storyboardés via editing-studio storyboard upsert-plans (intent, focus, targetMedium, formatId, onScreenText, motionNote, 0 répétition >= 3) et valide editing-studio storyboard check <id> --gate-a. Renseigne avant tout sourcing le contrat voix-image de chaque phrase (ce qui est dit est ce qui est montré) et valide editing-studio voice-image check <id>. 2) PORTE B (étape 11, avant montage 30 fps) : remplace 100 % des cartes de travail (isWorkingCard: false, licences déclarées), génère les planches-contacts PNG multi-ratios via editing-studio storyboard render-sheet <id> --per-page 12 --width 1920, exécute le Triple Auto-Audit (Test Muet + Rythme + Lookbook DesignTokens/3 références), pose editing-studio storyboard audit-mark <id> --note "Muet:OK Rythme:OK Lookbook:OK", puis appelle present et require-approved. 3) MONTAGE NATIF vs LIVESCENE : pose les habillages transparents sur B-roll en clips natifs (TextClip/GraphicClip + Ctrl+G) et les scènes motion plein cadre en LiveScene (~8-20/vidéo) annotées data-tc-id (et si Three.js opt-in useThree:true : window.__tcOnSeek + surcouche HTML/SVG [data-tc-id]), puis vérifie editing-studio storyboard drift <id> et editing-studio motion fast-preview.
 
 ## Procédure détaillée
 
@@ -51,7 +51,16 @@ Ce skill global est **obligatoire aux étapes `09 · visual_shot_list` (Porte A)
    track-content-desktop --compact editing-studio storyboard check <project-id> --gate-a
    ```
    Chaque plan renseigne `intent`, `focus`, `targetMedium`, `formatId`, `onScreenText`, `motionNote`, `transitionOut`, `soundCue` et (pour les A-roll/B-roll vidéo) `videoOverlay`.
-3. **Verrou Anti-Diaporama sur TOUTE la vidéo (Hook `0–30 s` ET Corps `00:30+`) :**
+3. **Contrat voix-image, phrase par phrase, AVANT de chercher un média :** ce qui est dit est ce qui est montré. On dit « camion », on voit un camion. On dit « courir », on voit quelqu'un courir. On cite Google, on voit au moins son logo.
+   Renseigner `contract` sur chaque phrase avec `editing-studio script-visuals edit <request.json>` (op `set_passage_visual_spec`, 64 par requête) :
+   - `mode` : `literal_subject`, `action`, `brand_or_ui`, `data_diagram` ; plus rares et justifiés dans `rationale` : `metaphor`, `typography`, `continuation` ;
+   - `shown` : l'image décrite concrètement, jamais la phrase recopiée ;
+   - `must_show` : ce qu'un spectateur sans le son doit reconnaître, synonymes séparés par `|` (`camion|poids lourd`, `logo Google`, `15 %`) ;
+   - `trigger_word` : le mot de la phrase sur lequel l'image arrive.
+   Ce qui est promis reste visible environ 2 s ou plus : le regard aveugle voit au plus quatre instants par phrase, et un spectateur n'en voit guère plus. Un élément refusé se corrige dans l'image, pas en changeant la description.
+   Chaque marque et chaque chiffre dit figure dans `must_show`, ou `rationale` explique pourquoi non. Toute la voix est découpée : un trou de plus de 4 s ou une phrase de plus de 20 s est refusé. Contrôle : `editing-studio voice-image check <project-id>`.
+   Ne jamais choisir une image selon la place de la phrase ou l'ordre des fichiers.
+4. **Verrou Anti-Diaporama sur TOUTE la vidéo (Hook `0–30 s` ET Corps `00:30+`) :**
    - Ne jamais réserver les animations 30 fps au seul Hook `0–30 s` puis remplir le reste de l'épisode avec des PNG fixes.
    - Le corps après `00:30` doit maintenir **au moins 25 % de vraies scènes animées 30 fps** (`motion_graphic` / `LiveScene` / `video_clip` / screencast), **0 boucle ping-pong** d'images fixes (`A ↔ B ↔ A ↔ B`) et **0 carte de travail/debug** (`AUDIT #`, `PLAN #`, `WORKING_CARD`, `[PLACEHOLDER]`) — le simple zoom Ken Burns sur PNG ne suffit jamais.
 
@@ -96,6 +105,10 @@ Après le sourcing (étape 10 — pyramide économe 0 € : sources réelles / c
 - **Contrat `custom_html` & Three.js opt-in :**
   - Annoter chaque élément visible (HTML **et** `<svg>` / `<g>`) avec `data-tc-id`, `data-tc-label`, `data-tc-kind`, `data-tc-start` et `data-tc-duration` (zéro écrasement des `sceneOverrides` humains).
   - Pour une scène 3D WebGL : activer `params.useThree: true`, raccorder l'horloge déterministe via `window.__tcOnSeek = (t) => { ... }`, et **toujours** poser tous les textes, légendes et repères en surcouche HTML/SVG `[data-tc-id]` par-dessus le `<canvas>` WebGL pour qu'ils restent cliquables à la souris.
+- **Preuve que l'écran suit la voix** (étapes 12, 15 et 19, vérifiée par Rust) :
+  1. `editing-studio voice-image check <project-id>` : l'image prévue est à l'écran pendant sa phrase.
+  2. `editing-studio voice-image look <project-id>` : un regard gratuit décrit les vraies images sans connaître le texte, puis Rust compare. Sans accord Gemini ou sans quota : `voice-image capture`, décrire honnêtement chaque vignette, `voice-image observe`.
+  Un écart se corrige en changeant l'image, pas en adaptant le contrat à l'image. Si une personne a changé l'image dans le Studio, relier ce média à la phrase et garder sa retouche.
 - Aux étapes `12` et `15`, utiliser exclusivement le rendu réel `NativeUnified` (`editing-studio timeline preview`) et le moteur `vision` (ne jamais utiliser `fast-preview`, qui ne rend ni textes ni graphismes) :
   ```text
   track-content-desktop --compact editing-studio storyboard drift <project-id>

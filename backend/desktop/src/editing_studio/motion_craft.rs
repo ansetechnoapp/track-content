@@ -1698,6 +1698,23 @@ fn execute_headless_render_cancellable(
     Ok((false, report))
 }
 
+/// Un fichier nommé par l'agent ne porte pas l'empreinte de la scène : sans ce contrôle, une scène
+/// corrigée garderait l'ancienne vidéo tout en annonçant un rendu réussi.
+fn named_output_is_stale(req: &MotionCraftRenderRequest, output_mp4: &Path, cache_key: &str) -> bool {
+    let named = req
+        .output_path
+        .as_deref()
+        .is_some_and(|path| !path.trim().is_empty());
+    if !named || !output_mp4.is_file() {
+        return false;
+    }
+    let rendered_key = fs::read_to_string(output_mp4.with_extension("recipe.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|recipe| recipe.get("cacheKey")?.as_str().map(str::to_owned));
+    rendered_key.as_deref() != Some(cache_key)
+}
+
 pub fn render_motion_craft_clip(
     req: &MotionCraftRenderRequest,
     dry_run: bool,
@@ -1725,8 +1742,11 @@ pub fn render_motion_craft_clip(
         }));
     }
 
-    let (cache_hit, render_report) =
-        execute_headless_render(&built, &output_mp4, req.force_rerender)?;
+    let (cache_hit, render_report) = execute_headless_render(
+        &built,
+        &output_mp4,
+        req.force_rerender || named_output_is_stale(req, &output_mp4, &built.cache_key),
+    )?;
 
     let companion_recipe = recipe_from_render(req, &built, &output_mp4, Vec::new());
     let recipe_path = write_companion_recipe(&output_mp4, &companion_recipe)
@@ -3348,5 +3368,29 @@ mod tests {
         let built = build_motion_craft_scene(&req, &tokens).expect("build scene");
         assert!(built.from_studio_ui);
         assert_eq!(built.overridden_element_ids, vec!["line_0", "added_badge_1"]);
+    }
+
+    #[test]
+    fn a_corrected_scene_never_keeps_the_old_named_video() {
+        let dir = std::env::temp_dir().join(format!("tc-mc-stale-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let mp4 = dir.join("scene.mp4");
+        let mut req: MotionCraftRenderRequest = serde_json::from_value(json!({
+            "component": "custom_html",
+            "durationSec": 2.0,
+            "params": { "html": "<p>a</p>" },
+            "outputPath": mp4.to_string_lossy(),
+        }))
+        .unwrap();
+        assert!(!named_output_is_stale(&req, &mp4, "new"));
+        fs::write(&mp4, b"old video").unwrap();
+        assert!(named_output_is_stale(&req, &mp4, "new"));
+        fs::write(mp4.with_extension("recipe.json"), r#"{"cacheKey":"old"}"#).unwrap();
+        assert!(named_output_is_stale(&req, &mp4, "new"));
+        fs::write(mp4.with_extension("recipe.json"), r#"{"cacheKey":"new"}"#).unwrap();
+        assert!(!named_output_is_stale(&req, &mp4, "new"));
+        req.output_path = None;
+        assert!(!named_output_is_stale(&req, &mp4, "other"));
+        fs::remove_dir_all(dir).ok();
     }
 }

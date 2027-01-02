@@ -26,6 +26,9 @@ pub struct VisionPolicy {
     pub hook_audit_mode: String,
     /// Plafond de cycles de retouche automatique sur P0/P1 avant pause humaine obligatoire.
     pub max_auto_fix_cycles: u32,
+    /// Opt-in : publie automatiquement le Cloud Review Pack dans `_vision_outbox/<projectId>/`
+    /// lors des portes humaines (Hook 30 s / Audit Final). Désactivé par défaut.
+    pub auto_push_outbox_on_human_gate: bool,
 }
 
 impl Default for VisionPolicy {
@@ -36,6 +39,7 @@ impl Default for VisionPolicy {
             cloud_replaces_step16: false,
             hook_audit_mode: "auto".to_owned(),
             max_auto_fix_cycles: 2,
+            auto_push_outbox_on_human_gate: false,
         }
     }
 }
@@ -62,6 +66,7 @@ pub struct VisionPolicyPatch {
     pub cloud_replaces_step16: Option<bool>,
     pub hook_audit_mode: Option<String>,
     pub max_auto_fix_cycles: Option<u32>,
+    pub auto_push_outbox_on_human_gate: Option<bool>,
 }
 
 impl VisionPolicyPatch {
@@ -80,6 +85,9 @@ impl VisionPolicyPatch {
         }
         if let Some(v) = self.max_auto_fix_cycles {
             base.max_auto_fix_cycles = v;
+        }
+        if let Some(v) = self.auto_push_outbox_on_human_gate {
+            base.auto_push_outbox_on_human_gate = v;
         }
         base.normalize()
     }
@@ -165,6 +173,9 @@ pub fn update_policy_scope(
     }
     if patch.max_auto_fix_cycles.is_some() {
         existing.max_auto_fix_cycles = patch.max_auto_fix_cycles;
+    }
+    if patch.auto_push_outbox_on_human_gate.is_some() {
+        existing.auto_push_outbox_on_human_gate = patch.auto_push_outbox_on_human_gate;
     }
     // Valider la combinaison avant écriture
     let _ = existing.apply_onto(VisionPolicy::default())?;

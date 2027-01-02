@@ -1109,6 +1109,7 @@ mod script_visuals_check_tests {
                 needs_review: false,
                 timing_needs_review: false,
                 linked_text_passage_id: None,
+                contract: Default::default(),
             });
             cursor_char += len;
         }

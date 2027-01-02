@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 use super::MAX_COMPOSITION_DURATION_US;
+use super::voice_image::VoiceImageContract;
 
 pub const SCRIPT_VISUALS_SCHEMA_VERSION: u32 = 1;
 const MAX_SCRIPT_CHARS: usize = 500_000;
@@ -10,6 +11,9 @@ const MAX_PASSAGES: usize = 2_000;
 const MAX_CANDIDATES: usize = 2_000;
 const MAX_PLACEMENTS: usize = 4_000;
 const MAX_WORD_CUES_PER_PASSAGE: usize = 50_000;
+/// Début, fin et durée source sont arrondis chacun à la microseconde : une vidéo rendue
+/// exactement à la longueur de sa phrase peut sembler trop courte de 1 ou 2 µs.
+pub(crate) const SOURCE_ROUNDING_US: i64 = 2;
 
 fn one() -> u32 {
     1
@@ -206,6 +210,9 @@ pub struct ScriptVisualPassage {
     pub timing_needs_review: bool,
     #[serde(default)]
     pub linked_text_passage_id: Option<String>,
+    /// Ce que l'écran doit montrer pendant cette phrase.
+    #[serde(default, skip_serializing_if = "VoiceImageContract::is_empty")]
+    pub contract: VoiceImageContract,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -528,6 +535,7 @@ impl ScriptVisualDocument {
             {
                 return Err("Un passage doit conserver son texte et ses bornes Unicode.".into());
             }
+            passage.contract.validate_bounds()?;
             validate_time_range(passage.start_us, passage.end_us)?;
             if passage.start_us.is_some() != passage.end_us.is_some()
                 || passage.start_us.is_some() != passage.timing_basis.is_some()
@@ -675,6 +683,7 @@ impl ScriptVisualDocument {
                     > candidate
                         .media_duration_us
                         .saturating_sub(placement.source_in_us)
+                        .saturating_add(SOURCE_ROUNDING_US)
             {
                 return Err(
                     "La plage du placement dépasse la durée restante de la vidéo source.".into(),
@@ -964,6 +973,9 @@ pub fn sync_script_visual_document_with_composition(
                 .map(|p| p.timing_needs_review)
                 .unwrap_or(false),
             linked_text_passage_id: Some(text_passage.passage_id.clone()),
+            contract: existing_passage
+                .map(|p| p.contract.clone())
+                .unwrap_or_default(),
         };
 
         if let Some(idx) = existing_idx {
@@ -1071,6 +1083,7 @@ mod tests {
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: None,
+            contract: Default::default(),
         });
         document
     }
@@ -1215,6 +1228,33 @@ mod tests {
             placement.review_state,
             ScriptVisualPlacementReviewState::Approved
         );
+    }
+
+    #[test]
+    fn a_video_rendered_to_the_exact_sentence_length_is_accepted() {
+        // 181 images à 30 i/s : 6 033 333 µs de source, 6 033 334 µs entre deux bornes arrondies.
+        for (end_us, accepted) in [(9_800_000, true), (9_833_333, false)] {
+            let mut document = ScriptVisualDocument::new("test-proj");
+            document.document_id = "00000000-0000-0000-0000-000000000003".into();
+            document.candidates.push(
+                serde_json::from_value(serde_json::json!({
+                    "candidate_id": "00000000-0000-0000-0000-000000000001",
+                    "kind": "video", "title": "Camion", "media_path": "C:\\m\\camion.mp4",
+                    "media_sha256": "a".repeat(64), "media_duration_us": 6_033_333,
+                    "media_fps_num": 30, "media_fps_den": 1
+                }))
+                .unwrap(),
+            );
+            document.placements.push(
+                serde_json::from_value(serde_json::json!({
+                    "placement_id": "00000000-0000-0000-0000-000000000002",
+                    "candidate_id": "00000000-0000-0000-0000-000000000001",
+                    "start_us": 3_766_666, "end_us": end_us, "timing_basis": "manual"
+                }))
+                .unwrap(),
+            );
+            assert_eq!(document.validate().is_ok(), accepted, "{:?}", document.validate());
+        }
     }
 
     #[test]

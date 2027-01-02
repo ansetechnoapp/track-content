@@ -1,0 +1,51 @@
+{
+  "component": "stacked_ui_cards",
+  "durationSec": 14.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "cards": [
+      {
+        "badge": "01",
+        "detail": "Estimez le nombre réel de déclenchements",
+        "metric": "Volume",
+        "revealAtSec": 0.5,
+        "title": "Exécutions / mois"
+      },
+      {
+        "badge": "02",
+        "detail": "Multipliez par le nombre de modules actifs",
+        "metric": "Étapes",
+        "revealAtSec": 2.8,
+        "title": "Actions réussies"
+      },
+      {
+        "badge": "03",
+        "detail": "Exécution (n8n) · Crédit (Make) · Tâche (Zapier)",
+        "metric": "Unité",
+        "revealAtSec": 5.2,
+        "title": "Règle du compteur"
+      },
+      {
+        "badge": "04",
+        "detail": "Précaution de méthode hors pages officielles",
+        "metric": "+10–15%",
+        "revealAtSec": 7.8,
+        "title": "Marge erreurs & retries"
+      }
+    ],
+    "eyebrow": "CHECKLIST BENCHLAB",
+    "organicMotion": true,
+    "title": "Les 4 chiffres pour calculer votre facture"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls16_checklist_4pts.mp4",
+  "cacheKey": "8ef453ad2df6998c15972716dba8b95759ec900ec1248ef0dad4dadf3899bf3f",
+  "updatedAtMs": 1798786815001,
+  "mp4Dirty": false
+}

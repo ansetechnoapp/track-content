@@ -79,6 +79,7 @@ pub mod write_guard;
 pub mod motion_craft_overrides;
 pub mod stage_worlds;
 pub mod storyboard;
+pub mod voice_image;
 pub mod subject_fx;
 pub mod subject_mask;
 pub mod auto_reframe;

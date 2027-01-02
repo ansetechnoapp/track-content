@@ -154,6 +154,9 @@ fn dispatch(args: &[String], host: &dyn DesktopCommandHost) -> Result<(), String
         [command, group, rest @ ..] if command == "editing-studio" && group == "storyboard" => {
             editing_studio::storyboard::handle(rest)
         }
+        [command, group, rest @ ..] if command == "editing-studio" && group == "voice-image" => {
+            editing_studio::voice_image::handle(rest)
+        }
         [command, rest @ ..] if command == "connections" => {
             connections::handle_connections_cli(rest)
         }

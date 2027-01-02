@@ -26,6 +26,7 @@
     const pid = scope === 'project' ? projectId || app.activeProject.projectId : undefined;
     const cid = scope === 'niche' ? channelId || workspaceHub.activeChannel?.channelId : undefined;
     void visionMissions.refresh({ projectId: pid, channelId: cid });
+    void visionMissions.refreshOutboxStatus();
     if (cid) void visionMissions.refreshFreshness(cid);
   });
 
@@ -62,7 +63,19 @@
   const canShow = (m: VisionMissionRecord) =>
     canApply(m) || m.state === 'applied' || m.state === 'partial';
 
-  type PolicySwitch = 'geminiApiConsent' | 'autoContinueAfterReport' | 'cloudReplacesStep16';
+  type PolicySwitch =
+    | 'geminiApiConsent'
+    | 'autoContinueAfterReport'
+    | 'cloudReplacesStep16'
+    | 'autoPushOutboxOnHumanGate';
+
+  const outboxQuotaLabel = $derived.by(() => {
+    const st = visionMissions.outboxStatus;
+    if (!st || st.driveDisconnected) return null;
+    const usedMb = (st.totalBinaryBytes / (1024 * 1024)).toFixed(1);
+    const maxMb = Math.round(st.maxTotalBytes / (1024 * 1024));
+    return `Pool _vision_outbox : ${st.activeBinaryProjects}/${st.maxBinaryProjects} projets · ${usedMb} / ${maxMb} Mo`;
+  });
 
   async function toggle(event: Event, key: PolicySwitch): Promise<void> {
     const box = event.currentTarget as HTMLInputElement;
@@ -156,6 +169,23 @@
           Copier le lot 1/{scopedBatches.length} ({scopedBatches[0].length})
         </button>
       {/if}
+      {#if outboxQuotaLabel}
+        <span class="vm-pill mono" title="Plafond automatique multi-projets Google Drive (éviction LRU)">
+          {outboxQuotaLabel}
+        </span>
+      {/if}
+      {#if visionMissions.outboxStatus && visionMissions.outboxStatus.activeBinaryProjects > 0}
+        <button
+          type="button"
+          class="btn sm"
+          disabled={visionMissions.busyAction !== null}
+          title="Supprime définitivement les binaires lourds de _vision_outbox/ (politique anti-corbeille)"
+          onclick={() => void visionMissions.purgeOutbox({ all: true })}
+        >
+          <Icon name="trash" size={12} />
+          Purger binaires Drive
+        </button>
+      {/if}
       <button
         type="button"
         class="btn sm"
@@ -199,6 +229,16 @@
       />
       <span>La revue Cloud remplace ma revue des segments (Étape 16)</span>
     </label>
+
+    <label class="vm-toggle" title="Publie automatiquement le Cloud Review Pack dans _vision_outbox/<projectId>/ lors des portes humaines.">
+      <input
+        type="checkbox"
+        checked={visionMissions.policy.autoPushOutboxOnHumanGate}
+        disabled={visionMissions.busyAction !== null}
+        onchange={(e) => void toggle(e, 'autoPushOutboxOnHumanGate')}
+      />
+      <span>Envoi auto vers _vision_outbox/ (portes humaines)</span>
+    </label>
   </div>
 
   {#if !visionMissions.driveConnected}
@@ -211,6 +251,33 @@
         <button type="button" class="btn xs" onclick={() => void visionMissions.dropFallbackReport()}>
           Déposer un rapport (.json / .zip)
         </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if visionMissions.outboxJob}
+    {@const job = visionMissions.outboxJob}
+    {@const pct = Math.round(Math.max(0, Math.min(1, job.progress)) * 100)}
+    <div
+      class="vm-banner"
+      class:ok={job.stage === 'done'}
+      class:err={job.stage === 'error'}
+      role={job.stage === 'error' ? 'alert' : 'status'}
+    >
+      <span>
+        <strong>Drive Cloud · {job.compositionName}</strong> ({job.resolution}p{#if job.running} · {pct} %{/if}) — {job.error || job.message}
+      </span>
+      <div class="vm-banner-actions">
+        {#if job.running}
+          <progress value={pct} max="100" aria-label="Progression de l'envoi Cloud"></progress>
+          <button type="button" class="btn xs" onclick={() => void visionMissions.cancelOutboxPush()}>
+            Annuler
+          </button>
+        {:else}
+          <button type="button" class="btn xs" onclick={() => visionMissions.dismissOutboxJob()}>
+            OK
+          </button>
+        {/if}
       </div>
     </div>
   {/if}
@@ -315,6 +382,21 @@
               </button>
             {/if}
             {#if mission.videos.some((v) => Boolean(v.localPath))}
+              <button
+                type="button"
+                class="btn xs"
+                disabled={visionMissions.busyAction !== null}
+                title="Publie preview.mp4 + storyboard.zip + INSTRUCTIONS.md dans _vision_outbox/ sur Google Drive"
+                onclick={() =>
+                  void visionMissions.pushToOutbox({
+                    missionId: mission.missionId,
+                    projectId: mission.projectId || undefined,
+                    resolution: 360,
+                    includeStoryboard: true,
+                  })}
+              >
+                Envoyer vers Drive Cloud
+              </button>
               <button
                 type="button"
                 class="btn xs"

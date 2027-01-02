@@ -245,9 +245,29 @@ pub fn check_vision_inbox_now(
     poll_vision_inbox_once(store, &mut tracker, output_dir, force_even_if_idle)
 }
 
-/// Suite automatique des rapports complets, selon `vision_policy_v1`.
+/// Suite automatique des rapports complets, selon `vision_policy_v1`,
+/// suivie de la purge automatique des binaires lourds `_vision_outbox/<projectId>/`.
 fn continue_accepted_missions(store: &mut VisionMissionStore, report: &mut InboxPollReport) {
+    let mut purged_projects = std::collections::BTreeSet::new();
     for id in report.accepted_mission_ids.clone() {
+        if let Ok(Some(mission)) = store.get_mission(&id)
+            && !mission.project_id.trim().is_empty()
+            && purged_projects.insert(mission.project_id.clone())
+        {
+            match super::outbox::purge_project_outbox_binaries(store, &mission.project_id) {
+                Ok(purge) if purge.freed_bytes > 0 => {
+                    report.notes.push(format!(
+                        "Binaires `_vision_outbox/{}` purgés automatiquement ({} o libérés).",
+                        mission.project_id, purge.freed_bytes
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) => report.warnings.push(format!(
+                    "Purge auto `_vision_outbox/{}` ignorée : {}",
+                    mission.project_id, error.message
+                )),
+            }
+        }
         match apply_accepted_report(store, &id, false) {
             Ok(outcome) => report.notes.extend(outcome.notes),
             Err(error) => report.warnings.push(format!("Suite de `{id}` : {}", error.message)),

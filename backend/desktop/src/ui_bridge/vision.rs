@@ -14,11 +14,17 @@ use crate::vision_missions::inbox_watcher::{
     InboxPollReport, check_vision_inbox_now, ingest_dropped_file,
 };
 use crate::vision_missions::niche_cache::compute_niche_freshness;
+use crate::vision_missions::outbox::{
+    OutboxPushRequest, outbox_status, purge_all_outbox_binaries, purge_project_outbox_binaries,
+    push_mission_to_outbox,
+};
 use crate::vision_missions::policy::{
     VisionPolicyPatch, resolve_effective_policy, update_policy_scope,
 };
 use crate::vision_missions::preview::{
-    VISION_CONTROL_BAR_HEIGHT_PX, render_vision_preview_for_composition,
+    VISION_CONTROL_BAR_HEIGHT_PX, VISION_PREVIEW_SHORT_SIDE_PX,
+    render_vision_preview_for_composition, render_vision_preview_with_resolution,
+    render_vision_preview_with_resolution_observed,
 };
 use crate::vision_missions::runner::{
     apply_accepted_report, run_mission_with_api, run_mission_with_api_observed,
@@ -27,7 +33,8 @@ use crate::vision_missions::store::{EnsureMissionRequest, VisionMissionStore};
 use crate::vision_missions::{default_reports_dir, ensure_workspace_unlocked, sha256_hex};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 type RpcError = (&'static str, String);
 type RpcResult = Result<Value, RpcError>;
@@ -65,6 +72,9 @@ pub fn dispatch(
         "vision.cache_status" => handle_cache_status(&store, params),
         "vision.audit_project" => handle_audit_project(&mut store, params, context, events),
         "vision.audit_niche" => handle_audit_niche(&mut store, params, context, events),
+        "vision.outbox.push" => handle_outbox_push(&mut store, params, context, events),
+        "vision.outbox.status" => handle_outbox_status(&store, params),
+        "vision.outbox.purge" => handle_outbox_purge(&mut store, params, context, events),
         _ => Err(("unknown_method", format!("Méthode vision inconnue : {method}"))),
     };
     Some(result)
@@ -608,6 +618,562 @@ fn handle_audit_niche(
         .map_err(vision_err)?;
     emit_queue_changed(events, &mission.mission_id);
     start_api_run(store, &mission.mission_id, context, events)
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OutboxJobSnapshot {
+    job_id: String,
+    project_id: String,
+    composition_id: Option<String>,
+    composition_name: String,
+    resolution: u32,
+    running: bool,
+    stage: String,
+    progress: f32,
+    message: String,
+    project_slot: Option<String>,
+    total_binary_bytes: Option<u64>,
+    deduplicated: bool,
+    evicted_projects: Vec<String>,
+    error: Option<String>,
+}
+
+#[derive(Default)]
+struct OutboxJobRuntime {
+    current: Option<OutboxJobSnapshot>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+static OUTBOX_JOB_RUNTIME: OnceLock<Mutex<OutboxJobRuntime>> = OnceLock::new();
+
+fn outbox_job_runtime() -> &'static Mutex<OutboxJobRuntime> {
+    OUTBOX_JOB_RUNTIME.get_or_init(|| Mutex::new(OutboxJobRuntime::default()))
+}
+
+fn current_outbox_job_snapshot() -> Option<OutboxJobSnapshot> {
+    outbox_job_runtime()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.current.clone())
+}
+
+fn store_outbox_job_snapshot(snapshot: &OutboxJobSnapshot, clear_cancel: bool) {
+    if let Ok(mut guard) = outbox_job_runtime().lock() {
+        guard.current = Some(snapshot.clone());
+        if clear_cancel {
+            guard.cancel = None;
+        }
+    }
+}
+
+fn cancel_requested(params: &Value) -> bool {
+    params
+        .get("cancel")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn cancel_active_outbox_job() -> Option<OutboxJobSnapshot> {
+    let mut guard = outbox_job_runtime().lock().ok()?;
+    if let Some(flag) = guard.cancel.as_ref() {
+        flag.store(true, Ordering::SeqCst);
+    }
+    if let Some(cur) = guard.current.as_mut()
+        && cur.running
+    {
+        cur.running = false;
+        cur.stage = "cancelled".to_owned();
+        cur.progress = 0.0;
+        cur.message = format!("Envoi Cloud annulé pour « {} ».", cur.composition_name);
+        cur.error = None;
+        let snap = cur.clone();
+        guard.cancel = None;
+        return Some(snap);
+    }
+    None
+}
+
+fn resolve_outbox_composition_name(project_id: &str, composition_id: Option<&str>) -> String {
+    if project_id.is_empty() {
+        return "Chronologie active".to_owned();
+    }
+    crate::editing_studio::StudioStore::open()
+        .ok()
+        .and_then(|studio| studio.list_compositions(project_id).ok())
+        .and_then(|comps| {
+            comps
+                .into_iter()
+                .find(|c| composition_id.is_none_or(|id| c.composition_id == id))
+        })
+        .map(|c| c.name)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Chronologie active".to_owned())
+}
+
+fn handle_outbox_push(
+    store: &mut VisionMissionStore,
+    params: &Value,
+    context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
+) -> RpcResult {
+    let (active_pid, active_fid) = context.active_project_and_folder();
+    let explicit_mission_id = params
+        .get("missionId")
+        .or_else(|| params.get("mission_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let project_id = params
+        .get("projectId")
+        .or_else(|| params.get("project_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&active_pid)
+        .to_owned();
+    let composition_id = params
+        .get("compositionId")
+        .or_else(|| params.get("composition_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let resolution = params
+        .get("resolution")
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .unwrap_or(VISION_PREVIEW_SHORT_SIDE_PX);
+    let include_storyboard = params
+        .get("includeStoryboard")
+        .or_else(|| params.get("include_storyboard"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let force = params.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let storyboard_zip_path = params
+        .get("storyboardZipPath")
+        .or_else(|| params.get("storyboard_zip_path"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let kind_raw = params
+        .get("missionKind")
+        .and_then(Value::as_str)
+        .unwrap_or("final_ab_audit")
+        .to_owned();
+
+    if explicit_mission_id.is_none() && project_id.is_empty() {
+        return Err((
+            "no_active_project",
+            "Sélectionne d'abord un projet actif ou fournis missionId.".to_owned(),
+        ));
+    }
+
+    // Mode bureau avec pont temps réel : exécution en arrière-plan pour ne jamais bloquer le pont RPC.
+    if let Some(hub) = context.hub.as_ref().map(Arc::clone) {
+        let composition_name =
+            resolve_outbox_composition_name(&project_id, composition_id.as_deref());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let initial_job = OutboxJobSnapshot {
+            job_id: format!("outbox_{}", crate::vision_missions::now_ms()),
+            project_id: project_id.clone(),
+            composition_id: composition_id.clone(),
+            composition_name: composition_name.clone(),
+            resolution,
+            running: true,
+            stage: "queued".to_owned(),
+            progress: 0.02,
+            message: format!("Préparation de « {composition_name} » ({resolution}p)…"),
+            project_slot: None,
+            total_binary_bytes: None,
+            deduplicated: false,
+            evicted_projects: Vec::new(),
+            error: None,
+        };
+
+        {
+            let mut guard = outbox_job_runtime()
+                .lock()
+                .map_err(|_| ("internal_error", "Verrou job outbox indisponible.".to_owned()))?;
+            if let Some(cur) = guard.current.as_ref()
+                && cur.running
+            {
+                let pct = (cur.progress * 100.0).round() as u32;
+                return Err((
+                    "busy",
+                    format!(
+                        "Un envoi Cloud est déjà en cours pour « {} » ({pct} %).",
+                        cur.composition_name
+                    ),
+                ));
+            }
+            guard.current = Some(initial_job.clone());
+            guard.cancel = Some(Arc::clone(&cancel));
+        }
+
+        events.push(PushEvent::new(
+            "vision.queue.changed",
+            json!({ "outboxJob": initial_job }),
+        ));
+
+        let job_for_thread = initial_job.clone();
+        std::thread::Builder::new()
+            .name("vision-outbox-push".to_owned())
+            .spawn(move || {
+                let mut job = job_for_thread;
+                let emit = |j: &OutboxJobSnapshot, mission_id: Option<&str>, clear_cancel: bool| {
+                    store_outbox_job_snapshot(j, clear_cancel);
+                    hub.broadcast(&PushEvent::new(
+                        "vision.queue.changed",
+                        json!({
+                            "missionId": mission_id,
+                            "outboxJob": j,
+                        }),
+                    ));
+                };
+
+                let run = (|| -> Result<(String, crate::vision_missions::outbox::OutboxPushReceipt), String> {
+                    let mut bg_store = VisionMissionStore::open().map_err(|e| e.message)?;
+                    let mission_id = if let Some(mid) = explicit_mission_id {
+                        mid
+                    } else {
+                        let mission_kind =
+                            MissionKind::parse(&kind_raw).unwrap_or(MissionKind::FinalAbAudit);
+                        let range_us = if mission_kind == MissionKind::Hook30sGate {
+                            Some((0_i64, 30_000_000_i64))
+                        } else {
+                            None
+                        };
+                        let stem = if mission_kind == MissionKind::Hook30sGate {
+                            "hook_30s"
+                        } else {
+                            "full_preview"
+                        };
+                        let preview_dir = crate::desktop_data::root()?
+                            .join("vision-previews")
+                            .join(&project_id);
+                        let preview_hint = format!("{project_id}_{stem}");
+                        let preview = render_vision_preview_with_resolution_observed(
+                            &preview_hint,
+                            &project_id,
+                            composition_id.as_deref(),
+                            range_us,
+                            &preview_dir,
+                            stem,
+                            resolution,
+                            &cancel,
+                            &mut |stage, progress, message| {
+                                job.stage = stage.to_owned();
+                                job.progress = progress;
+                                job.message = message.to_owned();
+                                emit(&job, None, false);
+                            },
+                        )?;
+
+                        if cancel.load(Ordering::SeqCst) {
+                            return Err("Export Cloud annulé par l'utilisateur.".to_owned());
+                        }
+
+                        job.stage = "packaging".to_owned();
+                        job.progress = 0.80;
+                        job.message =
+                            "Préparation de la mission et du pack (storyboard + INSTRUCTIONS.md)…".to_owned();
+                        emit(&job, None, false);
+
+                        let studio = crate::editing_studio::StudioStore::open()?;
+                        let comp = studio
+                            .list_compositions(&project_id)?
+                            .into_iter()
+                            .find(|c| composition_id.as_deref().is_none_or(|id| c.composition_id == id))
+                            .ok_or_else(|| "Composition active introuvable.".to_owned())?;
+                        let mut facts = extract_composition_facts(
+                            &preview_hint,
+                            &format!("rev{}", comp.revision),
+                            &comp,
+                            range_us.map(|(s, e)| (s / 1_000, e / 1_000)),
+                        );
+                        facts.control_codes = preview.control_codes.clone();
+
+                        let req = EnsureMissionRequest {
+                            account_id: active_account_id(),
+                            channel_id: active_channel_id().unwrap_or_else(|| "default".to_owned()),
+                            project_id: project_id.clone(),
+                            project_folder_id: active_fid,
+                            target_kind: TargetKind::Project,
+                            mission_kind,
+                            title: if mission_kind == MissionKind::Hook30sGate {
+                                format!("Audit Hook 0–30 s · {}", comp.name)
+                            } else {
+                                format!("Audit Vidéo Complet A/B · {}", comp.name)
+                            },
+                            source_fingerprint: preview.sha256.clone(),
+                            videos: vec![MissionVideoRef {
+                                video_ref: stem.to_owned(),
+                                source_kind: SourceKind::CompositionPreview,
+                                label: format!(
+                                    "{} ({}s · {}p)",
+                                    comp.name,
+                                    preview.duration_ms / 1_000,
+                                    resolution
+                                ),
+                                creator_id: None,
+                                creator_title: None,
+                                url: None,
+                                local_path: Some(preview.mp4_path.clone()),
+                                duration_ms: preview.duration_ms,
+                                is_our_video: true,
+                                is_vertical_short: preview.height - VISION_CONTROL_BAR_HEIGHT_PX
+                                    > preview.width,
+                            }],
+                            facts: Some(facts),
+                        };
+                        let mission = bg_store.ensure_mission(req).map_err(|e| e.message)?;
+                        mission.mission_id
+                    };
+
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err("Export Cloud annulé par l'utilisateur.".to_owned());
+                    }
+
+                    job.stage = "uploading".to_owned();
+                    job.progress = 0.88;
+                    job.message = "Envoi vers Google Drive (_vision_outbox/)…".to_owned();
+                    emit(&job, Some(&mission_id), false);
+
+                    let receipt = push_mission_to_outbox(
+                        &mut bg_store,
+                        &OutboxPushRequest {
+                            mission_id: Some(mission_id.clone()),
+                            project_id: if project_id.is_empty() {
+                                None
+                            } else {
+                                Some(project_id)
+                            },
+                            composition_id,
+                            resolution,
+                            include_storyboard,
+                            force,
+                            storyboard_zip_path,
+                        },
+                    )
+                    .map_err(|e| e.message)?;
+                    Ok((mission_id, receipt))
+                })();
+
+                match run {
+                    Ok((mission_id, receipt)) => {
+                        let mb = (receipt.total_binary_bytes as f64) / (1024.0 * 1024.0);
+                        job.running = false;
+                        job.stage = "done".to_owned();
+                        job.progress = 1.0;
+                        job.project_slot = Some(receipt.project_slot.clone());
+                        job.total_binary_bytes = Some(receipt.total_binary_bytes);
+                        job.deduplicated = receipt.deduplicated;
+                        job.evicted_projects = receipt.evicted_projects.clone();
+                        job.error = None;
+                        job.message = if receipt.deduplicated {
+                            format!(
+                                "Pack Cloud déjà à jour dans _vision_outbox/{}/ ({}p · {:.1} Mo).",
+                                receipt.project_slot, receipt.resolution, mb
+                            )
+                        } else {
+                            format!(
+                                "Pack Cloud prêt dans _vision_outbox/{}/ ({}p · {:.1} Mo).",
+                                receipt.project_slot, receipt.resolution, mb
+                            )
+                        };
+                        emit(&job, Some(&mission_id), true);
+                    }
+                    Err(err) => {
+                        job.running = false;
+                        if cancel.load(Ordering::SeqCst) {
+                            job.stage = "cancelled".to_owned();
+                            job.progress = 0.0;
+                            job.error = None;
+                            job.message =
+                                format!("Envoi Cloud annulé pour « {} ».", job.composition_name);
+                        } else {
+                            job.stage = "error".to_owned();
+                            job.error = Some(err.clone());
+                            job.message = err;
+                        }
+                        emit(&job, None, true);
+                    }
+                }
+            })
+            .map_err(|e| {
+                store_outbox_job_snapshot(
+                    &OutboxJobSnapshot {
+                        running: false,
+                        stage: "error".to_owned(),
+                        error: Some(format!("Lancement arrière-plan impossible : {e}")),
+                        ..initial_job.clone()
+                    },
+                    true,
+                );
+                ("io_error", format!("Lancement envoi Cloud impossible : {e}"))
+            })?;
+
+        return Ok(json!({
+            "started": true,
+            "job": initial_job,
+            "message": format!("Envoi Cloud lancé en arrière-plan pour « {composition_name} » ({resolution}p)."),
+        }));
+    }
+
+    // Mode synchrone (tests sans hub temps réel).
+    let mission_id = if let Some(mid) = explicit_mission_id {
+        mid
+    } else {
+        let mission_kind = MissionKind::parse(&kind_raw).unwrap_or(MissionKind::FinalAbAudit);
+        let range_us = if mission_kind == MissionKind::Hook30sGate {
+            Some((0_i64, 30_000_000_i64))
+        } else {
+            None
+        };
+        let stem = if mission_kind == MissionKind::Hook30sGate {
+            "hook_30s"
+        } else {
+            "full_preview"
+        };
+        let preview_dir = crate::desktop_data::root()
+            .map_err(|e| ("io_error", e))?
+            .join("vision-previews")
+            .join(&project_id);
+        let preview_hint = format!("{project_id}_{stem}");
+        let preview = render_vision_preview_with_resolution(
+            &preview_hint,
+            &project_id,
+            composition_id.as_deref(),
+            range_us,
+            &preview_dir,
+            stem,
+            resolution,
+        )
+        .map_err(|e| ("preview_render_error", e))?;
+
+        let studio =
+            crate::editing_studio::StudioStore::open().map_err(|e| ("studio_error", e))?;
+        let comp = studio
+            .list_compositions(&project_id)
+            .map_err(|e| ("studio_error", e))?
+            .into_iter()
+            .find(|c| composition_id.as_deref().is_none_or(|id| c.composition_id == id))
+            .ok_or_else(|| ("not_found", "Composition active introuvable.".to_owned()))?;
+        let mut facts = extract_composition_facts(
+            &preview_hint,
+            &format!("rev{}", comp.revision),
+            &comp,
+            range_us.map(|(s, e)| (s / 1_000, e / 1_000)),
+        );
+        facts.control_codes = preview.control_codes.clone();
+
+        let req = EnsureMissionRequest {
+            account_id: active_account_id(),
+            channel_id: active_channel_id().unwrap_or_else(|| "default".to_owned()),
+            project_id: project_id.clone(),
+            project_folder_id: active_fid,
+            target_kind: TargetKind::Project,
+            mission_kind,
+            title: if mission_kind == MissionKind::Hook30sGate {
+                format!("Audit Hook 0–30 s · {}", comp.name)
+            } else {
+                format!("Audit Vidéo Complet A/B · {}", comp.name)
+            },
+            source_fingerprint: preview.sha256.clone(),
+            videos: vec![MissionVideoRef {
+                video_ref: stem.to_owned(),
+                source_kind: SourceKind::CompositionPreview,
+                label: format!("{} ({}s · {}p)", comp.name, preview.duration_ms / 1_000, resolution),
+                creator_id: None,
+                creator_title: None,
+                url: None,
+                local_path: Some(preview.mp4_path.clone()),
+                duration_ms: preview.duration_ms,
+                is_our_video: true,
+                is_vertical_short: preview.height - VISION_CONTROL_BAR_HEIGHT_PX > preview.width,
+            }],
+            facts: Some(facts),
+        };
+        let mission = store.ensure_mission(req).map_err(vision_err)?;
+        mission.mission_id
+    };
+
+    let receipt = push_mission_to_outbox(
+        store,
+        &OutboxPushRequest {
+            mission_id: Some(mission_id.clone()),
+            project_id: if project_id.is_empty() { None } else { Some(project_id) },
+            composition_id,
+            resolution,
+            include_storyboard,
+            force,
+            storyboard_zip_path,
+        },
+    )
+    .map_err(vision_err)?;
+    emit_queue_changed(events, &mission_id);
+    to_json(receipt)
+}
+
+fn handle_outbox_status(store: &VisionMissionStore, params: &Value) -> RpcResult {
+    let project_id = params
+        .get("projectId")
+        .or_else(|| params.get("project_id"))
+        .and_then(Value::as_str);
+    let report = outbox_status(store, project_id).map_err(vision_err)?;
+    let mut val = serde_json::to_value(report)
+        .map_err(|e| ("serialization_error", format!("Sérialisation statut outbox impossible : {e}")))?;
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("activeJob".to_owned(), json!(current_outbox_job_snapshot()));
+    }
+    Ok(val)
+}
+
+fn handle_outbox_purge(
+    store: &mut VisionMissionStore,
+    params: &Value,
+    context: &BridgeContext,
+    events: &mut Vec<PushEvent>,
+) -> RpcResult {
+    if cancel_requested(params) {
+        let cancelled = cancel_active_outbox_job();
+        if let Some(snap) = cancelled.as_ref() {
+            events.push(PushEvent::new(
+                "vision.queue.changed",
+                json!({ "outboxJob": snap }),
+            ));
+        }
+        return Ok(json!({
+            "cancelled": cancelled.is_some(),
+            "purgedProjects": [],
+            "freedBytes": 0,
+        }));
+    }
+    let all = params.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let report = if all {
+        purge_all_outbox_binaries(store).map_err(vision_err)?
+    } else {
+        let (active_pid, _) = context.active_project_and_folder();
+        let project_id = params
+            .get("projectId")
+            .or_else(|| params.get("project_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&active_pid);
+        if project_id.is_empty() {
+            return Err((
+                "invalid_params",
+                "projectId requis (ou all: true pour purger tout _vision_outbox).".to_owned(),
+            ));
+        }
+        purge_project_outbox_binaries(store, project_id).map_err(vision_err)?
+    };
+    events.push(PushEvent::new("vision.queue.changed", json!({ "outboxPurged": report.purged_projects })));
+    to_json(report)
 }
 
 fn is_drive_connected(db: &crate::storage::Database) -> bool {

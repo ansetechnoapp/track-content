@@ -1,4 +1,4 @@
-//! Moteur de vérification déterministe des 26 `AutoCheckSpec`.
+//! Moteur de vérification déterministe des 29 `AutoCheckSpec`.
 //!
 //! Chaque contrôle mesure réellement la composition SQLite du Studio, le
 //! disque, l'autopilote ou le reçu d'étape. Aucun modèle, aucun réseau.
@@ -6,10 +6,12 @@
 pub(super) mod composition;
 mod quality;
 mod storyboard_checks;
+mod voice_image_checks;
 
 use super::store::ActivePlannerStore;
 use super::{ActivePlanRecord, ActivePlanStepRecord, PlanCheckResult, PlannerError, PlannerResult};
 use crate::editing_studio::Composition;
+use crate::niche_forge::mandatory_checks::with_mandatory_checks;
 use crate::niche_forge::{AUTO_CHECK_KINDS, AUTO_CHECK_OPERATORS, AutoCheckSpec};
 use composition::{
     audio_layers_count, audit_composition_visual_frames, clip_overlaps,
@@ -130,7 +132,10 @@ pub(crate) fn validate_checks(checks: &[AutoCheckSpec]) -> PlannerResult<()> {
             | "zero_copyright_blockers"
             | "synthetic_disclosure_checked"
             | "storyboard_intention_ready"
-            | "storyboard_illustrated_audited" => {
+            | "storyboard_illustrated_audited"
+            | "voice_image_contract_ready"
+            | "voice_image_on_screen"
+            | "voice_image_seen" => {
                 check.operator == "exists" || matches!(&check.value, Value::Bool(true))
             }
             "has_world_applied" => {
@@ -170,7 +175,8 @@ pub(crate) fn evaluate(
     step: &ActivePlanStepRecord,
     request: &CompleteStepRequest,
 ) -> PlannerResult<Vec<PlanCheckResult>> {
-    let composition = if step.auto_checks.iter().any(|check| {
+    let checks = with_mandatory_checks(&step.step_key, step.auto_checks.clone());
+    let composition = if checks.iter().any(|check| {
         matches!(
             check.kind.as_str(),
             "max_static_span_sec"
@@ -189,13 +195,16 @@ pub(crate) fn evaluate(
                 | "synthetic_disclosure_checked"
                 | "storyboard_intention_ready"
                 | "storyboard_illustrated_audited"
+                | "voice_image_contract_ready"
+                | "voice_image_on_screen"
+                | "voice_image_seen"
         )
     }) {
         load_composition(store, plan, request)?
     } else {
         None
     };
-    step.auto_checks
+    checks
         .iter()
         .map(|check| {
             Ok(evaluate_check(
@@ -761,6 +770,16 @@ fn evaluate_check(
                 storyboard_checks::evaluate_storyboard_check(store, plan, request, composition, check)
             {
                 return sb_result;
+            }
+            if let Some(voice_image) = voice_image_checks::evaluate_voice_image_check(
+                store,
+                plan,
+                step,
+                request,
+                composition,
+                check,
+            ) {
+                return voice_image;
             }
             if let Some(res) =
                 quality::evaluate_quality_check(store, plan, request, composition, check)

@@ -1,0 +1,42 @@
+{
+  "component": "custom_html",
+  "durationSec": 14.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "accentHex": "#FF4F00",
+    "chartMode": "line",
+    "points": [
+      {
+        "label": "10k",
+        "value": 129
+      },
+      {
+        "label": "25k",
+        "value": 269
+      },
+      {
+        "label": "50k",
+        "value": 449
+      },
+      {
+        "label": "100k",
+        "value": 649
+      }
+    ],
+    "presetId": "data_curve_storyteller",
+    "sourceCitation": "Estimation BenchLab d'après tarifs officiels 21–23.12.2026",
+    "title": "Projection Zapier Pro selon le volume (tâches/mois)",
+    "unit": " $/mois"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls12_cost_curve_scale.mp4",
+  "cacheKey": "af218849de75527ca36e57e57cb7891123b605839a1e123c46e733eb4f99f9bd",
+  "updatedAtMs": 1798786688472,
+  "mp4Dirty": false
+}

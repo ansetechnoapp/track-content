@@ -38,7 +38,9 @@ import {
   saveCommentAction,
   saveCommentEditAction,
   saveDraftAction,
+  setSourceModeAction,
   shareInstantAction,
+  suspendComposerForSwitchAction,
   startQuickShareAction,
   syncQuickShareStatusAction,
   toggleBatchSelectionAction,
@@ -155,10 +157,11 @@ export class VideoReviewStore {
   annotationsByComment = $state<Record<string, ReviewFrameAnnotation>>(readStoredAnnotations());
 
   sourceMode = $state<ReviewSourceMode>('live');
-  private sourceModeExplicit = false;
+  sourceModeExplicit = false;
   liveCompositionId = $state('');
   liveVersionId = $state('');
   liveIsAudioOnly = $state(false);
+  liveLoadToken = 0;
   draftEndTimestampUs = $state<number | null>(null);
   draftIsGlobal = $state(false);
   draftCategoryTag = $state<ReviewCategoryTag | null>(null);
@@ -556,11 +559,15 @@ export class VideoReviewStore {
   }
 
   setStageFullscreen(value: boolean): void {
-    this.stageFullscreen = Boolean(value);
+    const next = Boolean(value);
+    this.stageFullscreen = next;
+    if (!next) {
+      this.fullscreenDrawerOpen = false;
+    }
   }
 
   toggleStageFullscreen(): void {
-    this.stageFullscreen = !this.stageFullscreen;
+    this.setStageFullscreen(!this.stageFullscreen);
   }
 
   openCorrectionCompare(): void {
@@ -692,14 +699,10 @@ export class VideoReviewStore {
   }
 
   setSourceMode(mode: ReviewSourceMode): void {
-    this.sourceModeExplicit = true;
-    this.sourceMode = mode;
-    if (mode === 'live' && studio.activeComp) {
-      void this.loadLiveReview(studio.activeComp.composition_id);
-    }
+    setSourceModeAction(this, mode);
   }
 
-  loadLiveReview(compositionId?: string): Promise<void> {
+  loadLiveReview(compositionId?: string): Promise<boolean> {
     return loadLiveReviewAction(this, compositionId);
   }
 
@@ -757,6 +760,10 @@ export class VideoReviewStore {
       return;
     }
     await this.requestProof(this.currentFrameIndex);
+  }
+
+  suspendComposerForSwitch(): void {
+    suspendComposerForSwitchAction(this);
   }
 
   cancelComposer(): void {

@@ -260,6 +260,62 @@ pub fn cli_storyboard_commands() -> Vec<CommandDescriptor> {
             &["cli.editing_studio.storyboard.require_approved"],
             "track-content-desktop --compact editing-studio storyboard policy proj-1",
         ),
+        sb_cli(
+            "cli.editing_studio.voice_image.check",
+            Inspect,
+            "Vérifier que l'écran montre ce que la voix dit",
+            "Contrat par phrase, média prévu à l'écran, regard sans le texte. Liste chaque écart avec son instant.",
+            "editing-studio voice-image check <project-id> [--composition-id <id>]",
+            &["voix", "image", "voice-image", "correspondance", "contrat", "montre", "dit"],
+            None,
+            R::Read,
+            HumanGate::None,
+            None,
+            &["cli.editing_studio.voice_image.look"],
+            "track-content-desktop --compact editing-studio voice-image check proj-1",
+        ),
+        sb_cli(
+            "cli.editing_studio.voice_image.look",
+            Review,
+            "Faire décrire les images montées par un regard gratuit et indépendant",
+            "Envoie les vignettes sans le texte à Gemini gratuit (accord requis), puis compare au contrat et à la voix.",
+            "editing-studio voice-image look <project-id> [--composition-id <id>]",
+            &["voix", "image", "voice-image", "regard", "gemini", "verifier"],
+            None,
+            R::Write,
+            HumanGate::None,
+            None,
+            &["cli.editing_studio.voice_image.check"],
+            "track-content-desktop --compact editing-studio voice-image look proj-1",
+        ),
+        sb_cli(
+            "cli.editing_studio.voice_image.capture",
+            Render,
+            "Rendre les planches à l'aveugle (codes mélangés)",
+            "Vraies images de la timeline, sans sous-titres ni texte de la voix, à décrire avec voice-image observe.",
+            "editing-studio voice-image capture <project-id> [--composition-id <id>]",
+            &["voix", "image", "voice-image", "planche", "aveugle"],
+            None,
+            R::Render,
+            HumanGate::None,
+            None,
+            &["cli.editing_studio.voice_image.observe"],
+            "track-content-desktop --compact editing-studio voice-image capture proj-1",
+        ),
+        sb_cli(
+            "cli.editing_studio.voice_image.observe",
+            Review,
+            "Enregistrer la description des planches à l'aveugle",
+            "Chaque vignette doit être décrite (objects, action, logos, text). Le rapport marque ce regard comme non indépendant.",
+            "editing-studio voice-image observe <request.json>",
+            &["voix", "image", "voice-image", "decrire", "observe"],
+            Some("voice-image-observe.v1.schema.json"),
+            R::Write,
+            HumanGate::None,
+            None,
+            &["cli.editing_studio.voice_image.check"],
+            "track-content-desktop --compact editing-studio voice-image observe request.json",
+        ),
     ]
 }
 
@@ -271,7 +327,7 @@ mod tests {
     #[test]
     fn storyboard_registry_entries_have_unique_ids_and_accurate_rpc_equivalents() {
         let items = cli_storyboard_commands();
-        assert_eq!(items.len(), 14);
+        assert_eq!(items.len(), 18);
         let mut ids = std::collections::HashSet::new();
         for item in &items {
             assert!(ids.insert(item.id.clone()), "duplicate id {}", item.id);

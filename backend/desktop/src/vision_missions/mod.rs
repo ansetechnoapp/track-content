@@ -13,6 +13,7 @@ pub mod facts;
 pub mod inbox_watcher;
 pub mod inbox_zip;
 pub mod niche_cache;
+pub mod outbox;
 pub mod policy;
 pub mod preview;
 pub mod quota;

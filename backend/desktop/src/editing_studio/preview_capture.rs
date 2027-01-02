@@ -205,14 +205,14 @@ pub fn capture_composition_preview_from_store(
 
 /// Vraies images des LiveScenes dont le MP4 est périmé, par clip et par instant de capture.
 #[derive(Default)]
-struct LiveRasters {
-    frames: HashMap<(String, i64), RgbaImage>,
+pub(super) struct LiveRasters {
+    pub(super) frames: HashMap<(String, i64), RgbaImage>,
     clip_ids: Vec<String>,
     warnings: Vec<String>,
 }
 
 /// Une seule ouverture du navigateur par scène, pour tous les instants où elle est visible.
-fn rasterize_visible_live_scenes(comp: &Composition, timecodes_us: &[i64]) -> LiveRasters {
+pub(super) fn rasterize_visible_live_scenes(comp: &Composition, timecodes_us: &[i64]) -> LiveRasters {
     let mut rasters = LiveRasters::default();
     for clip in &comp.video_clips {
         let hidden = comp.disabled_clip_ids.contains(&clip.clip_id)
@@ -277,7 +277,7 @@ fn visible_unbaked_live_scenes(
     unbaked
 }
 
-const CONTACT_LABEL_H: u32 = 24;
+pub(super) const CONTACT_LABEL_H: u32 = 24;
 
 fn compute_contact_sheet_timecodes(dur_us: i64, n: usize) -> Vec<i64> {
     if dur_us <= 0 || n <= 1 {
@@ -355,7 +355,7 @@ fn resolve_output_path(
     Ok(store.desktop_root.join("agent-snapshots").join(filename))
 }
 
-fn render_frame_at(
+pub(super) fn render_frame_at(
     comp: &Composition,
     tc_us: i64,
     w: u32,
@@ -725,7 +725,7 @@ fn overlay_video_placeholder(canvas: &mut RgbaImage, name: &str) {
     );
 }
 
-fn overlay_caption_bar(canvas: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, label: &str) {
+pub(super) fn overlay_caption_bar(canvas: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, label: &str) {
     overlay_banner(
         canvas,
         x,

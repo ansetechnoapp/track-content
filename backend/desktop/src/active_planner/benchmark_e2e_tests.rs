@@ -249,6 +249,7 @@ fn seed_storyboard_for_e2e(
                 needs_review: false,
                 timing_needs_review: false,
                 linked_text_passage_id: None,
+                contract: Default::default(),
             });
         }
         cursor += beat_len;
@@ -268,6 +269,7 @@ fn seed_storyboard_for_e2e(
         });
     }
     if !render_and_audit {
+        crate::editing_studio::voice_image::test_support::fill_contracts(&mut doc);
         let _ = store.studio.save_script_visual_document(&doc).expect("save doc");
     }
     let mut sb = StoryboardStore::open_at(root).expect("sb store");
@@ -530,6 +532,14 @@ fn small_agent_e2e_niche_forge_to_verified_18_step_completion() {
             "timeline_rough_cut" | "stage_25d_and_motion_pass" => {
                 if e2e_comp_id.is_none() {
                     e2e_comp_id = Some(qg1_ready_composition(&mut store, project_id, &root));
+                }
+                if step_view.step_key == "timeline_rough_cut" {
+                    crate::editing_studio::voice_image::test_support::link_and_look(
+                        &mut store.studio,
+                        &root,
+                        project_id,
+                        e2e_comp_id.as_deref().expect("composition"),
+                    );
                 }
             }
             "audio_lufs_mix" => {

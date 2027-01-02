@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://track-content.local/schemas/vision-outbox-manifest.v1.schema.json",
+  "title": "VisionOutboxManifestV1",
+  "description": "Manifeste atomique d'un Cloud Review Pack déposé dans _vision_outbox/<projectId>/manifest.json pour lecture par tout agent Cloud autonome.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "status",
+    "projectId",
+    "projectSlot",
+    "projectTitle",
+    "missionId",
+    "missionKind",
+    "rubricSha256",
+    "dedupFingerprint",
+    "resolution",
+    "pushedAtMs",
+    "expiresAtMs",
+    "binariesPresent",
+    "totalBinaryBytes",
+    "files",
+    "returnInboxFolder"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "status": { "type": "string", "enum": ["ready", "purged"] },
+    "projectId": { "type": "string", "minLength": 1 },
+    "projectSlot": { "type": "string", "minLength": 1 },
+    "projectTitle": { "type": "string" },
+    "missionId": { "type": "string", "minLength": 1 },
+    "missionKind": { "type": "string", "enum": ["niche_inspiration", "hook_30s_gate", "final_ab_audit"] },
+    "compositionId": { "type": ["string", "null"] },
+    "compositionRevision": { "type": ["integer", "null"], "minimum": 0 },
+    "rubricSha256": { "type": "string", "minLength": 1 },
+    "dedupFingerprint": { "type": "string", "minLength": 1 },
+    "resolution": { "type": "integer", "enum": [240, 360] },
+    "pushedAtMs": { "type": "integer", "minimum": 0 },
+    "expiresAtMs": { "type": "integer", "minimum": 0 },
+    "binariesPresent": { "type": "boolean" },
+    "totalBinaryBytes": { "type": "integer", "minimum": 0 },
+    "returnInboxFolder": { "type": "string", "const": "_vision_inbox" },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "sizeBytes", "sha256", "present"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "sizeBytes": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string" },
+          "present": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

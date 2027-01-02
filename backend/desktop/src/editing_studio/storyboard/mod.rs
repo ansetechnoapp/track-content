@@ -603,6 +603,21 @@ pub fn compute_plan_fingerprint(plan: &StoryboardPlanView) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Un contrat voix-image modifié rend caduques les validations du plan. Sans contrat,
+/// l'empreinte reste celle d'avant : les anciennes validations tiennent.
+fn with_contracts(fingerprint: String, passages: &[&ScriptVisualPassage]) -> String {
+    let contracts: Vec<_> = passages
+        .iter()
+        .map(|passage| &passage.contract)
+        .filter(|contract| !contract.is_empty())
+        .collect();
+    if contracts.is_empty() {
+        return fingerprint;
+    }
+    let payload = serde_json::json!([fingerprint, contracts]);
+    format!("{:x}", Sha256::digest(payload.to_string().as_bytes()))
+}
+
 /// Calcule une empreinte SHA-256 agrégée et déterministe pour une portée (`all` ou un acte).
 /// Utilisée pour prouver qu'une planche-contact PNG correspond exactement à l'état courant.
 pub fn compute_plans_aggregate_hash(
@@ -1034,7 +1049,7 @@ pub fn derive_plans_from_document(
             warning_codes: Vec::new(),
         };
 
-        plan.fingerprint = compute_plan_fingerprint(&plan);
+        plan.fingerprint = with_contracts(compute_plan_fingerprint(&plan), &linked_passages);
 
         // Calcul strict par empreinte SHA-256 (humain ET agent).
         let human_v = latest_human.get(plan.plan_id.as_str()).copied();

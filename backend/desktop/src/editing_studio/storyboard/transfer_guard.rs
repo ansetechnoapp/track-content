@@ -13,6 +13,7 @@ use super::{
     normalize_storyboard_pause_mode, storyboard_pause_mode_from_bool,
 };
 use crate::editing_studio::{Composition, ScriptVisualDocument, ScriptVisualPlacement};
+use crate::editing_studio::voice_image::plan_gate::pending_coverage_status;
 use crate::storage::Database;
 
 fn pause_mode_setting_key(project_id: &str) -> String {
@@ -206,7 +207,18 @@ pub fn enforce_storyboard_transfer_guards_at(
         None => Database::open()?,
     };
     let pause_mode = read_persisted_pause_mode(&db, project_id);
+    let pending_coverage = pending_coverage_status(&db, project_id);
     let sb = StoryboardStore::from_database(db)?;
+    // Sans storyboard enregistré, la garde ci-dessous laisse passer les projets sans plan.
+    // Avec un plan en cours, l'absence de storyboard est justement ce qu'il faut refuser.
+    if let Some(status) = pending_coverage
+        && pause_mode == "off"
+        && !sb.has_stored_storyboard_data(project_id, composition_id)?
+    {
+        return Err(format!(
+            "STORYBOARD_AUDIT_REQUIRED: aucun storyboard audité alors que l'étape 11 (visual_coverage_check) est `{status}`. Renseigne le contrat voix-image, puis `render-sheet` et `audit-mark`."
+        ));
+    }
     enforce_storyboard_transfer_guards_with_store(
         &sb,
         &pause_mode,

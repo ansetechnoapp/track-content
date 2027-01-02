@@ -19,6 +19,7 @@
     }
   },
   "$defs": {
+    "voiceImageContract": {"type": "object", "additionalProperties": false, "description": "Ce que l'écran montre pendant la phrase.", "properties": {"mode": {"enum": ["unspecified", "literal_subject", "action", "brand_or_ui", "data_diagram", "metaphor", "typography", "continuation"]}, "key_idea": {"type": "string", "maxLength": 400}, "shown": {"type": "string", "maxLength": 1000, "description": "Image décrite concrètement, pas la phrase recopiée."}, "must_show": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1, "maxLength": 160}, "description": "Éléments à reconnaître sans le son ; synonymes séparés par |."}, "trigger_word": {"type": "string", "maxLength": 80, "description": "Mot de la phrase sur lequel l'image arrive."}, "rationale": {"type": "string", "maxLength": 600}}},
     "id": {"type": "string", "minLength": 1, "maxLength": 200},
     "timeUs": {"type": "integer", "minimum": 0, "maximum": 21600000000},
     "visualRole": {"enum": ["unspecified", "a_roll", "broll_action", "archive_proof", "schema_motion", "flow_illustration", "kinetic_typography", "breathing"]},
@@ -161,7 +162,8 @@
             "visual_role": {"anyOf": [{"$ref": "#/$defs/visualRole"}, {"type": "null"}]},
             "target_medium": {"anyOf": [{"$ref": "#/$defs/targetMedium"}, {"type": "null"}]},
             "recommended_skill": {"anyOf": [{"type": "string", "maxLength": 240}, {"type": "null"}]},
-            "visual_brief": {"anyOf": [{"type": "string", "maxLength": 4000}, {"type": "null"}]}
+            "visual_brief": {"anyOf": [{"type": "string", "maxLength": 4000}, {"type": "null"}]},
+            "contract": {"anyOf": [{"$ref": "#/$defs/voiceImageContract"}, {"type": "null"}]}
           }
         },
         {

@@ -155,7 +155,9 @@ pub(crate) const SCHEMAS: &[SchemaFile] = &[
     schema!("storyboard-plan-upsert.v1.schema.json"),
     schema!("storyboard-sheet-request.v1.schema.json"),
     schema!("storyboard-verdict.v1.schema.json"),
+    schema!("voice-image-observe.v1.schema.json"),
     schema!("vision-mission-ensure-request.v1.schema.json"),
+    schema!("vision-outbox-manifest.v1.schema.json"),
     schema!("vision-report-part.v1.schema.json"),
 ];
 
@@ -1125,6 +1127,16 @@ mod tests {
                     "op": "set_placement_review_state",
                     "placement_id": "pl-1",
                     "review_state": "approved"
+                },
+                {
+                    "op": "set_passage_visual_spec",
+                    "passage_id": "p-1",
+                    "contract": {
+                        "mode": "literal_subject",
+                        "shown": "Un camion de face",
+                        "must_show": ["camion|poids lourd"],
+                        "trigger_word": "camion"
+                    }
                 }
             ]
         });

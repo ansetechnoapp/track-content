@@ -229,6 +229,7 @@ pub fn derive_visual_passages(composition: &Composition) -> Vec<ScriptVisualPass
             needs_review: false,
             timing_needs_review: false,
             linked_text_passage_id: Some(passage.passage_id),
+            contract: Default::default(),
         });
     }
     result

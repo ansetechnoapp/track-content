@@ -25,8 +25,10 @@ import {
   startImportRpc,
   startQuickShareRpc,
 } from './videoReviewRpc';
+import { isLiveLoadResultCurrent } from './videoReviewUiLogic';
 import { app } from './state.svelte';
 import { studio } from './studio.svelte';
+import { visionMissions } from './visionMissions.svelte';
 import type {
   CommentDraftRecord,
   CommentHistoryRow,
@@ -97,9 +99,12 @@ export interface VideoReviewActionTarget {
   draftShapes: ReviewAnnotationShape[];
   annotationsByComment: Record<string, ReviewFrameAnnotation>;
   sourceMode: ReviewSourceMode;
+  sourceModeExplicit: boolean;
+  selectedCommentId: string | null;
   liveCompositionId: string;
   liveVersionId: string;
   liveIsAudioOnly: boolean;
+  liveLoadToken: number;
   draftEndTimestampUs: number | null;
   draftIsGlobal: boolean;
   draftCategoryTag: ReviewCategoryTag | null;
@@ -114,8 +119,10 @@ export interface VideoReviewActionTarget {
   scheduleIndexPoll(): void;
   restoreDraft(draft: CommentDraftRecord | null): void;
   markDraftChanged(): void;
+  clearDraftAnnotation(): void;
   clearDraftTimer(): void;
   saveDraft(): Promise<void>;
+  loadLiveReview(compositionId?: string): Promise<boolean>;
   refresh(): Promise<void>;
   seekTimestamp(timestampUs: number): void;
 }
@@ -205,13 +212,28 @@ export async function requestProofAction(
 export async function loadLiveReviewAction(
   target: VideoReviewActionTarget,
   compositionId?: string,
-): Promise<void> {
-  if (!target.projectId) return;
+): Promise<boolean> {
+  const reqProjectId = target.projectId;
+  if (!reqProjectId) return false;
+  const reqCompId = compositionId || studio.activeComp?.composition_id || undefined;
+  const token = ++target.liveLoadToken;
   try {
     const res = await fetchLiveReviewState({
-      projectId: target.projectId,
-      compositionId: compositionId || studio.activeComp?.composition_id || undefined,
+      projectId: reqProjectId,
+      compositionId: reqCompId,
     });
+    if (
+      !isLiveLoadResultCurrent({
+        requestToken: token,
+        currentToken: target.liveLoadToken,
+        requestProjectId: reqProjectId,
+        currentProjectId: target.projectId,
+        requestCompositionId: reqCompId,
+        currentCompositionId: studio.activeComp?.composition_id,
+      })
+    ) {
+      return false;
+    }
     target.liveCompositionId = res.compositionId;
     target.liveVersionId = res.version.version_id;
     target.liveIsAudioOnly = res.isAudioOnly;
@@ -220,8 +242,12 @@ export async function loadLiveReviewAction(
       target.comments = res.comments;
       target.restoreDraft(res.draft);
     }
+    return true;
   } catch (error) {
-    target.error = reviewErrorMessage(error, 'Impossible de charger la projection live.');
+    if (token === target.liveLoadToken) {
+      target.error = reviewErrorMessage(error, 'Impossible de charger la projection live.');
+    }
+    return false;
   }
 }
 
@@ -670,6 +696,23 @@ export async function startQuickShareAction(
   }
 }
 
+export async function pushCloudReviewPackAction(
+  target: Pick<VideoReviewActionTarget, 'projectId' | 'notice'>,
+  resolution: QuickShareResolution,
+): Promise<void> {
+  if (!target.projectId) {
+    app.notify('error', 'Sélectionne d’abord un projet actif.');
+    return;
+  }
+  const compositionId = studio.activeComp?.composition_id || undefined;
+  await visionMissions.pushToOutbox({
+    projectId: target.projectId,
+    compositionId,
+    resolution,
+    includeStoryboard: true,
+  });
+}
+
 export async function cancelQuickShareAction(target: VideoReviewActionTarget): Promise<void> {
   try {
     const res = await cancelQuickShareRpc();
@@ -762,4 +805,59 @@ export function applyQuickShareFinishedAction(
     target.quickShare.message = '';
     app.notify('error', msg);
   }
+}
+
+/**
+ * Réinitialise uniquement l'état local du compositeur lors d'un changement de chronologie
+ * ou de source (`Direct ↔ Rendus`), en sauvegardant d'abord tout brouillon modifié sans
+ * jamais appeler `discardDraftRpc`.
+ */
+export function suspendComposerForSwitchAction(
+  target: VideoReviewActionTarget,
+  saveDraftFn: typeof saveDraftRpc = saveDraftRpc,
+): boolean {
+  let flushed = false;
+  if (target.draftDirty && target.draftAnchor && target.projectId && target.versionId) {
+    flushed = true;
+    void saveDraftFn({
+      projectId: target.projectId,
+      versionId: target.versionId,
+      proof: target.draftAnchor,
+      body: target.draftText,
+    }).catch(() => undefined);
+  }
+  target.composing = false;
+  target.draftAnchor = null;
+  target.draftText = '';
+  target.draftDirty = false;
+  target.draftSaveError = null;
+  target.proofError = null;
+  target.clearDraftAnnotation();
+  target.clearDraftTimer();
+  return flushed;
+}
+
+export function setSourceModeAction(
+  target: VideoReviewActionTarget,
+  mode: ReviewSourceMode,
+  saveDraftFn: typeof saveDraftRpc = saveDraftRpc,
+): void {
+  target.sourceModeExplicit = true;
+  if (target.sourceMode === mode) return;
+  if (target.composing || target.draftDirty) {
+    suspendComposerForSwitchAction(target, saveDraftFn);
+  }
+  target.selectedCommentId = null;
+  target.correctionReview = null;
+  target.sourceMode = mode;
+  if (mode === 'live') {
+    if (studio.activeComp) {
+      void target.loadLiveReview(studio.activeComp.composition_id);
+    }
+    return;
+  }
+  if (target.versionId && target.versionId === target.liveVersionId) {
+    target.versionId = '';
+  }
+  void target.refresh();
 }

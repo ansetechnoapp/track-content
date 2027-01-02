@@ -12,8 +12,10 @@ use crate::editing_studio::{Composition, StudioStore};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
+pub const VISION_PREVIEW_ULTRA_LIGHT_SHORT_SIDE_PX: u32 = 240;
 pub const VISION_PREVIEW_SHORT_SIDE_PX: u32 = 360;
 pub const VISION_CONTROL_BAR_HEIGHT_PX: u32 = 24;
 pub const VISION_LIGHT_FPS: u32 = 15;
@@ -98,6 +100,61 @@ pub fn render_vision_preview_for_composition(
     output_dir: &Path,
     stem: &str,
 ) -> Result<VisionPreviewArtifact, String> {
+    render_vision_preview_with_resolution(
+        mission_id,
+        project_id,
+        composition_id,
+        range_us,
+        output_dir,
+        stem,
+        VISION_PREVIEW_SHORT_SIDE_PX,
+    )
+}
+
+/// Variante paramétrable (240p ultra-léger ou 360p équilibré) utilisée par `_vision_outbox/`.
+pub fn render_vision_preview_with_resolution(
+    mission_id: &str,
+    project_id: &str,
+    composition_id: Option<&str>,
+    range_us: Option<(i64, i64)>,
+    output_dir: &Path,
+    stem: &str,
+    short_side_px: u32,
+) -> Result<VisionPreviewArtifact, String> {
+    let never_cancel = AtomicBool::new(false);
+    render_vision_preview_with_resolution_observed(
+        mission_id,
+        project_id,
+        composition_id,
+        range_us,
+        output_dir,
+        stem,
+        short_side_px,
+        &never_cancel,
+        &mut |_, _, _| {},
+    )
+}
+
+/// Variante observable et annulable (progression par étape 0.0..=0.78) utilisée par le pont asynchrone `_vision_outbox/`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_vision_preview_with_resolution_observed(
+    mission_id: &str,
+    project_id: &str,
+    composition_id: Option<&str>,
+    range_us: Option<(i64, i64)>,
+    output_dir: &Path,
+    stem: &str,
+    short_side_px: u32,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(&str, f32, &str),
+) -> Result<VisionPreviewArtifact, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Export Cloud annulé par l'utilisateur.".to_owned());
+    }
+    let target_short_side = match short_side_px {
+        240 => VISION_PREVIEW_ULTRA_LIGHT_SHORT_SIDE_PX,
+        _ => VISION_PREVIEW_SHORT_SIDE_PX,
+    };
     let store = StudioStore::open()?;
     let compositions = store.list_compositions(project_id)?;
     let composition: Composition = match composition_id {
@@ -132,7 +189,7 @@ pub fn render_vision_preview_for_composition(
     let stem = &format!("{stem}_rev{}", composition.revision);
     fs::create_dir_all(output_dir).map_err(|e| format!("Création dossier aperçu impossible : {e}"))?;
     let raw_mp4 = output_dir.join(format!(".{stem}_native_raw.mp4"));
-    let final_mp4 = output_dir.join(format!("{stem}_360p.mp4"));
+    let final_mp4 = output_dir.join(format!("{stem}_{target_short_side}p.mp4"));
     let composition_root = crate::desktop_data::root()?
         .join("editing-studio")
         .join(project_id)
@@ -142,8 +199,17 @@ pub fn render_vision_preview_for_composition(
     let out_size = preview_size(
         composition.width,
         composition.height,
-        VISION_PREVIEW_SHORT_SIDE_PX,
+        target_short_side,
     )?;
+
+    on_progress(
+        "rendering",
+        0.05,
+        &format!("Rendu vidéo {target_short_side}p de « {} »…", composition.name),
+    );
+    let render_started = Instant::now();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+    let mut render_ticks: u32 = 0;
 
     let outcome = execute_native_unified_render(
         &NativeRenderRequest {
@@ -154,14 +220,50 @@ pub fn render_vision_preview_for_composition(
             output_size: Some(out_size),
             audio: AudioMode::Direct,
         },
-        &AtomicBool::new(false),
-        &mut |_step| Ok(()),
+        cancel,
+        &mut |_step| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Export Cloud annulé par l'utilisateur.".to_owned());
+            }
+            render_ticks = render_ticks.saturating_add(1);
+            if render_ticks == 1 || last_emit.elapsed() >= Duration::from_millis(450) {
+                last_emit = Instant::now();
+                let elapsed_s = render_started.elapsed().as_secs();
+                let pct = 0.06 + 0.56 * (1.0 - (-(render_ticks as f32) / 30.0).exp());
+                on_progress(
+                    "rendering",
+                    pct.clamp(0.06, 0.62),
+                    &format!("Rendu vidéo {target_short_side}p en cours ({elapsed_s} s)…"),
+                );
+            }
+            Ok(())
+        },
     )?;
 
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&raw_mp4);
+        return Err("Export Cloud annulé par l'utilisateur.".to_owned());
+    }
+
+    on_progress(
+        "transcoding",
+        0.66,
+        &format!("Encodage léger {target_short_side}p + bande de contrôle…"),
+    );
     let encode_result = transcode_light_with_control_bar(&raw_mp4, &final_mp4, &control_codes);
     let _ = fs::remove_file(&raw_mp4);
     encode_result?;
 
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&final_mp4);
+        return Err("Export Cloud annulé par l'utilisateur.".to_owned());
+    }
+
+    on_progress(
+        "packaging",
+        0.76,
+        "Finalisation de l'aperçu et empreinte SHA-256…",
+    );
     let bytes = fs::read(&final_mp4).map_err(|e| format!("Lecture aperçu 360p impossible : {e}"))?;
     let sha = sha256_hex(&bytes);
     let size_bytes = bytes.len() as u64;

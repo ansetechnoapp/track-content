@@ -1,0 +1,70 @@
+{
+  "component": "workflow_pipeline_flow",
+  "durationSec": 14.0,
+  "fps": 30,
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "channelId": "ch_c79df4bc63454c628e44a7ad84c3f297",
+  "params": {
+    "conclusionAtSec": 10,
+    "conclusionBanner": "Même flux de 5 étapes → compteur radicalement différent",
+    "counters": [
+      {
+        "logoSlug": "n8n",
+        "mode": "fixed_one",
+        "name": "n8n",
+        "unit": "exécution"
+      },
+      {
+        "logoSlug": "zapier",
+        "mode": "per_step",
+        "name": "Zapier",
+        "unit": "tâches"
+      },
+      {
+        "colorHex": "#C4B5FD",
+        "logoSlug": "make",
+        "mode": "per_step",
+        "name": "Make",
+        "unit": "crédits"
+      }
+    ],
+    "nodes": [
+      {
+        "label": "Webhook",
+        "stepTimeSec": 0.4,
+        "sublabel": "Déclencheur"
+      },
+      {
+        "label": "Filtre",
+        "stepTimeSec": 2.2,
+        "sublabel": "Condition"
+      },
+      {
+        "label": "IA / LLM",
+        "stepTimeSec": 4,
+        "sublabel": "Extraction"
+      },
+      {
+        "label": "CRM",
+        "stepTimeSec": 5.8,
+        "sublabel": "Mise à jour"
+      },
+      {
+        "label": "Slack",
+        "stepTimeSec": 7.6,
+        "sublabel": "Alerte"
+      }
+    ],
+    "organicMotion": true,
+    "title": "n8n : 1 exécution pour 3 ou 20 étapes"
+  },
+  "sceneOverrides": null,
+  "designTokensOverride": null,
+  "linkedSfxClipIds": [],
+  "outputMp4Path": "C:/Users/kevin/Allproject/track_content/medias/00000020/01_sources/motion_craft_body/ls02_n8n_pipeline.mp4",
+  "cacheKey": "4693d866f8f279d2074c9d719eac6e2b8f2302cc4441a822c7222308c259f4b3",
+  "updatedAtMs": 1798786965909,
+  "mp4Dirty": false
+}

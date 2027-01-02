@@ -220,10 +220,10 @@ async function runDeterministicSeekProbe(cdp, { sourceInSec, durationSec, useThr
   // 2) Sonde pixel WebGL/Canvas conditionnelle uniquement si useThree ou <canvas>
   if (useThree || val.hasCanvas) {
     await cdp.send('Runtime.evaluate', { expression: `window.__tcSeek(${t1.toFixed(4)}); true;`, returnByValue: true });
-    const shotA = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    const shotA = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, optimizeForSpeed: true });
     await cdp.send('Runtime.evaluate', { expression: `window.__tcSeek(${t2.toFixed(4)}); true;`, returnByValue: true });
     await cdp.send('Runtime.evaluate', { expression: `window.__tcSeek(${t1.toFixed(4)}); true;`, returnByValue: true });
-    const shotB = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+    const shotB = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, optimizeForSpeed: true });
     if (shotA?.data && shotB?.data && shotA.data !== shotB.data) {
       issues.push({
         timeSec: t1,
